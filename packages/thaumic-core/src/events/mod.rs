@@ -37,6 +37,9 @@ use serde::{Deserialize, Serialize};
 ///   cast ended
 /// - `NeverFetched`: The speaker was told to play and never requested the
 ///   stream, which a firewall or VPN on the companion's computer usually causes
+/// - `MoveFailed`: Sonos UPnP was switched off mid-cast and the cast could
+///   not be moved to the speakers' local connection (a FLAC cast cannot), so
+///   it ended there
 ///
 /// Wire strings are snake_case and are part of the client protocol: never
 /// rename an existing variant.
@@ -52,6 +55,7 @@ pub enum SpeakerRemovalReason {
     SpeakerLost,
     NetworkLost,
     NeverFetched,
+    MoveFailed,
 }
 
 /// Events broadcast to clients.
@@ -615,6 +619,7 @@ mod tests {
         );
         assert_eq!(wire(SpeakerRemovalReason::SpeakerLost), "\"speaker_lost\"");
         assert_eq!(wire(SpeakerRemovalReason::NetworkLost), "\"network_lost\"");
+        assert_eq!(wire(SpeakerRemovalReason::MoveFailed), "\"move_failed\"");
     }
 
     /// The latency event's shape is protocol, shared with the extension's
