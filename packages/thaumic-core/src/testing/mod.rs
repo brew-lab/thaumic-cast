@@ -16,6 +16,7 @@ mod household_regroup_tests;
 mod household_tests;
 mod joined_room_tests;
 mod lan_cast_tests;
+mod lan_continuation_tests;
 mod leader_loss_tests;
 mod listen_tests;
 mod one_leader_tests;
