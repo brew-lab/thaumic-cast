@@ -490,11 +490,11 @@ fn failed(speaker_ip: &str, error: impl Into<String>) -> PlaybackResult {
 /// The `error` of a room that could not be started: a word clients know where
 /// `e` has one, else its own text.
 fn start_error(e: &SoapError) -> String {
-    match e {
-        SoapError::UpnpDisabled => SPEAKERS_UPNP_DISABLED.to_string(),
+    match e.user_reason() {
+        Some(reason) => reason.to_string(),
         // No answer came, however the request failed.
-        SoapError::Http(_) => SPEAKER_NOT_ANSWERING.to_string(),
-        e => e.to_string(),
+        None if matches!(e, SoapError::Http(_)) => SPEAKER_NOT_ANSWERING.to_string(),
+        None => e.to_string(),
     }
 }
 

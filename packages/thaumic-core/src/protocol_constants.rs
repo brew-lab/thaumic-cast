@@ -153,6 +153,12 @@ pub const SPEAKER_NEVER_FETCHED: &str = "never_fetched";
 /// Kept in sync with `SPEAKER_NOT_ANSWERING` in `@thaumic-cast/protocol`.
 pub const SPEAKER_NOT_ANSWERING: &str = "not_answering";
 
+/// The `error` of a room's `PlaybackResult` when a FLAC cast was asked of a
+/// household with Sonos UPnP switched off: there FLAC never plays, so the
+/// user casts PCM or AAC, or switches UPnP on. Kept in sync with
+/// `FLAC_NEEDS_UPNP` in `@thaumic-cast/protocol`.
+pub const FLAC_NEEDS_UPNP: &str = "flac_needs_upnp";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Streaming Configuration Constants
 // ─────────────────────────────────────────────────────────────────────────────
