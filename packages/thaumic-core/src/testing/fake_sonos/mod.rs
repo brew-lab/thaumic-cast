@@ -1241,12 +1241,14 @@ impl FakeSonosSystem {
     pub fn regroup_externally(&self, member: &str, coordinator: &str) {
         self.leave_group(self.speaker_named(member), None);
         self.group(coordinator, &[member]);
+        self.push_groups();
     }
 
     /// Makes `name` standalone from outside, as someone in the Sonos app
     /// would, promoting a member if it coordinated others.
     pub fn make_standalone_externally(&self, name: &str) {
         self.leave_group(self.speaker_named(name), None);
+        self.push_groups();
     }
 
     /// Has `GetZoneGroupState` go on answering with the grouping as it is now,
