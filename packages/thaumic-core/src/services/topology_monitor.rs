@@ -649,18 +649,20 @@ impl TopologyMonitor {
     /// Reads the household's groups without discovery: from the first group's
     /// coordinator, or while there are no groups from any speaker we know of.
     async fn read_known_groups(&self) -> ThaumicResult<ZoneGroupSnapshot> {
-        let coordinator_ip = {
+        let coordinator = {
             let groups = self.sonos_state.groups.read();
-            groups.first().map(|g| g.coordinator_ip.clone())
+            groups
+                .first()
+                .map(|g| (g.coordinator_ip.clone(), g.coordinator_uuid.clone()))
         };
         let read = async {
-            match coordinator_ip {
-                Some(ip) => {
+            match coordinator {
+                Some((ip, uuid)) => {
                     log::info!(
                         "[TopologyMonitor] Quick refresh: fetching zone groups from {} (SOAP only)",
                         ip
                     );
-                    self.read_groups(&ip).await
+                    self.read_groups(&ip, Some(&uuid)).await
                 }
                 None => self.ask_known_speakers(&[]).await.ok_or_else(|| {
                     ThaumicError::SpeakerNotFound("no known speaker has the groups".to_string())
@@ -684,6 +686,14 @@ impl TopologyMonitor {
         Ok(snapshot)
     }
 
+    /// [`Self::read_all_rooms`], moving the household's route by the answer
+    /// ([`SonosTopology::refresh_zone_groups`]).
+    async fn refresh_all_rooms(&self, ip: &str, uuid: &str) -> SoapResult<ZoneGroupSnapshot> {
+        let mut snapshot = self.sonos.refresh_zone_groups(ip, uuid).await?;
+        snapshot.keep_leaderless_rooms(&self.sonos_state.groups.read());
+        Ok(snapshot)
+    }
+
     /// Reads the household's groups from the speaker at `ip`, when discovery
     /// has not just found it.
     ///
@@ -691,11 +701,18 @@ impl TopologyMonitor {
     /// SSDP "network is empty" cannot be told from "bad response", and
     /// [`Self::take_groups`] would wipe every speaker's cached state on the
     /// strength of it. The caller decides what no answer means.
-    async fn read_groups(&self, ip: &str) -> ThaumicResult<ZoneGroupSnapshot> {
-        let snapshot = self
-            .read_all_rooms(ip)
-            .await
-            .map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?;
+    ///
+    /// With the speaker's `uuid`, the read also decides how the household is
+    /// controlled ([`SonosTopology::refresh_zone_groups`]). Without one it
+    /// follows the route the household is on: many speakers may be asked at
+    /// once, and they must not each move it.
+    async fn read_groups(&self, ip: &str, uuid: Option<&str>) -> ThaumicResult<ZoneGroupSnapshot> {
+        let read = match uuid {
+            Some(uuid) => self.refresh_all_rooms(ip, uuid).await,
+            None => self.read_all_rooms(ip).await,
+        };
+        let snapshot =
+            read.map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?;
         log::info!("[TopologyMonitor] {} groups found", snapshot.groups.len());
         if snapshot.groups.is_empty() {
             return Err(ThaumicError::SpeakerNotFound(
@@ -703,7 +720,8 @@ impl TopologyMonitor {
             ));
         }
         // A speaker answering means that one can be reached, and that the
-        // household's UPnP switch is on. It does not show that events arrive.
+        // household's UPnP switch is on, or that it is off and the speakers
+        // answer on port 1443 instead. It does not show that events arrive.
         let reason = self.network_health.read().reason.clone();
         let cleared = match reason.as_deref() {
             Some(SPEAKERS_NOT_RESPONDING) => !self.events_are_missing(),
@@ -717,8 +735,11 @@ impl TopologyMonitor {
     }
 
     /// Whether we hold subscriptions, and yet no speaker has ever reported what
-    /// it is doing.
+    /// it is doing. Never over port 1443, where there are none to judge by.
     fn events_are_missing(&self) -> bool {
+        if self.arbiter.route().is_lan() {
+            return false;
+        }
         let subscribed = [
             SonosService::AVTransport,
             SonosService::GroupRenderingControl,
@@ -775,7 +796,7 @@ impl TopologyMonitor {
             return None;
         }
         log::info!("[TopologyMonitor] Asking the known speakers for the groups: {ips:?}");
-        let first = select_ok(ips.iter().map(|ip| Box::pin(self.read_groups(ip)))).await;
+        let first = select_ok(ips.iter().map(|ip| Box::pin(self.read_groups(ip, None)))).await;
         match first {
             Ok((snapshot, _)) => Some(snapshot),
             Err(e) => {
@@ -977,6 +998,13 @@ impl TopologyMonitor {
         self.reconcile_topology(&groups, &current_speaker_ips, &heard, &callback_url)
             .await;
 
+        // Over port 1443 the groups just read are the proof of contact, and
+        // there are no subscriptions to judge events by.
+        if self.arbiter.route().is_lan() {
+            self.set_network_health(NetworkHealth::Ok, None);
+            return Ok(());
+        }
+
         let av_sub_count = self
             .gena_manager
             .get_subscribed_ips(SonosService::AVTransport)
@@ -1061,7 +1089,7 @@ impl TopologyMonitor {
             room.ip,
             room.name
         );
-        match self.read_all_rooms(&room.ip).await {
+        match self.refresh_all_rooms(&room.ip, &room.uuid).await {
             Ok(snapshot) => {
                 log::info!(
                     "[TopologyMonitor] SOAP succeeded: {} groups found",
@@ -1074,6 +1102,7 @@ impl TopologyMonitor {
             }
             Err(SoapError::UpnpDisabled) => {
                 // The switch is per household, so one refusal speaks for all.
+                // Port 1443 refused too, or the refusal would not be here.
                 if !upnp_was_off {
                     log::warn!(
                         "[TopologyMonitor] {} refused control: UPnP is switched off for this \
@@ -1480,6 +1509,12 @@ impl TopologyMonitor {
 
         // Clean up stale state entries for speakers that left the network
         self.sonos_state.cleanup_stale_entries(current_speaker_ips);
+
+        // Over port 1443 there is no GENA: every subscription would be
+        // refused, and the speakers report over their sockets instead.
+        if self.arbiter.route().is_lan() {
+            return;
+        }
 
         // Drop subscriptions that name an address we no longer advertise, before
         // the steps below rebuild them against the one we do.
@@ -2258,7 +2293,7 @@ mod tests {
                 Some(SPEAKERS_NOT_RESPONDING.to_string()),
             );
 
-            monitor.read_groups("192.168.1.10").await.unwrap();
+            monitor.read_groups("192.168.1.10", None).await.unwrap();
 
             let reason = monitor.get_network_health().reason;
             assert_eq!(reason.is_some(), events_missing);
@@ -2277,7 +2312,7 @@ mod tests {
             Some(SPEAKERS_UNREACHABLE.to_string()),
         );
 
-        assert!(monitor.read_groups(BOOST_IP).await.is_err());
+        assert!(monitor.read_groups(BOOST_IP, None).await.is_err());
 
         assert_eq!(
             monitor.network_health.read().reason.as_deref(),
@@ -3063,6 +3098,33 @@ mod tests {
         let health = monitor.get_network_health();
         assert_eq!((health.health, health.reason), upnp_disabled());
         assert_eq!(emitter.health_changes(), vec![upnp_disabled()]);
+    }
+
+    #[tokio::test]
+    async fn a_household_found_on_port_1443_is_healthy_and_never_judged_by_events() {
+        let emitter = Arc::new(CollectingEmitter::new());
+        let (monitor, upnp_off) = upnp_switchable_monitor(Arc::clone(&emitter));
+        upnp_off.store(true, Ordering::Relaxed);
+        assert!(monitor.refresh_topology().await.is_err());
+
+        // The router answers from port 1443 and moves the route there.
+        upnp_off.store(false, Ordering::Relaxed);
+        monitor
+            .arbiter
+            .route()
+            .set(crate::sonos::routed::Route::Lan);
+        monitor.refresh_topology().await.unwrap();
+        // Not the first discovery, groups and no transport state: on UPnP
+        // that could read as events not arriving. Over port 1443 it cannot.
+        monitor.refresh_topology().await.unwrap();
+
+        let health = monitor.get_network_health();
+        assert_eq!((health.health, health.reason), (NetworkHealth::Ok, None));
+        assert_eq!(
+            emitter.health_changes(),
+            vec![upnp_disabled(), (NetworkHealth::Ok, None)]
+        );
+        assert_eq!(monitor.gena_manager.subscription_count(), 0);
     }
 
     #[tokio::test]
