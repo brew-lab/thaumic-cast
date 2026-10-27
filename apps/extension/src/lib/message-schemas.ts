@@ -555,6 +555,7 @@ export type TransportStateUpdateMessage = z.infer<typeof TransportStateUpdateMes
  * - `network_lost`: The companion lost its network, and the cast's leading speaker could
  *   not be started again
  * - `never_fetched`: The speaker was told to play and never requested the stream
+ * - `move_failed`: Sonos UPnP was switched off and the cast could not move without it
  * - `offscreen_gone`: The browser closed the offscreen document that held the cast
  */
 export const CastAutoStopReasonSchema = z.enum([
@@ -566,6 +567,7 @@ export const CastAutoStopReasonSchema = z.enum([
   'speaker_lost',
   'network_lost',
   'never_fetched',
+  'move_failed',
   'stream_ended',
   'offscreen_gone',
   'user_removed',

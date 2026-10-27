@@ -793,6 +793,8 @@ async function handlePlaybackStopped(
     );
   } else if (reason === 'never_fetched') {
     log.warn(`Speaker ${speakerIp} never requested the stream from the companion`);
+  } else if (reason === 'move_failed') {
+    log.warn(`Speaker ${speakerIp} could not be moved off UPnP, which was switched off`);
   }
 
   // Delegate to shared removal logic with pre-resolved session
