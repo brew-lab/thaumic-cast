@@ -23,6 +23,7 @@ use crate::services::{DiscoveryService, SpeakerMonitor, StreamCoordinator};
 use crate::sonos::SonosClient;
 use crate::state::{Config, SonosState};
 
+mod cloud_queue;
 pub mod http;
 pub mod response;
 mod stream;
@@ -132,6 +133,8 @@ pub struct AppState {
     /// is not served, stream access is strict, and this machine is trusted on
     /// the stream routes only when it presents the token.
     pub access_token: Option<Arc<str>>,
+    /// The cloud queues of casts over port 1443.
+    pub cloud_queues: Arc<crate::sonos::lan::queue::CloudQueues>,
 }
 
 impl AppState {
@@ -163,6 +166,7 @@ impl AppState {
             capture_factory: None,
             app_info,
             access_token: None,
+            cloud_queues: Arc::clone(&services.cloud_queues),
         }
     }
 
