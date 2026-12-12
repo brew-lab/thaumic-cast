@@ -59,3 +59,25 @@ export async function openOnly(page: Page, address: string, ids: string[]): Prom
   await expect(page.locator('html[data-ready]')).toHaveCount(1);
   await expect(page.locator('main > section.section[id]')).toHaveCount(ids.length);
 }
+
+/**
+ * Waits for every finite animation on the page to finish, so a check reads each element at
+ * rest rather than mid-fade (axe would take a half-faded colour for low contrast). Infinite
+ * ones (a busy Button's Clacks) never finish and are left running, as are animations on other
+ * timelines (scroll-driven ones).
+ * @param page - The test's page
+ */
+export async function finishAnimations(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (a) =>
+            a.timeline === document.timeline &&
+            a.effect?.getComputedTiming().iterations !== Infinity,
+        )
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
