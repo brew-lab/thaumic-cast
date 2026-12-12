@@ -49,7 +49,13 @@ import { recoverOffscreenState, checkAndReconnect } from './offscreen-manager';
 import { offscreenBroker } from './offscreen-broker';
 
 // Connection handlers needed for lifecycle events
-import { connectWebSocket, discoverAndCache } from './handlers/connection';
+import {
+  connectWebSocket,
+  discoverAndCache,
+  endCastsWithoutOffscreen,
+  handleOffscreenGone,
+} from './handlers/connection';
+import { OFFSCREEN_LIFELINE_PORT } from '../lib/offscreen-lifeline';
 import { noop } from '../lib/noop';
 
 // Video sync page scripts
@@ -83,7 +89,8 @@ registerBadgeRoutes();
 const initPromise = (async () => {
   // Restore all persisted state in registration order
   await persistenceManager.restoreAll();
-  await recoverOffscreenState();
+  // The restored casts lived in an offscreen document; with none left, they are over.
+  if (!(await recoverOffscreenState())) endCastsWithoutOffscreen();
   log.info('Background initialized');
 })();
 
@@ -111,6 +118,19 @@ chrome.runtime.onMessage.addListener((msg: BackgroundInboundMessage, sender, sen
     }
   });
   return true; // Keep channel open for async response
+});
+
+/**
+ * The offscreen document's lifeline (lib/offscreen-lifeline): when its port drops, the
+ * document may have gone, taking its casts with it.
+ */
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== OFFSCREEN_LIFELINE_PORT) return;
+  port.onDisconnect.addListener(() => {
+    initPromise.then(handleOffscreenGone).catch((err) => {
+      log.warn('Failed to handle the offscreen document going away:', err);
+    });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
