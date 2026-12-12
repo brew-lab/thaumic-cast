@@ -148,7 +148,9 @@ jobs:
     name: Catalogue (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.shards }})
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.ui == 'true'
-    runs-on: ubuntu-latest
+    # Pinned: the screenshot baselines were taken on 24.04, and WebKit renders a few
+    # pixels differently on newer images.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -234,7 +236,9 @@ jobs:
     name: Design System Catalogue
     needs: [changes, catalogue-shard]
     if: always() && (github.event_name == 'push' || needs.changes.outputs.ui == 'true')
-    runs-on: ubuntu-latest
+    # Pinned: the screenshot baselines were taken on 24.04, and WebKit renders a few
+    # pixels differently on newer images.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
