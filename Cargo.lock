@@ -4839,7 +4839,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-cast-desktop"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4880,7 +4880,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-core"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4913,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-server"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "anyhow",
  "clap",
