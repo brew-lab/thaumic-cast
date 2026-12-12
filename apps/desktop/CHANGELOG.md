@@ -1,5 +1,18 @@
 # @thaumic-cast/desktop
 
+## 0.13.3
+
+### Patch Changes
+
+- [#304](https://github.com/brew-lab/thaumic-cast/pull/304) [`3eaa09d`](https://github.com/brew-lab/thaumic-cast/commit/3eaa09da7f5a13f87b44ad20a94aaadef377861a) Thanks [@skezo](https://github.com/skezo)! - Cover art and site icons that load very quickly, such as a cached cover when a cast starts, now show instead of staying
+  on the placeholder. A picture that failed is tried again when it comes back.
+
+- [#320](https://github.com/brew-lab/thaumic-cast/pull/320) [`a83c3c7`](https://github.com/brew-lab/thaumic-cast/commit/a83c3c78222ec625456f47648e986fac6bb4a36e) Thanks [@skezo](https://github.com/skezo)! - chore(deps): update the Rust dependencies, including the windows crates to 0.101
+
+  Takes the Rust updates dependabot proposed in [#319](https://github.com/brew-lab/thaumic-cast/issues/319) (mdns-sd 0.22, uuid, bytes, log, anyhow, tauri-plugin-shell 2.6, tauri-plugin-log and others), and moves all of the windows-rs crates that we use to 0.101 together: `windows`, `windows-sys`, `windows-core` and `windows-version`. Browser-wide capture's COM objects need `windows-core` and `windows` to match, so they move as one, and dependabot no longer holds `windows-core` and `windows-version` back.
+
+- [#304](https://github.com/brew-lab/thaumic-cast/pull/304) [`4f1e029`](https://github.com/brew-lab/thaumic-cast/commit/4f1e0295e86e4d55a5c7ed7e7c3fef307ea4a82d) Thanks [@skezo](https://github.com/skezo)! - The onboarding step's header is now the same height as the popup's header, so it no longer looks cramped.
+
 ## 0.13.2
 
 ### Patch Changes
