@@ -78,7 +78,7 @@ export const SYNC: VideoSyncStrings = {
 /** Video sync's reasons and actions, as the extension's locale words them. */
 export const SYNC_EXTRA = {
   pcmOnly:
-    'Only PCM casts keep good enough time. Under Settings, set Quality to Bespoke and choose PCM.',
+    'Only PCM casts keep good enough time, and this cast is not one. Under Settings, choose Luxurious, or Bespoke with PCM.',
   reloadReason: 'This page was open before video sync was on. Reload it.',
   freeze: 'The video stuck, so the sound went back where it was.',
   reload: 'Reload page',

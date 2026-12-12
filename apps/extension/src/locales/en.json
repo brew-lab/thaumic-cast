@@ -393,7 +393,7 @@
   "video_sync_reason_worker": "This player works where the extension cannot reach.",
   "video_sync_reason_no_mse": "This player cannot be adjusted.",
   "video_sync_reason_format": "This player's sound comes in a form that cannot be moved.",
-  "video_sync_reason_pcm_only": "Only PCM casts keep good enough time. Under Settings, set Quality to Bespoke and choose PCM.",
+  "video_sync_reason_pcm_only": "Only PCM casts keep good enough time, and this cast is not one. Under Settings, choose Luxurious, or Bespoke with PCM.",
   "video_sync_reason_companion_old": "The companion is too old to say how late the speakers play. Update it.",
   "video_sync_reason_browser_capture": "Video sync needs a cast of this tab, not of the whole browser.",
   "video_sync_reason_reload": "This page was open before video sync was on. Reload it.",
