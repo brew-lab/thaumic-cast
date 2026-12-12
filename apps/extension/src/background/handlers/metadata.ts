@@ -113,7 +113,7 @@ function hasStateChanged(
   if (!existing) return true;
 
   // Compare tab info fields
-  if ((tabInfo.title || 'Unknown Tab') !== existing.tabTitle) return true;
+  if ((tabInfo.title || '') !== existing.tabTitle) return true;
   if (tabInfo.favIconUrl !== existing.tabFavicon) return true;
   if (tabInfo.ogImage !== existing.tabOgImage) return true;
   if (tabInfo.source !== existing.source) return true;
@@ -260,7 +260,7 @@ export async function handleGetCurrentTabState(): Promise<CurrentTabStateRespons
   const cached = getCachedState(tab.id);
   const state = cached ?? {
     tabId: tab.id,
-    tabTitle: tab.title || 'Unknown Tab',
+    tabTitle: tab.title || '',
     tabFavicon: tab.favIconUrl,
     metadata: null,
     supportedActions: [],
