@@ -13,7 +13,7 @@
  */
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { SECTION_IDS } from './open';
+import { finishAnimations, SECTION_IDS } from './open';
 import { matchesItsScreenshot } from './shots';
 
 for (const id of SECTION_IDS) {
@@ -53,6 +53,7 @@ for (const theme of THEMES) {
         if (scroller) scroller.scrollTop = scroller.scrollHeight;
       }
     });
+    await finishAnimations(page);
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze();

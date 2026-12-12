@@ -8,7 +8,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openSections, SECTION_IDS } from './open';
+import { finishAnimations, openSections, SECTION_IDS } from './open';
 import { matchesItsScreenshot } from './shots';
 
 /**
@@ -37,6 +37,7 @@ for (const id of SECTION_IDS) {
 test('axe finds no violations on the floor', async ({ page }) => {
   test.setTimeout(180_000);
   await openFloor(page, true);
+  await finishAnimations(page);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
