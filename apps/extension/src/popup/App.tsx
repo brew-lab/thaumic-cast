@@ -556,7 +556,9 @@ function MainPopup(): JSX.Element {
    * @returns The title
    */
   function castTitle(cast: ActiveCast): string {
-    return cast.captureMode === 'browser' ? t('whole_browser') : getDisplayTitle(cast.mediaState);
+    return cast.captureMode === 'browser'
+      ? t('whole_browser')
+      : getDisplayTitle(cast.mediaState, t('untitled_page'));
   }
 
   const handleRemove = useCallback(
@@ -670,7 +672,7 @@ function MainPopup(): JSX.Element {
     : {
         kind: 'tab' as const,
         art: currentTab?.metadata?.artwork || currentTab?.tabFavicon,
-        title: currentTab ? getDisplayTitle(currentTab) : '',
+        title: currentTab ? getDisplayTitle(currentTab, t('untitled_page')) : '',
         subtitle: currentTab ? (getDisplaySubtitle(currentTab) ?? '') : '',
       };
 
