@@ -220,10 +220,11 @@ const { DOWNLOAD_PAGE } = lib;
  * @returns {Promise<object|null>} The row's facts, or null when it is missing
  */
 const updatesRow = (o) =>
-  o.eval(`
+  o.eval(
+    `
     const about = document.getElementById('about');
     const row = [...about.querySelectorAll('[data-setrow]')]
-      .find((r) => r.querySelector('p')?.innerText.trim() === ${JSON.stringify(lib.t('about_updates'))});
+      .find((r) => r.querySelector('p')?.innerText.trim() === args.updates);
     if (!row) return null;
     const b = row.querySelector('button');
     const ps = [...row.querySelectorAll(':scope > p')].map((p) => p.innerText.trim());
@@ -235,7 +236,9 @@ const updatesRow = (o) =>
       described: (b.getAttribute('aria-describedby') || '').split(' ').filter(Boolean).length,
       endGap: Math.round((edge - b.getBoundingClientRect().right) * 10) / 10,
       rule: parseFloat(getComputedStyle(row).borderBlockStartWidth),
-    };`);
+    };`,
+    { updates: lib.t('about_updates') },
+  );
 
 /**
  * Saves About alone, in each scheme, for the review sheet.
@@ -369,9 +372,10 @@ async function updatesPass(env, o, { check, dark }) {
  * @returns {Promise<object>} The facts
  */
 const resetFacts = (o) =>
-  o.eval(`
+  o.eval(
+    `
     const s = (await chrome.storage.local.get('extensionSettings')).extensionSettings ?? {};
-    const reset = document.querySelector(${JSON.stringify(RESET_ALL)});
+    const reset = document.querySelector(args.resetAll);
     const d = document.querySelector('dialog[open]');
     const a = document.activeElement;
     return {
@@ -382,7 +386,9 @@ const resetFacts = (o) =>
       dialog: d ? d.querySelector('h2')?.innerText.trim() : null,
       focus: (a?.getAttribute('aria-label') || a?.innerText || a?.tagName || '').trim(),
       focusControl: Boolean(a && a !== document.body && a.matches('button, a[href], input, select')),
-    };`);
+    };`,
+    { resetAll: RESET_ALL },
+  );
 
 /**
  * Settings › Reset: with settings changed (Theme by hand, the rest stored as the page saves
@@ -412,7 +418,8 @@ async function resetPass(o, { check, shot, scale }) {
     before,
   );
   await o.eval(
-    `document.querySelector(${JSON.stringify(RESET_ALL)}).scrollIntoView({ block: 'center', behavior: 'instant' })`,
+    `document.querySelector(args.resetAll).scrollIntoView({ block: 'center', behavior: 'instant' })`,
+    { resetAll: RESET_ALL },
   );
   await lib.sleep(300);
   await shot(o, '12-options-reset-dark');
@@ -482,10 +489,11 @@ async function resetPass(o, { check, shot, scale }) {
  * @returns {Promise<object|null>} The row's facts, or null when it is missing
  */
 const introductionRow = (o) =>
-  o.eval(`
+  o.eval(
+    `
     const about = document.getElementById('about');
     const row = [...about.querySelectorAll('[data-setrow]')]
-      .find((r) => r.querySelector('p')?.innerText.trim() === ${JSON.stringify(lib.t('about_introduction'))});
+      .find((r) => r.querySelector('p')?.innerText.trim() === args.introduction);
     if (!row) return null;
     const b = row.querySelector('button');
     const ps = [...row.querySelectorAll(':scope > p')].map((p) => p.innerText.trim());
@@ -496,7 +504,9 @@ const introductionRow = (o) =>
       button: b.innerText.trim(), help: ps[0], note: ps[1] ?? null,
       described: (b.getAttribute('aria-describedby') || '').split(' ').filter(Boolean).length,
       endGap: Math.round((edge - b.getBoundingClientRect().right) * 10) / 10,
-    };`);
+    };`,
+    { introduction: lib.t('about_introduction') },
+  );
 
 /**
  * What the options page and the popup keep in storage: the onboarding, and the settings and
@@ -516,13 +526,20 @@ const stored = (o) =>
  * @returns {Promise<object>} What it shows
  */
 const firstStep = (p) =>
-  p.eval(`
+  p.eval(
+    `
     const text = document.body.innerText;
     return {
-      welcome: text.includes(${JSON.stringify(lib.t('onboarding.welcome.title'))}),
-      step1: document.body.innerHTML.includes(${JSON.stringify(lib.t('onboarding.step_of', { current: 1, total: 4 }))}),
-      skip: text.includes(${JSON.stringify(lib.t('onboarding.skip'))}),
-    };`);
+      welcome: text.includes(args.welcome),
+      step1: document.body.innerHTML.includes(args.step1),
+      skip: text.includes(args.skip),
+    };`,
+    {
+      welcome: lib.t('onboarding.welcome.title'),
+      step1: lib.t('onboarding.step_of', { current: 1, total: 4 }),
+      skip: lib.t('onboarding.skip'),
+    },
+  );
 
 /**
  * About's Show again. Pressed, it must reset the onboarding (and nothing else) and open the
@@ -769,10 +786,11 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
         help: Math.round(row.querySelector('p[id$="-help"]')?.getBoundingClientRect().right ?? 0),
       };
     });`;
-  const bespoke = await o.eval(`
+  const bespoke = await o.eval(
+    `
     ${advancedRowsSrc}
     const px = (v) => parseFloat(v) || 0;
-    const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))});
+    const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === args.audio);
     const r = s.getBoundingClientRect(), cs = getComputedStyle(s);
     const edge = r.right - px(cs.paddingInlineEnd) - px(cs.borderInlineEndWidth);
     const details = s.querySelector('details');
@@ -786,7 +804,9 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
       edge: Math.round(edge * 10) / 10,
       panelRules: panel ? [...panel.children].map((c) => px(getComputedStyle(c).borderBlockStartWidth)) : [],
       inner: panel ? advancedRows(panel) : [],
-    };`);
+    };`,
+    { audio: lib.t('audio_section_title') },
+  );
   // Bespoke's readout rows sit among the Select rows: their values end where the Selects do.
   const bespokeReadout = await readouts(o, lib.t('audio_section_title'));
   const bespokeWrong = wrongReadout(bespokeReadout);
@@ -822,15 +842,18 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
   for (const width of [1200, 600]) {
     await resize(o, width, scale);
     await lib.sleep(300);
-    const adv = await o.eval(`
+    const adv = await o.eval(
+      `
       ${advancedRowsSrc}
       const px = (v) => parseFloat(v) || 0;
-      const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))});
+      const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === args.audio);
       const r = s.getBoundingClientRect(), cs = getComputedStyle(s);
       return {
         edge: Math.round(r.right - px(cs.paddingInlineEnd) - px(cs.borderInlineEndWidth)),
         rows: advancedRows(s.querySelector('details summary + *')),
-      };`);
+      };`,
+      { audio: lib.t('audio_section_title') },
+    );
     const helps = adv.rows.map((r) => r.help);
     const narrowStart = Math.min(...adv.rows.filter((r) => r.width !== 'wide').map((r) => r.start));
     check(

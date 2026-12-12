@@ -198,10 +198,13 @@ try {
       (onboardingFit.bsh <= onboardingFit.bch || onboardingFit.max >= 600),
     onboardingFit,
   );
-  const onboardingRow = await p.eval(`const b = document.body.getBoundingClientRect();
-    const go = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === ${JSON.stringify(lib.t('onboarding.next'))});
+  const onboardingRow = await p.eval(
+    `const b = document.body.getBoundingClientRect();
+    const go = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === args.next);
     const row = go.parentElement.getBoundingClientRect();
-    return { vw: innerWidth, body: [b.left, b.right], start: row.left, end: innerWidth - row.right }`);
+    return { vw: innerWidth, body: [b.left, b.right], start: row.left, end: innerWidth - row.right }`,
+    { next: lib.t('onboarding.next') },
+  );
   check(
     'the onboarding fills the popup and sits between equal margins',
     onboardingRow.body[0] === 0 &&
@@ -236,7 +239,7 @@ try {
       const bar = shell.querySelector('[data-sticky-bar]'), bs = getComputedStyle(bar);
       const buttons = [...bar.querySelectorAll('button')];
       const go = buttons.find((b) => /Carry on|That/.test(b.innerText));
-      const skip = buttons.find((b) => b.innerText.includes(${JSON.stringify(lib.t('onboarding.skip'))}));
+      const skip = buttons.find((b) => b.innerText.includes(args.skip));
       // Skip is flush: its words, not its box, sit on the edge.
       const words = document.createRange();
       words.selectNodeContents(skip);
@@ -248,7 +251,7 @@ try {
         go: box(go), skip: box(words), skipBox: box(skip),
         disc: step.children[0].children.length > 1 ? box(step.children[0].firstElementChild) : null,
         title: box(card.querySelector('h2')) }`,
-      { state },
+      { skip: lib.t('onboarding.skip'), state },
     );
   const frames = [await onbGeo('welcome')];
   await p.click('button', lib.t('onboarding.next'));
@@ -341,16 +344,19 @@ try {
   );
   // The main popup's reference: its header, its first card and that card's content edge
   // (where the TabCard's MediaHeader starts), its bar and Cast.
-  const ref = await p.eval(`const box = (e) => { const b = e.getBoundingClientRect();
+  const ref = await p.eval(
+    `const box = (e) => { const b = e.getBoundingClientRect();
       return { l: b.left, r: b.right, t: b.top, b: b.bottom, h: b.height }; };
     const card = document.querySelector('main').firstElementChild;
     const media = box(card.querySelector('[class*="_media_"]'));
     const bar = document.querySelector('[data-sticky-bar]'), bs = getComputedStyle(bar);
-    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
+    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(args.cast));
     return { head: box(document.querySelector('header')), card: box(card),
       cin: { l: media.l, r: media.r },
       bar: { ...box(bar), pt: bs.paddingTop, pb: bs.paddingBottom, bg: bs.backgroundColor },
-      cast: box(cast) }`);
+      cast: box(cast) }`,
+    { cast: lib.t('start_casting') },
+  );
   // The live dot is for sound going out to speakers (§11 call 94): this tab plays, but it is
   // not casting, so its TabCard shows none.
   const tabLive = await p.eval(`const card = document.querySelector('main').firstElementChild;
@@ -449,12 +455,15 @@ try {
     m.html.overflowY === 'clip' || m.html.sh <= m.html.ch,
     m.html,
   );
-  const barSlots = await p.eval(`const bar = document.querySelector('[data-sticky-bar]');
-    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
+  const barSlots = await p.eval(
+    `const bar = document.querySelector('[data-sticky-bar]');
+    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(args.cast));
     const ps = [...bar.querySelectorAll('p')];
     const end = bar.getBoundingClientRect().bottom - parseFloat(getComputedStyle(bar).paddingBottom);
     return { empty: ps.filter((x) => !x.innerText.trim()).length, lines: ps.length,
-      gap: Math.round(end - cast.getBoundingClientRect().bottom) }`);
+      gap: Math.round(end - cast.getBoundingClientRect().bottom) }`,
+    { cast: lib.t('start_casting') },
+  );
   check(
     'the CastBar keeps no empty line under Cast',
     barSlots.empty === 0 && (barSlots.lines > 0 || barSlots.gap === 0),
@@ -509,12 +518,15 @@ try {
   const shortH = await p.eval(`getSelection().removeAllRanges(); return innerHeight`);
   // Each frame's Cast top from the click on: the line and the save offer open in place, so
   // Cast eases down with the popup rather than dropping in one frame.
-  await p.eval(`window.__castY = []; const t0 = performance.now();
+  await p.eval(
+    `window.__castY = []; const t0 = performance.now();
     const f = () => { const b = [...document.querySelectorAll('[data-sticky-bar] button')]
-        .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
+        .find((x) => x.innerText.includes(args.cast));
       window.__castY.push(b.getBoundingClientRect().top);
       if (performance.now() - t0 < 1200) requestAnimationFrame(f); };
-    requestAnimationFrame(f);`);
+    requestAnimationFrame(f);`,
+    { cast: lib.t('start_casting') },
+  );
   await p.clickRoom('Office');
   const shortLine = await until(async () => {
     const spot = await lineSpot(p);
@@ -558,12 +570,15 @@ try {
   // It opens in place above Cast. A popup at its tallest grows the bar upward, so Cast
   // stays put; a shorter popup grows downward, Cast easing down with the line.
   const barNow = () =>
-    p.eval(`const b = [...document.querySelectorAll('[data-sticky-bar] button')]
-      .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
+    p.eval(
+      `const b = [...document.querySelectorAll('[data-sticky-bar] button')]
+      .find((x) => x.innerText.includes(args.cast));
     const s = document.querySelector('[data-scroller]');
     return { y: Math.round(b.getBoundingClientRect().top), h: innerHeight,
       max: s.scrollHeight > s.clientHeight || innerHeight >= 600,
-      line: document.querySelectorAll('[data-sticky-bar] p').length }`);
+      line: document.querySelectorAll('[data-sticky-bar] p').length }`,
+      { cast: lib.t('start_casting') },
+    );
   const before = await barNow();
   // Each frame's line height from the click on: it must open from 0, not snap to its words.
   await p.eval(`window.__lineH = []; const t0 = performance.now();
@@ -639,8 +654,11 @@ try {
     return Math.round(card.getBoundingClientRect().right - stop.getBoundingClientRect().right)`);
   check('the open tile keeps Stop inside the card, as compact', stopInset >= 12, stopInset);
   const otherBandStop = await stopSpot(p);
-  const goHere = await p.eval(`return [...document.querySelectorAll('button')]
-    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith(${JSON.stringify(lib.t('go_to_tab'))})).length`);
+  const goHere = await p.eval(
+    `return [...document.querySelectorAll('button')]
+    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith(args.goToTab)).length`,
+    { goToTab: lib.t('go_to_tab') },
+  );
   check("on the cast's own tab its tile has no Go to tab", goHere === 0, goHere);
   const bleed = await p.eval(`const band = document.querySelector('section [style*="--art-h"]');
     if (!band) return null;
@@ -655,10 +673,13 @@ try {
 
   await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
-  const addEdge = await p.eval(`const b = [...document.querySelectorAll('button')]
-      .find((x) => x.innerText.trim() === ${JSON.stringify(lib.t('add_room'))});
+  const addEdge = await p.eval(
+    `const b = [...document.querySelectorAll('button')]
+      .find((x) => x.innerText.trim() === args.addRoom);
     const r = b.getBoundingClientRect();
-    return document.elementFromPoint(r.left + 1, r.top + r.height / 2)?.closest('button') === b`);
+    return document.elementFromPoint(r.left + 1, r.top + r.height / 2)?.closest('button') === b`,
+    { addRoom: lib.t('add_room') },
+  );
   check('Add a room is whole at its start edge', addEdge === true, addEdge);
   await shot(p, '06-add-mode');
   await p.clickRoom('Office');
@@ -687,8 +708,11 @@ try {
   const tab2 = await env.audioTab(await env.ctx.newPage());
   const p2 = await env.popup({ dark });
   await shot(p2, '08-second-tab');
-  const goThere = await p2.eval(`return [...document.querySelectorAll('button')]
-    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith(${JSON.stringify(lib.t('go_to_tab'))})).length`);
+  const goThere = await p2.eval(
+    `return [...document.querySelectorAll('button')]
+    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith(args.goToTab)).length`,
+    { goToTab: lib.t('go_to_tab') },
+  );
   check("from another tab, the cast's tile has Go to tab", goThere === 1, goThere);
   const chosen2 =
     await p2.eval(`return [...document.querySelectorAll('input[type=checkbox]:checked')]
@@ -699,9 +723,11 @@ try {
     chosen2,
   );
   // With a cast running (the popup at its tallest), a choice's line still sits above Cast.
-  const castBefore =
-    await p2.eval(`return Math.round([...document.querySelectorAll('[data-sticky-bar] button')]
-    .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))})).getBoundingClientRect().top)`);
+  const castBefore = await p2.eval(
+    `return Math.round([...document.querySelectorAll('[data-sticky-bar] button')]
+    .find((x) => x.innerText.includes(args.cast)).getBoundingClientRect().top)`,
+    { cast: lib.t('start_casting') },
+  );
   await p2.clickRoom('Bathroom');
   const tabSpot = await until(async () => {
     const spot = await lineSpot(p2);
@@ -709,9 +735,11 @@ try {
   }, 3000);
   await lib.sleep(600);
   await shot(p2, '08b-second-tab-line');
-  const castAfter =
-    await p2.eval(`return Math.round([...document.querySelectorAll('[data-sticky-bar] button')]
-    .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))})).getBoundingClientRect().top)`);
+  const castAfter = await p2.eval(
+    `return Math.round([...document.querySelectorAll('[data-sticky-bar] button')]
+    .find((x) => x.innerText.includes(args.cast)).getBoundingClientRect().top)`,
+    { cast: lib.t('start_casting') },
+  );
   check(
     'with a cast running, the line sits above Cast and Cast stays put',
     tabSpot?.line && tabSpot.above && Math.abs(castAfter - castBefore) <= 1,
@@ -923,8 +951,11 @@ try {
   // ── Every room in one cast: nothing left to add ───────────────────────
   p = await env.popup({ dark });
   // Every room the household has now (Office dropped off the network above).
-  const everywhere = await p.eval(`return [...document.querySelectorAll('button')]
-    .find((b) => b.innerText.startsWith(${JSON.stringify(lib.t('everywhere'))})).innerText.match(/(\\d+) rooms/)[0]`);
+  const everywhere = await p.eval(
+    `return [...document.querySelectorAll('button')]
+    .find((b) => b.innerText.startsWith(args.everywhere)).innerText.match(/(\\d+) rooms/)[0]`,
+    { everywhere: lib.t('everywhere') },
+  );
   await p.click('button', lib.t('everywhere'));
   // The line comes in above Cast and moves it down in a short popup: let it settle.
   await lib.sleep(600);
@@ -934,8 +965,11 @@ try {
     10000,
   );
   const addButtons = () =>
-    p.eval(`return [...document.querySelectorAll('button')]
-      .filter((b) => b.innerText.trim() === ${JSON.stringify(lib.t('add_room'))}).length`);
+    p.eval(
+      `return [...document.querySelectorAll('button')]
+      .filter((b) => b.innerText.trim() === args.addRoom).length`,
+      { addRoom: lib.t('add_room') },
+    );
   await shot(p, '10b-everywhere');
   check('a cast in every room offers no Add a room', (await addButtons()) === 0, await p.text());
   if (await p.eval(`return document.querySelector('details')?.open === false`)) {
@@ -1034,8 +1068,9 @@ try {
   await choose('audio-smoothing', otherSmoothing);
   const ncShown = await until(nextCastShown, 3000);
   await nc.eval(
-    `[...document.querySelectorAll('main > section')].find((s) => s.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))})
+    `[...document.querySelectorAll('main > section')].find((s) => s.querySelector('h2').innerText === args.audio)
       .scrollIntoView({ block: 'start', behavior: 'instant' })`,
+    { audio: lib.t('audio_section_title') },
   );
   await shot(nc, '10d-next-cast-notice');
   check('changing Smoothing mid-cast shows the next-cast Notice', ncShown === true);
@@ -1043,10 +1078,13 @@ try {
   for (const scheme of [false, true]) {
     await nc.scheme(scheme);
     await lib.sleep(400);
-    const box = await nc.eval(`const s = [...document.querySelectorAll('main > section')]
-        .find((x) => x.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))});
+    const box = await nc.eval(
+      `const s = [...document.querySelectorAll('main > section')]
+        .find((x) => x.querySelector('h2').innerText === args.audio);
       const r = s.getBoundingClientRect();
-      return { x: r.x, y: r.y + scrollY, width: r.width, height: Math.min(r.height, 520) }`);
+      return { x: r.x, y: r.y + scrollY, width: r.width, height: Math.min(r.height, 520) }`,
+      { audio: lib.t('audio_section_title') },
+    );
     const r = await nc.cdp.send('Page.captureScreenshot', {
       format: 'png',
       clip: { ...box, scale: 1 },
@@ -1099,8 +1137,11 @@ try {
   const optionsPage = env.ctx.pages().find((x) => x.url().includes('/src/options/'));
   await optionsPage?.bringToFront();
   const setsText = () =>
-    o.eval(`return [...document.querySelectorAll('section')]
-      .find((s) => s.innerText.startsWith(${JSON.stringify(lib.t('sets_section_title'))}))?.innerText ?? ''`);
+    o.eval(
+      `return [...document.querySelectorAll('section')]
+      .find((s) => s.innerText.startsWith(args.sets))?.innerText ?? ''`,
+      { sets: lib.t('sets_section_title') },
+    );
   const listed = await until(async () => (await setsText()).includes('guff') && (await setsText()));
   check(
     'Settings lists the saved set with its room count',
@@ -1146,9 +1187,12 @@ try {
       text
     );
   });
-  await o.eval(`[...document.querySelectorAll('section')]
-    .find((s) => s.innerText.startsWith(${JSON.stringify(lib.t('sets_section_title'))}))
-    ?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  await o.eval(
+    `[...document.querySelectorAll('section')]
+    .find((s) => s.innerText.startsWith(args.sets))
+    ?.scrollIntoView({ block: 'center', behavior: 'instant' })`,
+    { sets: lib.t('sets_section_title') },
+  );
   await shot(o, '10d-sets-removed');
   check(
     'Remove takes the set out at once and the Toast offers Undo',
@@ -1278,8 +1322,11 @@ try {
       { room },
     );
     const named = await until(() =>
-      page.eval(`return [...document.querySelectorAll('button')].some((b) =>
-        b.innerText.trim() === ${JSON.stringify(lib.t('cast_to_n_rooms', { count: 1 }))} && b.getAttribute('aria-disabled') !== 'true')`),
+      page.eval(
+        `return [...document.querySelectorAll('button')].some((b) =>
+        b.innerText.trim() === args.castOne && b.getAttribute('aria-disabled') !== 'true')`,
+        { castOne: lib.t('cast_to_n_rooms', { count: 1 }) },
+      ),
     );
     if (!named)
       throw new Error('Cast does not name one room: ' + (await page.text()).slice(0, 200));
