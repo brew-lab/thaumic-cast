@@ -49,9 +49,9 @@ describe('parseMediaMetadata', () => {
 });
 
 describe('createTabMediaState', () => {
-  it('should fall back to a placeholder title when the tab has none', () => {
-    expect(createTabMediaState({ id: 1 }).tabTitle).toBe('Unknown Tab');
-    expect(createTabMediaState({ id: 1, title: '' }).tabTitle).toBe('Unknown Tab');
+  it('should store an empty title when the tab has none, leaving the words to the display', () => {
+    expect(createTabMediaState({ id: 1 }).tabTitle).toBe('');
+    expect(createTabMediaState({ id: 1, title: '' }).tabTitle).toBe('');
   });
 
   it('should default to no metadata, no actions and no playback', () => {
@@ -79,9 +79,13 @@ describe('createTabMediaState', () => {
 });
 
 describe('display helpers', () => {
-  it('should prefer the metadata title and fall back to the tab title', () => {
-    expect(getDisplayTitle(mediaState({ metadata: { title: 'Song' } }))).toBe('Song');
-    expect(getDisplayTitle(mediaState())).toBe('Tab Title');
+  it('should prefer the metadata title, then the tab title, then the site, then the fallback', () => {
+    expect(getDisplayTitle(mediaState({ metadata: { title: 'Song' } }), 'Untitled')).toBe('Song');
+    expect(getDisplayTitle(mediaState(), 'Untitled')).toBe('Tab Title');
+    expect(getDisplayTitle(mediaState({ tabTitle: '', source: 'Example' }), 'Untitled')).toBe(
+      'Example',
+    );
+    expect(getDisplayTitle(mediaState({ tabTitle: '' }), 'Untitled')).toBe('Untitled');
   });
 
   it('should prefer artwork, then the og:image, then the favicon', () => {
