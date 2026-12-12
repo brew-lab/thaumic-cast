@@ -318,14 +318,16 @@ const savedSettings = async (app) => ({
 async function checkReset(a) {
   await a.goto('/settings');
   await a.page.waitForTimeout(300);
-  const reset = a.page.getByRole('button', { name: 'Reset all settings' });
+  const reset = a.page.getByRole('button', { name: lib.t('settings.reset_all') });
   const defaults = await lib.ipc('get_speaker_setting_defaults');
   await lib.ipc('add_manual_speaker_ip', { ip: '192.168.1.250' });
   await a.goto('/');
   await a.goto('/settings');
   await a.page.waitForTimeout(300);
   // Change one of each kind: the theme, launch at login, a speaker setting the core reads.
-  await a.page.locator('[role="radiogroup"] label', { hasText: 'Dark' }).click();
+  await a.page
+    .locator('[role="radiogroup"] label', { hasText: lib.t('settings.theme_dark') })
+    .click();
   const autostart = a.page.getByRole('switch', { name: /^Launch at login/ });
   if (await autostart.isChecked()) await autostart.click();
   await autostart.click();
@@ -351,18 +353,23 @@ async function checkReset(a) {
   let d = await dialogFacts(a);
   check(
     'Reset all settings asks first in the Dialog, starting on Cancel',
-    d.open && d.title === 'Reset all settings' && d.focus === 'Cancel',
+    d.open && d.title === lib.t('settings.reset_all') && d.focus === lib.t('cancel'),
     d,
   );
   await a.shot(`14-settings-reset-dialog-dark-${tag}`);
   await checkAxe(a, 'the Reset all settings Dialog');
-  await a.page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
+  await a.page
+    .locator('dialog[open]')
+    .getByRole('button', { name: lib.t('cancel') })
+    .click();
   await a.page.waitForTimeout(300);
   d = await dialogFacts(a);
   const kept = await savedSettings(a);
   check(
     'Cancel closes the Dialog, changes nothing and gives focus back to Reset',
-    !d.open && d.focus === 'Reset all settings' && JSON.stringify(kept) === JSON.stringify(before),
+    !d.open &&
+      d.focus === lib.t('settings.reset_all') &&
+      JSON.stringify(kept) === JSON.stringify(before),
     { d, before, kept },
   );
 
@@ -392,7 +399,7 @@ async function checkReset(a) {
   );
   check(
     'the page shows the defaults: the theme is Auto and the head start the default',
-    (await a.page.getByRole('radio', { name: 'Auto' }).isChecked()) &&
+    (await a.page.getByRole('radio', { name: lib.t('settings.theme_auto') }).isChecked()) &&
       (await headStart.inputValue()) === String(defaults.pcmConnectBurstMs),
   );
   const landed = await focusFacts(a);
@@ -403,14 +410,18 @@ async function checkReset(a) {
   );
   await a.shot(`15-settings-reset-done-${tag}`);
 
-  await a.page.locator('[role="radiogroup"] label', { hasText: 'Light' }).click();
+  await a.page
+    .locator('[role="radiogroup"] label', { hasText: lib.t('settings.theme_light') })
+    .click();
   await a.page.waitForTimeout(300);
   await reset.click();
   await a.page.waitForTimeout(300);
   await a.shot(`16-settings-reset-dialog-light-${tag}`);
   await a.page.keyboard.press('Escape');
   await a.page.waitForTimeout(300);
-  await a.page.locator('[role="radiogroup"] label', { hasText: 'Auto' }).click();
+  await a.page
+    .locator('[role="radiogroup"] label', { hasText: lib.t('settings.theme_auto') })
+    .click();
   await lib.ipc('remove_manual_speaker_ip', { ip: '192.168.1.250' });
 }
 
@@ -491,43 +502,51 @@ try {
       const ends = [];
       for (let step = 1; step <= 5; step++) {
         const last = step === 5;
-        const next = button(a, last ? "That'll do" : 'Carry on');
+        const next = button(a, last ? lib.t('onboarding.finish') : lib.t('onboarding.next'));
         await next.waitFor({ timeout: 8000 });
         if (step === 3) {
           await until(() => a.page.evaluate(() => /answered/.test(document.body.innerText)));
         }
         await a.page.waitForTimeout(150);
         await a.shot(`01-onboarding-${step}-${size}-${tag}`);
-        const foot = await a.page.evaluate(() => {
-          const box = (b) => {
-            const r = b?.getBoundingClientRect();
-            return r
-              ? { t: Math.round(r.top), b: Math.round(r.bottom), l: r.left, r: r.right }
-              : null;
-          };
-          const byText = (t) =>
-            [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === t);
-          const skip = byText('Skip the formalities');
-          const back = byText('Back');
-          const next = byText('Carry on') ?? byText("That'll do");
-          const rule = [...document.querySelectorAll('hr, [role="separator"]')].find(
-            (h) => h.getBoundingClientRect().bottom <= (next?.getBoundingClientRect().top ?? 0),
-          );
-          const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
-          const column = document.querySelector('[data-scroller]').firstElementChild;
-          return {
-            pad: parseFloat(getComputedStyle(column).paddingBlockEnd),
-            skip: box(skip),
-            back: box(back),
-            next: box(next),
-            rule: Boolean(rule),
-            modal: Boolean(dialog),
-            vh: innerHeight,
-            text: document.body.innerText,
-          };
-        });
+        const foot = await a.page.evaluate(
+          (labels) => {
+            const box = (b) => {
+              const r = b?.getBoundingClientRect();
+              return r
+                ? { t: Math.round(r.top), b: Math.round(r.bottom), l: r.left, r: r.right }
+                : null;
+            };
+            const byText = (t) =>
+              [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === t);
+            const skip = byText(labels.skip);
+            const back = byText(labels.back);
+            const next = byText(labels.next) ?? byText(labels.finish);
+            const rule = [...document.querySelectorAll('hr, [role="separator"]')].find(
+              (h) => h.getBoundingClientRect().bottom <= (next?.getBoundingClientRect().top ?? 0),
+            );
+            const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+            const column = document.querySelector('[data-scroller]').firstElementChild;
+            return {
+              pad: parseFloat(getComputedStyle(column).paddingBlockEnd),
+              skip: box(skip),
+              back: box(back),
+              next: box(next),
+              rule: Boolean(rule),
+              modal: Boolean(dialog),
+              vh: innerHeight,
+              text: document.body.innerText,
+            };
+          },
+          {
+            skip: lib.t('onboarding.skip'),
+            back: lib.t('onboarding.back'),
+            next: lib.t('onboarding.next'),
+            finish: lib.t('onboarding.finish'),
+          },
+        );
         check(
-          `onboarding step ${step} (${size}): ${last ? "That'll do" : 'Carry on'} is in view without scrolling`,
+          `onboarding step ${step} (${size}): ${last ? lib.t('onboarding.finish') : lib.t('onboarding.next')} is in view without scrolling`,
           foot.next !== null && foot.next.b <= foot.vh,
           { next: foot.next, vh: foot.vh },
         );
@@ -559,12 +578,13 @@ try {
         if (step === 3) {
           check(
             `onboarding (${size}): the speakers step counts rooms`,
-            foot.text.includes(`${rooms} rooms answered.`),
+            foot.text.includes(lib.t('onboarding.speakers.found', { count: rooms })),
             foot.text.match(/\d+ \w+ answered\.?/)?.[0],
           );
           check(
             `onboarding (${size}): the speakers step lists each room with its group`,
-            foot.text.includes('Grouped with Bathroom') && foot.text.includes('Study'),
+            foot.text.includes(lib.t('device.grouped_with', { names: 'Bathroom' })) &&
+              foot.text.includes('Study'),
             foot.text,
           );
           if (size === 'default') await checkAxe(a, 'the onboarding speakers step');
@@ -605,13 +625,16 @@ try {
         ends,
       );
       const landed = await until(() =>
-        a.page.evaluate(() => document.querySelector('h1')?.innerText.trim() === 'Rooms'),
+        a.page.evaluate(
+          (rooms) => document.querySelector('h1')?.innerText.trim() === rooms,
+          lib.t('nav.speakers'),
+        ),
       );
       check(`onboarding (${size}): That'll do lands on Rooms`, Boolean(landed));
     }
   });
   // ── Rooms, with nothing cast and then with casts, at every window ──────
-  await section('Rooms', async () => {
+  await section(lib.t('nav.speakers'), async () => {
     await stopEverything();
     for (const size of ['default', 'narrow', 'wide']) {
       const a = await openApp(size);
@@ -638,9 +661,9 @@ try {
       );
       check(
         `Rooms (${size}): Stop all casts is hidden while nothing casts`,
-        (await button(a, 'Stop all casts').count()) === 0,
+        (await button(a, lib.t('speakers.stop_all')).count()) === 0,
       );
-      await checkShell(a, 'Rooms', size);
+      await checkShell(a, lib.t('nav.speakers'), size);
       checkCardHeads(cards, size);
 
       await cast(a, 'Kitchen,Office');
@@ -663,7 +686,7 @@ try {
       checkCardHeads(cards, size);
       check(
         `Rooms (${size}): Stop all casts shows while something casts`,
-        (await button(a, 'Stop all casts').count()) === 1,
+        (await button(a, lib.t('speakers.stop_all')).count()) === 1,
       );
       if (size === 'default') {
         await checkAxe(a, 'Rooms while casting');
@@ -699,7 +722,7 @@ try {
 
         // Stop all casts asks first in a Dialog: Cancel has focus, Esc cancels and focus goes
         // back to the button; Stop ends every cast and the toast row says so.
-        const opener = button(a, 'Stop all casts');
+        const opener = button(a, lib.t('speakers.stop_all'));
         await opener.focus();
         await opener.press('Enter');
         await a.page.waitForTimeout(300);
@@ -707,7 +730,7 @@ try {
         check('Stop all casts opens a Dialog', d.open, d);
         if (d.open) {
           await a.shot(`05-stop-all-dialog-${tag}`);
-          check('the Dialog starts on Cancel', d.focus === 'Cancel', d);
+          check('the Dialog starts on Cancel', d.focus === lib.t('cancel'), d);
           await checkAxe(a, 'the Stop all casts Dialog');
           await a.page.keyboard.press('Escape');
           await a.page.waitForTimeout(300);
@@ -717,7 +740,7 @@ try {
             !d.open && (await sessions()).length > 0,
             d,
           );
-          check('focus goes back to Stop all casts', d.focus === 'Stop all casts', d);
+          check('focus goes back to Stop all casts', d.focus === lib.t('speakers.stop_all'), d);
           await opener.click();
           await a.page.waitForTimeout(300);
           await a.page
@@ -743,7 +766,11 @@ try {
         await a.page.waitForTimeout(400);
         const t = await toastFacts(a);
         await a.shot(`06-stop-all-toast-${tag}`);
-        check('the toast row says what stopped', t.shown && t.text.includes('Stopped 1 cast.'), t);
+        check(
+          'the toast row says what stopped',
+          t.shown && t.text.includes(lib.t('server.stopped_one')),
+          t,
+        );
         check(
           'the toast sits outside the scroller, clear of focus',
           t.outsideScroller === true && t.clearOfFocus,
@@ -751,12 +778,14 @@ try {
         );
         check(
           'Stop all casts goes once nothing casts',
-          (await until(async () => (await button(a, 'Stop all casts').count()) === 0, 3000)) ===
-            true,
+          (await until(
+            async () => (await button(a, lib.t('speakers.stop_all')).count()) === 0,
+            3000,
+          )) === true,
         );
 
         // The Toast goes on the next action (M-toast).
-        await button(a, 'Ask again').click();
+        await button(a, lib.t('speakers.scan')).click();
         await a.page.waitForTimeout(300);
         check('the toast goes on the next action (Ask again)', !(await toastFacts(a)).shown);
 
@@ -780,31 +809,35 @@ try {
     }
   });
   // ── Server ────────────────────────────────────────────────────────────────
-  await section('Server', async () => {
+  await section(lib.t('nav.server'), async () => {
     for (const size of ['default', 'narrow']) {
       const a = await openApp(size);
       await a.goto('/server');
-      await button(a, 'Disconnect extensions').waitFor();
+      await button(a, lib.t('server.disconnect_all')).waitFor();
       await a.page.waitForTimeout(300);
       await a.shot(`07-server-${size}-${tag}`);
-      await checkShell(a, 'Server', size);
-      const widths = await a.page.evaluate(() =>
-        ['Restart Thaumic Cast', 'Disconnect extensions', 'Stop all casts'].map((n) => {
-          const b = [...document.querySelectorAll('main button')].find(
-            (e) => (e.getAttribute('aria-label') || e.innerText.trim()) === n,
-          );
-          return b ? Math.round(b.getBoundingClientRect().width * 10) / 10 : null;
-        }),
+      await checkShell(a, lib.t('nav.server'), size);
+      const widths = await a.page.evaluate(
+        (names) =>
+          names.map((n) => {
+            const b = [...document.querySelectorAll('main button')].find(
+              (e) => (e.getAttribute('aria-label') || e.innerText.trim()) === n,
+            );
+            return b ? Math.round(b.getBoundingClientRect().width * 10) / 10 : null;
+          }),
+        [lib.t('server.restart'), lib.t('server.disconnect_all'), lib.t('server.stop_streams')],
       );
       check(
         `Server (${size}): Restart, Disconnect and Stop are one width`,
         widths.every((w) => w !== null && Math.abs(w - widths[0]) <= 1),
         widths,
       );
-      const stop = a.page.locator('main').getByRole('button', { name: 'Stop all casts' });
+      const stop = a.page
+        .locator('main')
+        .getByRole('button', { name: lib.t('server.stop_streams') });
       check(`Server (${size}): Stop is disabled while nothing casts`, await stop.isDisabled());
       if (size === 'default') {
-        await checkAxe(a, 'Server');
+        await checkAxe(a, lib.t('nav.server'));
         // Copy address: the shown address never changes (owner: it stays host:port), while
         // the clipboard takes the URL a browser or a player can open (§11 call 94).
         const shownAddress = () =>
@@ -841,17 +874,20 @@ try {
             copiedAddress === `http://${before}`,
             { copiedAddress, before },
           );
-        await button(a, 'Disconnect extensions').click();
+        await button(a, lib.t('server.disconnect_all')).click();
         await a.page.waitForTimeout(300);
         const d = await dialogFacts(a);
         check(
           'Disconnect extensions opens a Dialog',
-          d.open && d.title === 'Disconnect extensions',
+          d.open && d.title === lib.t('server.disconnect_all'),
           d,
         );
         if (d.open) {
           await a.shot(`08-server-disconnect-dialog-${tag}`);
-          await a.page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click();
+          await a.page
+            .locator('dialog[open]')
+            .getByRole('button', { name: lib.t('cancel') })
+            .click();
         }
         await cast(a, 'Study');
         await a.goto('/server');
@@ -861,7 +897,7 @@ try {
         const d2 = await dialogFacts(a);
         check(
           "Server's Stop asks first, as Rooms' does",
-          d2.open && d2.title === 'Stop all casts',
+          d2.open && d2.title === lib.t('server.stop_streams'),
           d2,
         );
         if (d2.open)
@@ -884,14 +920,14 @@ try {
     }
   });
   // ── Settings ──────────────────────────────────────────────────────────────
-  await section('Settings', async () => {
+  await section(lib.t('nav.settings'), async () => {
     for (const size of ['default', 'narrow', 'wide']) {
       const a = await openApp(size);
       await a.goto('/settings');
-      await a.page.getByRole('heading', { name: 'About' }).waitFor();
+      await a.page.getByRole('heading', { name: lib.t('settings.about') }).waitFor();
       await a.page.waitForTimeout(300);
       await a.shot(`09-settings-${size}-${tag}`);
-      await checkShell(a, 'Settings', size);
+      await checkShell(a, lib.t('nav.settings'), size);
       const sections = await a.page.evaluate(() => {
         const px = (v) => parseFloat(v) || 0;
         return [...document.querySelectorAll('main section')].map((s) => {
@@ -965,10 +1001,10 @@ try {
       );
       // About is a readout (M-dl, §11 call 96): ruled rows, each value on the card's end
       // edge where the section's controls end, beside its term whenever the two fit.
-      const about = await a.page.evaluate(() => {
+      const about = await a.page.evaluate((title) => {
         const px = (v) => parseFloat(v) || 0;
         const s = [...document.querySelectorAll('main section')].find(
-          (x) => x.querySelector('h2')?.innerText.trim() === 'About',
+          (x) => x.querySelector('h2')?.innerText.trim() === title,
         );
         const r = s.getBoundingClientRect();
         const cs = getComputedStyle(s);
@@ -988,7 +1024,7 @@ try {
             };
           }),
         };
-      });
+      }, lib.t('settings.about'));
       check(
         `Settings (${size}): About's readout has its value on the end edge, beside its term`,
         Boolean(about) &&
@@ -1000,7 +1036,7 @@ try {
         about,
       );
       if (size === 'default') {
-        await checkAxe(a, 'Settings');
+        await checkAxe(a, lib.t('nav.settings'));
         // Show diagnostics needs speaker monitoring; with it, a casting card shows its reserve.
         const monitor = a.page.getByRole('switch', { name: /^Speaker monitoring/ });
         if (await monitor.isChecked()) await monitor.click();
@@ -1036,10 +1072,10 @@ try {
     }
   });
   // ── Settings › About › Show again: the onboarding from its first step ───────
-  await section('Introduction', async () => {
+  await section(lib.t('settings.introduction'), async () => {
     const a = await openApp('default');
     await a.goto('/settings');
-    await a.page.getByRole('heading', { name: 'About' }).waitFor();
+    await a.page.getByRole('heading', { name: lib.t('settings.about') }).waitFor();
     // Everything Show again must leave alone: the app's stored values but the onboarding, and
     // the settings the core keeps.
     const kept = async () =>
@@ -1058,21 +1094,20 @@ try {
     const onboarding = () =>
       a.page.evaluate(() => JSON.parse(localStorage.getItem('thaumic-cast-onboarding') ?? 'null'));
     const before = await kept();
-    const show = button(a, 'Show again');
+    const show = button(a, lib.t('settings.introduction_show'));
     check(
       'Settings: About offers Introduction, Show again, with its help',
       (await show.count()) === 1 &&
-        (await a.page.evaluate(() =>
-          document.body.innerText.includes(
-            'Goes through the first-run steps again, from the start.',
-          ),
+        (await a.page.evaluate(
+          (help) => document.body.innerText.includes(help),
+          lib.t('settings.introduction_description'),
         )),
     );
     for (const dark of [false, true]) {
       await a.page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
       await a.page.waitForTimeout(200);
       const about = a.page.locator('main section', {
-        has: a.page.getByRole('heading', { name: 'About' }),
+        has: a.page.getByRole('heading', { name: lib.t('settings.about') }),
       });
       await about.scrollIntoViewIfNeeded();
       await about.screenshot({
@@ -1082,14 +1117,20 @@ try {
     await a.page.emulateMedia({ colorScheme: scheme });
     await show.click();
     const first = await until(() =>
-      a.page.evaluate(() => {
-        const text = document.body.innerText;
-        return text.includes('Welcome to Thaumic Cast') &&
-          document.body.innerHTML.includes('Step 1 of 5') &&
-          !document.querySelector('nav')
-          ? text
-          : null;
-      }),
+      a.page.evaluate(
+        (want) => {
+          const text = document.body.innerText;
+          return text.includes(want.welcome) &&
+            document.body.innerHTML.includes(want.step) &&
+            !document.querySelector('nav')
+            ? text
+            : null;
+        },
+        {
+          welcome: lib.t('onboarding.welcome.title'),
+          step: lib.t('onboarding.step_of', { current: 1, total: 5 }),
+        },
+      ),
     );
     await a.shot(`13-introduction-step-1-${tag}`);
     const reset = await onboarding();
@@ -1098,12 +1139,13 @@ try {
       Boolean(first) && reset?.completed === false && reset?.skipped === false,
       reset,
     );
-    await button(a, 'Skip the formalities').click();
+    await button(a, lib.t('onboarding.skip')).click();
     const home = await until(() =>
       a.page.evaluate(
-        () =>
+        (rooms) =>
           Boolean(document.querySelector('nav')) &&
-          document.querySelector('h1')?.innerText.trim() === 'Rooms',
+          document.querySelector('h1')?.innerText.trim() === rooms,
+        lib.t('nav.speakers'),
       ),
     );
     await a.shot(`13-introduction-skipped-${tag}`);
@@ -1128,16 +1170,19 @@ try {
       const f = await checkShell(a, 'Not found', size);
       check(
         `Not found (${size}): its title is the page heading`,
-        f.h1.join() === 'There is no page here',
+        f.h1.join() === lib.t('error.page_not_found'),
         f.h1,
       );
-      const back = a.page.getByRole('link', { name: 'Back to Rooms' });
+      const back = a.page.getByRole('link', { name: lib.t('error.go_home') });
       check(`Not found (${size}): Back to Rooms is a link`, (await back.count()) === 1);
       if (size === 'default') {
         await checkAxe(a, 'Not found');
         await back.click();
         const home = await until(() =>
-          a.page.evaluate(() => document.querySelector('h1')?.innerText.trim() === 'Rooms'),
+          a.page.evaluate(
+            (rooms) => document.querySelector('h1')?.innerText.trim() === rooms,
+            lib.t('nav.speakers'),
+          ),
         );
         check('Back to Rooms goes to Rooms', Boolean(home));
       }
