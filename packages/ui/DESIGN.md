@@ -108,6 +108,7 @@ The info set is the Notice and NoticeLine `info` tone (the neutral container in 
 Two colour features are not plain tokens:
 
 - **The live gradient.** Light runs from `oklch(42% .2 300)` to `oklch(54% .22 350)`; dark from `oklch(72% .15 300)` to `oklch(78% .15 350)`. Five sRGB fallback stops come first, and the OKLCH ramp (relative colour) sits inside `@supports (color: oklch(from red l c h))`, so the desktop's WebKit floor keeps the sRGB stops instead of an invalid background under transparent text. The drift `--live-shift` runs from −16° to 0° over 8 s and holds under reduced motion. It is used once per screen ("Casting now").
+  - **Marketing exception (owner, #301).** Outside the apps, the gradient may also set the words "on your Sonos." in the product's headline: on the store images, the GitHub social preview and the website's hero. It stays one use per image or page, on those words only, and is never used for buttons, links, body text or any other marketing line. Inside the apps it still means live and nothing else.
 - **The artwork-seeded card.** JS samples the artwork and writes `--art-seed`, clamped, with near-grey seeds swapped for purple-grey. It sets the red guard for a red seed (hue 20–40, chroma above .1): Stop keeps its place on the band and takes the band's tonal step for its fill (§11 call 94). CSS maps the seed with relative colour:
   - `--np-card`: 92 % / 30 % lightness, chroma capped at .06 / .09
   - `--np-title`: 23 % / 92 %, chroma capped at .06 / .04
