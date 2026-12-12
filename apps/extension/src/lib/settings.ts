@@ -128,10 +128,12 @@ export type AudioMode = z.infer<typeof AudioModeSchema>;
 
 /**
  * Supported languages for the extension UI.
- * Uses the locales defined in i18n.ts.
+ * Uses the locales defined in locales.ts. Import them from there, not from
+ * i18n.ts: i18n imports this file, and the cycle leaves AUTO_LANGUAGE
+ * uninitialised when i18n is the first module loaded.
  */
-export { type SupportedLocale, type LanguagePreference, SUPPORTED_LOCALES } from './i18n';
-import { AUTO_LANGUAGE, SUPPORTED_LOCALES } from './i18n';
+export { type SupportedLocale, type LanguagePreference, SUPPORTED_LOCALES } from './locales';
+import { AUTO_LANGUAGE, SUPPORTED_LOCALES } from './locales';
 
 /**
  * The stored language: one of the supported locales, or 'auto' to follow the
