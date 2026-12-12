@@ -33,10 +33,15 @@ import {
   setCompanionAudio,
 } from '../connection-state';
 import { setSonosState, getSonosState as getStoredSonosState, updateGroups } from '../sonos-state';
-import { ensureOffscreen } from '../offscreen-manager';
+import { checkAndReconnect, ensureOffscreen } from '../offscreen-manager';
 import { offscreenBroker } from '../offscreen-broker';
 import { notifyPopup } from '../notification-service';
-import { clearAllSessions, getSessionBySpeakerIp, getSessionCount } from '../session-manager';
+import {
+  clearAllSessions,
+  getSessionBySpeakerIp,
+  getSessionCount,
+  removeAllSessions,
+} from '../session-manager';
 import { markConnectionRecovered, recordConnectionLost } from '../away-log';
 import {
   applySpeakerHealthEvent,
@@ -170,6 +175,34 @@ export function handleWsPermanentlyDisconnected(): void {
   setConnectionError('error_connection_lost');
   log.warn('WebSocket permanently disconnected');
   notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'max_retries_exceeded' });
+}
+
+/**
+ * Ends every cast the worker still lists after the offscreen document that held them has
+ * gone: their audio and the companion connection went with it.
+ */
+export function endCastsWithoutOffscreen(): void {
+  const ended = removeAllSessions();
+  if (ended > 0) log.warn(`The offscreen document has gone; ended ${ended} cast(s)`);
+}
+
+/**
+ * Handles the offscreen document's lifeline port dropping (lib/offscreen-lifeline). If the
+ * document is really gone, its casts and companion connection are over: ends the casts,
+ * marks the connection lost and opens a new document to reconnect. A port that drops while
+ * the document is still there changes nothing.
+ */
+export async function handleOffscreenGone(): Promise<void> {
+  const existing = await chrome.runtime.getContexts({
+    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+  });
+  if (existing.length > 0) return;
+
+  endCastsWithoutOffscreen();
+  setConnected(false);
+  forgetSpeakerReadings();
+  notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'reconnecting' });
+  await checkAndReconnect(connectWebSocket);
 }
 
 /**

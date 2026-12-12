@@ -191,8 +191,10 @@ export function handleOffscreenReady(): void {
 
 /**
  * Recovers WebSocket state from offscreen on service worker startup.
+ * @returns Whether an offscreen document exists; true when the check failed, so casts are
+ *   never ended on a guess
  */
-export async function recoverOffscreenState(): Promise<void> {
+export async function recoverOffscreenState(): Promise<boolean> {
   try {
     const existing = await chrome.runtime.getContexts({
       contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
@@ -228,11 +230,14 @@ export async function recoverOffscreenState(): Promise<void> {
       // Clear stale connected state from session storage
       setConnected(false);
       log.info('No offscreen document found, cleared stale connection state');
+      return false;
     }
+    return true;
   } catch (err) {
     log.warn('Failed to recover offscreen state:', err);
     // On error, assume not connected to prevent stale state
     setConnected(false);
+    return true;
   }
 }
 

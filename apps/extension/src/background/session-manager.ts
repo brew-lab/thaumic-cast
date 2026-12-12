@@ -260,6 +260,17 @@ export function removeSession(tabId: number): void {
 }
 
 /**
+ * Removes every cast session, each as removeSession does, so their health, readings and
+ * gaps go with them. Called when the offscreen document that held the casts has gone.
+ * @returns How many sessions were removed
+ */
+export function removeAllSessions(): number {
+  const tabIds = [...sessions.keys()];
+  for (const tabId of tabIds) removeSession(tabId);
+  return tabIds.length;
+}
+
+/**
  * Clears all sessions.
  * Called when the desktop app becomes permanently unreachable.
  */
