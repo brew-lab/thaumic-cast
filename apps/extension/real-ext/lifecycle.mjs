@@ -513,11 +513,12 @@ async function closedDocumentPass() {
       Boolean(silent),
       await lib.control('/state'),
     );
-    await p.click('button', lib.t('stop_cast'));
+    // Nothing is pressed: the worker hears the document go (its lifeline port) and ends the
+    // cast itself, so the popup stops listing it (#311).
     const gone = await until(async () => !(await p.text()).includes(lib.t('active_casts')), 15000);
     const text = await p.text();
     check(
-      'Stop with the offscreen document gone removes the cast and reports no failure',
+      'with the offscreen document gone the popup drops the cast on its own, with no failure',
       gone && !text.includes(lib.part('cast_stop_failed')),
       text,
     );
