@@ -199,7 +199,7 @@ try {
     onboardingFit,
   );
   const onboardingRow = await p.eval(`const b = document.body.getBoundingClientRect();
-    const go = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === 'Carry on');
+    const go = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === ${JSON.stringify(lib.t('onboarding.next'))});
     const row = go.parentElement.getBoundingClientRect();
     return { vw: innerWidth, body: [b.left, b.right], start: row.left, end: innerWidth - row.right }`);
   check(
@@ -236,7 +236,7 @@ try {
       const bar = shell.querySelector('[data-sticky-bar]'), bs = getComputedStyle(bar);
       const buttons = [...bar.querySelectorAll('button')];
       const go = buttons.find((b) => /Carry on|That/.test(b.innerText));
-      const skip = buttons.find((b) => b.innerText.includes('Skip'));
+      const skip = buttons.find((b) => b.innerText.includes(${JSON.stringify(lib.t('onboarding.skip'))}));
       // Skip is flush: its words, not its box, sit on the edge.
       const words = document.createRange();
       words.selectNodeContents(skip);
@@ -251,8 +251,8 @@ try {
       { state },
     );
   const frames = [await onbGeo('welcome')];
-  await p.click('button', 'Carry on');
-  await until(async () => (await p.text()).includes('answered'));
+  await p.click('button', lib.t('onboarding.next'));
+  await until(async () => (await p.text()).includes(lib.part('onboarding.desktop.found')));
   await lib.sleep(800);
   frames.push(await onbGeo('companion found'));
   await shot(p, '01b-onboarding-companion');
@@ -270,28 +270,36 @@ try {
   );
   await lib.sleep(1500);
   p = await env.popup({ dark });
-  await p.click('button', 'Carry on');
-  const notFound = await until(async () => (await p.text()).includes('Look again'), 30000);
+  await p.click('button', lib.t('onboarding.next'));
+  const notFound = await until(
+    async () => (await p.text()).includes(lib.t('onboarding.desktop.retry_button')),
+    30000,
+  );
   check('with nothing at the address the companion step says so', Boolean(notFound));
   await lib.sleep(800);
   frames.push(await onbGeo('companion not found'));
   await shot(p, '01c-onboarding-not-found');
-  await p.click('summary', 'Enter the address yourself');
+  await p.click('summary', lib.t('onboarding.desktop.manual_toggle'));
   await lib.sleep(800);
   frames.push(await onbGeo('companion manual address'));
   await p.eval(`document.querySelector('[role=dialog] input').focus()`);
   await p.type('http://127.0.0.1:49400');
   await shot(p, '01d-onboarding-manual');
-  await p.click('button', 'Connect');
-  const manual = await until(async () => !(await p.text()).includes('Look again'), 15000);
+  await p.click('button', lib.t('server_test_connection'));
+  const manual = await until(
+    async () => !(await p.text()).includes(lib.t('onboarding.desktop.retry_button')),
+    15000,
+  );
   check('the address given by hand connects', Boolean(manual), await p.text());
   await lib.sleep(800);
   frames.push(await onbGeo('companion connected by hand'));
   await shot(p, '01e-onboarding-manual-connected');
-  await p.click('button', 'Carry on');
+  await p.click('button', lib.t('onboarding.next'));
   const speakers = await until(async () => {
     const text = await p.text();
-    return text.includes('answered') && text.includes('Office') && text;
+    return (
+      text.includes(lib.part('onboarding.speakers.found_other')) && text.includes('Office') && text
+    );
   }, 10000);
   await shot(p, '02-onboarding-speakers');
   check(
@@ -300,7 +308,7 @@ try {
     speakers,
   );
   frames.push(await onbGeo('speakers'));
-  await p.click('button', 'Carry on').catch(() => {});
+  await p.click('button', lib.t('onboarding.next')).catch(() => {});
   await lib.sleep(800);
   frames.push(await onbGeo('ready'));
   await shot(p, '02b-onboarding-ready');
@@ -309,7 +317,7 @@ try {
     frames.every((f) => f.vh === frames[0].vh && f.h === frames[0].h),
     frames.map((f) => [f.state, f.vh, f.h]),
   );
-  await p.click('button', 'That').catch(() => {});
+  await p.click('button', lib.t('onboarding.finish')).catch(() => {});
   await lib.sleep(1500);
   // Back to finding the companion by itself, for the rest of the walk.
   await env.sw.evaluate(() =>
@@ -338,7 +346,7 @@ try {
     const card = document.querySelector('main').firstElementChild;
     const media = box(card.querySelector('[class*="_media_"]'));
     const bar = document.querySelector('[data-sticky-bar]'), bs = getComputedStyle(bar);
-    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes('Cast'));
+    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
     return { head: box(document.querySelector('header')), card: box(card),
       cin: { l: media.l, r: media.r },
       bar: { ...box(bar), pt: bs.paddingTop, pb: bs.paddingBottom, bg: bs.backgroundColor },
@@ -442,7 +450,7 @@ try {
     m.html,
   );
   const barSlots = await p.eval(`const bar = document.querySelector('[data-sticky-bar]');
-    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes('Cast'));
+    const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
     const ps = [...bar.querySelectorAll('p')];
     const end = bar.getBoundingClientRect().bottom - parseFloat(getComputedStyle(bar).paddingBottom);
     return { empty: ps.filter((x) => !x.innerText.trim()).length, lines: ps.length,
@@ -503,7 +511,7 @@ try {
   // Cast eases down with the popup rather than dropping in one frame.
   await p.eval(`window.__castY = []; const t0 = performance.now();
     const f = () => { const b = [...document.querySelectorAll('[data-sticky-bar] button')]
-        .find((x) => x.innerText.includes('Cast'));
+        .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
       window.__castY.push(b.getBoundingClientRect().top);
       if (performance.now() - t0 < 1200) requestAnimationFrame(f); };
     requestAnimationFrame(f);`);
@@ -533,12 +541,12 @@ try {
   // ── Saving a set (one row, one selected) ──────────────────────────────
   await p.clickRoom('Kitchen');
   await p.clickRoom('Study');
-  await p.click('button', 'Save these rooms as a set');
+  await p.click('button', lib.t('save_set'));
   await lib.sleep(300);
   await p.type('guff');
   await p.key('Enter');
   // Enter saved it; a second submit (Save, if the form were still open) must not add it twice.
-  await p.click('form button[type=submit]', 'Save').catch(() => {});
+  await p.click('form button[type=submit]', lib.t('save')).catch(() => {});
   await lib.sleep(800);
   await shot(p, '04-set-saved');
   const sets = await p.eval(`return [...document.querySelectorAll('button[aria-pressed]')]
@@ -551,7 +559,7 @@ try {
   // stays put; a shorter popup grows downward, Cast easing down with the line.
   const barNow = () =>
     p.eval(`const b = [...document.querySelectorAll('[data-sticky-bar] button')]
-      .find((x) => x.innerText.includes('Cast'));
+      .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))}));
     const s = document.querySelector('[data-scroller]');
     return { y: Math.round(b.getBoundingClientRect().top), h: innerHeight,
       max: s.scrollHeight > s.clientHeight || innerHeight >= 600,
@@ -612,8 +620,8 @@ try {
   // ── Casting, then adding a grouped room ───────────────────────────────
   await p.clickRoom('Bedroom');
   await p.clickRoom('Study');
-  await p.click('button', 'Cast to');
-  await until(async () => (await p.text()).includes('Casting now'));
+  await p.click('button', lib.t('target_speaker'));
+  await until(async () => (await p.text()).includes(lib.t('active_casts')));
   await shot(p, '05-casting');
   const litIcon = await iconIs(true, dark);
   check('while a cast runs the toolbar icon is lit', iconOk(litIcon, true, dark), litIcon);
@@ -632,7 +640,7 @@ try {
   check('the open tile keeps Stop inside the card, as compact', stopInset >= 12, stopInset);
   const otherBandStop = await stopSpot(p);
   const goHere = await p.eval(`return [...document.querySelectorAll('button')]
-    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith('Go to tab')).length`);
+    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith(${JSON.stringify(lib.t('go_to_tab'))})).length`);
   check("on the cast's own tab its tile has no Go to tab", goHere === 0, goHere);
   const bleed = await p.eval(`const band = document.querySelector('section [style*="--art-h"]');
     if (!band) return null;
@@ -645,10 +653,10 @@ try {
     bleed,
   );
 
-  await p.click('button', 'Add a room');
+  await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
   const addEdge = await p.eval(`const b = [...document.querySelectorAll('button')]
-      .find((x) => x.innerText.trim() === 'Add a room');
+      .find((x) => x.innerText.trim() === ${JSON.stringify(lib.t('add_room'))});
     const r = b.getBoundingClientRect();
     return document.elementFromPoint(r.left + 1, r.top + r.height / 2)?.closest('button') === b`);
   check('Add a room is whole at its start edge', addEdge === true, addEdge);
@@ -661,15 +669,17 @@ try {
   await lib.sleep(400);
   await shot(p, '06b-add-mode-line');
   check('in add mode the line sits above Add', addSpot?.line && addSpot.above, addSpot);
-  await p.click('button', 'Add 1 room');
+  await p.click('button', lib.t('add_n_rooms', { count: 1 }));
   const office = await until(async () => {
-    const r = (await p.ranges()).find((x) => x.startsWith('Office volume'));
-    return r === 'Office volume=23' && r;
+    const r = (await p.ranges()).find((x) =>
+      x.startsWith(lib.t('volume_speaker', { name: 'Office' })),
+    );
+    return r === `${lib.t('volume_speaker', { name: 'Office' })}=23` && r;
   }, 8000);
   await shot(p, '07-office-joined');
   check(
     'an added room shows its level with no event from it',
-    office === 'Office volume=23',
+    office === `${lib.t('volume_speaker', { name: 'Office' })}=23`,
     await p.ranges(),
   );
 
@@ -678,7 +688,7 @@ try {
   const p2 = await env.popup({ dark });
   await shot(p2, '08-second-tab');
   const goThere = await p2.eval(`return [...document.querySelectorAll('button')]
-    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith('Go to tab')).length`);
+    .filter((b) => (b.getAttribute('aria-label') || b.innerText).startsWith(${JSON.stringify(lib.t('go_to_tab'))})).length`);
   check("from another tab, the cast's tile has Go to tab", goThere === 1, goThere);
   const chosen2 =
     await p2.eval(`return [...document.querySelectorAll('input[type=checkbox]:checked')]
@@ -691,7 +701,7 @@ try {
   // With a cast running (the popup at its tallest), a choice's line still sits above Cast.
   const castBefore =
     await p2.eval(`return Math.round([...document.querySelectorAll('[data-sticky-bar] button')]
-    .find((x) => x.innerText.includes('Cast')).getBoundingClientRect().top)`);
+    .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))})).getBoundingClientRect().top)`);
   await p2.clickRoom('Bathroom');
   const tabSpot = await until(async () => {
     const spot = await lineSpot(p2);
@@ -701,7 +711,7 @@ try {
   await shot(p2, '08b-second-tab-line');
   const castAfter =
     await p2.eval(`return Math.round([...document.querySelectorAll('[data-sticky-bar] button')]
-    .find((x) => x.innerText.includes('Cast')).getBoundingClientRect().top)`);
+    .find((x) => x.innerText.includes(${JSON.stringify(lib.t('start_casting'))})).getBoundingClientRect().top)`);
   check(
     'with a cast running, the line sits above Cast and Cast stays put',
     tabSpot?.line && tabSpot.above && Math.abs(castAfter - castBefore) <= 1,
@@ -719,7 +729,10 @@ try {
   await lib.control('/vanish?room=Office');
   const gone = await until(async () => {
     const text = await p.text();
-    return text.includes('Office is not answering') && text.includes('Not answering');
+    return (
+      text.includes(lib.t('speaker_lead_not_answering', { name: 'Office' })) &&
+      text.includes(lib.t('badge_not_answering'))
+    );
   }, 8000);
   await shot(p, '09-office-gone');
   check('a speaker gone from the household is said on its cast', gone === true, await p.text());
@@ -752,8 +765,8 @@ try {
     .map((c) => c.closest('label').innerText.split('\\n')[0].trim())`);
   for (const name of ticked) await p.clickRoom(name);
   await p.clickRoom('Living Room');
-  await p.click('button', 'Cast to');
-  await until(async () => (await p.text()).includes('Casting now'));
+  await p.click('button', lib.t('target_speaker'));
+  await until(async () => (await p.text()).includes(lib.t('active_casts')));
   // A cast's only room keeps no empty Remove slot (§11 call 94): checked against the master
   // below, which runs the card's full width.
   const lone = await until(async () => {
@@ -761,13 +774,13 @@ try {
     return rows.length === 1 && rows[0];
   });
   await shot(p, '09a-one-room');
-  await p.click('button', 'Add a room');
+  await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
   await p.clickRoom('Kitchen');
   await p.clickRoom('Study');
   await lib.control('/slow?room=Kitchen&action=SetAVTransportURI&ms=6000');
   await lib.control('/slow?room=Study&action=SetAVTransportURI&ms=6000');
-  await p.click('button', 'Add 2 rooms');
+  await p.click('button', lib.t('add_n_rooms', { count: 2 }));
   const joiningRows = await until(async () => {
     await p.eval(`const d = document.querySelector('details');
       if (d && !d.open) d.querySelector('summary').click()`);
@@ -835,9 +848,9 @@ try {
     .map((c) => c.closest('label').innerText.split('\\n')[0].trim())`))
     await p.clickRoom(name);
   await p.clickRoom('Living Room');
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   const redStop = await until(async () => {
-    const spot = (await p.text()).includes('Casting now') && (await stopSpot(p));
+    const spot = (await p.text()).includes(lib.t('active_casts')) && (await stopSpot(p));
     return spot?.red && spot;
   }, 8000);
   await lib.sleep(400);
@@ -911,18 +924,18 @@ try {
   p = await env.popup({ dark });
   // Every room the household has now (Office dropped off the network above).
   const everywhere = await p.eval(`return [...document.querySelectorAll('button')]
-    .find((b) => b.innerText.startsWith('Everywhere')).innerText.match(/(\\d+) rooms/)[0]`);
-  await p.click('button', 'Everywhere');
+    .find((b) => b.innerText.startsWith(${JSON.stringify(lib.t('everywhere'))})).innerText.match(/(\\d+) rooms/)[0]`);
+  await p.click('button', lib.t('everywhere'));
   // The line comes in above Cast and moves it down in a short popup: let it settle.
   await lib.sleep(600);
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   await until(
     async () => (await p.text()).includes(`Casting now`) && (await p.text()).includes(everywhere),
     10000,
   );
   const addButtons = () =>
     p.eval(`return [...document.querySelectorAll('button')]
-      .filter((b) => b.innerText.trim() === 'Add a room').length`);
+      .filter((b) => b.innerText.trim() === ${JSON.stringify(lib.t('add_room'))}).length`);
   await shot(p, '10b-everywhere');
   check('a cast in every room offers no Add a room', (await addButtons()) === 0, await p.text());
   if (await p.eval(`return document.querySelector('details')?.open === false`)) {
@@ -932,14 +945,14 @@ try {
   await p.click('button[aria-label^="Remove Study"]');
   const back = await until(async () => (await addButtons()) === 1, 6000);
   check('a room leaving it brings Add a room back', back === true, await p.text());
-  await p.click('button', 'Add a room');
+  await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
   await p.clickRoom('Study');
-  await p.click('button', 'Add 1 room');
+  await p.click('button', lib.t('add_n_rooms', { count: 1 }));
   const shut = await until(
     async () =>
       (await addButtons()) === 0 &&
-      !(await p.text()).includes('Cancel') &&
+      !(await p.text()).includes(lib.t('cancel')) &&
       (await p.text()).includes(everywhere),
     8000,
   );
@@ -969,7 +982,8 @@ try {
   const nextCastShown = () =>
     nc.eval(
       `return [...document.querySelectorAll('[data-notice]')].some((n) =>
-        n.innerText.includes('Changes apply from the next cast'))`,
+        args.texts.some((t) => n.innerText.includes(t)))`,
+      { texts: [lib.t('next_cast_notice', { count: 1 }), lib.t('next_cast_notice', { count: 2 })] },
     );
   const selectValue = (id) =>
     nc.eval(
@@ -989,12 +1003,12 @@ try {
   const modeBefore = await nc.eval(
     `return document.querySelector('input[name=audioMode]:checked').closest('label').innerText.split('\\n')[0]`,
   );
-  await nc.click('label', 'Bespoke');
+  await nc.click('label', lib.t('audio_mode_custom'));
   await lib.sleep(600);
   const codecBefore = (await selectValue('audio-codec'))?.value;
   await choose('audio-codec', 'pcm');
   if (await nc.eval(`return document.querySelector('details')?.open === false`)) {
-    await nc.click('summary', 'Advanced');
+    await nc.click('summary', lib.t('audio_advanced'));
     await lib.sleep(400);
   }
   const smoothing = await selectValue('audio-smoothing');
@@ -1004,8 +1018,11 @@ try {
   await tab.bringToFront();
   const pc = await env.popup({ dark });
   await pc.clickRoom('Kitchen');
-  await pc.click('button', 'Cast to');
-  const ncCasting = await until(async () => (await pc.text()).includes('Casting now'), 8000);
+  await pc.click('button', lib.t('target_speaker'));
+  const ncCasting = await until(
+    async () => (await pc.text()).includes(lib.t('active_casts')),
+    8000,
+  );
   check('the next-cast pass starts a cast', Boolean(ncCasting), await pc.text());
   problems.push(...pc.problems);
   pc.close();
@@ -1017,7 +1034,7 @@ try {
   await choose('audio-smoothing', otherSmoothing);
   const ncShown = await until(nextCastShown, 3000);
   await nc.eval(
-    `[...document.querySelectorAll('main > section')].find((s) => s.querySelector('h2').innerText === 'Audio')
+    `[...document.querySelectorAll('main > section')].find((s) => s.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))})
       .scrollIntoView({ block: 'start', behavior: 'instant' })`,
   );
   await shot(nc, '10d-next-cast-notice');
@@ -1027,7 +1044,7 @@ try {
     await nc.scheme(scheme);
     await lib.sleep(400);
     const box = await nc.eval(`const s = [...document.querySelectorAll('main > section')]
-        .find((x) => x.querySelector('h2').innerText === 'Audio');
+        .find((x) => x.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))});
       const r = s.getBoundingClientRect();
       return { x: r.x, y: r.y + scrollY, width: r.width, height: Math.min(r.height, 520) }`);
     const r = await nc.cdp.send('Page.captureScreenshot', {
@@ -1046,10 +1063,10 @@ try {
   const ncGone = await until(async () => (await nextCastShown()) === false, 3000);
   check('changing Smoothing back takes the next-cast Notice away', ncGone === true);
 
-  await nc.click('[role="radiogroup"] label', 'Light');
+  await nc.click('[role="radiogroup"] label', lib.t('appearance_theme_light'));
   await lib.sleep(800);
   check('changing Theme mid-cast shows no next-cast Notice', (await nextCastShown()) === false);
-  await nc.click('[role="radiogroup"] label', 'Auto');
+  await nc.click('[role="radiogroup"] label', lib.t('appearance_theme_auto'));
   await lib.sleep(400);
 
   await choose('audio-smoothing', otherSmoothing);
@@ -1083,7 +1100,7 @@ try {
   await optionsPage?.bringToFront();
   const setsText = () =>
     o.eval(`return [...document.querySelectorAll('section')]
-      .find((s) => s.innerText.startsWith('Saved sets'))?.innerText ?? ''`);
+      .find((s) => s.innerText.startsWith(${JSON.stringify(lib.t('sets_section_title'))}))?.innerText ?? ''`);
   const listed = await until(async () => (await setsText()).includes('guff') && (await setsText()));
   check(
     'Settings lists the saved set with its room count',
@@ -1105,31 +1122,40 @@ try {
   await o.key('Enter');
   await lib.sleep(400);
   const refused = await setsText();
-  check('an empty set name is refused in place', refused.includes('A set needs a name.'), refused);
+  check(
+    'an empty set name is refused in place',
+    refused.includes(lib.t('set_name_required')),
+    refused,
+  );
   await o.type('Upstairs');
   await o.key('Enter');
   await lib.sleep(600);
   const renamed = await o.eval(`return document.activeElement.getAttribute('aria-label')`);
   check(
     'a renamed set keeps its row, and focus goes back to its Rename',
-    /Upstairs\n\d rooms/.test(await setsText()) && renamed === 'Rename Upstairs',
+    /Upstairs\n\d rooms/.test(await setsText()) &&
+      renamed === lib.t('set_rename_named', { name: 'Upstairs' }),
     { text: await setsText(), focus: renamed },
   );
   await o.click('button[aria-label="Remove Upstairs"]');
   const toast = await until(async () => {
     const text = await o.text();
-    return text.includes('Upstairs removed.') && text.includes('Undo') && text;
+    return (
+      text.includes(lib.t('set_removed', { name: 'Upstairs' })) &&
+      text.includes(lib.t('undo')) &&
+      text
+    );
   });
   await o.eval(`[...document.querySelectorAll('section')]
-    .find((s) => s.innerText.startsWith('Saved sets'))
+    .find((s) => s.innerText.startsWith(${JSON.stringify(lib.t('sets_section_title'))}))
     ?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
   await shot(o, '10d-sets-removed');
   check(
     'Remove takes the set out at once and the Toast offers Undo',
-    Boolean(toast) && (await setsText()).includes('No sets yet'),
+    Boolean(toast) && (await setsText()).includes(lib.t('sets_empty_title')),
     await o.text(),
   );
-  await o.click('button', 'Undo');
+  await o.click('button', lib.t('undo'));
   const undone = await until(async () => /Upstairs\n\d rooms/.test(await setsText()));
   check(
     'Undo puts the set back, and the Toast goes',
@@ -1148,7 +1174,8 @@ try {
     focus: document.activeElement.getAttribute('aria-label') }`);
   check(
     'Escape cancels Rename, and focus goes back to Rename',
-    escaped.focus === 'Rename Upstairs' && !(await setsText()).includes('Name this set'),
+    escaped.focus === lib.t('set_rename_named', { name: 'Upstairs' }) &&
+      !(await setsText()).includes(lib.t('name_set')),
     escaped,
   );
 
@@ -1161,11 +1188,11 @@ try {
   await until(async () => (await setsText()).includes(longName), 3000);
   const longRow = await o.eval(
     `const btn = [...document.querySelectorAll('button[aria-label]')].find(
-      (b) => b.getAttribute('aria-label') === 'Remove ' + args.longName);
+      (b) => b.getAttribute('aria-label') === args.removeLabel);
     const row = btn.closest('li'), name = row.querySelector('span span');
     const b = btn.getBoundingClientRect(), t = name.getBoundingClientRect(), r = row.getBoundingClientRect();
     return { beside: b.top < t.bottom, inside: t.right <= r.right + 0.5, rowW: Math.round(r.width) }`,
-    { longName },
+    { removeLabel: lib.t('set_remove_named', { name: longName }) },
   );
   await shot(o, '10e-sets-long-name');
   check(
@@ -1252,7 +1279,7 @@ try {
     );
     const named = await until(() =>
       page.eval(`return [...document.querySelectorAll('button')].some((b) =>
-        b.innerText.trim() === 'Cast to 1 room' && b.getAttribute('aria-disabled') !== 'true')`),
+        b.innerText.trim() === ${JSON.stringify(lib.t('cast_to_n_rooms', { count: 1 }))} && b.getAttribute('aria-disabled') !== 'true')`),
     );
     if (!named)
       throw new Error('Cast does not name one room: ' + (await page.text()).slice(0, 200));
@@ -1260,7 +1287,7 @@ try {
 
   p = await env.popup({ dark });
   await chooseOnly(p, 'Bedroom');
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   const mouseCast = await focusOn(p, 'H3', 'Test tone');
   check(
     "after a click on Cast focus is on the cast's title, with no ring",
@@ -1268,17 +1295,17 @@ try {
     mouseCast ?? (await focusNow(p)),
   );
   await shot(p, '11a-focus-after-mouse-cast');
-  await keyPress(p, 'Stop casting');
+  await keyPress(p, lib.lead('stop_cast_named'));
   const lastStop = await focusOn(p, 'H2', '');
   check(
     "Stop on the only cast moves focus straight to the TabCard's heading",
     lastStop?.trail.length === 1,
     lastStop ?? (await focusNow(p)),
   );
-  await until(async () => !(await p.text()).includes('Casting now'));
+  await until(async () => !(await p.text()).includes(lib.t('active_casts')));
 
   await chooseOnly(p, 'Bedroom');
-  await keyPress(p, 'Cast to');
+  await keyPress(p, lib.t('target_speaker'));
   const keyCast = await focusOn(p, 'H3', 'Test tone');
   check(
     "Cast from the keyboard moves focus straight to the cast's title, and shows it",
@@ -1300,7 +1327,7 @@ try {
   const focusTab = await env.audioTab(await env.ctx.newPage());
   const pf = await env.popup({ dark });
   await chooseOnly(pf, 'Kitchen');
-  await keyPress(pf, 'Cast to');
+  await keyPress(pf, lib.t('target_speaker'));
   const secondCast = await until(async () => {
     const now = await focusNow(pf);
     return now.expanded !== null && now.tile.includes('Kitchen') ? now : null;
@@ -1329,11 +1356,11 @@ try {
     ['hang', 15000],
   ]) {
     await stopSessionDoes(how);
-    await keyPress(pf, 'Stop casting', 'Kitchen');
+    await keyPress(pf, lib.lead('stop_cast_named'), 'Kitchen');
     await lib.sleep(500);
     // Busy holds for a moment after the answer, and ignores a press until it clears.
     const stopFailed = await until(async () => {
-      const said = (await pf.text()).includes('did not stop');
+      const said = (await pf.text()).includes(lib.part('cast_stop_failed'));
       const busy = await pf.eval(
         `return document.activeElement.getAttribute('aria-busy') === 'true'`,
       );
@@ -1344,7 +1371,7 @@ try {
     if (how === 'refuse') await shot(pf, '11c-stop-failed');
     check(
       `a Stop the offscreen document ${how === 'refuse' ? 'refuses' : 'never answers'} says so, keeps the cast, and focus stays on it`,
-      stopFailed?.name.startsWith('Stop casting') &&
+      stopFailed?.name.startsWith(lib.lead('stop_cast_named')) &&
         stopFailed.tile.includes('Kitchen') &&
         listed === 2,
       { stopFailed, listed, text: await pf.text() },
@@ -1352,7 +1379,7 @@ try {
   }
   await stopSessionDoes('answer');
 
-  await keyPress(pf, 'Stop casting', 'Kitchen');
+  await keyPress(pf, lib.lead('stop_cast_named'), 'Kitchen');
   const nextTitle = await until(async () => {
     const now = await focusNow(pf);
     return now.tag === 'H3' && now.tile.includes('Bedroom') ? now : null;
@@ -1372,8 +1399,8 @@ try {
     afterStopTwice === 1,
     afterStopTwice,
   );
-  await keyPress(pf, 'Stop casting');
-  const allStopped = await until(async () => !(await pf.text()).includes('Casting now'));
+  await keyPress(pf, lib.lead('stop_cast_named'));
+  const allStopped = await until(async () => !(await pf.text()).includes(lib.t('active_casts')));
   check('the focus pass leaves no cast running', allStopped, await pf.text());
   // As after every Stop in this walk: the rooms regroup before the next pass reads them.
   await lib.sleep(1500);

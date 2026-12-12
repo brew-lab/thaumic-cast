@@ -15,7 +15,7 @@ import * as lib from './lib.mjs';
 
 const { DOWNLOAD_PAGE } = lib;
 /** The download's words, in About and on the popup's banner. */
-const DOWNLOAD = 'Download the companion';
+const DOWNLOAD = lib.t('download_companion');
 
 /** The port of the page with a service worker and a Connection-Allowlist. */
 const ALLOWLIST_PORT = lib.AUDIO_PORT + 1;
@@ -243,7 +243,7 @@ const companionValue = (o) =>
   o.eval(`
     const about = document.getElementById('about');
     const dd = [...about.querySelectorAll('dt')]
-      .find((dt) => dt.innerText.trim() === 'Companion')?.nextElementSibling;
+      .find((dt) => dt.innerText.trim() === ${JSON.stringify(lib.t('about_companion_heading'))})?.nextElementSibling;
     return { text: dd?.innerText.trim() ?? null, button: !!dd?.querySelector('button') };`);
 
 /**
@@ -284,16 +284,16 @@ async function downloadPass(env, stop) {
 async function nothingAnswers(env) {
   await env.audioTab();
   let p = await env.popup();
-  await p.click('button', 'Skip');
+  await p.click('button', lib.t('onboarding.skip'));
   await lib.sleep(1500);
   let banner = '';
-  for (let i = 0; i < 10 && !banner.includes('No desktop app or server answered'); i++) {
+  for (let i = 0; i < 10 && !banner.includes(lib.t('notice_lead_not_found')); i++) {
     p = await env.popup({ settle: 2000 });
     banner = await p.eval(`return document.querySelector('[role="region"]')?.innerText ?? ''`);
   }
   check(
     'nothing answering, the banner offers Try again and the download',
-    banner.includes('Try again') && banner.includes(DOWNLOAD),
+    banner.includes(lib.t('try_again')) && banner.includes(DOWNLOAD),
     banner,
   );
   const link = await p.eval(
@@ -333,7 +333,10 @@ async function nothingAnswers(env) {
   }
   check(
     'nothing connected, About offers the download under its words',
-    Boolean(value.text?.startsWith('Nothing connected.') && value.text.includes(DOWNLOAD)),
+    Boolean(
+      value.text?.startsWith(lib.t('about_companion_not_connected')) &&
+      value.text.includes(DOWNLOAD),
+    ),
     value,
   );
   await elementShots(o, '#about', 'download-about');
@@ -418,8 +421,8 @@ async function transportPass(env, tab) {
   });
   const p = await env.popup();
   for (const [label, action] of [
-    ['Next track', 'nexttrack'],
-    ['Previous track', 'previoustrack'],
+    [lib.t('next_track'), 'nexttrack'],
+    [lib.t('previous_track'), 'previoustrack'],
   ]) {
     await until(() => p.eval(`return !!document.querySelector('button[aria-label="${label}"]')`));
     await tab.evaluate(() => (window.__trackCalls = []));
@@ -491,8 +494,8 @@ async function closedDocumentPass() {
     await env.audioTab();
     const p = await skipOnboarding(env);
     await p.clickRoom('Kitchen');
-    await p.click('button', 'Cast to');
-    await until(async () => (await p.text()).includes('Casting now'), 10000);
+    await p.click('button', lib.t('target_speaker'));
+    await until(async () => (await p.text()).includes(lib.t('active_casts')), 10000);
     check('a cast plays before the document closes', Boolean(await until(castPlays, 10000)));
     await env.sw.evaluate(() => chrome.offscreen.closeDocument());
     const silent = await until(async () => !(await castPlays()), 10000);
@@ -501,12 +504,12 @@ async function closedDocumentPass() {
       Boolean(silent),
       await lib.control('/state'),
     );
-    await p.click('button', 'Stop');
-    const gone = await until(async () => !(await p.text()).includes('Casting now'), 15000);
+    await p.click('button', lib.t('stop_cast'));
+    const gone = await until(async () => !(await p.text()).includes(lib.t('active_casts')), 15000);
     const text = await p.text();
     check(
       'Stop with the offscreen document gone removes the cast and reports no failure',
-      gone && !text.includes('did not stop'),
+      gone && !text.includes(lib.part('cast_stop_failed')),
       text,
     );
     p.close();
@@ -523,10 +526,10 @@ async function closedDocumentPass() {
 async function skipOnboarding(env) {
   const p = await env.popup();
   for (let i = 0; i < 4; i++) {
-    await p.click('button', 'Carry on').catch(() => {});
+    await p.click('button', lib.t('onboarding.next')).catch(() => {});
     await lib.sleep(1200);
   }
-  await p.click('button', 'That').catch(() => {});
+  await p.click('button', lib.t('onboarding.finish')).catch(() => {});
   await lib.sleep(1200);
   p.close();
   return env.popup();
@@ -570,8 +573,8 @@ try {
   const tab = await env.audioTab();
   let p = await skipOnboarding(env);
   await p.clickRoom('Kitchen');
-  await p.click('button', 'Cast to');
-  const casting = await until(async () => (await p.text()).includes('Casting now'), 10000);
+  await p.click('button', lib.t('target_speaker'));
+  const casting = await until(async () => (await p.text()).includes(lib.t('active_casts')), 10000);
   check('a cast starts', Boolean(casting));
   p.close();
   await nativeSessionPass(tab);
@@ -586,7 +589,7 @@ try {
   await lib.sleep(8000);
   await problems.sweep();
   p = await env.popup();
-  const back = await until(async () => (await p.text()).includes('Cast to'), 10000);
+  const back = await until(async () => (await p.text()).includes(lib.t('target_speaker')), 10000);
   check('after the companion comes back the popup offers Cast again', Boolean(back));
   check(
     'connected, the popup offers no download',
