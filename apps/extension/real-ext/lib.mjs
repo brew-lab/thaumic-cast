@@ -4,7 +4,7 @@
 import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/** The app's English locale file, which every UI string the rig matches comes from. */
+const LOCALE = join(HERE, '..', 'src', 'locales', 'en.json');
 
 /** The built extension (`bun run build` in apps/extension). */
 export const EXT = resolve(process.env.REALEXT_EXT ?? join(HERE, '..', 'dist'));
@@ -623,3 +625,71 @@ return {
   header: box(document.querySelector('header')),
   main: box(document.querySelector('main')),
 };`;
+
+// ─── Strings ────────────────────────────────────────────────────────────────
+
+/** The app's English strings, flattened to dotted keys (`onboarding.next`). */
+const STRINGS = (() => {
+  const flat = {};
+  const walk = (node, prefix) => {
+    for (const [k, v] of Object.entries(node)) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (typeof v === 'string') flat[key] = v;
+      else walk(v, key);
+    }
+  };
+  walk(JSON.parse(readFileSync(LOCALE, 'utf8')), '');
+  return flat;
+})();
+
+/**
+ * The raw string for a locale key, so the rig follows the copy instead of quoting it.
+ * @param {string} key - A dotted locale key
+ * @returns {string} The string, with its {{values}} unfilled
+ * @throws {Error} If the key does not exist
+ */
+function raw(key) {
+  const s = STRINGS[key];
+  if (s === undefined) throw new Error(`no locale string "${key}"`);
+  return s;
+}
+
+/**
+ * A locale string as the app shows it, with its {{values}} filled in. A `count` value picks
+ * the `_one` or `_other` form, as i18next does in English.
+ * @param {string} key - A dotted locale key, without a plural suffix
+ * @param {Record<string, string | number>} [values] - The values to fill in
+ * @returns {string} The text the app shows
+ */
+export function t(key, values = {}) {
+  const plural =
+    typeof values.count === 'number' ? `${key}_${values.count === 1 ? 'one' : 'other'}` : key;
+  const s = raw(plural in STRINGS ? plural : key);
+  return s.replace(/\{\{(\w+)\}\}/g, (_, name) => {
+    if (!(name in values)) throw new Error(`locale string "${key}" needs {{${name}}}`);
+    return String(values[name]);
+  });
+}
+
+/**
+ * The fixed text before a locale string's first {{value}}, for matching a string whose
+ * values the rig does not know (`Stop casting` from `Stop casting {{title}}`).
+ * @param {string} key - A dotted locale key
+ * @returns {string} The text before the first value, trimmed
+ */
+export function lead(key) {
+  return raw(key).split('{{')[0].trim();
+}
+
+/**
+ * The longest fixed run of a locale string between its {{values}}, for matching it
+ * anywhere in a page's text without knowing the values.
+ * @param {string} key - A dotted locale key
+ * @returns {string} The longest run, trimmed
+ */
+export function part(key) {
+  return raw(key)
+    .split(/\{\{\w+\}\}/)
+    .map((s) => s.trim())
+    .reduce((a, b) => (b.length > a.length ? b : a), '');
+}

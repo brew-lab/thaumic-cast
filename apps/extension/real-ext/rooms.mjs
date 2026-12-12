@@ -169,7 +169,7 @@ export async function roomsPass(env, { check, shot, dark }) {
   // ── One cast: rooms leave, come back with Undo, and are added again ────
   const first = ['Kitchen', 'Living Room', 'Bedroom'];
   await choose(p, first);
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   await levels(p, 'cast to three rooms', [first]);
   let inCast = [...first];
   for (let round = 0; round < ROUNDS; round++) {
@@ -183,11 +183,11 @@ export async function roomsPass(env, { check, shot, dark }) {
     await p.click(`button[aria-label="Remove ${gone}"]`);
     inCast = inCast.filter((r) => r !== gone);
     await levels(p, `round ${round}: remove ${gone}`, [inCast]);
-    await p.click('button', 'Add a room');
+    await p.click('button', lib.t('add_room'));
     await lib.sleep(500);
     await badges(p, `round ${round}: after ${gone} left`);
     await p.clickRoom(gone);
-    await p.click('button', 'Add 1 room');
+    await p.click('button', lib.t('add_n_rooms', { count: 1 }));
     inCast = [...inCast, gone];
     await levels(p, `round ${round}: add ${gone} back`, [inCast]);
   }
@@ -200,7 +200,7 @@ export async function roomsPass(env, { check, shot, dark }) {
   p = await env.popup({ dark });
   const taken = inCast[0];
   await choose(p, [taken]);
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   const kept = inCast.filter((r) => r !== taken);
   await levels(p, `second tab takes ${taken} alone`, [kept, [taken]]);
   await shot(p, '12-rooms-second-cast');
@@ -238,7 +238,7 @@ export async function roomsPass(env, { check, shot, dark }) {
   p.close();
   p = await env.popup({ dark });
   await choose(p, ['Study']);
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   await levels(p, 'a grouped room cast alone', [['Study']]);
   await shot(p, '14-rooms-alone');
   await p.click('button[aria-label^="Stop"]').catch(() => {});
@@ -256,13 +256,13 @@ export async function roomsPass(env, { check, shot, dark }) {
   await lib.sleep(1000);
   p = await env.popup({ dark });
   await choose(p, ['Kitchen']);
-  await p.click('button', 'Cast to');
+  await p.click('button', lib.t('target_speaker'));
   await levels(p, 'the lead of a music group cast alone', [['Kitchen']]);
-  await p.click('button', 'Add a room');
+  await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
   await badges(p, 'the room left with the music');
   await shot(p, '15-rooms-inherited');
-  await p.click('button', 'Cancel').catch(() => {});
+  await p.click('button', lib.t('cancel')).catch(() => {});
   await p.click('button[aria-label^="Stop"]').catch(() => {});
   await lib.sleep(1200);
   await badges(p, 'after Stop, back with the music');

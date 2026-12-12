@@ -18,7 +18,18 @@ import { join } from 'node:path';
 import * as lib from './lib.mjs';
 
 /** The sections, in the drawing's order (Language is hidden while there is one language). */
-const ORDER = ['Appearance', 'Companion', 'Audio', 'Finer points', 'Saved sets', 'Reset', 'About'];
+const ORDER = [
+  lib.t('appearance_section_title'),
+  lib.t('server_section_title'),
+  lib.t('audio_section_title'),
+  lib.t('advanced_section_title'),
+  lib.t('sets_section_title'),
+  lib.t('reset'),
+  lib.t('about_section_title'),
+];
+
+/** The Reset all settings button, by its label. */
+const RESET_ALL = `button[aria-label="${lib.t('reset_all')}"]`;
 
 /** The windows the page is checked at, in CSS px. */
 const WIDTHS = [1200, 600, 400];
@@ -212,7 +223,7 @@ const updatesRow = (o) =>
   o.eval(`
     const about = document.getElementById('about');
     const row = [...about.querySelectorAll('[data-setrow]')]
-      .find((r) => r.querySelector('p')?.innerText.trim() === 'Updates');
+      .find((r) => r.querySelector('p')?.innerText.trim() === ${JSON.stringify(lib.t('about_updates'))});
     if (!row) return null;
     const b = row.querySelector('button');
     const ps = [...row.querySelectorAll(':scope > p')].map((p) => p.innerText.trim());
@@ -276,8 +287,8 @@ async function updatesPass(env, o, { check, dark }) {
   const manual = await updatesRow(o);
   check(
     'options: an unpacked copy offers Check for updates, opening the download page',
-    manual?.button === 'Check for updates' &&
-      manual.help === 'Opens the download page. A copy loaded by hand never updates itself.' &&
+    manual?.button === lib.t('about_check_for_updates') &&
+      manual.help === lib.t('about_updates_manual_hint') &&
       manual.note === null &&
       manual.described === 1 &&
       manual.rule > 0 &&
@@ -287,7 +298,7 @@ async function updatesPass(env, o, { check, dark }) {
   await aboutShots(o, 'manual', dark);
   // The address the tab is opened with, not where it lands: the network may not reach the site.
   await env.watchNewTabs();
-  await o.click('#about button', 'Check for updates');
+  await o.click('#about button', lib.t('about_check_for_updates'));
   const opened = await env.newTab();
   check(
     'options: Check for updates opens the download page in a new tab',
@@ -318,18 +329,18 @@ async function updatesPass(env, o, { check, dark }) {
   const store = await updatesRow(o);
   check(
     'options: a store install offers Check for updates, asking the store',
-    store?.button === 'Check for updates' &&
-      store.help === 'Your browser updates the extension by itself. This checks now.' &&
+    store?.button === lib.t('about_check_for_updates') &&
+      store.help === lib.t('about_updates_store_hint') &&
       store.note === null,
     store,
   );
-  for (const want of ['This is the latest version.', 'Checked a moment ago. Try again later.']) {
-    await o.click('#about button', 'Check for updates');
+  for (const want of [lib.t('about_update_latest'), lib.t('about_update_throttled')]) {
+    await o.click('#about button', lib.t('about_check_for_updates'));
     await lib.sleep(1400);
     const row = await updatesRow(o);
     check(`options: a store check says "${want}"`, row?.note === want, row);
   }
-  await o.click('#about button', 'Check for updates');
+  await o.click('#about button', lib.t('about_check_for_updates'));
   await lib.sleep(1400);
   const ready = await updatesRow(o);
   const casting = await o.eval(
@@ -337,11 +348,11 @@ async function updatesPass(env, o, { check, dark }) {
   );
   check(
     'options: a version found offers Restart the extension, held while a cast runs',
-    ready?.button === 'Restart the extension' &&
+    ready?.button === lib.t('about_update_restart') &&
       ready.described === 2 &&
       (casting
-        ? ready.disabled && ready.note === 'A newer version is ready. Restart once the casts end.'
-        : !ready.disabled && ready.note === 'Version 9.9.9 is ready.') &&
+        ? ready.disabled && ready.note === lib.t('about_update_ready_casting')
+        : !ready.disabled && ready.note === lib.t('about_update_ready', { version: '9.9.9' })) &&
       Math.abs(ready.endGap) < 1,
     { ready, casting },
   );
@@ -360,7 +371,7 @@ async function updatesPass(env, o, { check, dark }) {
 const resetFacts = (o) =>
   o.eval(`
     const s = (await chrome.storage.local.get('extensionSettings')).extensionSettings ?? {};
-    const reset = document.querySelector('button[aria-label="Reset all settings"]');
+    const reset = document.querySelector(${JSON.stringify(RESET_ALL)});
     const d = document.querySelector('dialog[open]');
     const a = document.activeElement;
     return {
@@ -392,7 +403,7 @@ async function resetPass(o, { check, shot, scale }) {
     await chrome.storage.local.set({ extensionSettings: { ...s, audioMode: 'low',
       keepTabAudible: false, startCeiling: 55 } });`);
   await lib.sleep(400);
-  await o.click('label', 'Dark');
+  await o.click('label', lib.t('appearance_theme_dark'));
   await lib.sleep(600);
   const before = await resetFacts(o);
   check(
@@ -401,36 +412,36 @@ async function resetPass(o, { check, shot, scale }) {
     before,
   );
   await o.eval(
-    `document.querySelector('button[aria-label="Reset all settings"]').scrollIntoView({ block: 'center', behavior: 'instant' })`,
+    `document.querySelector(${JSON.stringify(RESET_ALL)}).scrollIntoView({ block: 'center', behavior: 'instant' })`,
   );
   await lib.sleep(300);
   await shot(o, '12-options-reset-dark');
 
-  await o.click('button[aria-label="Reset all settings"]');
+  await o.click(RESET_ALL);
   await lib.sleep(500);
   let d = await resetFacts(o);
   check(
     'options: Reset all settings asks first in the Dialog, starting on Cancel',
-    d.dialog === 'Reset all settings' && d.focus === 'Cancel',
+    d.dialog === lib.t('reset_all') && d.focus === lib.t('cancel'),
     d,
   );
   await shot(o, '13-options-reset-dialog-dark');
-  await o.click('dialog[open] button', 'Cancel');
+  await o.click('dialog[open] button', lib.t('cancel'));
   await lib.sleep(500);
   d = await resetFacts(o);
   check(
     'options: Cancel closes the Dialog, changes nothing and gives focus back to Reset',
     d.dialog === null &&
-      d.focus === 'Reset all settings' &&
+      d.focus === lib.t('reset_all') &&
       d.theme === 'dark' &&
       d.audioMode === 'low' &&
       d.startCeiling === 55,
     d,
   );
 
-  await o.click('button[aria-label="Reset all settings"]');
+  await o.click(RESET_ALL);
   await lib.sleep(500);
-  await o.click('dialog[open] button', 'Reset');
+  await o.click('dialog[open] button', lib.t('reset'));
   await lib.sleep(1000);
   const after = await resetFacts(o);
   check(
@@ -454,14 +465,14 @@ async function resetPass(o, { check, shot, scale }) {
   );
   await shot(o, '14-options-reset-done');
 
-  await o.click('label', 'Light');
+  await o.click('label', lib.t('appearance_theme_light'));
   await lib.sleep(600);
-  await o.click('button[aria-label="Reset all settings"]');
+  await o.click(RESET_ALL);
   await lib.sleep(500);
   await shot(o, '15-options-reset-dialog-light');
   await o.key('Escape');
   await lib.sleep(400);
-  await o.click('label', 'Auto');
+  await o.click('label', lib.t('appearance_theme_auto'));
   await lib.sleep(400);
 }
 
@@ -474,7 +485,7 @@ const introductionRow = (o) =>
   o.eval(`
     const about = document.getElementById('about');
     const row = [...about.querySelectorAll('[data-setrow]')]
-      .find((r) => r.querySelector('p')?.innerText.trim() === 'Introduction');
+      .find((r) => r.querySelector('p')?.innerText.trim() === ${JSON.stringify(lib.t('about_introduction'))});
     if (!row) return null;
     const b = row.querySelector('button');
     const ps = [...row.querySelectorAll(':scope > p')].map((p) => p.innerText.trim());
@@ -508,9 +519,9 @@ const firstStep = (p) =>
   p.eval(`
     const text = document.body.innerText;
     return {
-      welcome: text.includes('Welcome to Thaumic Cast'),
-      step1: document.body.innerHTML.includes('Step 1 of 4'),
-      skip: text.includes('Skip the formalities'),
+      welcome: text.includes(${JSON.stringify(lib.t('onboarding.welcome.title'))}),
+      step1: document.body.innerHTML.includes(${JSON.stringify(lib.t('onboarding.step_of', { current: 1, total: 4 }))}),
+      skip: text.includes(${JSON.stringify(lib.t('onboarding.skip'))}),
     };`);
 
 /**
@@ -530,8 +541,8 @@ async function introductionPass(env, o, { check, dark }) {
   const row = await introductionRow(o);
   check(
     'options: About offers Introduction, Show again',
-    row?.button === 'Show again' &&
-      row.help === 'Goes through the first-run steps again, from the start.' &&
+    row?.button === lib.t('about_introduction_show') &&
+      row.help === lib.t('about_introduction_hint') &&
       row.note === null &&
       row.described === 1 &&
       Math.abs(row.endGap) < 1,
@@ -544,7 +555,7 @@ async function introductionPass(env, o, { check, dark }) {
   }
   await page?.bringToFront();
   await lib.sleep(400);
-  await o.click('#about button', 'Show again');
+  await o.click('#about button', lib.t('about_introduction_show'));
   let p = await env.attach('/src/popup/index.html').catch(() => null);
   const after = await stored(o);
   check(
@@ -566,7 +577,7 @@ async function introductionPass(env, o, { check, dark }) {
       first,
     );
     await p.shot('introduction-popup');
-    await p.click('button', 'Skip the formalities');
+    await p.click('button', lib.t('onboarding.skip'));
     await lib.sleep(800);
     const skipped = await stored(o);
     check(
@@ -584,13 +595,13 @@ async function introductionPass(env, o, { check, dark }) {
   await o.eval(`chrome.action.openPopup = async () => {
     throw new Error('Could not find an active browser window.');
   }`);
-  await o.click('#about button', 'Show again');
+  await o.click('#about button', lib.t('about_introduction_show'));
   await lib.sleep(800);
   const refused = await introductionRow(o);
   const reset = await stored(o);
   check(
     'options: when the popup cannot open, the row says to open it from the toolbar',
-    refused?.note === 'Open Thaumic Cast from the toolbar to start.' &&
+    refused?.note === lib.t('about_introduction_toolbar') &&
       refused.described === 2 &&
       reset.onboarding?.completed === false,
     { refused, onboarding: reset.onboarding },
@@ -603,7 +614,7 @@ async function introductionPass(env, o, { check, dark }) {
     first.welcome && first.step1 && first.skip,
     first,
   );
-  await p.click('button', 'Skip the formalities');
+  await p.click('button', lib.t('onboarding.skip'));
   await lib.sleep(800);
   p.close();
   const cleared = await introductionRow(o);
@@ -677,7 +688,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
       edges.length === 0,
       edges,
     );
-    const audio = f.sections.find((s) => s.title === 'Audio');
+    const audio = f.sections.find((s) => s.title === lib.t('audio_section_title'));
     const columns = new Set(audio?.radios ?? []).size;
     const want = audio && audio.tracks ? 2 : 1;
     check(
@@ -687,13 +698,16 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
     );
     check(
       `options ${tag}: Quality runs from Economical to Luxurious, then Bespoke`,
-      audio?.choices.join() === 'Economical,Sensible,Luxurious,Bespoke',
+      audio?.choices.join() ===
+        ['audio_mode_low', 'audio_mode_mid', 'audio_mode_high', 'audio_mode_custom']
+          .map((k) => lib.t(k))
+          .join(),
       audio?.choices,
     );
     // From a 25rem card Theme's control sits on its name's line, on the card's end edge, as
     // the drawing has it; in a compact card it stacks under the help.
-    const appearance = f.sections.find((s) => s.title === 'Appearance');
-    const theme = appearance?.wide.find((w) => w.name === 'Theme');
+    const appearance = f.sections.find((s) => s.title === lib.t('appearance_section_title'));
+    const theme = appearance?.wide.find((w) => w.name === lib.t('appearance_theme'));
     check(
       `options ${tag}: Theme's control ${appearance?.tracks ? 'sits on its line, on the end edge' : 'stacks under its help'}`,
       Boolean(theme) &&
@@ -702,16 +716,16 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
           : !theme.oneLine),
       { theme, edge: appearance?.edge, tracks: appearance?.tracks },
     );
-    const finer = f.sections.find((s) => s.title === 'Finer points');
+    const finer = f.sections.find((s) => s.title === lib.t('advanced_section_title'));
     check(
       `options ${tag}: Start no louder than comes first in Finer points`,
-      finer?.first === 'Start no louder than',
+      finer?.first === lib.t('start_ceiling_enable'),
       finer?.first,
     );
     // The readouts are ruled rows with every value on the card's end edge, term and value on
     // one line whenever they fit (M-dl, §11 call 96): Luxurious's "For the next tab cast",
     // and About.
-    for (const title of ['Audio', 'About']) {
+    for (const title of [lib.t('audio_section_title'), lib.t('about_section_title')]) {
       const lists = await readouts(o, title);
       const wrong = wrongReadout(lists);
       check(
@@ -719,7 +733,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
         lists.length === 1 && lists[0].rows.length >= 2 && wrong.length === 0,
         { rows: lists.map((l) => l.rows.length), wrong },
       );
-      if (title === 'Audio' && width >= 600) {
+      if (title === lib.t('audio_section_title') && width >= 600) {
         const split = lists[0]?.rows.filter((row) => !row.oneLine).map((row) => row.term);
         check(
           `options ${tag}: every row of the Audio readout is on one line`,
@@ -739,9 +753,9 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
   const mode = await o.eval(
     `return document.querySelector('input[name=audioMode]:checked')?.closest('label')?.innerText.split('\\n')[0] ?? null`,
   );
-  await o.click('label', 'Bespoke');
+  await o.click('label', lib.t('audio_mode_custom'));
   await lib.sleep(800);
-  await o.click('summary', 'Advanced');
+  await o.click('summary', lib.t('audio_advanced'));
   await lib.sleep(800);
   // Inside Advanced, each row's control (its drawn box) and help: the wide Select for falling
   // behind among the narrow ones. Its help must end where theirs do.
@@ -758,7 +772,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
   const bespoke = await o.eval(`
     ${advancedRowsSrc}
     const px = (v) => parseFloat(v) || 0;
-    const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === 'Audio');
+    const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))});
     const r = s.getBoundingClientRect(), cs = getComputedStyle(s);
     const edge = r.right - px(cs.paddingInlineEnd) - px(cs.borderInlineEndWidth);
     const details = s.querySelector('details');
@@ -774,7 +788,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
       inner: panel ? advancedRows(panel) : [],
     };`);
   // Bespoke's readout rows sit among the Select rows: their values end where the Selects do.
-  const bespokeReadout = await readouts(o, 'Audio');
+  const bespokeReadout = await readouts(o, lib.t('audio_section_title'));
   const bespokeWrong = wrongReadout(bespokeReadout);
   check(
     "options Bespoke: the readout's values end on the Selects' end edge, ruled like the rows",
@@ -811,7 +825,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
     const adv = await o.eval(`
       ${advancedRowsSrc}
       const px = (v) => parseFloat(v) || 0;
-      const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === 'Audio');
+      const s = [...document.querySelectorAll('main > section')].find((x) => x.querySelector('h2').innerText === ${JSON.stringify(lib.t('audio_section_title'))});
       const r = s.getBoundingClientRect(), cs = getComputedStyle(s);
       return {
         edge: Math.round(r.right - px(cs.paddingInlineEnd) - px(cs.borderInlineEndWidth)),
@@ -839,7 +853,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
   // took its top padding; a dismissible one's end is narrower by design), its glyph sits
   // inside that padding on the first line, it is the section's gap from its neighbours with
   // no rule, and it spans the fields' inline edges.
-  await o.click('label', 'Enter the address');
+  await o.click('label', lib.t('server_custom_url'));
   await lib.sleep(800);
   const notices = await o.eval(`
     const px = (v) => parseFloat(v) || 0;
@@ -851,6 +865,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
       const next = n.nextElementSibling?.getBoundingClientRect();
       const r1 = (v) => Math.round(v * 10) / 10;
       return {
+        // The first 40 characters: enough to tell the Notice, short in the report.
         text: n.innerText.slice(0, 40),
         pad: [cs.paddingBlockStart, cs.paddingInlineEnd, cs.paddingBlockEnd, cs.paddingInlineStart].map(px),
         glyph: { start: r1(g.left - r.left), top: r1(g.top - r.top), line: r1(words.top - r.top) },
@@ -879,10 +894,11 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
   );
   check(
     'options: a Notice in a section keeps its padding, its glyph inside it, the gap round it',
-    notices.some((n) => n.text.startsWith('No server address')) && badNotices.length === 0,
+    notices.some((n) => n.text === lib.t('server_url_missing').slice(0, 40)) &&
+      badNotices.length === 0,
     notices,
   );
-  await o.click('label', 'Find it automatically');
+  await o.click('label', lib.t('server_auto_discover'));
   await lib.sleep(600);
 
   // ── About's Show again ─────────────────────────────────────────────────
@@ -896,15 +912,15 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
     o.eval(`return [...document.querySelectorAll('main > :not([data-sticky-bar], dialog)')].map((e) =>
       Math.round(e.getBoundingClientRect().top + scrollY))`);
   const before = await tops();
-  await clickSwitch(o, 'Video sync');
+  await clickSwitch(o, lib.t('video_sync_enable'));
   await lib.sleep(800);
   const saved = await tops();
-  await clickSwitch(o, 'Video sync');
+  await clickSwitch(o, lib.t('video_sync_enable'));
   await lib.sleep(800);
   check(
     'options: a setting saves without moving anything on the page',
     JSON.stringify(before) === JSON.stringify(saved) &&
-      !(await o.text()).includes('were not saved'),
+      !(await o.text()).includes(lib.t('error_save_settings')),
     { before, saved },
   );
 
@@ -946,7 +962,7 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
       under.wasUnder && under.bottom <= under.barTop + 0.5,
       under,
     );
-    await o.click('button', 'Undo');
+    await o.click('button', lib.t('undo'));
     await lib.sleep(800);
     const gone = await bar();
     check('options: after Undo the bar is 0 tall again', gone.h === 0, gone);
