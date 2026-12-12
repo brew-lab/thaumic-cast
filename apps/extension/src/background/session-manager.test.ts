@@ -18,6 +18,7 @@ import {
   hasSession,
   hasTabCaptureSessions,
   registerSession,
+  removeAllSessions,
   removeSession,
   removeSpeakerFromSession,
   setVideoSyncOn,
@@ -217,6 +218,17 @@ describe('capture mode queries', () => {
 
     register(2, 'stream-2', [OFFICE], 'tab');
     expect(hasTabCaptureSessions()).toBe(true);
+  });
+});
+
+describe('removeAllSessions', () => {
+  it('should remove every session and say how many it removed', () => {
+    register(1, 'stream-1', [KITCHEN]);
+    register(2, 'stream-2', [OFFICE]);
+
+    expect(removeAllSessions()).toBe(2);
+    expect(getSessionCount()).toBe(0);
+    expect(removeAllSessions()).toBe(0);
   });
 });
 
