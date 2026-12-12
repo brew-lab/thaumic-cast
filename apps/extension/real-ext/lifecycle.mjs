@@ -240,11 +240,14 @@ async function elementShots(t, selector, name) {
  * @returns {Promise<{text: string|null, button: boolean}>} The value
  */
 const companionValue = (o) =>
-  o.eval(`
+  o.eval(
+    `
     const about = document.getElementById('about');
     const dd = [...about.querySelectorAll('dt')]
-      .find((dt) => dt.innerText.trim() === ${JSON.stringify(lib.t('about_companion_heading'))})?.nextElementSibling;
-    return { text: dd?.innerText.trim() ?? null, button: !!dd?.querySelector('button') };`);
+      .find((dt) => dt.innerText.trim() === args.companion)?.nextElementSibling;
+    return { text: dd?.innerText.trim() ?? null, button: !!dd?.querySelector('button') };`,
+    { companion: lib.t('about_companion_heading') },
+  );
 
 /**
  * Nothing answers (issue #109): About's readout and the popup's banner offer the desktop app's
@@ -424,7 +427,13 @@ async function transportPass(env, tab) {
     [lib.t('next_track'), 'nexttrack'],
     [lib.t('previous_track'), 'previoustrack'],
   ]) {
-    await until(() => p.eval(`return !!document.querySelector('button[aria-label="${label}"]')`));
+    await until(() =>
+      p.eval(
+        `return [...document.querySelectorAll('button[aria-label]')].some(
+          (b) => b.getAttribute('aria-label') === args.label)`,
+        { label },
+      ),
+    );
     await tab.evaluate(() => (window.__trackCalls = []));
     await env.sw.evaluate(() => (globalThis.__controlsSent.length = 0));
     await p.click('button', label);
