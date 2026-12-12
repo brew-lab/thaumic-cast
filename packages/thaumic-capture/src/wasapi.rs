@@ -50,10 +50,29 @@ const E_DEVICE_INVALIDATED: u32 = 0x88890004;
 
 // ─── COM Completion Handler ─────────────────────────────────────────────────
 
+/// The event the completion handler signals when activation finishes.
+struct ActivationEvent(HANDLE);
+
+// SAFETY: an event handle is a kernel object reference that any thread may
+// signal or wait on; the handler only passes it to SetEvent.
+unsafe impl Send for ActivationEvent {}
+unsafe impl Sync for ActivationEvent {}
+
+/// The activation result, handed from the completion callback to the
+/// capture thread.
+struct ActivationResult(Option<windows::core::Result<IAudioClient>>);
+
+// SAFETY: the capture thread joins the MTA before activating, and Windows
+// calls ActivateCompleted on an MTA worker thread, so the IAudioClient only
+// moves between threads of the same apartment, which COM allows without
+// marshalling. It is only reached through the handler's Mutex.
+unsafe impl Send for ActivationResult {}
+
+// windows 0.101 requires #[implement] objects to be Send + Sync.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct CompletionHandler {
-    event: HANDLE,
-    result: Mutex<Option<windows::core::Result<IAudioClient>>>,
+    event: ActivationEvent,
+    result: Mutex<ActivationResult>,
 }
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for CompletionHandler_Impl {
@@ -80,8 +99,8 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for CompletionHandler_Impl {
         })();
 
         // Recover from mutex poisoning rather than panicking across COM boundary
-        *self.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(client_result);
-        let _ = unsafe { SetEvent(self.event) };
+        self.result.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(client_result);
+        let _ = unsafe { SetEvent(self.event.0) };
         Ok(())
     }
 }
@@ -597,8 +616,8 @@ fn activate_process_loopback(pid: u32) -> windows::core::Result<IAudioClient> {
         let event = CreateEventW(None, false, false, None)?;
 
         let handler: IActivateAudioInterfaceCompletionHandler = CompletionHandler {
-            event,
-            result: Mutex::new(None),
+            event: ActivationEvent(event),
+            result: Mutex::new(ActivationResult(None)),
         }
         .into();
 
@@ -656,7 +675,7 @@ fn activate_process_loopback(pid: u32) -> windows::core::Result<IAudioClient> {
 
         let inner: &CompletionHandler = handler.as_impl();
         let guard = inner.result.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
+        match guard.0.as_ref() {
             Some(Ok(client)) => Ok(client.clone()),
             Some(Err(e)) => Err(e.clone()),
             None => Err(windows::core::Error::from(HRESULT(-1))),
