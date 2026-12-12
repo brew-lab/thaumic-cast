@@ -94,7 +94,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         id: apt
         env:
-          PACKAGES: libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libappindicator3-dev librsvg2-dev patchelf
+          PACKAGES: libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf
         run: |
           mkdir -p ~/apt-archives/partial
           echo "Dir::Cache::Archives \"$HOME/apt-archives\";" |
@@ -138,6 +138,10 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The .deb depends on libayatana-appindicator3-1, the library the tray actually loads
+          # on current Debian and Ubuntu, rather than libappindicator3-1, which only installs
+          # there because the Ayatana package provides it.
+          TAURI_LINUX_AYATANA_APPINDICATOR: 'true'
         with:
           projectPath: apps/desktop
           tauriScript: bun run tauri
