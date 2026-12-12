@@ -490,7 +490,7 @@ function toActiveCast(session: ActiveCastSession): ActiveCast {
   // Get cached media state or create a minimal fallback
   const mediaState: TabMediaState = getCachedState(session.tabId) ?? {
     tabId: session.tabId,
-    tabTitle: 'Unknown Tab',
+    tabTitle: '',
     tabFavicon: undefined,
     tabOgImage: undefined,
     metadata: null,

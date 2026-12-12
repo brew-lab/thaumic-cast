@@ -244,7 +244,7 @@ describe('getActiveCasts', () => {
       speakerIps: [KITCHEN, OFFICE],
       syncSpeakers: false,
     });
-    expect(cast?.mediaState).toMatchObject({ tabId: 1, tabTitle: 'Unknown Tab', metadata: null });
+    expect(cast?.mediaState).toMatchObject({ tabId: 1, tabTitle: '', metadata: null });
   });
 
   it('should say whether each cast was started with video sync on', () => {

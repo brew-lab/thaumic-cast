@@ -64,7 +64,7 @@ export function CastTileView({
   const { t } = words;
   const browser = cast.captureMode === 'browser';
   const state = cast.mediaState;
-  const title = browser ? t('whole_browser') : getDisplayTitle(state);
+  const title = browser ? t('whole_browser') : getDisplayTitle(state, t('untitled_page'));
   const image = getDisplayImage(state);
   const actions = state.supportedActions ?? [];
   const [playing, setOptimisticPlaying] = useOptimisticOverlay(state.playbackState === 'playing');

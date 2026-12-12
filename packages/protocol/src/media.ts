@@ -93,7 +93,7 @@ export function createTabMediaState(
 ): TabMediaState {
   return {
     tabId: tab.id,
-    tabTitle: tab.title || 'Unknown Tab',
+    tabTitle: tab.title || '',
     tabFavicon: tab.favIconUrl,
     tabOgImage: tab.ogImage,
     source: tab.source,
@@ -109,13 +109,14 @@ export function createTabMediaState(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Gets the display title from media state.
- * Prefers metadata title, falls back to tab title.
+ * Gets the display title from media state: the media's title, then the tab's, then the
+ * site's name, then the caller's words for a page with none of those.
  * @param state - The tab media state
+ * @param untitled - What to show when nothing names the page, in the caller's language
  * @returns The title to display
  */
-export function getDisplayTitle(state: TabMediaState): string {
-  return state.metadata?.title || state.tabTitle;
+export function getDisplayTitle(state: TabMediaState, untitled: string): string {
+  return state.metadata?.title || state.tabTitle || state.source || untitled;
 }
 
 /**
