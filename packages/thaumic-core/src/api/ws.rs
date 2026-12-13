@@ -1872,6 +1872,66 @@ fn check_upgrade_origin(origin: Option<&str>, peer: IpAddr) -> Result<(), &'stat
     }
 }
 
+/// Compares a presented token with the expected one in constant time.
+///
+/// A missing token, or one of another length, never matches. The length is
+/// not secret (every launch's token has the same one), so only the bytes are
+/// compared without an early exit.
+pub(super) fn token_matches(expected: &str, presented: Option<&str>) -> bool {
+    let Some(presented) = presented else {
+        return false;
+    };
+    let (expected, presented) = (expected.as_bytes(), presented.as_bytes());
+    expected.len() == presented.len()
+        && expected
+            .iter()
+            .zip(presented)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+/// The token of an `Authorization: Bearer <token>` header, if there is one.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+/// The token a request presents: its `Authorization: Bearer` header, or else
+/// a `token=` pair in its query. The query is for the stream routes only,
+/// where players such as VLC or curl cannot always set a header; `/ws` reads
+/// the header alone, so its token stays out of logged URIs.
+pub(super) fn presented_token<'a>(
+    headers: &'a HeaderMap,
+    query: Option<&'a str>,
+) -> Option<&'a str> {
+    bearer(headers).or_else(|| {
+        query?
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("token="))
+    })
+}
+
+/// Admits a `/ws` upgrade on an embedded host, whose per-launch `token` is
+/// set: the peer must be loopback (the app's own capture client) and present
+/// the token as a bearer header. Any app on the phone can reach loopback, so
+/// loopback alone proves nothing there.
+fn admit_embedded_ws(
+    token: &str,
+    peer: IpAddr,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, &'static str)> {
+    if !is_loopback_ip(peer) {
+        return Err((StatusCode::FORBIDDEN, "not loopback"));
+    }
+    if !token_matches(token, bearer(headers)) {
+        return Err((StatusCode::UNAUTHORIZED, "missing or wrong token"));
+    }
+    Ok(())
+}
+
 /// Trims an untrusted string to something safe to put in a log line.
 ///
 /// Keeps printable ASCII only (no newlines to forge log records with) and caps
@@ -1905,7 +1965,8 @@ fn client_id_from_query(query: Option<&str>) -> Option<String> {
 
 /// WebSocket upgrade handler.
 ///
-/// Admits the upgrade (see [`check_upgrade_origin`]) before handing the socket
+/// Admits the upgrade (see [`admit_embedded_ws`] on an embedded host, then
+/// [`check_upgrade_origin`]) before handing the socket
 /// to [`handle_ws`], and logs the observed `Origin` on every accepted upgrade
 /// so the real extension id can be read out of the logs later.
 pub async fn ws_handler(
@@ -1920,6 +1981,13 @@ pub async fn ws_handler(
     let origin = headers
         .get(header::ORIGIN)
         .map(|value| value.to_str().unwrap_or("<invalid>"));
+
+    if let Some(token) = &state.access_token {
+        if let Err((status, reason)) = admit_embedded_ws(token, remote_addr.ip(), &headers) {
+            log::warn!("[WS] Rejected upgrade from {remote_addr}: {reason}");
+            return (status, reason).into_response();
+        }
+    }
 
     if let Err(reason) = check_upgrade_origin(origin, remote_addr.ip()) {
         log::warn!(
@@ -3063,6 +3131,65 @@ mod tests {
         // ...but a missing Origin must never be a bypass from the network.
         assert!(check_upgrade_origin(None, ip("192.168.1.50")).is_err());
         assert!(check_upgrade_origin(None, ip("fe80::1")).is_err());
+    }
+
+    mod embedded_access {
+        use super::*;
+        use axum::http::HeaderValue;
+
+        const TOKEN: &str = "0123456789abcdef";
+
+        fn with_auth(value: &str) -> HeaderMap {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(value).expect("header value"),
+            );
+            headers
+        }
+
+        #[test]
+        fn only_the_exact_token_matches() {
+            assert!(token_matches(TOKEN, Some(TOKEN)));
+            assert!(!token_matches(TOKEN, Some("0123456789abcdeF")), "wrong");
+            assert!(!token_matches(TOKEN, None), "missing");
+            assert!(!token_matches(TOKEN, Some("0123456789abcde")), "shorter");
+            assert!(!token_matches(TOKEN, Some("0123456789abcdef0")), "longer");
+            assert!(!token_matches(TOKEN, Some("")), "empty");
+        }
+
+        #[test]
+        fn the_token_is_read_from_the_bearer_header_then_the_query() {
+            let empty = HeaderMap::new();
+            let bearer = with_auth("Bearer abc");
+            assert_eq!(presented_token(&bearer, None), Some("abc"));
+            assert_eq!(presented_token(&bearer, Some("token=xyz")), Some("abc"));
+            assert_eq!(presented_token(&empty, Some("token=xyz")), Some("xyz"));
+            assert_eq!(presented_token(&empty, Some("a=1&token=xyz")), Some("xyz"));
+            assert_eq!(presented_token(&empty, Some("tokenx=xyz")), None);
+            assert_eq!(presented_token(&empty, Some("xtoken=xyz")), None);
+            assert_eq!(presented_token(&empty, None), None);
+            assert_eq!(presented_token(&with_auth("Basic abc"), None), None);
+        }
+
+        #[test]
+        fn an_embedded_upgrade_needs_loopback_and_the_bearer_token() {
+            let good = with_auth(&format!("Bearer {TOKEN}"));
+            assert!(admit_embedded_ws(TOKEN, ip("127.0.0.1"), &good).is_ok());
+            assert!(admit_embedded_ws(TOKEN, ip("::ffff:127.0.0.1"), &good).is_ok());
+            assert_eq!(
+                admit_embedded_ws(TOKEN, ip("127.0.0.1"), &HeaderMap::new()),
+                Err((StatusCode::UNAUTHORIZED, "missing or wrong token"))
+            );
+            assert_eq!(
+                admit_embedded_ws(TOKEN, ip("127.0.0.1"), &with_auth("Bearer nope")),
+                Err((StatusCode::UNAUTHORIZED, "missing or wrong token"))
+            );
+            assert_eq!(
+                admit_embedded_ws(TOKEN, ip("192.168.1.5"), &good),
+                Err((StatusCode::FORBIDDEN, "not loopback"))
+            );
+        }
     }
 
     #[test]
