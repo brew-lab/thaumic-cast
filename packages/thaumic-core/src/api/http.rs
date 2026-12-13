@@ -144,10 +144,37 @@ async fn add_clacks_overhead(mut response: Response) -> Response {
 }
 
 /// Creates the Axum router with all routes.
+///
+/// An embedded host (one with [`AppState::access_token`] set) is not given the
+/// `/api/*` routes: nothing on the phone uses them, and
+/// `/api/playback/start` could point a stream at any address.
 pub fn create_router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/health", get(health_check))
         .route("/ready", get(readiness_check))
+        .route("/sonos/gena", any(handle_gena_notify))
+        .route(STREAM_ROUTES[0], get(stream_audio))
+        .route(STREAM_ROUTES[1], get(stream_audio))
+        .route(STREAM_ROUTES[2], get(stream_audio))
+        .route(STREAM_SEGMENT_ROUTE, get(stream_audio_segment))
+        .route(LISTEN_ROUTES[0], get(listen_audio))
+        .route(LISTEN_ROUTES[1], get(listen_audio))
+        .route(LISTEN_ROUTES[2], get(listen_audio))
+        .route("/artwork.jpg", get(serve_artwork))
+        .route("/ws", get(ws_handler));
+    let router = if state.access_token.is_none() {
+        router.merge(api_routes())
+    } else {
+        router
+    };
+    router
+        .layer(map_response(add_clacks_overhead))
+        .with_state(state)
+}
+
+/// The `/api/*` routes: speakers, groups, state, playback and volume.
+fn api_routes() -> Router<AppState> {
+    Router::new()
         .route("/api/speakers", get(list_speakers))
         .route("/api/groups", get(list_groups))
         .route("/api/state", get(get_current_state))
@@ -167,18 +194,6 @@ pub fn create_router(state: AppState) -> Router {
             "/api/speakers/manual/{ip}",
             axum::routing::delete(remove_manual_speaker),
         )
-        .route("/sonos/gena", any(handle_gena_notify))
-        .route(STREAM_ROUTES[0], get(stream_audio))
-        .route(STREAM_ROUTES[1], get(stream_audio))
-        .route(STREAM_ROUTES[2], get(stream_audio))
-        .route(STREAM_SEGMENT_ROUTE, get(stream_audio_segment))
-        .route(LISTEN_ROUTES[0], get(listen_audio))
-        .route(LISTEN_ROUTES[1], get(listen_audio))
-        .route(LISTEN_ROUTES[2], get(listen_audio))
-        .route("/artwork.jpg", get(serve_artwork))
-        .route("/ws", get(ws_handler))
-        .layer(map_response(add_clacks_overhead))
-        .with_state(state)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -870,6 +885,109 @@ mod tests {
         fn parse_and_validate_ip_unspecified_rejected() {
             let result = parse_and_validate_ip("0.0.0.0");
             assert!(result.is_err());
+        }
+    }
+
+    /// The router an embedded host serves, with and without its token, over a
+    /// real loopback listener. Requests are raw HTTP: core has no WebSocket
+    /// client, and only the status line matters here.
+    mod embedded {
+        use super::*;
+        use crate::testing::harness::{within, TestSystem};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const TOKEN: &str = "f00dfeedf00dfeedf00dfeedf00dfeed";
+
+        /// Serves the harness's real state, with `token` as its access token.
+        async fn serve(sys: &TestSystem, token: Option<&str>) -> SocketAddr {
+            let mut state = sys.app_state.clone();
+            state.access_token = token.map(Into::into);
+            let app = create_router(state);
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind loopback");
+            let addr = listener.local_addr().expect("address");
+            tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .await
+            });
+            addr
+        }
+
+        /// Sends `GET path` with `extra` header lines and returns the status
+        /// line. Reads only the head: a stream or an upgraded socket stays open.
+        async fn status(addr: SocketAddr, path: &str, extra: &str) -> String {
+            let mut conn = tokio::net::TcpStream::connect(addr).await.expect("connect");
+            let request = format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+            conn.write_all(request.as_bytes()).await.expect("send");
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n") {
+                if conn.read(&mut byte).await.expect("read") == 0 {
+                    break;
+                }
+                head.push(byte[0]);
+            }
+            String::from_utf8_lossy(&head).trim_end().to_string()
+        }
+
+        const UPGRADE: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+            Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+        #[tokio::test]
+        async fn with_a_token_api_is_gone_and_ws_needs_the_bearer_token() {
+            within("embedded router", async {
+                let sys = TestSystem::builder().build().await;
+                let addr = serve(&sys, Some(TOKEN)).await;
+
+                assert!(status(addr, "/health", "").await.contains(" 200 "));
+                assert!(status(addr, "/api/speakers", "").await.contains(" 404 "));
+                assert!(status(addr, "/ws", UPGRADE).await.contains(" 401 "));
+                let wrong = format!("{UPGRADE}Authorization: Bearer nope\r\n");
+                assert!(status(addr, "/ws", &wrong).await.contains(" 401 "));
+                let right = format!("{UPGRADE}Authorization: Bearer {TOKEN}\r\n");
+                assert!(status(addr, "/ws", &right).await.contains(" 101 "));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn with_a_token_this_machine_listens_only_with_the_token() {
+            within("embedded listen", async {
+                let sys = TestSystem::builder().build().await;
+                let stream = sys.new_stream();
+                let addr = serve(&sys, Some(TOKEN)).await;
+                let path = format!("/stream/{stream}/listen");
+
+                assert!(status(addr, &path, "").await.contains(" 404 "));
+                let wrong = format!("{path}?token=nope");
+                assert!(status(addr, &wrong, "").await.contains(" 404 "));
+                let query = format!("{path}?token={TOKEN}");
+                assert!(status(addr, &query, "").await.contains(" 200 "));
+                let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+                assert!(status(addr, &path, &bearer).await.contains(" 200 "));
+                let live = format!("/stream/{stream}/live");
+                assert!(status(addr, &live, "").await.contains(" 404 "));
+            })
+            .await;
+        }
+
+        #[tokio::test]
+        async fn without_a_token_api_and_an_origin_less_loopback_ws_are_served() {
+            within("default router", async {
+                let sys = TestSystem::builder().build().await;
+                let stream = sys.new_stream();
+                let addr = serve(&sys, None).await;
+
+                assert!(status(addr, "/api/speakers", "").await.contains(" 200 "));
+                assert!(status(addr, "/ws", UPGRADE).await.contains(" 101 "));
+                let path = format!("/stream/{stream}/listen");
+                assert!(status(addr, &path, "").await.contains(" 200 "));
+            })
+            .await;
         }
     }
 }

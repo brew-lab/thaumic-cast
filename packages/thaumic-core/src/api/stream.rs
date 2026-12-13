@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use axum::{
     body::Body,
-    extract::{connect_info::ConnectInfo, Path, State},
+    extract::{connect_info::ConnectInfo, Path, RawQuery, State},
     http::{header, HeaderMap, Version},
     response::Response,
 };
@@ -25,7 +25,7 @@ use futures::stream::{Stream, StreamExt};
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::api::ws::is_companion_host;
+use crate::api::ws::{is_companion_host, presented_token, token_matches};
 use crate::api::AppState;
 use crate::error::{ThaumicError, ThaumicResult};
 use crate::protocol_constants::{APP_NAME, ICY_METAINT};
@@ -158,11 +158,17 @@ impl StreamAccess {
 ///
 /// An address that parses as nothing is simply not a match — never a refusal of
 /// everything else.
+///
+/// `host_trusted` is whether this machine may count as the companion host. It
+/// is always true on desktop and server; an embedded host (the phone, where
+/// any app can reach loopback) trusts it only when the request presents the
+/// per-launch token.
 fn decide_stream_access(
     peer: IpAddr,
     speaker_ips: &[String],
     local_ip: &str,
     strict: bool,
+    host_trusted: bool,
 ) -> StreamAccess {
     let peer = peer.to_canonical();
 
@@ -173,7 +179,7 @@ fn decide_stream_access(
 
     if is_speaker {
         StreamAccess::Speaker
-    } else if is_companion_host(local_ip, peer) {
+    } else if host_trusted && is_companion_host(local_ip, peer) {
         // Covers loopback in both forms as well as this host's LAN address.
         StreamAccess::CompanionHost
     } else if strict {
@@ -191,14 +197,15 @@ fn decide_stream_access(
 /// unlisted-reader budget. That includes a speaker the stream plays on: a
 /// speaker is only ever handed the live routes, so a fetch of this one from
 /// its address is not the speaker playing, and it must not get a speaker's
-/// exemption from the budget.
+/// exemption from the budget. `host_trusted` is as for [`decide_stream_access`].
 fn decide_listen_access(
     peer: IpAddr,
     _speaker_ips: &[String],
     local_ip: &str,
     strict: bool,
+    host_trusted: bool,
 ) -> StreamAccess {
-    if is_companion_host(local_ip, peer.to_canonical()) {
+    if host_trusted && is_companion_host(local_ip, peer.to_canonical()) {
         StreamAccess::Listener
     } else if strict {
         StreamAccess::UnlistedRefused
@@ -213,10 +220,11 @@ pub(super) async fn stream_audio(
     Path(id): Path<String>,
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    RawQuery(query): RawQuery,
     version: Version,
     headers: HeaderMap,
 ) -> ThaumicResult<Response> {
-    serve_stream(id, None, state, remote_addr, version, headers).await
+    serve_stream(id, None, state, remote_addr, query, version, headers).await
 }
 
 /// Serves `/stream/{id}/live/{n}.wav`, segment `n` (n ≥ 1) of a PCM cast.
@@ -232,13 +240,23 @@ pub(super) async fn stream_audio_segment(
     Path((id, file)): Path<(String, String)>,
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    RawQuery(query): RawQuery,
     version: Version,
     headers: HeaderMap,
 ) -> ThaumicResult<Response> {
     let Some(segment) = parse_segment_file(&file) else {
         return Err(ThaumicError::StreamNotFound(id));
     };
-    serve_stream(id, Some(segment), state, remote_addr, version, headers).await
+    serve_stream(
+        id,
+        Some(segment),
+        state,
+        remote_addr,
+        query,
+        version,
+        headers,
+    )
+    .await
 }
 
 /// Serves one fetch of stream `id`; `segment` is the PCM segment a
@@ -248,6 +266,7 @@ async fn serve_stream(
     segment: Option<u32>,
     state: AppState,
     remote_addr: SocketAddr,
+    query: Option<String>,
     version: Version,
     headers: HeaderMap,
 ) -> ThaumicResult<Response> {
@@ -260,7 +279,7 @@ async fn serve_stream(
         drift_compensation,
         access,
         mut reader_slot,
-    } = admit(id, segment, &state, remote_addr)?;
+    } = admit(id, segment, &state, remote_addr, &headers, query.as_deref())?;
 
     let FetchFraming {
         range_header,
@@ -480,6 +499,7 @@ pub(super) async fn listen_audio(
     Path(id): Path<String>,
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    RawQuery(query): RawQuery,
     version: Version,
     headers: HeaderMap,
 ) -> ThaumicResult<Response> {
@@ -491,7 +511,14 @@ pub(super) async fn listen_audio(
         access,
         reader_slot,
         ..
-    } = admit_as(id, None, &state, remote_addr, decide_listen_access)?;
+    } = admit_as(
+        id,
+        None,
+        &state,
+        remote_addr,
+        (&headers, query.as_deref()),
+        decide_listen_access,
+    )?;
 
     // The default framing, whatever a field experiment's PCM switches say:
     // they study how a speaker reacts, and a listener is none.
@@ -653,21 +680,34 @@ fn admit(
     segment: Option<u32>,
     state: &AppState,
     remote_addr: SocketAddr,
+    headers: &HeaderMap,
+    query: Option<&str>,
 ) -> ThaumicResult<Admission> {
-    admit_as(id, segment, state, remote_addr, decide_stream_access)
+    admit_as(
+        id,
+        segment,
+        state,
+        remote_addr,
+        (headers, query),
+        decide_stream_access,
+    )
 }
 
 /// How a route decides what a peer is to a stream, given the peer, the
-/// stream's speakers, this machine's address and `strict_stream_access`.
-type AccessDecision = fn(IpAddr, &[String], &str, bool) -> StreamAccess;
+/// stream's speakers, this machine's address, `strict_stream_access` and
+/// whether this machine is trusted as the companion host.
+type AccessDecision = fn(IpAddr, &[String], &str, bool, bool) -> StreamAccess;
 
 /// [`admit`], with the route's own access decision: [`decide_stream_access`]
 /// for the live routes, [`decide_listen_access`] for the listen route.
+/// `credentials` are the request's headers and query, where an embedded host
+/// looks for its per-launch token.
 fn admit_as(
     id: String,
     segment: Option<u32>,
     state: &AppState,
     remote_addr: SocketAddr,
+    credentials: (&HeaderMap, Option<&str>),
     decide: AccessDecision,
 ) -> ThaumicResult<Admission> {
     let stream_state = state
@@ -696,11 +736,20 @@ fn admit_as(
             config.drift_compensation,
         )
     };
+    // An embedded host (the phone) cannot take "this machine" on trust: any
+    // app on it can reach loopback. It refuses strangers, and trusts itself
+    // only with the per-launch token.
+    let strict = strict || state.access_token.is_some();
+    let host_trusted = match state.access_token.as_deref() {
+        None => true,
+        Some(token) => token_matches(token, presented_token(credentials.0, credentials.1)),
+    };
     let access = decide(
         remote_ip,
         &allowed_ips,
         &state.network.get_local_ip(),
         strict,
+        host_trusted,
     );
 
     // `draws_unlisted_budget` matches exhaustively, so a future variant cannot
@@ -1925,7 +1974,7 @@ mod tests {
         let allowed = speakers(&["192.168.1.50", "192.168.1.51"]);
         for strict in [false, true] {
             assert_eq!(
-                decide_stream_access(ip("192.168.1.51"), &allowed, LOCAL_IP, strict),
+                decide_stream_access(ip("192.168.1.51"), &allowed, LOCAL_IP, strict, true),
                 StreamAccess::Speaker,
                 "every speaker of an unsynced multi-speaker cast fetches the same URL"
             );
@@ -1936,11 +1985,11 @@ mod tests {
     fn an_unknown_address_is_served_and_logged_until_the_flag_is_on() {
         let allowed = speakers(&["192.168.1.50"]);
         assert_eq!(
-            decide_stream_access(ip("192.168.1.200"), &allowed, LOCAL_IP, false),
+            decide_stream_access(ip("192.168.1.200"), &allowed, LOCAL_IP, false, true),
             StreamAccess::UnlistedServed
         );
         assert_eq!(
-            decide_stream_access(ip("192.168.1.200"), &allowed, LOCAL_IP, true),
+            decide_stream_access(ip("192.168.1.200"), &allowed, LOCAL_IP, true, true),
             StreamAccess::UnlistedRefused
         );
     }
@@ -1951,7 +2000,7 @@ mod tests {
     fn this_machine_is_always_allowed() {
         for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1", LOCAL_IP] {
             assert_eq!(
-                decide_stream_access(ip(peer), &[], LOCAL_IP, true),
+                decide_stream_access(ip(peer), &[], LOCAL_IP, true, true),
                 StreamAccess::CompanionHost,
                 "{peer} is this machine"
             );
@@ -1968,6 +2017,7 @@ mod tests {
                 ip("::ffff:192.168.1.50"),
                 &speakers(&["192.168.1.50"]),
                 LOCAL_IP,
+                true,
                 true
             ),
             StreamAccess::Speaker
@@ -1979,11 +2029,11 @@ mod tests {
     fn unparsable_addresses_are_ignored_not_fatal() {
         let allowed = speakers(&["", "not-an-ip", "192.168.1.50"]);
         assert_eq!(
-            decide_stream_access(ip("192.168.1.50"), &allowed, LOCAL_IP, true),
+            decide_stream_access(ip("192.168.1.50"), &allowed, LOCAL_IP, true, true),
             StreamAccess::Speaker
         );
         assert_eq!(
-            decide_stream_access(ip("192.168.1.60"), &allowed, "", true),
+            decide_stream_access(ip("192.168.1.60"), &allowed, "", true, true),
             StreamAccess::UnlistedRefused,
             "a companion that has not resolved its own address yet still refuses strangers"
         );
@@ -1998,7 +2048,7 @@ mod tests {
         // been torn down, the promoted speaker is still recorded as a slave.
         let allowed = speakers(&["192.168.1.51", "192.168.1.52"]);
         assert_eq!(
-            decide_stream_access(ip("192.168.1.51"), &allowed, LOCAL_IP, true),
+            decide_stream_access(ip("192.168.1.51"), &allowed, LOCAL_IP, true, true),
             StreamAccess::Speaker
         );
     }
@@ -2010,7 +2060,7 @@ mod tests {
         for strict in [false, true] {
             for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1", LOCAL_IP] {
                 assert_eq!(
-                    decide_listen_access(ip(peer), &[], LOCAL_IP, strict),
+                    decide_listen_access(ip(peer), &[], LOCAL_IP, strict, true),
                     StreamAccess::Listener,
                     "{peer} is this machine (strict={strict})"
                 );
@@ -2026,17 +2076,41 @@ mod tests {
         let allowed = speakers(&["192.168.1.50"]);
         for peer in ["192.168.1.200", "192.168.1.50"] {
             assert_eq!(
-                decide_listen_access(ip(peer), &allowed, LOCAL_IP, false),
+                decide_listen_access(ip(peer), &allowed, LOCAL_IP, false, true),
                 StreamAccess::UnlistedServed,
                 "{peer}"
             );
             assert_eq!(
-                decide_listen_access(ip(peer), &allowed, LOCAL_IP, true),
+                decide_listen_access(ip(peer), &allowed, LOCAL_IP, true, true),
                 StreamAccess::UnlistedRefused,
                 "{peer}"
             );
         }
         assert!(StreamAccess::UnlistedServed.draws_unlisted_budget());
+    }
+
+    /// On an embedded host without its token, this machine is no one: the
+    /// listen and live routes refuse it in strict mode, while a speaker on the
+    /// stream's list is still served (a Sonos cannot present a token).
+    #[test]
+    fn an_untrusted_host_is_an_unlisted_reader() {
+        let allowed = speakers(&["192.168.1.50"]);
+        for peer in ["127.0.0.1", "::1", LOCAL_IP] {
+            assert_eq!(
+                decide_listen_access(ip(peer), &allowed, LOCAL_IP, true, false),
+                StreamAccess::UnlistedRefused,
+                "listen from {peer}"
+            );
+            assert_eq!(
+                decide_stream_access(ip(peer), &allowed, LOCAL_IP, true, false),
+                StreamAccess::UnlistedRefused,
+                "live from {peer}"
+            );
+        }
+        assert_eq!(
+            decide_stream_access(ip("192.168.1.50"), &allowed, LOCAL_IP, true, false),
+            StreamAccess::Speaker
+        );
     }
 
     /// A listener is booked as nothing: no budget (it is this machine), no
@@ -2121,7 +2195,7 @@ mod tests {
         let state = pcm_stream_with_epochs(host, speaker);
         let speakers = speakers(&["192.168.2.50"]);
 
-        let access = decide_stream_access(host, &speakers, "192.168.2.169", false);
+        let access = decide_stream_access(host, &speakers, "192.168.2.169", false, true);
         assert_eq!(access, StreamAccess::CompanionHost);
         let decision = decide_resume(access, &state, host);
         assert!(decision.is_resume, "a local player's reconnect is a resume");
@@ -2131,7 +2205,7 @@ mod tests {
         state
             .timing
             .start_new_epoch(None, Instant::now(), loopback, None);
-        let access = decide_stream_access(loopback, &speakers, "192.168.2.169", false);
+        let access = decide_stream_access(loopback, &speakers, "192.168.2.169", false, true);
         assert_eq!(decide_resume(access, &state, loopback).play_ip, None);
     }
 
@@ -2145,6 +2219,7 @@ mod tests {
             &speakers(&["192.168.2.50"]),
             "192.168.2.169",
             false,
+            true,
         );
         assert_eq!(access, StreamAccess::Speaker);
         assert_eq!(
@@ -2161,6 +2236,7 @@ mod tests {
             &speakers(&["192.168.2.50", "192.168.2.51"]),
             "192.168.2.169",
             false,
+            true,
         );
         assert_eq!(
             decide_resume(access, &state, fresh),
@@ -2179,6 +2255,7 @@ mod tests {
             &speakers(&["192.168.2.50"]),
             "192.168.2.169",
             false,
+            true,
         );
         assert_eq!(access, StreamAccess::UnlistedServed);
         assert!(!decide_resume(access, &state, stranger).is_resume);
@@ -2221,7 +2298,8 @@ mod tests {
                 ip("192.168.1.50"),
                 &speakers(&["192.168.1.50"]),
                 LOCAL_IP,
-                false
+                false,
+                true
             ),
             StreamAccess::Speaker,
             "a real speaker's fetch is unaffected by the unlisted budget"

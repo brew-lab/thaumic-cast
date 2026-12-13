@@ -122,6 +122,12 @@ pub struct AppState {
     /// Sockets of accepted connections, so the stream handler can read TCP
     /// statistics for the connection a speaker fetches over.
     pub link_registry: Arc<crate::stream::link::TcpLinkRegistry>,
+    /// Per-launch credential for an embedded host (the Android app). `None` on
+    /// desktop and server, which keep today's rules. When set: a `/ws` upgrade
+    /// must come from loopback with `Authorization: Bearer <token>`, `/api/*`
+    /// is not served, stream access is strict, and this machine is trusted on
+    /// the stream routes only when it presents the token.
+    pub access_token: Option<Arc<str>>,
 }
 
 impl AppState {
@@ -153,6 +159,7 @@ impl AppState {
             capture_factory: None,
             app_info,
             link_registry: crate::stream::link::TcpLinkRegistry::new(),
+            access_token: None,
         }
     }
 
