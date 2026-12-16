@@ -17,7 +17,7 @@ import androidx.annotation.RequiresApi
 import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.routes.RoomScan
-import com.thaumiccast.android.routes.SESSION_ID
+import com.thaumiccast.android.routes.SessionId
 import com.thaumiccast.android.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
  * move the room whenever Android gives them to the session: home and lock screen, screen off,
  * and apps that do not claim the keys. Until the level is known, or when the output is fixed,
  * the volume is fixed and the keys fall to the phone, as a step from a guess could make the room
- * jump. On Android 11 and up its volume control id is [SESSION_ID], which pairs the card with the
+ * jump. On Android 11 and up its volume control id is the [SessionId], which pairs the card with the
  * route provider's session, so the card's output chip names the room and opens a switcher
  * listing the others; a [RoomScan] keeps the provider bound meanwhile.
  *
@@ -96,9 +96,12 @@ internal class CastMediaSession(private val context: Context, private val stop: 
             ),
         )
         session.setPlaybackState(state(PlaybackState.STATE_PLAYING))
-        show(CastState.flow.value, CastVolume.flow.value)
+        show(CastState.flow.value, CastVolume.flow.value, SessionId.flow.value)
         session.isActive = true
-        scope.launch { combine(CastState.flow, CastVolume.flow, ::Pair).collect { (cast, level) -> show(cast, level) } }
+        scope.launch {
+            combine(CastState.flow, CastVolume.flow, SessionId.flow, ::Triple)
+                .collect { (cast, level, id) -> show(cast, level, id) }
+        }
         players = audio.activePlaybackConfigurations.size
         audio.registerAudioPlaybackCallback(playersChanged, main)
     }
@@ -114,8 +117,11 @@ internal class CastMediaSession(private val context: Context, private val stop: 
         session.release()
     }
 
-    /** Shows the cast's room as the card's title, and its level as the session's volume. */
-    private fun show(cast: CastState, level: CastLevel) {
+    /**
+     * Shows the cast's room as the card's title, and its level as the session's volume, paired
+     * with the routing session [id].
+     */
+    private fun show(cast: CastState, level: CastLevel, id: String) {
         val name = cast.room?.name.orEmpty()
         if (name != title) {
             title = name
@@ -129,8 +135,8 @@ internal class CastMediaSession(private val context: Context, private val stop: 
         val type = if (level.adjustable) VolumeProvider.VOLUME_CONTROL_ABSOLUTE else VolumeProvider.VOLUME_CONTROL_FIXED
         val volume = level.volume ?: 0
         val now = knob
-        if (now == null || now.volumeControl != type) {
-            knob = (if (Build.VERSION.SDK_INT >= 30) Knob(type, volume, SESSION_ID) else Knob(type, volume))
+        if (now == null || now.volumeControl != type || (Build.VERSION.SDK_INT >= 30 && now.volumeControlId != id)) {
+            knob = (if (Build.VERSION.SDK_INT >= 30) Knob(type, volume, id) else Knob(type, volume))
                 .also(session::setPlaybackToRemote)
         } else if (now.currentVolume != volume) {
             now.currentVolume = volume

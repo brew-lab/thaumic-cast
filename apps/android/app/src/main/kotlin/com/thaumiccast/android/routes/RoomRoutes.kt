@@ -3,6 +3,8 @@ package com.thaumiccast.android.routes
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.rooms.Room
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** The one route feature: a room Thaumic can cast the phone's audio to. */
 const val FEATURE_ROOM = "com.thaumiccast.android.feature.ROOM"
@@ -11,8 +13,25 @@ const val FEATURE_ROOM = "com.thaumiccast.android.feature.ROOM"
  * The live cast's routing session id. It is also the media session's volume control id, which
  * is how Android pairs the cast's media card with the session: the card's output chip names the
  * room and opens a switcher listing the others.
+ *
+ * Each session a switcher request creates gets a new id. Android releases the session it
+ * replaces a moment later, and that release must not be taken for the end of the cast.
  */
-const val SESSION_ID = "thaumic-cast"
+object SessionId {
+    private val current = MutableStateFlow(id(0))
+
+    /** The id of the cast's session now. */
+    val flow: StateFlow<String> = current
+
+    /** Gives the cast's session a new id, and returns it. */
+    fun renew(): String = synchronized(this) {
+        id(current.value.removePrefix(PREFIX).toInt() + 1).also { current.value = it }
+    }
+
+    private fun id(n: Int) = PREFIX + n
+
+    private const val PREFIX = "thaumic-cast-"
+}
 
 private const val ROUTE_PREFIX = "room:"
 

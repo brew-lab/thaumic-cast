@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
  * Publishes the rooms ([Rooms]) to Android's media router, so they show in Thaumic's own output
  * switcher: the one the app opens, and the one behind the cast's media card and volume panel.
  *
- * While a cast is live, one routing session ([SESSION_ID]) names its room as selected and every
+ * While a cast is live, one routing session ([SessionId]) names its room as selected and every
  * other room as transferable. Choosing another room moves the cast there (the new room plays,
  * then the old one stops); the request is held ([MoveRequest]) until the room plays, and failed
  * if it does not. Releasing the session stops the cast; the session's volume is the room's
@@ -68,9 +68,13 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private val moveExpire = Runnable { moves.drop()?.let { fail(it.id, REASON_REJECTED, "the move did not play in time") } }
 
     private val consent = object : ConsentEvents.Listener {
-        override fun opened(request: Long) = held.opened(request)
+        override fun opened(request: Long) {
+            Log.i(TAG, "routes: consent screen opened for request $request")
+            held.opened(request)
+        }
 
         override fun answered(request: Long, started: Boolean) {
+            Log.i(TAG, "routes: consent for request $request " + if (started) "given" else "not given")
             held.answered(request, started)?.let { fail(it, REASON_REJECTED, "consent not given") }
         }
     }
@@ -108,22 +112,38 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
      */
     private fun publish(rooms: List<Room>, cast: CastState, level: CastLevel) {
         notifyRoutes(roomRoutes(rooms, cast, level).map(::info))
-        val session = castRoutes(rooms, cast, level)?.let(::info)
-        val had = getSessionInfo(SESSION_ID) != null
+        val routes = castRoutes(rooms, cast, level)
+        val session = routes?.let(::info)
+        val id = SessionId.flow.value
+        val had = getSessionInfo(id) != null
         val moved = moves.cast(cast)?.also { main.removeCallbacks(moveExpire) }
         when {
-            session == null -> if (had) notifySessionReleased(SESSION_ID)
+            session == null -> if (had) {
+                notifySessionReleased(id)
+                Log.i(TAG, "routes: session $id ended")
+            }
             moved is MoveRequest.Outcome.Played && moved.held.creates -> {
-                // One session at a time: a request for a new one is answered with it.
-                if (had) notifySessionReleased(SESSION_ID)
-                notifySessionCreated(moved.held.id, session)
+                // One session at a time: a request for a new one is answered with it, under a new
+                // id, so Android's release of the one it replaces does not end the cast.
+                if (had) notifySessionReleased(id)
+                val renewed = SessionId.renew()
+                notifySessionCreated(moved.held.id, info(checkNotNull(routes)))
+                Log.i(TAG, "routes: request ${moved.held.id} answered: session $renewed in ${cast.room?.name}")
             }
             had -> notifySessionUpdated(session)
             else -> {
                 // A switcher request waiting on this cast is answered with its session.
                 val request = held.castLive()?.also { main.removeCallbacks(expire) } ?: REQUEST_ID_NONE
-                notifySessionCreated(request, session)
+                // Each cast's session has its own id too, so a late release of the last cast's
+                // session cannot end this one.
+                val fresh = SessionId.renew()
+                notifySessionCreated(request, info(checkNotNull(routes)))
+                val answering = if (request != REQUEST_ID_NONE) ", answering request $request" else ""
+                Log.i(TAG, "routes: session $fresh created in ${cast.room?.name}$answering")
             }
+        }
+        if (moved is MoveRequest.Outcome.Played && !moved.held.creates) {
+            Log.i(TAG, "routes: request ${moved.held.id} answered: moved to ${cast.room?.name}")
         }
         when {
             moved is MoveRequest.Outcome.Failed -> fail(moved.held.id, REASON_REJECTED, "the cast has ended")
@@ -156,7 +176,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     private fun info(routes: CastRoutes): RoutingSessionInfo =
-        RoutingSessionInfo.Builder(SESSION_ID, packageName)
+        RoutingSessionInfo.Builder(SessionId.flow.value, packageName)
             .setName(routes.name)
             .apply {
                 routes.selected.forEach(::addSelectedRoute)
@@ -168,6 +188,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             .build()
 
     override fun onCreateSession(requestId: Long, packageName: String, routeId: String, sessionHints: Bundle?) {
+        Log.i(TAG, "routes: request $requestId: create a session in $routeId")
         val room = roomOf(routeId) ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "no such room")
         // A live cast moves, and the session is answered with once the room plays.
         if (CastState.flow.value.live) return moveFor(MoveRequest.Held(requestId, room.id, creates = true), room)
@@ -183,6 +204,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     override fun onTransferToRoute(requestId: Long, sessionId: String, routeId: String) {
+        Log.i(TAG, "routes: request $requestId: move $sessionId to $routeId")
         val room = roomOf(routeId) ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "no such room")
         if (!CastState.flow.value.live) return fail(requestId, REASON_REJECTED, "no live cast")
         // The cast's change updates the session.
@@ -205,6 +227,13 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     override fun onReleaseSession(requestId: Long, sessionId: String) {
+        val current = SessionId.flow.value
+        if (sessionId != current) {
+            // A session a newer one replaced: the cast goes on in the newer one.
+            Log.i(TAG, "routes: request $requestId: release of replaced session $sessionId ignored")
+            return
+        }
+        Log.i(TAG, "routes: request $requestId: release session $sessionId, which ends the cast")
         if (!CastState.flow.value.live) return notifySessionReleased(sessionId)
         // The cast's end releases the session.
         try {
@@ -249,7 +278,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     private fun fail(requestId: Long, reason: Int, why: String) {
-        Log.i(TAG, "routes: request failed: $why")
+        Log.i(TAG, "routes: request $requestId failed: $why")
         notifyRequestFailed(requestId, reason)
     }
 
