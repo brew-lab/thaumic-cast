@@ -38,11 +38,18 @@ import { offscreenBroker } from '../offscreen-broker';
 import { notifyPopup } from '../notification-service';
 import {
   clearAllSessions,
+  getAllSessions,
   getSessionBySpeakerIp,
   getSessionCount,
   removeAllSessions,
 } from '../session-manager';
-import { markConnectionRecovered, recordConnectionLost } from '../away-log';
+import {
+  castRoomsOf,
+  markConnectionRecovered,
+  recordCastEnded,
+  recordConnectionLost,
+  speakerNameOf,
+} from '../away-log';
 import {
   applySpeakerHealthEvent,
   clearAllSpeakerHealth,
@@ -179,11 +186,33 @@ export function handleWsPermanentlyDisconnected(): void {
 
 /**
  * Ends every cast the worker still lists after the offscreen document that held them has
- * gone: their audio and the companion connection went with it.
+ * gone: their audio and the companion connection went with it. Each one is announced as an
+ * auto-stop (`offscreen_gone`), to an open popup and in the away log, so the cast is not
+ * simply missing the next time the popup opens.
+ * @returns Resolves when every ended cast is recorded
  */
-export function endCastsWithoutOffscreen(): void {
-  const ended = removeAllSessions();
-  if (ended > 0) log.warn(`The offscreen document has gone; ended ${ended} cast(s)`);
+export async function endCastsWithoutOffscreen(): Promise<void> {
+  const ended = getAllSessions().map((session) => {
+    const speakerIp = session.speakerIps[0] ?? '0.0.0.0';
+    return {
+      tabId: session.tabId,
+      speakerIp,
+      castRooms: castRoomsOf(session.speakerIps.length > 0 ? session.speakerIps : [speakerIp]),
+      speakerName: speakerNameOf(speakerIp),
+    };
+  });
+  if (removeAllSessions() === 0) return;
+  log.warn(`The offscreen document has gone; ended ${ended.length} cast(s)`);
+
+  for (const cast of ended) {
+    notifyPopup({
+      type: 'CAST_AUTO_STOPPED',
+      tabId: cast.tabId,
+      speakerIp: cast.speakerIp,
+      reason: 'offscreen_gone',
+    });
+    await recordCastEnded(cast.tabId, cast.castRooms, cast.speakerName, 'offscreen_gone');
+  }
 }
 
 /**
@@ -198,7 +227,7 @@ export async function handleOffscreenGone(): Promise<void> {
   });
   if (existing.length > 0) return;
 
-  endCastsWithoutOffscreen();
+  await endCastsWithoutOffscreen();
   setConnected(false);
   forgetSpeakerReadings();
   notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'reconnecting' });

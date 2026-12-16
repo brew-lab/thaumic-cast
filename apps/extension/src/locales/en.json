@@ -66,6 +66,7 @@
   "castbar_lead_rate": "{{rate}} Hz cannot be sent",
   "auto_stop_source_changed": "{{name}} started playing something else, and it only plays one thing at a time.",
   "auto_stop_stream_ended": "The cast was stopped at the companion's end, not from here.",
+  "auto_stop_offscreen_gone": "The browser shut this extension's listening part, and the audio went with it. Cast again.",
   "auto_stop_playback_stopped": "{{name}} stopped playing the cast, for a reason this extension has no word for. Cast again.",
   "auto_stop_speaker_stopped": "{{name}} reported that it had stopped, and was taken at its word.",
   "auto_stop_speaker_taken_over": "Another cast was started on {{name}}, and the newer one gets it.",
