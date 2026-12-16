@@ -84,6 +84,19 @@ pub struct DiscoveryCoordinator {
     mdns_daemon: OnceLock<Arc<ServiceDaemon>>,
 }
 
+/// Stops the mDNS browse daemon. mdns-sd's daemon runs on a thread of its own
+/// and only exits when told to, so without this its thread and multicast
+/// sockets outlive the coordinator.
+impl Drop for DiscoveryCoordinator {
+    fn drop(&mut self) {
+        if let Some(daemon) = self.mdns_daemon.get() {
+            if let Err(e) = daemon.shutdown() {
+                log::debug!("[Discovery] mDNS daemon shutdown failed: {}", e);
+            }
+        }
+    }
+}
+
 impl DiscoveryCoordinator {
     /// Creates a new coordinator with the given configuration.
     pub fn new(config: DiscoveryConfig) -> Self {
@@ -115,8 +128,13 @@ impl DiscoveryCoordinator {
         // Try to create the daemon
         let daemon = mdns::create_daemon()?;
 
-        // Try to set it (may fail if another thread set it first, which is fine)
-        let _ = self.mdns_daemon.set(Arc::new(daemon));
+        // Try to set it. If another thread set it first, shut ours down: the
+        // daemon runs a thread of its own that dropping the handle does not stop.
+        if let Err(loser) = self.mdns_daemon.set(Arc::new(daemon)) {
+            if let Err(e) = loser.shutdown() {
+                log::debug!("[Discovery] Spare mDNS daemon shutdown failed: {}", e);
+            }
+        }
 
         // Return whatever is in the cell now
         self.mdns_daemon.get().ok_or_else(|| {
@@ -587,6 +605,38 @@ pub async fn probe_speaker_by_ip(client: &Client, ip: &str) -> Result<Speaker, D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_drop_shuts_down_mdns_daemon() {
+        let coordinator = DiscoveryCoordinator::new(DiscoveryConfig::default());
+        let daemon = match coordinator.get_mdns_daemon() {
+            Ok(daemon) => Arc::clone(daemon),
+            Err(e) => {
+                // No multicast-capable interface in this environment.
+                eprintln!("skipping: could not start an mDNS daemon: {}", e);
+                return;
+            }
+        };
+
+        drop(coordinator);
+
+        // The daemon thread exits asynchronously; poll until it reports so.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = daemon
+                .status()
+                .ok()
+                .and_then(|rx| rx.recv_timeout(Duration::from_millis(500)).ok());
+            if matches!(status, Some(mdns_sd::DaemonStatus::Shutdown)) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "mDNS daemon still running after its coordinator was dropped"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 
     #[test]
     fn test_parse_device_description() {
