@@ -1,11 +1,14 @@
 package com.thaumiccast.android.routes
 
+import android.content.Intent
 import android.icu.text.ListFormatter
 import android.media.MediaRoute2Info
 import android.media.MediaRoute2ProviderService
 import android.media.RoutingSessionInfo
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
 import com.thaumiccast.android.Words
@@ -13,10 +16,14 @@ import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
+import com.thaumiccast.android.cast.ConsentActivity
+import com.thaumiccast.android.cast.ConsentEvents
 import com.thaumiccast.android.core.TAG
+import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
+import com.thaumiccast.android.ui.Screens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,8 +40,11 @@ import kotlinx.coroutines.launch
  * then the old one stops); releasing the session stops the cast; the session's volume is the
  * room's level ([CastVolume]).
  *
- * With no cast, choosing a room fails for now: starting a cast needs the user's consent, which
- * the screen and the tile ask for.
+ * With no cast, choosing a room starts one, which needs the user's consent. Android lets the
+ * provider open the consent screen only while one of the app's screens shows ([Screens]); then
+ * the request is held ([HeldRequest]) until the user has chosen, and answered with the cast's
+ * session or failed, so a cancel leaves the switcher as it was. With no screen showing, it fails
+ * at once.
  *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
  * for. One room at a time for now: adding a room to the session is refused.
@@ -44,10 +54,29 @@ import kotlinx.coroutines.launch
  */
 @RequiresApi(30)
 class RoomRouteProvider : MediaRoute2ProviderService() {
+    private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val held = HeldRequest()
+    private val expire = Runnable { held.expire()?.let { fail(it, REASON_REJECTED, "the cast did not start in time") } }
+
+    private val consent = object : ConsentEvents.Listener {
+        override fun opened() {
+            if (held.step != HeldRequest.Step.OPENING) return
+            held.opened()
+            main.removeCallbacks(expire) // The user takes as long as they need.
+        }
+
+        override fun answered(started: Boolean) {
+            main.removeCallbacks(expire)
+            val refused = held.answered(started)
+            if (refused != null) return fail(refused, REASON_REJECTED, "consent not given")
+            if (held.step == HeldRequest.Step.STARTING) main.postDelayed(expire, START_MS)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        ConsentEvents.listen(consent)
         scope.launch {
             combine(Rooms.list, CastState.flow, CastVolume.flow, ::Triple).collect { (rooms, cast, level) ->
                 publish(rooms, cast, level)
@@ -57,6 +86,8 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
 
     override fun onDestroy() {
         scope.cancel()
+        ConsentEvents.unlisten(consent)
+        main.removeCallbacks(expire)
         super.onDestroy()
     }
 
@@ -68,7 +99,11 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         when {
             session == null -> if (had) notifySessionReleased(SESSION_ID)
             had -> notifySessionUpdated(session)
-            else -> notifySessionCreated(REQUEST_ID_NONE, session)
+            else -> {
+                // A switcher request waiting on this cast is answered with its session.
+                val request = held.castLive()?.also { main.removeCallbacks(expire) } ?: REQUEST_ID_NONE
+                notifySessionCreated(request, session)
+            }
         }
     }
 
@@ -118,7 +153,12 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             notifySessionCreated(requestId, info(session))
             return
         }
-        fail(requestId, REASON_REJECTED, "no live cast; starting one needs consent")
+        // Android opens the consent screen only while one of ours shows.
+        if (!Screens.visible) return fail(requestId, REASON_REJECTED, "no screen to ask for consent from")
+        if (!held.hold(requestId)) return fail(requestId, REASON_REJECTED, "another cast is being started")
+        main.postDelayed(expire, OPEN_MS)
+        val chosen = ChosenRoom(room.id, room.name, room.ip)
+        startActivity(ConsentActivity.intent(this, chosen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onTransferToRoute(requestId: Long, sessionId: String, routeId: String) {
@@ -178,6 +218,12 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     private companion object {
+        /** How long the consent screen may take to open before Android is taken to have refused. */
+        const val OPEN_MS = 5_000L
+
+        /** How long an allowed cast may take to start before the request fails. */
+        const val START_MS = 10_000L
+
         fun roomOf(routeId: String): Room? {
             val id = roomIdOf(routeId) ?: return null
             return Rooms.list.value.firstOrNull { it.id == id }

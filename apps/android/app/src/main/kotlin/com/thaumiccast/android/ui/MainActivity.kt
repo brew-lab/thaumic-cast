@@ -32,7 +32,8 @@ import com.thaumiccast.android.ui.theme.DsTheme
  * While it shows, it holds the embedded core ([CoreHost]), so rooms are found before a cast.
  * That needs the Local network permission, which it asks for on its first start; once refused
  * for good, its button opens the app's settings instead. While it shows it also asks for rooms
- * as media routes ([RoomScan]), so the output switcher it opens (Android 14 and up) lists them.
+ * as media routes ([RoomScan]), so the output switcher it opens (Android 14 and up) lists them,
+ * and counts as a showing screen ([Screens]), so a room chosen there can ask for consent.
  */
 class MainActivity : ComponentActivity() {
     private var holdsCore = false
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Screens.shown()
         if (Build.VERSION.SDK_INT >= 30) scan = RoomScan(this)
         networkAllowed = LocalNetwork.allowed(this)
         if (networkAllowed) {
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         scan?.close()
         scan = null
+        Screens.hidden()
         if (holdsCore) {
             holdsCore = false
             CoreHost.screenHidden(SCREEN)
