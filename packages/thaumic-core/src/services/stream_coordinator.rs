@@ -923,7 +923,9 @@ impl StreamCoordinator {
     /// Call it before [`Self::start_playback_multi`], so the level is in place
     /// before any group is joined or anything plays. A speaker already playing
     /// `stream_id` is skipped: a repeated `START_PLAYBACK` is a resume, and a
-    /// resume never changes the volume.
+    /// resume never changes the volume. Nothing is set for a stream that no
+    /// longer exists: the start that follows refuses it, and a room's volume
+    /// is not changed for a cast that will not play there.
     pub(crate) async fn apply_start_volume(
         &self,
         sonos: &dyn crate::sonos::traits::SonosVolumeControl,
@@ -932,6 +934,10 @@ impl StreamCoordinator {
         request: &super::start_volume::StartVolumeRequest,
     ) {
         if request.is_noop() {
+            return;
+        }
+        if self.get_stream(stream_id).is_none() {
+            log::info!("[Volume] Stream {stream_id} not found; no start level set");
             return;
         }
         let starting: Vec<String> = speaker_ips
