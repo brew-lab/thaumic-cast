@@ -55,7 +55,8 @@ We use **Conventional Commits** to automate versioning.
 Format: `<type>(<scope>): <description>`
 
 - **Types:** `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`.
-- **Scopes:** `desktop`, `extension`, `server`, `protocol`, `core`, `ui`, `docs`, `ci`, `deps`.
+- **Scopes:** `desktop`, `extension`, `server`, `protocol`, `core`, `ui`, `android`, `docs`, `ci`,
+  `deps`.
 
 Examples:
 
