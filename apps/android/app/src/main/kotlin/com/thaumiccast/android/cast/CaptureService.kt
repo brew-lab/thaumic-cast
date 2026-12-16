@@ -41,10 +41,12 @@ import com.thaumiccast.android.ui.MainActivity
  * [ConsentActivity] starts it with the system's capture consent. It holds [CoreHost] for the
  * cast, captures with `AudioPlaybackCapture` (media, game and unknown usages from every app that
  * allows capture, never this app's own), and hands 20 ms frames to a [StreamSender]. A partial
- * wake lock keeps the phone serving the stream with the screen off. The room's level goes to
- * [CastVolume]. The cast ends from the notification, the tile or the screen ([stopIntent]), when
- * the system revokes the projection, or when the sender says it cannot go on. Every method runs
- * on the main thread except the capture loop.
+ * wake lock keeps the phone serving the stream with the screen off. Its one notification is the
+ * cast's media card ([CastMediaSession]), which also takes the volume keys; the room's level
+ * goes to [CastVolume]. The cast moves to another room from the screen or the output switcher
+ * ([moveIntent]). It ends from the card, the tile, the screen or the switcher ([stopIntent]),
+ * when the system revokes the projection, or when the sender says it cannot go on. Every method
+ * runs on the main thread except the capture loop.
  */
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -54,6 +56,7 @@ class CaptureService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var room: ChosenRoom? = null
     private var holdsCore = false
+    private var media: CastMediaSession? = null
 
     /** Logs the screen going off and on during a cast, to tell a screen-off cast in the log. */
     private var screenWatch: BroadcastReceiver? = null
@@ -85,6 +88,7 @@ class CaptureService : Service() {
     /** Starts the cast with the consent in [intent]. */
     private fun start(intent: Intent) {
         val chosen = intent.room()
+        media = CastMediaSession(this) { stop("stopped from the media card", null) }
         // Android 14 and up need the foreground service before getMediaProjection.
         startForeground(
             NOTIFICATION_ID,
@@ -290,6 +294,8 @@ class CaptureService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         room = null
+        media?.release()
+        media = null
         // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
         if (wasLive || problem != null) CastState.ended(problem)
         requestTileUpdate()
@@ -308,7 +314,10 @@ class CaptureService : Service() {
     private fun updateNotification(room: ChosenRoom) =
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(room.name))
 
-    /** The cast's ongoing notification: what it does, the room, and a Stop action. */
+    /**
+     * The cast's ongoing notification: what it does, the room, and a Stop action. With the media
+     * session's token it is also the cast's media card, which shows the session's own Stop.
+     */
     private fun notification(roomName: String): Notification {
         val words = Words(resources)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -329,6 +338,11 @@ class CaptureService : Service() {
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .addAction(Notification.Action.Builder(null, words.stopCast, stop).build())
+            .apply {
+                media?.let {
+                    setStyle(Notification.MediaStyle().setMediaSession(it.token).setShowActionsInCompactView(0))
+                }
+            }
             .build()
     }
 
