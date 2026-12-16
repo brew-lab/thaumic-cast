@@ -165,8 +165,8 @@ class CaptureService : Service() {
             main.post { if (gen == generation) CastVolume.heard(ip, volume, fixed) }
         }
 
-        override fun failed(problem: CastProblem) {
-            main.post { if (gen == generation) stop("sender failed", problem) }
+        override fun failed(problem: CastProblem, room: ChosenRoom?) {
+            main.post { if (gen == generation) stop("sender failed", problem, room) }
         }
 
         override fun moveFailed(room: ChosenRoom, failed: ChosenRoom) {
@@ -262,9 +262,10 @@ class CaptureService : Service() {
 
     /**
      * Ends the cast, because of [problem] or (null) because it was asked to, and the service.
-     * [why] goes to the log only.
+     * [why] goes to the log only. [named] is the room the screen names with the problem: the one
+     * that stopped playing the cast, which is not [room] while a move is pending.
      */
-    private fun stop(why: String, problem: CastProblem?) {
+    private fun stop(why: String, problem: CastProblem?, named: ChosenRoom? = null) {
         val wasLive = room != null
         if (wasLive || problem != null) {
             Log.i(TAG, "cast: stopping ($why)" + (problem?.let { ", $it" } ?: ""))
@@ -293,12 +294,11 @@ class CaptureService : Service() {
         projection = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        val endedIn = room
         room = null
         media?.release()
         media = null
         // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
-        if (wasLive || problem != null) CastState.ended(problem, endedIn)
+        if (wasLive || problem != null) CastState.ended(problem, named)
         requestTileUpdate()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

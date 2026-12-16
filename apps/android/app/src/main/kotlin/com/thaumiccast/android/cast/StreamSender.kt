@@ -48,8 +48,11 @@ internal class StreamSender(
         /** [room] now plays the cast. */
         fun playing(room: ChosenRoom)
 
-        /** The cast cannot go on, because of [problem]. */
-        fun failed(problem: CastProblem)
+        /**
+         * The cast cannot go on, because of [problem]. [room] is the room that stopped playing
+         * it, for the screen to name, or null when no room is to blame.
+         */
+        fun failed(problem: CastProblem, room: ChosenRoom?)
 
         /** The move to [failed] did not play; the cast goes on in [room], which still plays. */
         fun moveFailed(room: ChosenRoom, failed: ChosenRoom)
@@ -158,11 +161,17 @@ internal class StreamSender(
      * Takes core's answer to call [callId]: whether [ip] plays. Stale answers are ignored. A
      * failed first call ends the cast; a failed move keeps it in the room that plays.
      */
-    private fun answered(callId: String?, ip: String?, ok: Boolean) {
+    private fun answered(callId: String?, ip: String?, ok: Boolean, error: String? = null) {
         val outcome = synchronized(lock) {
             if (stopped || callId != calls.toString()) return
             val before = playing
             when {
+                // Core no longer has the stream, so no room can play it: its `ended` was missed.
+                !ok && streamGone(error, streamId) -> {
+                    Log.w(TAG, "cast: core no longer has the stream; the cast cannot go on")
+                    stopped = true
+                    Answer.Gone(before ?: target)
+                }
                 ok && ip == target.ip -> {
                     playing = target
                     Answer.Played(target, before?.ip?.takeIf { it != ip })
@@ -183,7 +192,11 @@ internal class StreamSender(
         val (room, previous) = when (outcome) {
             is Answer.Played -> outcome.room to outcome.previousIp
             is Answer.MoveFailed -> return events.moveFailed(outcome.stillPlaying, outcome.failed)
-            Answer.Failed -> return events.failed(CastProblem.PLAYBACK_FAILED)
+            Answer.Failed -> return events.failed(CastProblem.PLAYBACK_FAILED, null)
+            is Answer.Gone -> {
+                ready = false
+                return events.failed(CastProblem.ROOM_STOPPED, outcome.room)
+            }
         }
         // The room before a move stops once the new one plays, so there is never silence.
         val id = synchronized(lock) { streamId }
@@ -240,12 +253,13 @@ internal class StreamSender(
      * itself, and other casts' streams are only logged.
      */
     private fun streamStopped(message: JSONObject) {
-        val (problem, own) = synchronized(lock) {
+        val (problem, own, room) = synchronized(lock) {
             if (stopped) return
             val own = streamId.isNotEmpty() && message.optString("streamId") == streamId
-            val problem = castEndOf(message, streamId, (playing ?: target).ip)
+            val room = playing ?: target
+            val problem = castEndOf(message, streamId, room.ip)
             if (problem != null) stopped = true
-            problem to own
+            Triple(problem, own, room)
         }
         if (!own) return
         val type = message.optString("type")
@@ -257,7 +271,7 @@ internal class StreamSender(
         }
         Log.w(TAG, "cast: core says $type$where$reason: the cast cannot go on")
         ready = false
-        events.failed(problem)
+        events.failed(problem, room)
     }
 
     /** The connection went: unless the cast was stopped, it cannot go on. */
@@ -266,7 +280,7 @@ internal class StreamSender(
         val wasStopped = synchronized(lock) { stopped.also { stopped = true } }
         if (wasStopped) return
         Log.w(TAG, "cast: the connection to core went: $why")
-        events.failed(CastProblem.CAST_FAILED)
+        events.failed(CastProblem.CAST_FAILED, null)
     }
 
     /** What an answer to the newest `START_PLAYBACK` means for the cast. */
@@ -279,6 +293,9 @@ internal class StreamSender(
 
         /** The first room did not play: the cast cannot go on. */
         data object Failed : Answer
+
+        /** Core no longer has the stream: the cast, last playing in [room], cannot go on. */
+        data class Gone(val room: ChosenRoom) : Answer
     }
 
     private inner class Listener : WebSocketListener() {
@@ -319,7 +336,12 @@ internal class StreamSender(
                     val result = (0 until (results?.length() ?: 0))
                         .mapNotNull { results?.optJSONObject(it) }
                         .firstOrNull { it.optString("speakerIp") == ip }
-                    answered(payload?.optString("callId"), ip, result?.optBoolean("success") == true)
+                    answered(
+                        payload?.optString("callId"),
+                        ip,
+                        result?.optBoolean("success") == true,
+                        result?.optString("error"),
+                    )
                 }
                 "PLAYBACK_ERROR" -> {
                     Log.w(TAG, "cast: PLAYBACK_ERROR ${payload?.optString("message")}")
@@ -403,3 +425,12 @@ internal fun castEndOf(message: JSONObject, streamId: String, roomIp: String): C
         else -> null
     }
 }
+
+/**
+ * Whether [error], a failed `PLAYBACK_RESULTS` entry's message, says core no longer has stream
+ * [streamId] (core's `Stream not found: <id>`). Core tells a cast its stream ended with `ended`,
+ * but a connection that falls behind core's events misses it and core does not send it again;
+ * this is the cast's other way to learn it.
+ */
+internal fun streamGone(error: String?, streamId: String): Boolean =
+    streamId.isNotEmpty() && error == "Stream not found: $streamId"

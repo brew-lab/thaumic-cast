@@ -3,7 +3,9 @@ package com.thaumiccast.android.cast
 import com.thaumiccast.android.rooms.ChosenRoom
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CastEndTest {
@@ -83,6 +85,28 @@ class CastEndTest {
         assertNull(castEndOf(volume, ours, office))
         assertNull(castEndOf(stopped(office, "source_changed").put("category", "sonos"), ours, office))
         assertNull(castEndOf(stopped(office, null).put("type", "playbackStarted"), ours, office))
+    }
+}
+
+class StreamGoneTest {
+    private val ours = "69f501c2-0000-4000-8000-000000000000"
+
+    @Test
+    fun `core refusing the move because it has no such stream means the stream is gone`() {
+        assertTrue(streamGone("Stream not found: $ours", ours))
+    }
+
+    @Test
+    fun `any other failure is only a failed move`() {
+        assertFalse(streamGone("Stream not found: another-stream", ours))
+        assertFalse(streamGone("SetAVTransportURI failed: timed out", ours))
+        assertFalse(streamGone("", ours))
+        assertFalse(streamGone(null, ours))
+    }
+
+    @Test
+    fun `nothing is gone before the stream has an id`() {
+        assertFalse(streamGone("Stream not found: ", ""))
     }
 }
 
