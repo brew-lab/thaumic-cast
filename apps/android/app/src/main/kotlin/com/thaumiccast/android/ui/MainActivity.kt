@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity() {
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this)?.id) }
                 var noRoomYet by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(rooms) { RoomChoice.refresh(this@MainActivity, rooms) }
+                // The picker follows each change to the cast, so a failed move shows the room
+                // that still plays.
+                LaunchedEffect(cast) { cast.room?.let { chosen = it.id } }
                 CastScreen(
                     rooms = rooms,
                     chosen = chosen,

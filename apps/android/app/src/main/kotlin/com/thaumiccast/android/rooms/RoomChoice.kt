@@ -28,13 +28,16 @@ object RoomChoice {
     }
 
     /** Chooses [room], and returns it as chosen. */
-    fun set(context: Context, room: Room): ChosenRoom {
+    fun set(context: Context, room: Room): ChosenRoom =
+        ChosenRoom(room.id, room.name, room.ip).also { set(context, it) }
+
+    /** Chooses [room]. */
+    fun set(context: Context, room: ChosenRoom) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit {
             putString(ID, room.id)
             putString(NAME, room.name)
             putString(IP, room.ip)
         }
-        return ChosenRoom(room.id, room.name, room.ip)
     }
 
     /** Keeps the chosen room's name and address up to date with [rooms], if it is among them. */

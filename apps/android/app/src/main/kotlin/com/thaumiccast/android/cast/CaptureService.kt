@@ -28,6 +28,7 @@ import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.ui.MainActivity
 
 /**
@@ -110,15 +111,18 @@ class CaptureService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thaumic:cast")
             .apply { acquire(WAKE_LOCK_MAX_MS) }
         CastState.starting(chosen)
-        connect(chosen)
+        connect()
         capturing = true
         rec.startRecording()
         reader = Thread({ readLoop(rec) }, "capture").apply { start() }
         requestTileUpdate()
     }
 
-    /** Holds core for the cast and, once it listens, starts a [StreamSender] to it. */
-    private fun connect(chosen: ChosenRoom) {
+    /**
+     * Holds core for the cast and, once it listens, starts a [StreamSender] to the room chosen
+     * by then, which a [move] while core starts may have changed.
+     */
+    private fun connect() {
         val gen = generation
         holdsCore = true
         CoreHost.acquire(this, CORE_HOLDER)
@@ -129,7 +133,8 @@ class CaptureService : Service() {
                     stop(CastProblem.CAST_FAILED)
                     return@post
                 }
-                sender = StreamSender(core, chosen, senderEvents(gen)).also { it.start() }
+                val target = room ?: return@post
+                sender = StreamSender(core, target, senderEvents(gen)).also { it.start() }
             }
         }
     }
@@ -143,6 +148,18 @@ class CaptureService : Service() {
         override fun failed(problem: CastProblem) {
             main.post { if (gen == generation) stop(problem) }
         }
+
+        override fun moveFailed(room: ChosenRoom) {
+            main.post { if (gen == generation) stayIn(room) }
+        }
+    }
+
+    /** A move did not play, and the cast stays in [playing]: choose that room again. */
+    private fun stayIn(playing: ChosenRoom) {
+        room = playing
+        RoomChoice.set(this, playing)
+        updateNotification(playing)
+        CastState.moveFailed(playing)
     }
 
     /** Plays the live cast in the room in [intent] instead. */
@@ -151,7 +168,9 @@ class CaptureService : Service() {
         if (room == null || next.id == room?.id) return
         room = next
         updateNotification(next)
+        // Before core is ready there is no sender: connect() starts it with this room.
         sender?.moveTo(next)
+        if (CastState.flow.value.phase == CastPhase.STARTING) CastState.starting(next)
     }
 
     @SuppressLint("MissingPermission") // ConsentActivity has RECORD_AUDIO before this starts.
