@@ -31,6 +31,7 @@ import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.ui.MainActivity
 
 /**
@@ -40,10 +41,10 @@ import com.thaumiccast.android.ui.MainActivity
  * [ConsentActivity] starts it with the system's capture consent. It holds [CoreHost] for the
  * cast, captures with `AudioPlaybackCapture` (media, game and unknown usages from every app that
  * allows capture, never this app's own), and hands 20 ms frames to a [StreamSender]. A partial
- * wake lock keeps the phone serving the stream with the screen off. The cast ends from the
- * notification, the tile or the screen ([stopIntent]), when the system revokes the projection,
- * or when the sender says it cannot go on. Every method runs on the main thread except the
- * capture loop.
+ * wake lock keeps the phone serving the stream with the screen off. The room's level goes to
+ * [CastVolume]. The cast ends from the notification, the tile or the screen ([stopIntent]), when
+ * the system revokes the projection, or when the sender says it cannot go on. Every method runs
+ * on the main thread except the capture loop.
  */
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -139,7 +140,9 @@ class CaptureService : Service() {
                     return@post
                 }
                 val target = room ?: return@post
-                sender = StreamSender(core, target, senderEvents(gen)).also { it.start() }
+                val next = StreamSender(core, target, senderEvents(gen)).also { it.start() }
+                sender = next
+                CastVolume.attach(next::setVolume)
             }
         }
     }
@@ -147,7 +150,15 @@ class CaptureService : Service() {
     /** The sender's events, for the cast numbered [gen], brought to the main thread. */
     private fun senderEvents(gen: Int) = object : StreamSender.Events {
         override fun playing(room: ChosenRoom) {
-            main.post { if (gen == generation) CastState.playing(room) }
+            main.post {
+                if (gen != generation) return@post
+                CastState.playing(room)
+                CastVolume.track(room.ip, fixed = Rooms.list.value.firstOrNull { it.id == room.id }?.fixed == true)
+            }
+        }
+
+        override fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
+            main.post { if (gen == generation) CastVolume.heard(ip, volume, fixed) }
         }
 
         override fun failed(problem: CastProblem) {
@@ -262,6 +273,7 @@ class CaptureService : Service() {
         runCatching { record?.stop() }
         reader?.join(READER_JOIN_MS)
         reader = null
+        CastVolume.ended()
         sender?.stop()
         sender = null
         if (holdsCore) {
