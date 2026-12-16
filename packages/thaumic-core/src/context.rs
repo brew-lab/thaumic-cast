@@ -5,6 +5,7 @@
 //! deployment) and auto-detection (for desktop app).
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use local_ip_address::list_afinet_netifas;
@@ -30,6 +31,8 @@ pub struct NetworkContext {
     pub port: Arc<RwLock<u16>>,
     /// Notifier signaled when port is assigned.
     pub port_notify: Arc<Notify>,
+    /// Whether the server has bound its port ([`Self::set_port`] was called).
+    bound: Arc<AtomicBool>,
     /// IP address that Sonos speakers can reach us at.
     pub local_ip: Arc<RwLock<String>>,
     /// IP detector for checking network changes (auto-detect mode only).
@@ -51,6 +54,7 @@ impl NetworkContext {
         Self {
             port: Arc::new(RwLock::new(bind_port)),
             port_notify: Arc::new(Notify::new()),
+            bound: Arc::new(AtomicBool::new(false)),
             local_ip: Arc::new(RwLock::new(advertise_ip.to_string())),
             ip_detector: None,
         }
@@ -79,6 +83,7 @@ impl NetworkContext {
         Ok(Self {
             port: Arc::new(RwLock::new(preferred_port)),
             port_notify: Arc::new(Notify::new()),
+            bound: Arc::new(AtomicBool::new(false)),
             local_ip: Arc::new(RwLock::new(local_ip)),
             ip_detector: Some(ip_detector),
         })
@@ -124,6 +129,7 @@ impl NetworkContext {
                 Ok(Self {
                     port: Arc::new(RwLock::new(preferred_port)),
                     port_notify: Arc::new(Notify::new()),
+                    bound: Arc::new(AtomicBool::new(false)),
                     local_ip: Arc::new(RwLock::new(fallback.to_string())),
                     ip_detector: Some(ip_detector),
                 })
@@ -232,10 +238,30 @@ impl NetworkContext {
         self.local_ip.read().clone()
     }
 
-    /// Sets the port and notifies waiters.
+    /// Sets the port the server bound, and wakes [`Self::wait_until_bound`].
     pub fn set_port(&self, port: u16) {
         *self.port.write() = port;
+        self.bound.store(true, Ordering::Release);
         self.port_notify.notify_waiters();
+    }
+
+    /// Waits until the server has bound its port ([`Self::set_port`]), returning at once if
+    /// it already has.
+    ///
+    /// [`Notify::notify_waiters`] wakes only tasks already waiting, so the flag is checked
+    /// after registering for the wakeup: a bind that lands in between is never missed. Before
+    /// the bind the port may hold only the preferred one, which the server may not get, so it
+    /// is no signal on its own.
+    pub async fn wait_until_bound(&self) {
+        loop {
+            let notified = self.port_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.bound.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// Updates the local IP address.
@@ -597,6 +623,50 @@ impl UrlBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_bind_before_the_wait_is_not_missed() {
+        // A fast start: the server binds before the topology monitor first waits.
+        let network = NetworkContext::for_test();
+        network.set_port(49400);
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            network.wait_until_bound(),
+        )
+        .await
+        .expect("the wait missed a bind that had already happened");
+    }
+
+    #[tokio::test]
+    async fn a_bind_during_the_wait_ends_it() {
+        let network = NetworkContext::for_test();
+        let waiting = {
+            let network = network.clone();
+            tokio::spawn(async move { network.wait_until_bound().await })
+        };
+        tokio::task::yield_now().await;
+        network.set_port(49400);
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .expect("the wait did not end on the bind")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_preferred_port_alone_is_not_a_bind() {
+        // Desktop starts with its preferred port set; the server may bind another.
+        let network = NetworkContext::explicit(49400, IpAddr::V4(Ipv4Addr::LOCALHOST));
+
+        let waited = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            network.wait_until_bound(),
+        )
+        .await;
+
+        assert!(waited.is_err(), "the wait ended before the server bound");
+    }
 
     struct MockIpDetector {
         ip: String,
