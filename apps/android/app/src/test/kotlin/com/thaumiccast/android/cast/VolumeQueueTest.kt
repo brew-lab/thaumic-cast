@@ -1,0 +1,85 @@
+package com.thaumiccast.android.cast
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class VolumeQueueTest {
+    @Test
+    fun `sends the first command at once`() {
+        val queue = VolumeQueue()
+        assertEquals(VolumeCommand("a", 10), queue.offer(VolumeCommand("a", 10)))
+    }
+
+    @Test
+    fun `holds commands while one is in flight and keeps only the newest level`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 10))
+        assertNull(queue.offer(VolumeCommand("a", 12)))
+        assertNull(queue.offer(VolumeCommand("a", 14)))
+        assertNull(queue.offer(VolumeCommand("a", 16)))
+        assertEquals(VolumeCommand("a", 16), queue.answered())
+        assertNull(queue.answered())
+    }
+
+    @Test
+    fun `an ask never replaces a waiting set`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 10))
+        queue.offer(VolumeCommand("a", 20))
+        queue.offer(VolumeCommand("a", null))
+        assertEquals(VolumeCommand("a", 20), queue.answered())
+    }
+
+    @Test
+    fun `a set replaces a waiting ask`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", null))
+        queue.offer(VolumeCommand("a", null))
+        queue.offer(VolumeCommand("a", 30))
+        assertEquals(VolumeCommand("a", 30), queue.answered())
+    }
+
+    @Test
+    fun `speakers wait in the order they were first offered`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 1))
+        queue.offer(VolumeCommand("b", null))
+        queue.offer(VolumeCommand("c", 3))
+        queue.offer(VolumeCommand("b", 2))
+        assertEquals(VolumeCommand("b", 2), queue.answered())
+        assertEquals(VolumeCommand("c", 3), queue.answered())
+        assertNull(queue.answered())
+    }
+
+    @Test
+    fun `holding a key keeps at most one command in flight`() {
+        val queue = VolumeQueue()
+        var inFlight = 0
+        var maxInFlight = 0
+        repeat(100) { press ->
+            if (queue.offer(VolumeCommand("a", press)) != null) inFlight++
+            maxInFlight = maxOf(maxInFlight, inFlight)
+            if (press % 10 == 9) {
+                inFlight--
+                if (queue.answered() != null) inFlight++
+            }
+        }
+        assertEquals(1, maxInFlight)
+    }
+
+    @Test
+    fun `an answer with nothing in flight sends nothing`() {
+        assertNull(VolumeQueue().answered())
+    }
+
+    @Test
+    fun `clear forgets the waiting commands and the one in flight`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 1))
+        queue.offer(VolumeCommand("a", 2))
+        queue.clear()
+        assertNull(queue.answered())
+        assertEquals(VolumeCommand("a", 3), queue.offer(VolumeCommand("a", 3)))
+    }
+}

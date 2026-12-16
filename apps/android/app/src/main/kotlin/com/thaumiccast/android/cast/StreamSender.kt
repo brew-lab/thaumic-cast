@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,8 +33,9 @@ const val START_LIMIT = 30
  * Once core has the first frame (`STREAM_READY`) it plays the stream in [room] with
  * `START_PLAYBACK`, no louder than [START_LIMIT]. [moveTo] plays it in another room and then
  * stops the one before, so one room plays at a time; a move that does not play leaves the cast
- * where it was. [events] hears when a room plays, when a move fails and when the cast cannot go
- * on; it is called on OkHttp's threads.
+ * where it was. [setVolume] sets the playing room's level, merged by a [VolumeQueue]. [events]
+ * hears when a room plays, when a move fails, each level core reports and when the cast cannot
+ * go on; it is called on OkHttp's threads.
  */
 internal class StreamSender(
     private val core: CoreAddress,
@@ -50,6 +52,13 @@ internal class StreamSender(
 
         /** A move to another room did not play; the cast goes on in [room], which still plays. */
         fun moveFailed(room: ChosenRoom)
+
+        /**
+         * Core reported [ip]'s level: the answer to a volume command, or a change made on the
+         * Sonos side (the Sonos app, the speaker's buttons). [fixed] is null when it did not say
+         * whether the output is fixed.
+         */
+        fun levelHeard(ip: String, volume: Int, fixed: Boolean?)
     }
 
     private val heartbeat = Executors.newSingleThreadScheduledExecutor { Thread(it, "cast-heartbeat") }
@@ -64,6 +73,8 @@ internal class StreamSender(
     private var target = room
     private var playing: ChosenRoom? = null
     private var calls = 0
+    private val volumes = VolumeQueue()
+    private var resync: ScheduledFuture<*>? = null
 
     /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
     fun start() {
@@ -99,9 +110,32 @@ internal class StreamSender(
         if (now) play(room)
     }
 
+    /**
+     * Sets [ip]'s Sonos level to [volume] (0-100) with `SET_VOLUME`, merged with the changes
+     * before it. Once changes stop for [CastVolume.ECHO_MS] it asks for the level, as levels
+     * heard meanwhile were taken as echoes and a set may have failed.
+     *
+     * @return false when the connection has gone, so nothing will be sent.
+     */
+    fun setVolume(ip: String, volume: Int): Boolean = synchronized(lock) {
+        if (!volumeCommand(VolumeCommand(ip, volume))) return false
+        resync?.cancel(false)
+        resync = runCatching {
+            heartbeat.schedule(
+                { synchronized(lock) { volumeCommand(VolumeCommand(ip, null)) } },
+                CastVolume.ECHO_MS,
+                TimeUnit.MILLISECONDS,
+            )
+        }.getOrNull() // Rejected only once stopped.
+        true
+    }
+
     /** Closes the connection; core ends the stream, and the room stops, when it goes. */
     fun stop() {
-        synchronized(lock) { stopped = true }
+        synchronized(lock) {
+            stopped = true
+            volumes.clear()
+        }
         ready = false
         heartbeat.shutdownNow()
         socket?.close(NORMAL_CLOSURE, "cast stopped")
@@ -158,11 +192,44 @@ internal class StreamSender(
             )
         }
         events.playing(room)
+        // The volume keys wait for the room's level, which core may have just lowered to the
+        // start limit: ask for it.
+        synchronized(lock) { volumeCommand(VolumeCommand(room.ip, null)) }
     }
 
-    /** Sends one `{type, payload}` control message. */
-    private fun send(type: String, payload: JSONObject) {
-        socket?.send(JSONObject().put("type", type).put("payload", payload).toString())
+    /**
+     * Queues [command] and sends it, or the next one, if none is in flight. Under lock.
+     *
+     * @return false when the cast has stopped or the connection has gone.
+     */
+    private fun volumeCommand(command: VolumeCommand): Boolean {
+        if (stopped || socket == null) return false
+        volumes.offer(command)?.let(::sendVolume)
+        return true
+    }
+
+    /** Core answered the volume command in flight: sends the next, if any. Under lock. */
+    private fun volumeAnswered() {
+        volumes.answered()?.let(::sendVolume)
+    }
+
+    /** Sends [command]; if it cannot go, forgets every waiting one. Under lock. */
+    private fun sendVolume(command: VolumeCommand) {
+        val sent = if (command.volume == null) {
+            send("GET_VOLUME", JSONObject().put("ip", command.ip))
+        } else {
+            send("SET_VOLUME", JSONObject().put("ip", command.ip).put("volume", command.volume))
+        }
+        if (!sent) volumes.clear()
+    }
+
+    /** Sends one `{type, payload}` control message. @return false when it cannot be sent. */
+    private fun send(type: String, payload: JSONObject): Boolean =
+        socket?.send(JSONObject().put("type", type).put("payload", payload).toString()) == true
+
+    /** Passes a level core reported on, if it is one. */
+    private fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
+        if (ip.isNotEmpty() && volume >= 0) events.levelHeard(ip, volume, fixed)
     }
 
     /** The connection went: unless the cast was stopped, it cannot go on. */
@@ -229,6 +296,21 @@ internal class StreamSender(
                 "PLAYBACK_ERROR" -> {
                     Log.w(TAG, "cast: PLAYBACK_ERROR ${payload?.optString("message")}")
                     answered(payload?.optString("callId"), null, false)
+                }
+                "VOLUME_STATE" -> {
+                    payload?.let { levelHeard(it.optString("ip"), it.optInt("volume", -1), null) }
+                    synchronized(lock) { volumeAnswered() }
+                }
+                // A change on the Sonos side. A room's own level (`own`) is not the one a lone
+                // room's SET_VOLUME and GET_VOLUME use, which is its group's.
+                "groupVolume" -> if (message.optString("category") == "sonos" && !message.optBoolean("own")) {
+                    val fixed = if (message.has("fixed")) message.optBoolean("fixed") else null
+                    levelHeard(message.optString("speakerIp"), message.optInt("volume", -1), fixed)
+                }
+                // ERROR names no command; if a volume command is in flight, it is its answer.
+                "ERROR" -> {
+                    Log.w(TAG, "cast: ERROR ${payload?.optString("message")}")
+                    synchronized(lock) { volumeAnswered() }
                 }
             }
         }
