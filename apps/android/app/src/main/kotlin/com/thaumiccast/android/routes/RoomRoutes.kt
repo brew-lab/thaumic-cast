@@ -48,7 +48,7 @@ fun roomIdOf(routeId: String): String? = routeId.takeIf { it.startsWith(ROUTE_PR
  * @property name the room's name.
  * @property groupedWith the other rooms in its Sonos group, for the route's description.
  * @property playing the cast plays there.
- * @property connecting a switcher request for this room waits on consent or on the room starting.
+ * @property connecting a switcher request to move the cast here waits for the room to play.
  * @property volume its level, when the switcher may change it (the cast's room, with its level
  *   known and not fixed); null for no slider.
  */

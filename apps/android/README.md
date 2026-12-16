@@ -14,10 +14,10 @@ itself, over JNI, and the speakers fetch the stream from the phone.
 - **System controls:** the cast's one notification is its media card (`cast/CastMediaSession.kt`),
   with Stop. The volume keys and the volume panel move the room's Sonos level, 2 a press, once
   core has reported it (`cast/CastVolume.kt`). The rooms are media routes
-  (`routes/RoomRouteProvider.kt`) in Thaumic's own output switcher, opened from the card or, on
-  Android 14 and up, from the screen: choosing a room moves the cast, or with no cast and the
-  screen open, asks for consent and starts one. Android lists the rooms in no other app's
-  switcher, and opens the consent screen only while a Thaumic screen shows.
+  (`routes/RoomRouteProvider.kt`) in Thaumic's own output switcher, opened from the card during a
+  cast: choosing a room moves the cast there. A cast starts from the screen or the tile (a long
+  press on the tile opens the screen to choose a room). Android lists the rooms in no other
+  app's switcher.
 
 The package and application id are `com.thaumiccast.android`. Requires Android 10 (API 29) or
 later.

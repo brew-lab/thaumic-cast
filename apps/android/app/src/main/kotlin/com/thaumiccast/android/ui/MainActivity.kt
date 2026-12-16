@@ -1,15 +1,12 @@
 package com.thaumiccast.android.ui
 
 import android.content.Intent
-import android.media.MediaRouter2
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,7 +20,6 @@ import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
-import com.thaumiccast.android.routes.RoomScan
 import com.thaumiccast.android.ui.theme.DsTheme
 
 /**
@@ -31,13 +27,10 @@ import com.thaumiccast.android.ui.theme.DsTheme
  *
  * While it shows, it holds the embedded core ([CoreHost]), so rooms are found before a cast.
  * That needs the Local network permission, which it asks for on its first start; once refused
- * for good, its button opens the app's settings instead. While it shows it also asks for rooms
- * as media routes ([RoomScan]), so the output switcher it opens (Android 14 and up) lists them,
- * and counts as a showing screen ([Screens]), so a room chosen there can ask for consent.
+ * for good, its button opens the app's settings instead.
  */
 class MainActivity : ComponentActivity() {
     private var holdsCore = false
-    private var scan: AutoCloseable? = null
     private var networkAllowed by mutableStateOf(false)
     private var askedForNetwork = false
     private var refusedForGood = false
@@ -84,7 +77,6 @@ class MainActivity : ComponentActivity() {
                     },
                     onStop = { startService(CaptureService.stopIntent(this, "app")) },
                     onAllowNetwork = ::allowNetwork,
-                    onOpenSwitcher = if (Build.VERSION.SDK_INT >= 34) ::openSwitcher else null,
                 )
             }
         }
@@ -92,8 +84,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Screens.shown()
-        if (Build.VERSION.SDK_INT >= 30) scan = RoomScan(this)
         networkAllowed = LocalNetwork.allowed(this)
         if (networkAllowed) {
             holdCore()
@@ -104,9 +94,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        scan?.close()
-        scan = null
-        Screens.hidden()
         if (holdsCore) {
             holdsCore = false
             CoreHost.screenHidden(SCREEN)
@@ -122,12 +109,6 @@ class MainActivity : ComponentActivity() {
     /** Holds core for this screen, once: a second hold would outlive [onStop]. */
     private fun holdCore() {
         if (!holdsCore) holdsCore = CoreHost.screenShown(this, SCREEN)
-    }
-
-    /** Opens Android's output switcher for the app, where the rooms show as routes. */
-    @RequiresApi(34)
-    private fun openSwitcher() {
-        MediaRouter2.getInstance(this).showSystemOutputSwitcher()
     }
 
     /** Asks for the Local network permission, or opens the app's settings once asking is over. */

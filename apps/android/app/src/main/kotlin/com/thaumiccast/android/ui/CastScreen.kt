@@ -43,8 +43,6 @@ import com.thaumiccast.android.words
  * @param cast the cast now.
  * @param networkAllowed whether the app may reach the LAN.
  * @param noRoomYet Cast was pressed with no room chosen.
- * @param onOpenSwitcher opens Android's output switcher, where the rooms are listed too; null
- *   where Android has no way to open it (before Android 14), which hides its button.
  */
 @Composable
 fun CastScreen(
@@ -57,7 +55,6 @@ fun CastScreen(
     onCast: () -> Unit,
     onStop: () -> Unit,
     onAllowNetwork: () -> Unit,
-    onOpenSwitcher: (() -> Unit)?,
 ) {
     val c = LocalDsColors.current
     val words = words()
@@ -99,9 +96,6 @@ fun CastScreen(
                 DsButton(words.stopCast, onStop, Modifier.fillMaxWidth())
             } else {
                 DsButton(words.startCasting, onCast, Modifier.fillMaxWidth())
-            }
-            if (networkAllowed && onOpenSwitcher != null) {
-                DsButton(words.outputSwitcherOpen, onOpenSwitcher, Modifier.fillMaxWidth(), kind = ButtonKind.QUIET)
             }
         }
     }
