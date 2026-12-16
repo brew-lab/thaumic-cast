@@ -8,6 +8,8 @@
  * - Extension: `package.json` → `manifest.json`
  * - Server: `package.json` → `Cargo.toml`
  * - Core: `package.json` → `Cargo.toml`
+ * - Android: `package.json` → `build.gradle.kts` (`versionName`, and `versionCode` worked out
+ *   from it), and the native library's `Cargo.toml`
  * - Every Cargo package above: `Cargo.toml` → its `[[package]]` entry in `Cargo.lock`
  *   (so `cargo build --locked` passes after a release)
  * - Protocol: `package.json` → `websocket.ts`, `protocol_constants.rs`
@@ -48,6 +50,12 @@ function cargoLockVersionRegex(name: string): RegExp {
  */
 const TS_PROTOCOL_VERSION_REGEX =
   /^(export const PROTOCOL_VERSION = )(['"])([^'"]+)\2( as const;)/m;
+
+/** Matches `versionName = "…"` in the Android app's `build.gradle.kts`. */
+const GRADLE_VERSION_NAME_REGEX = /^(\s*versionName = ")([^"]+)(")/m;
+
+/** Matches `versionCode = …` in the Android app's `build.gradle.kts`. */
+const GRADLE_VERSION_CODE_REGEX = /^(\s*versionCode = )(\d+)$/m;
 
 /** Matches the `PROTOCOL_VERSION` constant in `thaumic-core`'s `protocol_constants.rs`. */
 const RUST_PROTOCOL_VERSION_REGEX = /^(pub const PROTOCOL_VERSION: &str = ")([^"]+)(";)/m;
@@ -222,6 +230,59 @@ function syncServerVersion(): void {
 }
 
 /**
+ * The Android `versionCode` for `version` (`major.minor.patch`): major × 10000 + minor × 100 +
+ * patch, so it rises with every release, as Google Play requires.
+ *
+ * @param version - The app's semver version
+ * @returns The version code
+ * @throws {Error} If the version is not plain `major.minor.patch`, or minor or patch passes 99
+ */
+function androidVersionCode(version: string): number {
+  const match = version.match(/^(\d+)\.(\d+)\.(\d+)$/);
+  if (!match) {
+    throw new Error(`android: version ${version} is not major.minor.patch`);
+  }
+  const [major, minor, patch] = match.slice(1).map(Number);
+  if (minor > 99 || patch > 99) {
+    throw new Error(
+      `android: minor and patch must stay under 100 for the version code (${version})`,
+    );
+  }
+  return major * 10_000 + minor * 100 + patch;
+}
+
+/**
+ * Syncs the Android app version from `package.json` to `build.gradle.kts` (`versionName` and
+ * `versionCode`) and the native library's `Cargo.toml`.
+ */
+function syncAndroidVersion(): void {
+  const pkg = readJson<PackageJson>(join(ROOT, 'apps/android/package.json'));
+  const gradlePath = join(ROOT, 'apps/android/app/build.gradle.kts');
+  syncRegexFile({
+    filePath: gradlePath,
+    regex: GRADLE_VERSION_NAME_REGEX,
+    versionGroup: 2,
+    replaceTemplate: `$1${pkg.version}$3`,
+    target: pkg.version,
+    label: 'android (versionName)',
+  });
+  const code = String(androidVersionCode(pkg.version));
+  syncRegexFile({
+    filePath: gradlePath,
+    regex: GRADLE_VERSION_CODE_REGEX,
+    versionGroup: 2,
+    replaceTemplate: `$1${code}`,
+    target: code,
+    label: 'android (versionCode)',
+  });
+  syncCargoVersion(
+    join(ROOT, 'apps/android/native/Cargo.toml'),
+    pkg.version,
+    'android native (Cargo.toml)',
+  );
+}
+
+/**
  * Syncs the wire-protocol version from `packages/protocol/package.json` to the
  * two places it is hard-coded:
  *
@@ -269,6 +330,7 @@ try {
   syncExtensionVersion();
   syncServerVersion();
   syncCoreVersion();
+  syncAndroidVersion();
   syncProtocolVersion();
   console.log('Done.');
 } catch (err) {

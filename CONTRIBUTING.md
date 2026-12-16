@@ -111,6 +111,12 @@ so bumping any one of them automatically bumps the others to match. The
 `protocol`, `core`, and `shared` packages are independent and should be
 listed explicitly in the changeset when they change.
 
+The Android app (`@thaumic-cast/android`, `apps/android`) is independent too: it
+ships on its own through Google Play, so it is not in the `fixed` group. Its
+version in `apps/android/package.json` is copied into `build.gradle.kts`
+(`versionName`, and a `versionCode` of major × 10000 + minor × 100 + patch) and
+the native library's `Cargo.toml` by `sync-versions` at release time.
+
 When you change the wire format:
 
 1. Run `bun run changeset` to record the change (this creates a changeset file
