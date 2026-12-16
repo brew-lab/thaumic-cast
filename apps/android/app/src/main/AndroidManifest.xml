@@ -52,6 +52,20 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- The rooms as media routes, for the app's own output switcher (see RoomRouteProvider).
+             Android 10 has no MediaRouter2, so nothing binds it there. Exported with no
+             permission, as the platform's own providers are: there is no binding permission,
+             and the framework's binder refuses any caller but the system. -->
+        <service
+            android:name=".routes.RoomRouteProvider"
+            android:exported="true"
+            tools:ignore="ExportedService"
+            tools:targetApi="30">
+            <intent-filter>
+                <action android:name="android.media.MediaRoute2ProviderService" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".cast.CastTileService"
             android:exported="true"

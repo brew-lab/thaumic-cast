@@ -1,0 +1,176 @@
+package com.thaumiccast.android.cast
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.MediaMetadata
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.RequiresApi
+import com.thaumiccast.android.R
+import com.thaumiccast.android.Words
+import com.thaumiccast.android.routes.RoomScan
+import com.thaumiccast.android.routes.SESSION_ID
+import com.thaumiccast.android.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * The live cast's place in the system's media controls, from its start to its stop.
+ *
+ * A remote media session: its token on the cast's notification makes that notification the
+ * cast's media card, showing the room, with a Stop button. Its volume is the room's Sonos level
+ * ([CastVolume]), so the volume keys (a [CastVolume.STEP] a press) and the volume panel's slider
+ * move the room whenever Android gives them to the session: home and lock screen, screen off,
+ * and apps that do not claim the keys. Until the level is known, or when the output is fixed,
+ * the volume is fixed and the keys fall to the phone, as a step from a guess could make the room
+ * jump. On Android 11 and up its volume control id is [SESSION_ID], which pairs the card with the
+ * route provider's session, so the card's output chip names the room and opens a switcher
+ * listing the others; a [RoomScan] keeps the provider bound meanwhile.
+ *
+ * A music app takes the volume keys back each time it starts playing. When another player
+ * starts, the session moves from paused to playing to take them back again (playing to playing
+ * does not), which kept the keys with the cast on a Pixel even with a music app in front.
+ *
+ * Call everything on the main thread, and [release] once when the cast stops.
+ *
+ * @param stop stops the cast, from the card's Stop.
+ */
+internal class CastMediaSession(private val context: Context, private val stop: () -> Unit) {
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val session = MediaSession(context, SESSION_TAG)
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val scan: AutoCloseable? = if (Build.VERSION.SDK_INT >= 30) RoomScan(context) else null
+    private var knob: Knob? = null
+    private var title: String? = null
+    private var players = 0
+
+    private val reclaim = Runnable {
+        session.setPlaybackState(state(PlaybackState.STATE_PAUSED))
+        session.setPlaybackState(state(PlaybackState.STATE_PLAYING))
+    }
+
+    private val playersChanged = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+            if (configs.size > players) {
+                // Late enough that the other app's own move to playing has landed first.
+                main.removeCallbacks(reclaim)
+                main.postDelayed(reclaim, RECLAIM_DELAY_MS)
+            }
+            players = configs.size
+        }
+    }
+
+    /** The token for the cast notification's media style. */
+    val token: MediaSession.Token get() = session.sessionToken
+
+    init {
+        session.setCallback(
+            object : MediaSession.Callback() {
+                override fun onStop() = stop()
+
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    if (action == ACTION_STOP) stop()
+                }
+            },
+            main,
+        )
+        session.setSessionActivity(
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+        session.setPlaybackState(state(PlaybackState.STATE_PLAYING))
+        show(CastState.flow.value, CastVolume.flow.value)
+        session.isActive = true
+        scope.launch { combine(CastState.flow, CastVolume.flow, ::Pair).collect { (cast, level) -> show(cast, level) } }
+        players = audio.activePlaybackConfigurations.size
+        audio.registerAudioPlaybackCallback(playersChanged, main)
+    }
+
+    /** Ends the session and its card. */
+    fun release() {
+        scope.cancel()
+        audio.unregisterAudioPlaybackCallback(playersChanged)
+        main.removeCallbacks(reclaim)
+        scan?.close()
+        session.setPlaybackState(state(PlaybackState.STATE_STOPPED))
+        session.isActive = false
+        session.release()
+    }
+
+    /** Shows the cast's room as the card's title, and its level as the session's volume. */
+    private fun show(cast: CastState, level: CastLevel) {
+        val name = cast.room?.name.orEmpty()
+        if (name != title) {
+            title = name
+            session.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, name)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, Words(context.resources).castingPhoneAudio)
+                    .build(),
+            )
+        }
+        val type = if (level.adjustable) VolumeProvider.VOLUME_CONTROL_ABSOLUTE else VolumeProvider.VOLUME_CONTROL_FIXED
+        val volume = level.volume ?: 0
+        val now = knob
+        if (now == null || now.volumeControl != type) {
+            knob = (if (Build.VERSION.SDK_INT >= 30) Knob(type, volume, SESSION_ID) else Knob(type, volume))
+                .also(session::setPlaybackToRemote)
+        } else if (now.currentVolume != volume) {
+            now.currentVolume = volume
+        }
+    }
+
+    private fun state(state: Int): PlaybackState = PlaybackState.Builder()
+        .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+        .setActions(PlaybackState.ACTION_STOP)
+        // The card shows custom actions as buttons (Android 13 and up); ACTION_STOP has none.
+        .addCustomAction(
+            PlaybackState.CustomAction.Builder(ACTION_STOP, Words(context.resources).stopCast, R.drawable.ic_stop)
+                .build(),
+        )
+        .build()
+
+    /** The session's volume: each change goes to the room through [CastVolume]. */
+    private inner class Knob : VolumeProvider {
+        constructor(type: Int, volume: Int) : super(type, CastVolume.MAX, volume)
+
+        @RequiresApi(30)
+        constructor(type: Int, volume: Int, id: String) : super(type, CastVolume.MAX, volume, id)
+
+        override fun onSetVolumeTo(volume: Int) {
+            // Refused (no level yet, or no connection): the slider goes back.
+            if (!CastVolume.set(volume)) currentVolume = CastVolume.flow.value.volume ?: 0
+        }
+
+        override fun onAdjustVolume(direction: Int) {
+            when (direction) {
+                AudioManager.ADJUST_RAISE -> CastVolume.step(raise = true)
+                AudioManager.ADJUST_LOWER -> CastVolume.step(raise = false)
+                // ADJUST_SAME opens the panel; mute is not offered yet.
+            }
+        }
+    }
+
+    private companion object {
+        const val SESSION_TAG = "thaumic-cast"
+        const val ACTION_STOP = "stop"
+        const val RECLAIM_DELAY_MS = 1_000L
+    }
+}
