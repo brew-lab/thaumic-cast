@@ -557,3 +557,121 @@ async fn a_renewal_refused_for_upnp_off_reports_the_subscription_lost() {
     })
     .await;
 }
+
+/// Starts stream `a` and then stream `b` on Kitchen, so the companion switches
+/// the room from one of its own streams to another. Returns `(a, b)`.
+async fn switch_kitchen_between_streams(sys: &TestSystem) -> (String, String) {
+    let a = sys.new_stream();
+    assert!(sys.start(&a, &["Kitchen"], false).await[0].success);
+    let b = sys.new_stream();
+    assert!(sys.start(&b, &["Kitchen"], false).await[0].success);
+    assert!(sys.session(&b, "Kitchen").is_some());
+    (a, b)
+}
+
+/// Sends Kitchen's AVTransport NOTIFY naming `uri` and waits until the
+/// processor has recorded it.
+async fn notify_kitchen(sys: &TestSystem, state: TransportState, uri: &str) {
+    let kitchen = sys.ip("Kitchen");
+    assert_eq!(
+        sys.fake.notify_av_transport(&kitchen, state, uri).await,
+        200
+    );
+    sys.events
+        .wait_for_sonos(|event| {
+            matches!(event, SonosEvent::TransportState { speaker_ip, current_uri: Some(current), .. }
+                if *speaker_ip == kitchen && current == uri)
+        })
+        .await;
+}
+
+/// How many source changes the processor has raised so far.
+fn source_changes(sys: &TestSystem) -> usize {
+    sys.events
+        .sonos_events()
+        .iter()
+        .filter(|event| matches!(event, SonosEvent::SourceChanged { .. }))
+        .count()
+}
+
+/// Proves: a NOTIFY that still names the stream the companion just switched a
+/// room away from (Sonos reporting the `Stop` for the old stream after the new
+/// one's `Play` was answered) is the switch itself, not the household taking
+/// the room: the new cast keeps the room and its stream. Switcher-8, 00:44:44.
+#[tokio::test]
+async fn a_late_notify_of_the_stream_a_room_was_switched_from_is_not_a_source_change() {
+    within("superseded echo", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let kitchen = sys.ip("Kitchen");
+        let (a, b) = switch_kitchen_between_streams(&sys).await;
+
+        notify_kitchen(&sys, TransportState::Stopped, &sys.speaker_uri(&a)).await;
+
+        assert_eq!(source_changes(&sys), 0, "{:?}", sys.events.sonos_events());
+        assert!(sys.session(&b, "Kitchen").is_some(), "the new cast keeps the room");
+        assert!(sys.coordinator().get_stream(&b).is_some(), "and its stream");
+        let stream_events = sys.events.stream_events();
+        assert!(!stream_events.iter().any(|event| matches!(event,
+            StreamEvent::PlaybackStopped { stream_id, .. } | StreamEvent::Ended { stream_id, .. }
+                if *stream_id == b)));
+        // The old cast was told it lost the room, as before.
+        assert!(stream_events.iter().any(|event| matches!(event,
+            StreamEvent::PlaybackStopped { stream_id, speaker_ip, reason: Some(SpeakerRemovalReason::SpeakerTakenOver), .. }
+                if *stream_id == a && *speaker_ip == kitchen)));
+    })
+    .await;
+}
+
+/// Proves: the allowance for a late NOTIFY of the old stream covers only that
+/// stream. Another source, or another companion's stream (a different server,
+/// or the same stream id on a different server), still ends the new cast.
+#[tokio::test]
+async fn after_a_switch_any_other_source_is_still_a_source_change() {
+    for case in ["spotify", "other server", "same id elsewhere"] {
+        within("other source after switch", async {
+            let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+            let (a, b) = switch_kitchen_between_streams(&sys).await;
+            let current = match case {
+                "spotify" => "x-sonos-spotify:spotify%3atrack%3a4uLU6hMCjMI75M1A2tKUQC".to_string(),
+                "other server" => {
+                    "http://192.168.1.99:49400/stream/0f4d3c2b-other/live.wav".to_string()
+                }
+                _ => {
+                    let ours = sys.speaker_uri(&a);
+                    let path = &ours[ours.find("/stream/").expect("a stream URI")..];
+                    format!("http://192.168.1.99:49400{path}")
+                }
+            };
+
+            notify_kitchen(&sys, TransportState::Playing, &current).await;
+
+            assert_eq!(source_changes(&sys), 1, "{case}");
+            assert!(sys.session(&b, "Kitchen").is_none(), "{case}");
+            sys.events
+                .wait_for_stream(|event| {
+                    matches!(event, StreamEvent::PlaybackStopped { stream_id, reason: Some(SpeakerRemovalReason::SourceChanged), .. }
+                        if *stream_id == b)
+                })
+                .await;
+        })
+        .await;
+    }
+}
+
+/// Proves: once the room reports the stream it was switched to, the old
+/// stream showing up again is a real change, not a late report of the switch.
+#[tokio::test]
+async fn the_old_stream_counts_as_a_source_change_once_the_room_has_caught_up() {
+    within("superseded echo cleared", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let (a, b) = switch_kitchen_between_streams(&sys).await;
+
+        notify_kitchen(&sys, TransportState::Playing, &sys.speaker_uri(&b)).await;
+        assert_eq!(source_changes(&sys), 0);
+
+        notify_kitchen(&sys, TransportState::Playing, &sys.speaker_uri(&a)).await;
+        assert_eq!(source_changes(&sys), 1);
+        assert!(sys.session(&b, "Kitchen").is_none());
+    })
+    .await;
+}

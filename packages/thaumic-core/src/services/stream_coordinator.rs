@@ -26,12 +26,11 @@ use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::types::TransportState;
-use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::SonosPlayback;
 use crate::state::{SonosState, StreamingConfig};
 use crate::stream::{
-    apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, AudioCodec,
-    AudioFormat, CleanupOrder, StreamMetadata, StreamRegistry, StreamState,
+    apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
+    AudioCodec, AudioFormat, CleanupOrder, StreamMetadata, StreamRegistry, StreamState,
 };
 use crate::utils::now_millis;
 
@@ -539,14 +538,41 @@ impl StreamCoordinator {
         if self.sessions.is_releasing(speaker_ip) {
             return None;
         }
-        self.sessions.get_by_speaker_ip(speaker_ip).map(|session| {
-            // x-rincon URIs are already in final form (for slaves)
-            if session.stream_url.starts_with("x-rincon:") {
-                session.stream_url
-            } else {
-                build_sonos_stream_uri(&session.stream_url, session.codec)
-            }
-        })
+        self.sessions
+            .get_by_speaker_ip(speaker_ip)
+            .map(|session| session.sonos_uri())
+    }
+
+    /// Whether an AVTransport NOTIFY from `speaker_ip` naming `current_uri` is
+    /// the speaker reporting, late, the stream the companion itself just
+    /// switched it away from (see `PlaybackSessionStore::supersede`).
+    ///
+    /// Sonos queues its events, so the NOTIFY for the `Stop` sent to the old
+    /// stream can arrive after the new stream's `Play` has been answered. It
+    /// describes the speaker before the switch, so it is no source change.
+    pub fn is_superseded_echo(&self, speaker_ip: &str, current_uri: &str) -> bool {
+        let echo = self.sessions.is_superseded_echo(speaker_ip, current_uri);
+        if echo {
+            log::info!(
+                "[GENA] Late NOTIFY of the stream {} was switched from ({}); not a source change",
+                speaker_ip,
+                current_uri
+            );
+        }
+        echo
+    }
+
+    /// Notes the track `speaker_ip` reports playing. Once it reports the
+    /// stream it is now expected to play, it has caught up with a switch, and
+    /// a later NOTIFY naming the stream it was switched from is a real source
+    /// change again (see [`Self::is_superseded_echo`]).
+    pub fn note_reported_track(&self, speaker_ip: &str, current_uri: &str) {
+        if self
+            .get_expected_stream(speaker_ip)
+            .is_some_and(|expected| same_stream(current_uri, &expected))
+        {
+            self.sessions.clear_superseded(speaker_ip);
+        }
     }
 
     /// Checks if a speaker IP is part of a synchronized multi-room playback session.
@@ -1560,12 +1586,11 @@ impl StreamCoordinator {
         // If so, we must explicitly stop the old playback first to avoid race conditions.
         // Without an explicit stop, Sonos may not cleanly switch sources when receiving
         // a new SetAVTransportURI while still consuming an active HTTP stream.
-        let existing_session = self
-            .sessions
-            .find_other_stream(speaker_ip, stream_id)
-            .map(|(key, session)| (key, session.stream_id, session.role));
+        let existing_session = self.sessions.find_other_stream(speaker_ip, stream_id);
 
-        if let Some((old_key, old_stream_id, old_role)) = existing_session {
+        if let Some((old_key, old_session)) = existing_session {
+            let old_stream_id = old_session.stream_id.clone();
+            let old_role = old_session.role;
             log::info!(
                 "Speaker {} switching from stream {} to {} - stopping old playback first",
                 speaker_ip,
@@ -1576,6 +1601,9 @@ impl StreamCoordinator {
             // Remove old session
             self.sessions
                 .remove(&old_key.stream_id, &old_key.speaker_ip);
+            // The speaker may report the stop for the old stream only after
+            // the new one has started; that report is ours, not a takeover.
+            self.sessions.supersede(&old_session);
 
             if old_role == GroupRole::Slave {
                 // A room following another cast's coordinator leaves its
@@ -1610,6 +1638,7 @@ impl StreamCoordinator {
                     speaker_ip,
                     e
                 );
+                self.sessions.clear_superseded(speaker_ip);
                 return outcome(
                     failed(
                         speaker_ip,
@@ -1676,6 +1705,7 @@ impl StreamCoordinator {
             }
             Err(e) => {
                 log::warn!("Failed to start playback on {}: {}", speaker_ip, e);
+                self.sessions.clear_superseded(speaker_ip);
                 let error = match e {
                     SoapError::UpnpDisabled => SPEAKERS_UPNP_DISABLED.to_string(),
                     e => e.to_string(),
@@ -1940,6 +1970,7 @@ impl StreamCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sonos::utils::build_sonos_stream_uri;
 
     // ─────────────────────────────────────────────────────────────────────────
     // x-rincon URI Handling Tests

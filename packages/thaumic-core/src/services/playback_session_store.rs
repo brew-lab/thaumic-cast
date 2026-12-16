@@ -8,7 +8,8 @@ use std::sync::Arc;
 use dashmap::{DashMap, DashSet};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use crate::stream::AudioCodec;
+use crate::sonos::utils::build_sonos_stream_uri;
+use crate::stream::{same_stream, AudioCodec};
 
 use super::regroup::OldGroup;
 
@@ -82,6 +83,19 @@ pub struct PlaybackSession {
     pub(crate) old_group: Option<OldGroup>,
 }
 
+impl PlaybackSession {
+    /// The URI the speaker was given for this session, as it reports it back
+    /// in `CurrentTrackURI`: the stream URI Sonos is given for a coordinator,
+    /// the `x-rincon:` URI for a slave.
+    pub(crate) fn sonos_uri(&self) -> String {
+        if self.stream_url.starts_with("x-rincon:") {
+            self.stream_url.clone()
+        } else {
+            build_sonos_stream_uri(&self.stream_url, self.codec)
+        }
+    }
+}
+
 /// Result of starting playback on a single speaker.
 /// Used for reporting per-speaker success/failure in multi-group casting.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -140,6 +154,15 @@ pub(crate) struct PlaybackSessionStore {
     /// own doing, not the household changing the source (see
     /// [`Self::release`]).
     releasing: DashMap<String, usize>,
+    /// Speakers the companion has switched from one of its own streams to
+    /// another, mapped to the URI of the stream they were switched from.
+    ///
+    /// Sonos queues its NOTIFYs, so the one reporting the `Stop` sent for the
+    /// old stream can land after the new stream's `Play` has been answered and
+    /// its session recorded. That NOTIFY names the old stream, which is not
+    /// the one now expected, and would otherwise read as the household taking
+    /// the room. See [`Self::supersede`].
+    superseded: DashMap<String, String>,
 }
 
 /// Held while the companion moves speakers off a stream itself; see
@@ -204,7 +227,37 @@ impl PlaybackSessionStore {
             speaker_starts: DashMap::new(),
             pending_starts: DashSet::new(),
             releasing: DashMap::new(),
+            superseded: DashMap::new(),
         }
+    }
+
+    /// Records that the companion is moving `session`'s speaker off that
+    /// session's stream to give it another, so a NOTIFY that still names the
+    /// old stream is known as the speaker reporting the switch late, not as a
+    /// source change (see [`Self::is_superseded_echo`]).
+    ///
+    /// Call it after the old session is removed (removal clears the mark).
+    /// The mark lasts until the speaker reports the stream it now has (see
+    /// [`Self::clear_superseded`]), its session is removed, or the start
+    /// fails.
+    pub(crate) fn supersede(&self, session: &PlaybackSession) {
+        self.superseded
+            .insert(session.speaker_ip.clone(), session.sonos_uri());
+    }
+
+    /// Whether `current_uri`, reported by `speaker_ip`, names the stream the
+    /// companion itself switched that speaker away from (see
+    /// [`Self::supersede`]). Segments of that stream count as the stream.
+    pub fn is_superseded_echo(&self, speaker_ip: &str, current_uri: &str) -> bool {
+        self.superseded
+            .get(speaker_ip)
+            .is_some_and(|old| same_stream(current_uri, old.value()))
+    }
+
+    /// Forgets that `speaker_ip` was switched off another stream: it has
+    /// reported the stream it has now, or no longer plays one of ours.
+    pub(crate) fn clear_superseded(&self, speaker_ip: &str) {
+        self.superseded.remove(speaker_ip);
     }
 
     /// Marks `ips` as being moved off their stream by the companion itself,
@@ -353,6 +406,7 @@ impl PlaybackSessionStore {
             // Only remove ip_index if it still points to this key
             self.ip_index
                 .remove_if(speaker_ip, |_, stored_key| *stored_key == key);
+            self.clear_superseded(speaker_ip);
         }
         removed
     }
@@ -397,6 +451,7 @@ impl PlaybackSessionStore {
             if let Some((_, session)) = self.sessions.remove(&key) {
                 self.ip_index
                     .remove_if(&key.speaker_ip, |_, stored_key| *stored_key == key);
+                self.clear_superseded(&key.speaker_ip);
                 removed.push(session);
             }
         }
@@ -946,5 +1001,55 @@ mod tests {
         let session = store.get_by_speaker_ip("192.168.1.100").unwrap();
         assert_eq!(session.role, GroupRole::Slave);
         assert_eq!(store.all_sessions().len(), 1);
+    }
+
+    /// A PCM coordinator session on `stream_id` as the companion records it:
+    /// the stream's base URL, which every segment matches by stream id.
+    fn pcm_session(stream_id: &str, speaker_ip: &str) -> PlaybackSession {
+        PlaybackSession {
+            stream_url: format!("http://192.168.1.2:49400/stream/{stream_id}/live"),
+            codec: AudioCodec::Pcm,
+            ..make_session(stream_id, speaker_ip, GroupRole::Coordinator)
+        }
+    }
+
+    #[test]
+    fn a_superseded_stream_is_recognised_by_stream_id_on_that_speaker_only() {
+        let store = PlaybackSessionStore::new();
+        store.supersede(&pcm_session("old", "192.168.1.100"));
+
+        for segment in ["live.wav", "live/1.wav"] {
+            let uri = format!("http://192.168.1.2:49400/stream/old/{segment}");
+            assert!(store.is_superseded_echo("192.168.1.100", &uri), "{uri}");
+            assert!(!store.is_superseded_echo("192.168.1.101", &uri), "{uri}");
+        }
+        for other in [
+            "http://192.168.1.2:49400/stream/new/live.wav",
+            "http://192.168.1.9:49400/stream/old/live.wav",
+            "x-rincon-queue:RINCON_100#0",
+        ] {
+            assert!(!store.is_superseded_echo("192.168.1.100", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn removing_the_speakers_session_or_clearing_forgets_the_superseded_stream() {
+        let old_uri = "http://192.168.1.2:49400/stream/old/live.wav";
+        let store = PlaybackSessionStore::new();
+
+        store.supersede(&pcm_session("old", "192.168.1.100"));
+        store.insert(pcm_session("new", "192.168.1.100"));
+        assert!(store.is_superseded_echo("192.168.1.100", old_uri));
+        store.remove("new", "192.168.1.100");
+        assert!(!store.is_superseded_echo("192.168.1.100", old_uri));
+
+        store.supersede(&pcm_session("old", "192.168.1.100"));
+        store.insert(pcm_session("new", "192.168.1.100"));
+        store.remove_all_for_stream("new");
+        assert!(!store.is_superseded_echo("192.168.1.100", old_uri));
+
+        store.supersede(&pcm_session("old", "192.168.1.100"));
+        store.clear_superseded("192.168.1.100");
+        assert!(!store.is_superseded_echo("192.168.1.100", old_uri));
     }
 }
