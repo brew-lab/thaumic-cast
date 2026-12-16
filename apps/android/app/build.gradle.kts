@@ -83,7 +83,8 @@ dependencies {
 /**
  * Builds the embedded core (the workspace crate `thaumic-android`) with cargo-ndk, one .so per
  * ABI, into [outDir]. Cargo works out what changed, so the task always runs and is a no-op when
- * nothing did.
+ * nothing did. `--locked`: the build never rewrites Cargo.lock; after a dependency change, run
+ * `cargo update -p <crate>` first.
  */
 abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     /** Where cargo-ndk writes `<abi>/libthaumic_android.so`. */
@@ -116,7 +117,7 @@ abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : 
                 listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
                     listOf(
                         "-P", "29", "-o", outDir.get().asFile.absolutePath,
-                        "build", "-p", "thaumic-android", "--profile", profile.get(),
+                        "build", "--locked", "-p", "thaumic-android", "--profile", profile.get(),
                     ),
             )
         }
