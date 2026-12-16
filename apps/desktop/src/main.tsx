@@ -1,5 +1,5 @@
 // The cascade layer order comes first, before any component's CSS (packages/ui/DESIGN.md
-// F-layers); then the design tokens, their repeat for WebKit without light-dark() (macOS 13,
+// F-layers); then the design tokens, their repeat for WebKit without light-dark() (Safari 16.4,
 // WebKitGTK 2.44), the heading face, the base layer (the theme switch, the focus ring, reduced
 // motion), the shared keyframes and the utilities.
 import '@thaumic-cast/ui/layers.css';
@@ -19,6 +19,8 @@ import { initLanguage } from './lib/i18n';
 
 import { App } from './App';
 import { initTheme } from './lib/theme';
+import { meetsEngineFloor } from './lib/engine-floor';
+import { EngineTooOld } from './views/EngineTooOld';
 
 const log = createLogger('Main');
 
@@ -28,10 +30,16 @@ const log = createLogger('Main');
 initTheme();
 initLanguage();
 
+// Below the WebKit floor the design system draws a broken window, so say what to update
+// instead (lib/engine-floor.ts). The window is still shown, or the user would see nothing.
 render(
-  <AnnouncerProvider>
-    <App />
-  </AnnouncerProvider>,
+  meetsEngineFloor() ? (
+    <AnnouncerProvider>
+      <App />
+    </AnnouncerProvider>
+  ) : (
+    <EngineTooOld />
+  ),
   document.getElementById('app')!,
 );
 

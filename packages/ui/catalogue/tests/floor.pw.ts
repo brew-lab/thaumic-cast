@@ -2,7 +2,7 @@
  * The desktop's WebKit floor (DESIGN.md §10, the floors), drawn by the catalogue's floor mode
  * (`?floor=1`, catalogue/floor.ts): the features the floor lacks are taken away, so the
  * fallbacks are what renders. It runs in both projects; the WebKit project is the one that
- * stands for macOS 13 and 14. With DS_SCREENSHOTS=1 it also takes one picture per section
+ * stands for macOS 12 to 14. With DS_SCREENSHOTS=1 it also takes one picture per section
  * under `floor-<section>.png`, each its own test on a page of only that section, made and
  * kept like the other baselines (shots.ts).
  */

@@ -904,7 +904,7 @@ overrides: [{
 
 ### The floors
 
-The extension's floor is **Chrome 125** (`minimum_chrome_version` in its manifest, `cssTarget: 'chrome125'` in its build). The desktop's floor is the system WebKit on **macOS 13 with Safari 16.4** (`minimumSystemVersion: "13.0"` in `tauri.conf.json`; every macOS 13 update path reaches 16.4) and **WebKitGTK 2.44** (about Safari 17.4); WebView2 is evergreen. At 16.4 the system can rely on `color-mix()`, `@property`, `lh`, subgrid, `:has()` and container queries, so it writes no fallback for them.
+The extension's floor is **Chrome 125** (`minimum_chrome_version` in its manifest, `cssTarget: 'chrome125'` in its build). The desktop's floor is the system WebKit at **Safari 16.4** (macOS 12 and 13 reach it through Safari updates, so `minimumSystemVersion` is `"12.0"` in `tauri.conf.json` and the app checks the engine when it starts, §11 call 107) and **WebKitGTK 2.44** (about Safari 17.4); WebView2 is evergreen. At 16.4 the system can rely on `color-mix()`, `@property`, `lh`, subgrid, `:has()` and container queries, so it writes no fallback for them.
 
 What the floors lack, and the fallback each one ships:
 
@@ -969,7 +969,7 @@ Where the packets disagreed with canon or with each other, these are the calls m
 
 **CSS audit calls (round 13 CSS audit, owner accepted).** All reversible.
 
-27. **The real floors.** The desktop's macOS floor is Safari 16.4 (macOS 13 with its Safari updates), not 16.0: the system relies on `color-mix()` (16.2), `@property` and `lh` (16.4), and writes no fallback for them. `tauri.conf.json` sets `minimumSystemVersion` 13.0 and the extension's manifest sets `minimum_chrome_version` 125, so the dropped fallbacks are guarded by the builds (§10, the floors).
+27. **The real floors.** The desktop's macOS floor is Safari 16.4 (macOS 13 with its Safari updates), not 16.0: the system relies on `color-mix()` (16.2), `@property` and `lh` (16.4), and writes no fallback for them. `tauri.conf.json` sets `minimumSystemVersion` 13.0 (12.0 since call 107, with an engine check at start) and the extension's manifest sets `minimum_chrome_version` 125, so the dropped fallbacks are guarded by the builds (§10, the floors).
 28. **No `light-dark()` outside the token files.** The pairs components read are generated (T-colour, component pairs and `--{set}-glyph`), so `webkit-fallbacks.css` covers them; before this, 16 module-level pairs went invalid on the desktop's WebKit floor (the card hairline, the field fills, the heading and glyph inks).
 29. **WebKit's press keeps its corner.** Without `corner-shape`, nothing reshapes, the pressed corner included; colour, the ring and the press scale carry hover, focus and press (F-grammar, round 6 "WebKit falls back to colour plus the ring").
 30. **Numbers end-align.** Counts and live numbers are end-aligned, tabular, in a fixed `ch` box (F-shift, F-utils); the DescriptionList counts and the AddressField latency no longer override it with `start`. The box hugs the start of its cell, so the number still reads from the term's side.
@@ -1268,6 +1268,8 @@ Where the packets disagreed with canon or with each other, these are the calls m
     - **How.** The WizardShell's main is a flex column and its column at least as tall as the window; the Wizard fills the column and its step takes the room left, top-aligned (not centred: the step indicator and the title stay where they are). The footer keeps the column's inline edges.
     - **One place, short or long.** The sticky footer now takes the column's whole end padding (`--space-7`) as its own, not `--space-5`, so Carry on sits in the same place whether the footer rests at the end of a short step or sticks over a long one. The shell's end scroll padding grows to match.
     - **The popup is unchanged.** The compact Wizard is already a PopupShell `fill` with Skip and Carry on in the StickyActionBar at the popup's end on every step (§11 call 88).
+
+107. **macOS 12 comes back; the engine is checked, not the OS** (owner, 2026-12-17, after a review asking for Monterey). Call 27 set `minimumSystemVersion` to 13.0 to stand for Safari 16.4, but the system WebKit updates with Safari, not with the OS: Monterey reaches Safari 17.6, and macOS 13.0 shipped with 16.1, so the OS version guarded neither. The floor stays Safari 16.4. `minimumSystemVersion` drops to 12.0, the lowest that reaches it, and the desktop checks `color-mix()` and `lh` with `CSS.supports()` when it starts (`apps/desktop/src/lib/engine-floor.ts`); below the floor it draws an EmptyState saying which engine to update instead of the app. The desktop bundle is checked against Safari 16.4 too: its syntax lowers cleanly and every newer API it calls is feature-tested. Amends call 27.
 
 ## 12. Still open
 
