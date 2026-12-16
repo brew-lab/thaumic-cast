@@ -1,7 +1,9 @@
 package com.thaumiccast.android.rooms
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
+import com.thaumiccast.android.core.TAG
 
 /**
  * The room the next cast plays in, kept across launches so the Quick Settings tile can cast
@@ -31,9 +33,11 @@ object RoomChoice {
     fun set(context: Context, room: Room): ChosenRoom =
         ChosenRoom(room.id, room.name, room.ip).also { set(context, it) }
 
-    /** Chooses [room]. */
+    /** Chooses [room]. A change of room is logged, since the tile casts to it. */
     fun set(context: Context, room: ChosenRoom) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        if (prefs.getString(ID, null) != room.id) Log.i(TAG, "rooms: chose ${room.name}")
+        prefs.edit {
             putString(ID, room.id)
             putString(NAME, room.name)
             putString(IP, room.ip)
