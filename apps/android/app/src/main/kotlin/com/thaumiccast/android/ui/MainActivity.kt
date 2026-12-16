@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
                         noRoomYet = chosen == null
                         if (chosen != null) startActivity(ConsentActivity.intent(this))
                     },
-                    onStop = { startService(CaptureService.stopIntent(this)) },
+                    onStop = { startService(CaptureService.stopIntent(this, "app")) },
                     onAllowNetwork = ::allowNetwork,
                     onOpenSwitcher = if (Build.VERSION.SDK_INT >= 34) ::openSwitcher else null,
                 )

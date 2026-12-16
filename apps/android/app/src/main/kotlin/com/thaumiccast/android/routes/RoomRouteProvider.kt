@@ -245,7 +245,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         if (!CastState.flow.value.live) return notifySessionReleased(sessionId)
         // The cast's end releases the session.
         try {
-            startService(CaptureService.stopIntent(this))
+            startService(CaptureService.stopIntent(this, "switcher"))
         } catch (e: IllegalStateException) { // Android refused a start from the background.
             Log.w(TAG, "routes: could not stop the cast: ${e.message}")
             notifySessionReleased(sessionId)

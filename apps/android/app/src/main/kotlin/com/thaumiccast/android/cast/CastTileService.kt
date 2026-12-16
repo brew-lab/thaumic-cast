@@ -25,7 +25,7 @@ class CastTileService : TileService() {
 
     override fun onClick() {
         if (CastState.flow.value.live) {
-            startService(CaptureService.stopIntent(this))
+            startService(CaptureService.stopIntent(this, "tile"))
             return
         }
         val target = if (RoomChoice.get(this) == null) {

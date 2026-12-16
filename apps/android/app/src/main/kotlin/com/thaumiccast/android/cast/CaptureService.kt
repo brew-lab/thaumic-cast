@@ -79,7 +79,7 @@ class CaptureService : Service() {
         when (intent?.action) {
             ACTION_START -> if (room == null) start(intent) else Log.i(TAG, "cast: already running")
             ACTION_MOVE -> move(intent)
-            ACTION_STOP -> stop("asked to stop", null)
+            ACTION_STOP -> stop("stopped from the " + (intent.getStringExtra(EXTRA_FROM) ?: "app"), null)
         }
         // Without its consent a restarted service could not capture: never restart.
         return START_NOT_STICKY
@@ -323,7 +323,7 @@ class CaptureService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, words.notificationChannelCast, NotificationManager.IMPORTANCE_LOW),
         )
-        val stop = PendingIntent.getService(this, 0, stopIntent(this), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 0, stopIntent(this, "notification"), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -350,6 +350,7 @@ class CaptureService : Service() {
         private const val ACTION_START = "com.thaumiccast.android.cast.START"
         private const val ACTION_MOVE = "com.thaumiccast.android.cast.MOVE"
         private const val ACTION_STOP = "com.thaumiccast.android.cast.STOP"
+        private const val EXTRA_FROM = "com.thaumiccast.android.cast.FROM"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_CONSENT = "consent"
         private const val EXTRA_ROOM_ID = "roomId"
@@ -378,9 +379,9 @@ class CaptureService : Service() {
         fun moveIntent(context: Context, room: ChosenRoom): Intent =
             Intent(context, CaptureService::class.java).setAction(ACTION_MOVE).putRoom(room)
 
-        /** Stops the cast. */
-        fun stopIntent(context: Context): Intent =
-            Intent(context, CaptureService::class.java).setAction(ACTION_STOP)
+        /** Stops the cast, asked to [from] the place named (for the log): app, tile, switcher. */
+        fun stopIntent(context: Context, from: String): Intent =
+            Intent(context, CaptureService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_FROM, from)
 
         private fun Intent.putRoom(room: ChosenRoom): Intent = putExtra(EXTRA_ROOM_ID, room.id)
             .putExtra(EXTRA_ROOM_NAME, room.name)
