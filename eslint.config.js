@@ -6,7 +6,15 @@ const RAW_CONTROL = 'Use the design-system component from @thaumic-cast/ui inste
 
 export default [
   {
-    ignores: ['**/node_modules/**', '**/dist/**', '**/target/**', 'old/**', '.claude/worktrees/**'],
+    ignores: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/target/**',
+      // Gradle's output, which holds its own test report scripts.
+      'apps/android/**/build/**',
+      'old/**',
+      '.claude/worktrees/**',
+    ],
   },
   ...typescriptEslint.configs.recommended,
   prettierConfig,
