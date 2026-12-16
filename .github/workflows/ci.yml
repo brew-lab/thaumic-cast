@@ -26,6 +26,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       ts: ${{ steps.filter.outputs.ts }}
       ui: ${{ steps.filter.outputs.ui }}
+      android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,6 +47,7 @@ jobs:
               - 'apps/server/Cargo.toml'
               - 'apps/desktop/src-tauri/**'
               - 'apps/wasapi-capture/**'
+              - 'apps/android/native/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
@@ -63,6 +65,20 @@ jobs:
               - 'package.json'
               - 'bun.lock'
               - 'tsconfig.json'
+              - '.github/workflows/ci.yml'
+            # The phone app, and what it builds from: core, and the tokens, glyphs, font and
+            # locale JSON its theme and words are generated from.
+            android:
+              - 'apps/android/**'
+              - 'packages/thaumic-core/**'
+              - 'packages/ui/scripts/**'
+              - 'packages/ui/src/Icon/**'
+              - 'packages/ui/src/fonts/**'
+              - 'apps/extension/src/locales/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'package.json'
+              - 'bun.lock'
               - '.github/workflows/ci.yml'
             # What the design-system catalogue draws: packages/ui and what it imports.
             ui:
@@ -360,6 +376,92 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked
+
+  # The Android app: its generated theme and words are current, the debug APK builds for
+  # arm64 (Gradle runs cargo-ndk for the embedded core), and its unit tests, lint and the
+  # native crate's Clippy for Android pass.
+  android:
+    name: Android
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 30.0.16248370
+      CARGO_NDK_VERSION: 4.1.2
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check generated sources
+        run: |
+          bun test apps/android/scripts
+          bunx tsc -p apps/android/scripts
+          bun apps/android/scripts/android-strings.ts --check
+          bun apps/android/scripts/compose-tokens.ts --check
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-android-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-android-
+
+      - name: Install cargo-ndk
+        run: |
+          cargo ndk --version 2>/dev/null | grep -q "$CARGO_NDK_VERSION" ||
+            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      # The runner's SDK has its licences accepted but not this NDK. Gradle fetches the
+      # platform itself.
+      - name: Install the NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the debug APK, run the unit tests and lint
+        working-directory: apps/android
+        run: ./gradlew --max-workers=4 assembleDebug testDebugUnitTest lint
+
+      - name: Run Clippy for Android
+        run: >-
+          cargo ndk -t arm64-v8a -P 29 clippy --locked -p thaumic-android --all-targets
+          -- -D warnings
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
 
   # The WASAPI capture crate only compiles on Windows, so the Linux job above
   # never sees it. A plain check is enough to catch a broken build.
