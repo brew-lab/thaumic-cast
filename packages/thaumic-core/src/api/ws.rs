@@ -736,9 +736,10 @@ async fn quiesce_control_worker<S>(
     }
 }
 
-/// Waits for the control worker to finish, then lets go of it.
+/// Abandons the control worker (cancels `closing`, its token), waits for it
+/// to finish, then lets go of it.
 ///
-/// The caller cancels the worker's token first, so a command in flight stops
+/// The token is cancelled here, before the wait, so a command in flight stops
 /// at its next safe point (see [`run_control_worker`]) and this wait is
 /// usually one SOAP call, not a speaker's whole retry budget.
 ///
@@ -752,7 +753,8 @@ async fn quiesce_control_worker<S>(
 /// task owns a clone of `AppState`), the worker then sees the closed reply
 /// channel and exits without touching the rest of its queue, and the reply is
 /// discarded because the connection is gone.
-async fn await_control_worker(worker: tokio::task::JoinHandle<()>) {
+async fn await_control_worker(closing: &CancellationToken, worker: tokio::task::JoinHandle<()>) {
+    closing.cancel();
     if tokio::time::timeout(CONTROL_WORKER_GRACE, worker)
         .await
         .is_err()
@@ -2399,16 +2401,16 @@ async fn handle_ws(
         // A command already in flight is never torn apart mid-SOAP, so the
         // stream cleanup below sees any speaker it just started; but nobody
         // waits for it any more, so it stops at its next safe point instead of
-        // running out its retries (see `run_abandonable`). Its reply is dropped
-        // because nobody is reading `reply_rx`.
+        // running out its retries (see `run_abandonable`): `closing` is
+        // cancelled by the force-close or by `await_control_worker`. Its reply
+        // is dropped because nobody is reading `reply_rx`.
         drop(reply_rx);
-        closing.cancel();
         if stream_guard.is_some() || capture.session.is_some() {
             // Only a stream removal needs the worker's speaker registrations to
             // be in place first. A force-closed control-only connection has
             // nothing to order against, so it drops the handle straight away
             // (detaching, not cancelling) instead of holding the task open.
-            await_control_worker(control_worker).await;
+            await_control_worker(&closing, control_worker).await;
         }
     } else {
         // Clean close of a connection that owns no stream: nothing below removes
@@ -3875,6 +3877,44 @@ mod tests {
         }
     }
 
+    /// The teardown's wait abandons the worker before waiting for it: a
+    /// command that would only end once abandoned (a start retrying a room
+    /// that never answers) lets the teardown go on well inside the grace.
+    #[tokio::test]
+    async fn the_teardown_wait_abandons_the_command_in_flight_first() {
+        let (cmd_tx, cmd_rx) = mpsc::channel(4);
+        let (reply_tx, reply_rx) = mpsc::channel(4);
+        let closing = CancellationToken::new();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let worker = tokio::spawn(run_control_worker(closing.clone(), cmd_rx, reply_tx, {
+            let started = Arc::clone(&started);
+            move |_command| {
+                let started = Arc::clone(&started);
+                async move {
+                    started.notify_one();
+                    while !crate::sonos::retry::abandoned() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    None
+                }
+            }
+        }));
+
+        dispatch_control_command(&cmd_tx, set_volume(5)).unwrap();
+        started.notified().await;
+        drop(cmd_tx);
+        drop(reply_rx);
+
+        let waited = std::time::Instant::now();
+        await_control_worker(&closing, worker).await;
+        assert!(closing.is_cancelled());
+        assert!(
+            waited.elapsed() < Duration::from_secs(1),
+            "waited {:?}: the command was not abandoned first",
+            waited.elapsed()
+        );
+    }
+
     #[tokio::test]
     async fn cancellation_stops_the_worker_without_tearing_the_in_flight_command() {
         let (cmd_tx, cmd_rx) = mpsc::channel(4);
@@ -4014,7 +4054,7 @@ mod tests {
             }
         });
 
-        await_control_worker(worker).await;
+        await_control_worker(&CancellationToken::new(), worker).await;
         assert!(
             !finished.load(Ordering::SeqCst),
             "the wait must be bounded by CONTROL_WORKER_GRACE"
