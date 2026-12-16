@@ -75,7 +75,8 @@ impl GenaEventProcessor {
             SonosService::AVTransport => {
                 let stream_coordinator = Arc::clone(&self.deps.stream_coordinator);
                 let get_expected = move |ip: &str| stream_coordinator.get_expected_stream(ip);
-                gena_parser::parse_av_transport_events(&ip, body, Some(get_expected))
+                let events = gena_parser::parse_av_transport_events(&ip, body, Some(get_expected));
+                self.screen_superseded_echoes(&ip, events)
             }
             SonosService::GroupRenderingControl => {
                 gena_parser::parse_group_rendering_events(&ip, body)
@@ -97,6 +98,32 @@ impl GenaEventProcessor {
         }
 
         events
+    }
+
+    /// Drops a source change that is only `ip` reporting, late, the stream the
+    /// companion itself switched it away from: acting on it would end the
+    /// stream the speaker was just given. Everything else in the NOTIFY is
+    /// kept, and a track report tells the coordinator when the speaker has
+    /// caught up with a switch.
+    fn screen_superseded_echoes(&self, ip: &str, events: Vec<SonosEvent>) -> Vec<SonosEvent> {
+        let coordinator = &self.deps.stream_coordinator;
+        let mut kept = Vec::with_capacity(events.len());
+        for event in events {
+            match &event {
+                SonosEvent::SourceChanged { current_uri, .. }
+                    if coordinator.is_superseded_echo(ip, current_uri) =>
+                {
+                    continue;
+                }
+                SonosEvent::TransportState {
+                    current_uri: Some(current_uri),
+                    ..
+                } => coordinator.note_reported_track(ip, current_uri),
+                _ => {}
+            }
+            kept.push(event);
+        }
+        kept
     }
 
     /// Processes a single GENA event: updates local state cache and broadcasts to clients.

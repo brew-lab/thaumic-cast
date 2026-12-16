@@ -271,6 +271,8 @@ impl SyncGroupManager {
             );
             self.sessions
                 .remove(&old_key.stream_id, &old_key.speaker_ip);
+            // A late NOTIFY naming the old stream is this switch, not a takeover.
+            self.sessions.supersede(&old_session);
             match self.sonos.leave_group(room_ip).await {
                 Ok(()) => left_group = true,
                 Err(e) => log::warn!("[Regroup] Failed to unjoin {room_ip}: {e}"),
@@ -286,6 +288,7 @@ impl SyncGroupManager {
         if leave_first && !left_group {
             if let Err(e) = self.sonos.leave_group(room_ip).await {
                 log::warn!("[Regroup] {room_ip} could not leave its Sonos group: {e}");
+                self.sessions.clear_superseded(room_ip);
                 return JoinOutcome {
                     result: failed(room_ip, format!("Could not leave its Sonos group: {e}")),
                     left_group: false,
@@ -334,6 +337,7 @@ impl SyncGroupManager {
             }
             Err(e) => {
                 log::warn!("[Regroup] {room_ip} could not join {coordinator_ip}: {e}");
+                self.sessions.clear_superseded(room_ip);
                 JoinOutcome {
                     result: failed(room_ip, format!("Failed to join group: {e}")),
                     left_group,
@@ -1027,6 +1031,9 @@ impl SyncGroupManager {
                 self.stop_coordinator_and_slaves(&seen, &other, ip, reason, None)
                     .await;
             }
+            // Its session is gone now; a late NOTIFY still naming `other` is
+            // this hand-on, not the household, once the new cast has it.
+            self.sessions.supersede(&session);
             self.schedule_topology_refresh();
         }
     }
