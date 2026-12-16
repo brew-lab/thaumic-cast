@@ -27,13 +27,23 @@ enum class CastProblem {
 
     /** Core offered the stream and the room did not play it. */
     PLAYBACK_FAILED,
+
+    /** The room started playing something else (core's `source_changed`). */
+    ROOM_SOURCE_CHANGED,
+
+    /** Another cast was started in the room (core's `speaker_taken_over`). */
+    ROOM_TAKEN_OVER,
+
+    /** The room stopped playing the cast for another reason, or core ended the stream. */
+    ROOM_STOPPED,
 }
 
 /**
  * The cast as the screen and the tile see it.
  *
  * @property phase where the cast is.
- * @property room the room it plays in; null when [phase] is [CastPhase.IDLE].
+ * @property room the room it plays in; when [phase] is [CastPhase.IDLE], the room the last cast
+ *   was in if it ended with a [problem], which names it, else null.
  * @property problem why the last cast ended early, until the next one starts; or, while
  *   [CastPhase.PLAYING], why the last move to another room did not play.
  */
@@ -80,9 +90,12 @@ data class CastState(
             failedMoves.tryEmit(failed)
         }
 
-        /** The cast ended, because of [problem] or (null) because it was stopped. */
-        internal fun ended(problem: CastProblem?) {
-            current.value = CastState(problem = problem)
+        /**
+         * The cast in [room] ended, because of [problem] or (null) because it was stopped. The
+         * room is kept only with a problem, for the screen to name.
+         */
+        internal fun ended(problem: CastProblem?, room: ChosenRoom?) {
+            current.value = CastState(room = room.takeIf { problem != null }, problem = problem)
         }
     }
 }

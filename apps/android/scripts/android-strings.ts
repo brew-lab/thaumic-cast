@@ -40,6 +40,8 @@ const SELF = 'apps/android/scripts/android-strings.ts';
  * the phone says differently goes in `apps/android/locales` under a key of its own.
  */
 export const SHARED_KEYS = [
+  'auto_stop_source_changed',
+  'auto_stop_speaker_taken_over',
   'error_cast_failed',
   'error_no_speakers_selected',
   'error_playback_failed',
