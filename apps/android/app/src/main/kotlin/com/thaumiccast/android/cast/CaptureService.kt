@@ -6,9 +6,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -52,9 +54,12 @@ class CaptureService : Service() {
     private var room: ChosenRoom? = null
     private var holdsCore = false
 
+    /** Logs the screen going off and on during a cast, to tell a screen-off cast in the log. */
+    private var screenWatch: BroadcastReceiver? = null
+
     /** The user revoked capture from the status bar chip, or another app took it. */
     private val projectionStopped = object : MediaProjection.Callback() {
-        override fun onStop() = stop(null)
+        override fun onStop() = stop("capture ended by Android", null)
     }
     @Volatile private var capturing = false
 
@@ -70,7 +75,7 @@ class CaptureService : Service() {
         when (intent?.action) {
             ACTION_START -> if (room == null) start(intent) else Log.i(TAG, "cast: already running")
             ACTION_MOVE -> move(intent)
-            ACTION_STOP -> stop(null)
+            ACTION_STOP -> stop("asked to stop", null)
         }
         // Without its consent a restarted service could not capture: never restart.
         return START_NOT_STICKY
@@ -87,13 +92,13 @@ class CaptureService : Service() {
         )
         val data = intent.consent()
         if (chosen == null || data == null) {
-            stop(null)
+            stop("no room or consent", null)
             return
         }
         val proj = getSystemService(MediaProjectionManager::class.java)
             .getMediaProjection(intent.getIntExtra(EXTRA_RESULT_CODE, 0), data)
         if (proj == null) {
-            stop(null)
+            stop("no capture granted", null)
             return
         }
         projection = proj
@@ -101,8 +106,7 @@ class CaptureService : Service() {
         val rec = try {
             buildRecord(proj)
         } catch (e: Exception) { // UnsupportedOperationException or IllegalArgumentException.
-            Log.w(TAG, "cast: AudioRecord failed: ${e.message}")
-            stop(CastProblem.CAST_FAILED)
+            stop("AudioRecord failed: ${e.message}", CastProblem.CAST_FAILED)
             return
         }
         record = rec
@@ -111,6 +115,7 @@ class CaptureService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thaumic:cast")
             .apply { acquire(WAKE_LOCK_MAX_MS) }
         CastState.starting(chosen)
+        watchScreen()
         connect()
         capturing = true
         rec.startRecording()
@@ -130,7 +135,7 @@ class CaptureService : Service() {
             main.post {
                 if (gen != generation) return@post // This cast has already ended.
                 if (core == null) {
-                    stop(CastProblem.CAST_FAILED)
+                    stop("core did not start", CastProblem.CAST_FAILED)
                     return@post
                 }
                 val target = room ?: return@post
@@ -146,7 +151,7 @@ class CaptureService : Service() {
         }
 
         override fun failed(problem: CastProblem) {
-            main.post { if (gen == generation) stop(problem) }
+            main.post { if (gen == generation) stop("sender failed", problem) }
         }
 
         override fun moveFailed(room: ChosenRoom) {
@@ -209,8 +214,7 @@ class CaptureService : Service() {
             if (n < 0) {
                 // After a stop, read() fails as the record stops: that is no problem.
                 if (capturing) {
-                    Log.w(TAG, "cast: capture read error $n")
-                    main.post { if (capturing) stop(CastProblem.CAST_FAILED) }
+                    main.post { if (capturing) stop("capture read error $n", CastProblem.CAST_FAILED) }
                 }
                 return
             }
@@ -229,9 +233,29 @@ class CaptureService : Service() {
         }
     }
 
-    /** Ends the cast, because of [problem] or (null) because it was asked to, and the service. */
-    private fun stop(problem: CastProblem?) {
+    private fun watchScreen() {
+        val watch = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val on = intent.action == Intent.ACTION_SCREEN_ON
+                Log.i(TAG, "cast: screen " + if (on) "on" else "off")
+            }
+        }
+        val actions = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        registerReceiver(watch, actions)
+        screenWatch = watch
+    }
+
+    /**
+     * Ends the cast, because of [problem] or (null) because it was asked to, and the service.
+     * [why] goes to the log only.
+     */
+    private fun stop(why: String, problem: CastProblem?) {
         val wasLive = room != null
+        if (wasLive || problem != null) {
+            Log.i(TAG, "cast: stopping ($why)" + (problem?.let { ", $it" } ?: ""))
+        }
+        screenWatch?.let { unregisterReceiver(it) }
+        screenWatch = null
         generation++
         capturing = false
         // Stop first so a blocked read() returns, then wait for the reader before releasing.
@@ -262,7 +286,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
-        if (room != null) stop(null)
+        if (room != null) stop("service destroyed", null)
         super.onDestroy()
     }
 
