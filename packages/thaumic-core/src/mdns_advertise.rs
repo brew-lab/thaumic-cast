@@ -34,7 +34,15 @@ pub fn advertiser_handle() -> MdnsAdvertiserHandle {
 /// unavailable responder is logged and otherwise ignored. The previous
 /// advertisement is unregistered first so a stale address (a VPN tunnel the
 /// user has since disconnected) never lingers alongside the new one.
+///
+/// Never advertises on Android: nothing in phone-only mode looks for the
+/// service, and announcing the open port on a hotel or hotspot network is
+/// worse than useless.
 pub fn advertise(handle: &MdnsAdvertiserHandle, advertise_ip: &str, port: u16) {
+    if cfg!(target_os = "android") {
+        log::debug!("[mDNS] Not advertising on Android");
+        return;
+    }
     let Ok(ip) = advertise_ip.parse::<IpAddr>() else {
         log::debug!(
             "[mDNS] Not advertising: '{}' is not an IP address",
