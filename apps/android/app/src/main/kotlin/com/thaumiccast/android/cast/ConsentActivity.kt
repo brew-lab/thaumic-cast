@@ -23,7 +23,8 @@ import com.thaumiccast.android.rooms.RoomChoice
  * hands the consent to [CaptureService]. The service must start while this activity is in the
  * foreground: Android 14 and up refuse a media projection service started from the background.
  * A room it was given becomes the chosen room only once the cast starts, so a cancel changes
- * nothing. It tells [ConsentEvents] when it opens and how it ended, exactly once each.
+ * nothing. Started for a waiting request, it tells [ConsentEvents] when it opens and how it
+ * ended, exactly once each, naming that request.
  */
 class ConsentActivity : ComponentActivity() {
     private var answered = false
@@ -53,7 +54,7 @@ class ConsentActivity : ComponentActivity() {
             answered = savedInstanceState.getBoolean(ANSWERED)
             return
         }
-        ConsentEvents.opened()
+        request()?.let(ConsentEvents::opened)
         if (room() == null) {
             say(Words(resources).errorNoSpeakersSelected)
             end(false)
@@ -95,7 +96,7 @@ class ConsentActivity : ComponentActivity() {
     private fun end(started: Boolean) {
         if (!answered) {
             answered = true
-            ConsentEvents.answered(started)
+            request()?.let { ConsentEvents.answered(it, started) }
         }
         if (!isFinishing) finish()
     }
@@ -106,6 +107,10 @@ class ConsentActivity : ComponentActivity() {
         val name = intent.getStringExtra(EXTRA_ROOM_NAME).orEmpty()
         return ChosenRoom(id, name, intent.getStringExtra(EXTRA_ROOM_IP).orEmpty())
     }
+
+    /** The request this flow was started for, if any. */
+    private fun request(): Long? =
+        intent.getLongExtra(EXTRA_REQUEST, NO_REQUEST).takeIf { intent.hasExtra(EXTRA_REQUEST) }
 
     private fun askForConsent() =
         consent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
@@ -124,13 +129,16 @@ class ConsentActivity : ComponentActivity() {
         private const val EXTRA_ROOM_ID = "roomId"
         private const val EXTRA_ROOM_NAME = "roomName"
         private const val EXTRA_ROOM_IP = "roomIp"
+        private const val EXTRA_REQUEST = "request"
+        private const val NO_REQUEST = -1L
 
         /**
          * Starts a cast from [context] (an activity, or a new task) to [room], or with none to
-         * the chosen room.
+         * the chosen room. A [request], when given, is the one [ConsentEvents] names.
          */
-        fun intent(context: Context, room: ChosenRoom? = null): Intent {
+        fun intent(context: Context, room: ChosenRoom? = null, request: Long? = null): Intent {
             val intent = Intent(context, ConsentActivity::class.java)
+            request?.let { intent.putExtra(EXTRA_REQUEST, it) }
             if (room == null) return intent
             return intent.putExtra(EXTRA_ROOM_ID, room.id)
                 .putExtra(EXTRA_ROOM_NAME, room.name)

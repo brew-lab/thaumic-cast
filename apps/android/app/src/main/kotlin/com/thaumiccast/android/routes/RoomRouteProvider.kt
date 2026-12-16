@@ -37,14 +37,16 @@ import kotlinx.coroutines.launch
  *
  * While a cast is live, one routing session ([SESSION_ID]) names its room as selected and every
  * other room as transferable. Choosing another room moves the cast there (the new room plays,
- * then the old one stops); releasing the session stops the cast; the session's volume is the
- * room's level ([CastVolume]).
+ * then the old one stops); the request is held ([MoveRequest]) until the room plays, and failed
+ * if it does not. Releasing the session stops the cast; the session's volume is the room's
+ * level ([CastVolume]).
  *
  * With no cast, choosing a room starts one, which needs the user's consent. Android lets the
  * provider open the consent screen only while one of the app's screens shows ([Screens]); then
  * the request is held ([HeldRequest]) until the user has chosen, and answered with the cast's
  * session or failed, so a cancel leaves the switcher as it was. With no screen showing, it fails
- * at once.
+ * at once. A held request fails before the router's own 30 s wait runs out, and when Android
+ * unbinds the provider.
  *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
  * for. One room at a time for now: adding a room to the session is refused.
@@ -57,20 +59,19 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val held = HeldRequest()
+    private val notOpened = Runnable {
+        held.notOpened()?.let { fail(it, REASON_REJECTED, "the consent screen did not open") }
+    }
     private val expire = Runnable { held.expire()?.let { fail(it, REASON_REJECTED, "the cast did not start in time") } }
 
-    private val consent = object : ConsentEvents.Listener {
-        override fun opened() {
-            if (held.step != HeldRequest.Step.OPENING) return
-            held.opened()
-            main.removeCallbacks(expire) // The user takes as long as they need.
-        }
+    private val moves = MoveRequest()
+    private val moveExpire = Runnable { moves.drop()?.let { fail(it.id, REASON_REJECTED, "the move did not play in time") } }
 
-        override fun answered(started: Boolean) {
-            main.removeCallbacks(expire)
-            val refused = held.answered(started)
-            if (refused != null) return fail(refused, REASON_REJECTED, "consent not given")
-            if (held.step == HeldRequest.Step.STARTING) main.postDelayed(expire, START_MS)
+    private val consent = object : ConsentEvents.Listener {
+        override fun opened(request: Long) = held.opened(request)
+
+        override fun answered(request: Long, started: Boolean) {
+            held.answered(request, started)?.let { fail(it, REASON_REJECTED, "consent not given") }
         }
     }
 
@@ -82,28 +83,52 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
                 publish(rooms, cast, level)
             }
         }
+        scope.launch {
+            CastState.moveFailures.collect { room ->
+                moves.failed(room.id)?.let { fail(it.id, REASON_REJECTED, "the room did not play") }
+            }
+        }
     }
 
     override fun onDestroy() {
+        // Unbound: nothing here would answer a held request, so the router hears it failed.
+        held.expire()?.let { fail(it, REASON_REJECTED, "the provider was unbound") }
+        moves.drop()?.let { fail(it.id, REASON_REJECTED, "the provider was unbound") }
         scope.cancel()
         ConsentEvents.unlisten(consent)
+        main.removeCallbacks(notOpened)
         main.removeCallbacks(expire)
+        main.removeCallbacks(moveExpire)
         super.onDestroy()
     }
 
-    /** Publishes the rooms as routes, and creates, updates or releases the live cast's session. */
+    /**
+     * Publishes the rooms as routes, creates, updates or releases the live cast's session, and
+     * answers a held request the cast has settled.
+     */
     private fun publish(rooms: List<Room>, cast: CastState, level: CastLevel) {
         notifyRoutes(roomRoutes(rooms, cast, level).map(::info))
         val session = castRoutes(rooms, cast, level)?.let(::info)
         val had = getSessionInfo(SESSION_ID) != null
+        val moved = moves.cast(cast)?.also { main.removeCallbacks(moveExpire) }
         when {
             session == null -> if (had) notifySessionReleased(SESSION_ID)
+            moved is MoveRequest.Outcome.Played && moved.held.creates -> {
+                // One session at a time: a request for a new one is answered with it.
+                if (had) notifySessionReleased(SESSION_ID)
+                notifySessionCreated(moved.held.id, session)
+            }
             had -> notifySessionUpdated(session)
             else -> {
                 // A switcher request waiting on this cast is answered with its session.
                 val request = held.castLive()?.also { main.removeCallbacks(expire) } ?: REQUEST_ID_NONE
                 notifySessionCreated(request, session)
             }
+        }
+        when {
+            moved is MoveRequest.Outcome.Failed -> fail(moved.held.id, REASON_REJECTED, "the cast has ended")
+            moved is MoveRequest.Outcome.Played && moved.held.creates && session == null ->
+                fail(moved.held.id, REASON_REJECTED, "the room is gone")
         }
     }
 
@@ -144,28 +169,39 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
 
     override fun onCreateSession(requestId: Long, packageName: String, routeId: String, sessionHints: Bundle?) {
         val room = roomOf(routeId) ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "no such room")
-        if (CastState.flow.value.live) {
-            if (!move(room)) return fail(requestId, REASON_REJECTED, "the cast could not be moved")
-            // One session at a time: answer the request with it, playing in the chosen room.
-            val session = castRoutes(Rooms.list.value, CastState.flow.value, CastVolume.flow.value, room)
-                ?: return fail(requestId, REASON_REJECTED, "the cast has ended")
-            if (getSessionInfo(SESSION_ID) != null) notifySessionReleased(SESSION_ID)
-            notifySessionCreated(requestId, info(session))
-            return
-        }
+        // A live cast moves, and the session is answered with once the room plays.
+        if (CastState.flow.value.live) return moveFor(MoveRequest.Held(requestId, room.id, creates = true), room)
         // Android opens the consent screen only while one of ours shows.
         if (!Screens.visible) return fail(requestId, REASON_REJECTED, "no screen to ask for consent from")
-        if (!held.hold(requestId)) return fail(requestId, REASON_REJECTED, "another cast is being started")
-        main.postDelayed(expire, OPEN_MS)
+        held.hold(requestId)?.let { fail(it, REASON_REJECTED, "a newer cast is being started") }
+        main.removeCallbacks(notOpened)
+        main.removeCallbacks(expire)
+        main.postDelayed(notOpened, OPEN_MS)
+        main.postDelayed(expire, HOLD_MS)
         val chosen = ChosenRoom(room.id, room.name, room.ip)
-        startActivity(ConsentActivity.intent(this, chosen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(ConsentActivity.intent(this, chosen, requestId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onTransferToRoute(requestId: Long, sessionId: String, routeId: String) {
         val room = roomOf(routeId) ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "no such room")
         if (!CastState.flow.value.live) return fail(requestId, REASON_REJECTED, "no live cast")
         // The cast's change updates the session.
-        if (!move(room)) fail(requestId, REASON_REJECTED, "the cast could not be moved")
+        moveFor(MoveRequest.Held(requestId, room.id, creates = false), room)
+    }
+
+    /**
+     * Moves the live cast to [room] for the switcher's request [move], held until the room
+     * plays. A room that already plays settles it at once.
+     */
+    private fun moveFor(move: MoveRequest.Held, room: Room) {
+        moves.hold(move)?.let { fail(it.id, REASON_REJECTED, "a newer move was asked for") }
+        main.removeCallbacks(moveExpire)
+        if (!move(room)) {
+            moves.drop()
+            return fail(move.id, REASON_REJECTED, "the cast could not be moved")
+        }
+        main.postDelayed(moveExpire, MOVE_MS)
+        republish()
     }
 
     override fun onReleaseSession(requestId: Long, sessionId: String) {
@@ -221,8 +257,15 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         /** How long the consent screen may take to open before Android is taken to have refused. */
         const val OPEN_MS = 5_000L
 
-        /** How long an allowed cast may take to start before the request fails. */
-        const val START_MS = 10_000L
+        /**
+         * How long a request to start a cast is held, consent included, before it fails: under
+         * the 30 s the router waits, so it hears the failure rather than giving up on its own.
+         * A cast allowed later still starts, with no request to answer.
+         */
+        const val HOLD_MS = 25_000L
+
+        /** How long a move may take to play before its request fails, under the router's 30 s. */
+        const val MOVE_MS = 25_000L
 
         fun roomOf(routeId: String): Room? {
             val id = roomIdOf(routeId) ?: return null
