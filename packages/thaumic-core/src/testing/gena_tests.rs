@@ -675,3 +675,84 @@ async fn the_old_stream_counts_as_a_source_change_once_the_room_has_caught_up() 
     })
     .await;
 }
+
+/// Sends `room`'s AVTransport NOTIFY naming `uri` and waits until the
+/// processor has recorded it.
+async fn notify_room(sys: &TestSystem, room: &str, state: TransportState, uri: &str) {
+    let ip = sys.ip(room);
+    assert_eq!(sys.fake.notify_av_transport(&ip, state, uri).await, 200);
+    sys.events
+        .wait_for_sonos(|event| {
+            matches!(event, SonosEvent::TransportState { speaker_ip, current_uri: Some(current), .. }
+                if *speaker_ip == ip && current == uri)
+        })
+        .await;
+}
+
+/// Proves: a room joined into a second cast straight from a first one (the
+/// switch `join_room` makes) is not lost to its late NOTIFY of the first
+/// stream: the second cast keeps it.
+#[tokio::test]
+async fn a_late_notify_of_the_old_stream_from_a_room_joined_into_a_new_cast_is_ignored() {
+    within("superseded echo, joined room", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Patio"])
+            .build()
+            .await;
+        let a = sys.new_stream();
+        assert!(sys.start_rooms(&a, &["Patio"], None).await[0].success);
+        let b = sys.new_stream();
+        let results = sys.start_rooms(&b, &["Kitchen", "Patio"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert!(sys.session(&b, "Patio").is_some());
+
+        notify_room(&sys, "Patio", TransportState::Stopped, &sys.speaker_uri(&a)).await;
+
+        assert_eq!(source_changes(&sys), 0, "{:?}", sys.events.sonos_events());
+        assert!(
+            sys.session(&b, "Patio").is_some(),
+            "the new cast keeps Patio"
+        );
+        assert!(sys.session(&b, "Kitchen").is_some());
+        assert!(sys.coordinator().get_stream(&b).is_some());
+    })
+    .await;
+}
+
+/// Proves: a room that led a first cast, taken by a second one (the first is
+/// handed on to the rooms it keeps), is not lost to its late NOTIFY of the
+/// first stream: the second cast keeps it.
+#[tokio::test]
+async fn a_late_notify_of_the_handed_on_stream_from_a_taken_coordinator_is_ignored() {
+    within("superseded echo, taken coordinator", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Patio", "Den"])
+            .build()
+            .await;
+        let a = sys.new_stream();
+        let results = sys
+            .start_rooms(&a, &["Kitchen", "Patio", "Den"], None)
+            .await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
+        let b = sys.new_stream();
+        assert!(sys.start_rooms(&b, &["Kitchen"], None).await[0].success);
+        assert!(sys.session(&b, "Kitchen").is_some());
+
+        notify_room(
+            &sys,
+            "Kitchen",
+            TransportState::Stopped,
+            &sys.speaker_uri(&a),
+        )
+        .await;
+
+        assert_eq!(source_changes(&sys), 0, "{:?}", sys.events.sonos_events());
+        assert!(
+            sys.session(&b, "Kitchen").is_some(),
+            "the new cast keeps Kitchen"
+        );
+        assert!(sys.coordinator().get_stream(&b).is_some());
+    })
+    .await;
+}
