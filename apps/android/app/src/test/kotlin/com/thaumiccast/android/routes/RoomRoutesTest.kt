@@ -46,6 +46,15 @@ class RoomRoutesTest {
     }
 
     @Test
+    fun `a room a request waits for connects until it plays`() {
+        val waiting = roomRoutes(rooms, CastState(), CastLevel(), connecting = "S")
+        assertEquals(listOf(false, true), waiting.map { it.connecting })
+        // The room the cast already plays in shows as playing, not connecting.
+        val playing = roomRoutes(rooms, playingIn(kitchen), CastLevel(), connecting = "K")
+        assertEquals(listOf(false, false), playing.map { it.connecting })
+    }
+
+    @Test
     fun `a fixed output has no slider`() {
         val routes = castRoutes(rooms, playingIn(kitchen), CastLevel("10.0.0.2", 26, fixed = true))
         assertNull(routes?.volume)

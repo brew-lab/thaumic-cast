@@ -7,11 +7,13 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.LocalNetwork
+import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.RoomChoice
 
@@ -96,6 +98,7 @@ class ConsentActivity : ComponentActivity() {
     private fun end(started: Boolean) {
         if (!answered) {
             answered = true
+            Log.i(TAG, "consent: " + (if (started) "given" else "not given") + " for ${room()?.name}${from()}")
             request()?.let { ConsentEvents.answered(it, started) }
         }
         if (!isFinishing) finish()
@@ -112,8 +115,13 @@ class ConsentActivity : ComponentActivity() {
     private fun request(): Long? =
         intent.getLongExtra(EXTRA_REQUEST, NO_REQUEST).takeIf { intent.hasExtra(EXTRA_REQUEST) }
 
-    private fun askForConsent() =
+    /** Where this flow came from, for the log. */
+    private fun from(): String = request()?.let { " (switcher request $it)" } ?: " (app or tile)"
+
+    private fun askForConsent() {
+        Log.i(TAG, "consent: asking for ${room()?.name}${from()}")
         consent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+    }
 
     private fun say(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
