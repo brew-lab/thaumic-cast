@@ -7,6 +7,7 @@ members = [
     "apps/desktop/src-tauri",
     "apps/server",
     "apps/wasapi-capture",
+    "apps/android/native",
 ]
 
 [profile.dev]
@@ -18,3 +19,18 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# The Android app's native library. Release-like, but panics unwind so a Rust
+# panic in a JNI call becomes a Java exception instead of killing the process.
+# Cargo cannot override `panic` per package, hence a profile of its own.
+[profile.android]
+inherits = "release"
+panic = "unwind"
+
+# The debug APK's native library: no LTO and parallel codegen, so a core edit
+# rebuilds in seconds.
+[profile.android-dev]
+inherits = "android"
+lto = false
+codegen-units = 16
+incremental = true
