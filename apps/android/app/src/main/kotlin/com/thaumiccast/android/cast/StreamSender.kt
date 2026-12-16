@@ -50,8 +50,8 @@ internal class StreamSender(
         /** The cast cannot go on, because of [problem]. */
         fun failed(problem: CastProblem)
 
-        /** A move to another room did not play; the cast goes on in [room], which still plays. */
-        fun moveFailed(room: ChosenRoom)
+        /** The move to [failed] did not play; the cast goes on in [room], which still plays. */
+        fun moveFailed(room: ChosenRoom, failed: ChosenRoom)
 
         /**
          * Core reported [ip]'s level: the answer to a volume command, or a change made on the
@@ -168,8 +168,9 @@ internal class StreamSender(
                 }
                 before != null -> {
                     Log.w(TAG, "cast: ${target.name} did not start playing; staying in ${before.name}")
+                    val failed = target
                     target = before
-                    Answer.MoveFailed(before)
+                    Answer.MoveFailed(before, failed)
                 }
                 else -> {
                     Log.w(TAG, "cast: ${target.name} did not start playing")
@@ -180,7 +181,7 @@ internal class StreamSender(
         }
         val (room, previous) = when (outcome) {
             is Answer.Played -> outcome.room to outcome.previousIp
-            is Answer.MoveFailed -> return events.moveFailed(outcome.stillPlaying)
+            is Answer.MoveFailed -> return events.moveFailed(outcome.stillPlaying, outcome.failed)
             Answer.Failed -> return events.failed(CastProblem.PLAYBACK_FAILED)
         }
         // The room before a move stops once the new one plays, so there is never silence.
@@ -246,8 +247,8 @@ internal class StreamSender(
         /** [room] plays; [previousIp], if any, is the room before it, to stop. */
         data class Played(val room: ChosenRoom, val previousIp: String?) : Answer
 
-        /** The move did not play; [stillPlaying] goes on. */
-        data class MoveFailed(val stillPlaying: ChosenRoom) : Answer
+        /** The move to [failed] did not play; [stillPlaying] goes on. */
+        data class MoveFailed(val stillPlaying: ChosenRoom, val failed: ChosenRoom) : Answer
 
         /** The first room did not play: the cast cannot go on. */
         data object Failed : Answer
@@ -308,6 +309,10 @@ internal class StreamSender(
                     levelHeard(message.optString("speakerIp"), message.optInt("volume", -1), fixed)
                 }
                 // ERROR names no command; if a volume command is in flight, it is its answer.
+                // Core sends ERROR for this sender's other commands only when its 32-command
+                // queue is full or its worker has gone; with one volume command in flight and
+                // at most a START_PLAYBACK and a STOP_PLAYBACK_SPEAKER beside it, neither
+                // happens while the connection lives.
                 "ERROR" -> {
                     Log.w(TAG, "cast: ERROR ${payload?.optString("message")}")
                     synchronized(lock) { volumeAnswered() }

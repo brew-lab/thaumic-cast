@@ -60,14 +60,6 @@ class RoomRoutesTest {
     }
 
     @Test
-    fun `a move asked for from the switcher selects the new room before it plays`() {
-        assertEquals(
-            CastRoutes("Study", listOf("room:S"), listOf("room:K"), null),
-            castRoutes(rooms, playingIn(kitchen), CastLevel("10.0.0.2", 26), playingIn = study),
-        )
-    }
-
-    @Test
     fun `a starting cast has a session too`() {
         val starting = CastState(CastPhase.STARTING, ChosenRoom("S", "Study", "10.0.0.4"))
         assertEquals(listOf("room:S"), castRoutes(rooms, starting, CastLevel())?.selected)

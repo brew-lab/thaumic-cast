@@ -1,7 +1,9 @@
 package com.thaumiccast.android.cast
 
 import com.thaumiccast.android.rooms.ChosenRoom
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -49,6 +51,14 @@ data class CastState(
         /** The cast now, and each change. Only the capture service writes it. */
         val flow: StateFlow<CastState> = current.asStateFlow()
 
+        private val failedMoves = MutableSharedFlow<ChosenRoom>(extraBufferCapacity = 8)
+
+        /**
+         * Each room a move did not play in, as it happens: a second failure leaves [flow] as
+         * it was, so it would not say so.
+         */
+        val moveFailures: SharedFlow<ChosenRoom> = failedMoves
+
         /** A cast to [room] started capturing. */
         internal fun starting(room: ChosenRoom) {
             current.value = CastState(CastPhase.STARTING, room)
@@ -59,11 +69,15 @@ data class CastState(
             current.update { if (it.live) CastState(CastPhase.PLAYING, room) else it }
         }
 
-        /** A move did not play, and the live cast stays in [room], with the problem shown. */
-        internal fun moveFailed(room: ChosenRoom) {
+        /**
+         * The move to [failed] did not play, and the live cast stays in [room], with the
+         * problem shown.
+         */
+        internal fun moveFailed(room: ChosenRoom, failed: ChosenRoom) {
             current.update {
                 if (it.live) CastState(CastPhase.PLAYING, room, CastProblem.PLAYBACK_FAILED) else it
             }
+            failedMoves.tryEmit(failed)
         }
 
         /** The cast ended, because of [problem] or (null) because it was stopped. */

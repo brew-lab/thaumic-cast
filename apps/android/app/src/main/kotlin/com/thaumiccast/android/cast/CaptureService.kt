@@ -169,17 +169,17 @@ class CaptureService : Service() {
             main.post { if (gen == generation) stop("sender failed", problem) }
         }
 
-        override fun moveFailed(room: ChosenRoom) {
-            main.post { if (gen == generation) stayIn(room) }
+        override fun moveFailed(room: ChosenRoom, failed: ChosenRoom) {
+            main.post { if (gen == generation) stayIn(room, failed) }
         }
     }
 
-    /** A move did not play, and the cast stays in [playing]: choose that room again. */
-    private fun stayIn(playing: ChosenRoom) {
+    /** The move to [failed] did not play, and the cast stays in [playing]: choose that room again. */
+    private fun stayIn(playing: ChosenRoom, failed: ChosenRoom) {
         room = playing
         RoomChoice.set(this, playing)
         updateNotification(playing)
-        CastState.moveFailed(playing)
+        CastState.moveFailed(playing, failed)
     }
 
     /** Plays the live cast in the room in [intent] instead. */

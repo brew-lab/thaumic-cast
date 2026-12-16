@@ -71,12 +71,11 @@ fun roomRoutes(rooms: List<Room>, cast: CastState, level: CastLevel): List<RoomR
 /**
  * The live cast's session, or null when no cast is live or its room is not among [rooms] (the
  * router lists only published routes, so a session naming an unknown one would show nothing).
- * [playingIn], when given, names the room to select instead of the cast's: a move asked for
- * from the switcher shows there at once.
+ * A move shows once the new room plays.
  */
-fun castRoutes(rooms: List<Room>, cast: CastState, level: CastLevel, playingIn: Room? = null): CastRoutes? {
+fun castRoutes(rooms: List<Room>, cast: CastState, level: CastLevel): CastRoutes? {
     if (!cast.live) return null
-    val room = playingIn ?: rooms.firstOrNull { it.id == cast.room?.id } ?: return null
+    val room = rooms.firstOrNull { it.id == cast.room?.id } ?: return null
     return CastRoutes(
         name = room.name,
         selected = listOf(routeIdOf(room.id)),

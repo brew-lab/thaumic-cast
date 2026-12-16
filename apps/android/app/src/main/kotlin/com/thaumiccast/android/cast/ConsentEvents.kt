@@ -3,18 +3,22 @@ package com.thaumiccast.android.cast
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * What happens to the consent flow ([ConsentActivity]), for whoever waits on it: the output
- * switcher's route provider holds a request open until the user has chosen. Called on the main
- * thread. Thread-safe.
+ * What happens to a consent flow ([ConsentActivity]) started for a waiting request: the output
+ * switcher's route provider holds a request open until the user has chosen. Each event names
+ * the request it was started for ([ConsentActivity.intent]), so a flow started from the screen
+ * or the tile never answers the switcher's. Called on the main thread. Thread-safe.
  */
 object ConsentEvents {
-    /** Hears the consent flow. */
+    /** Hears the consent flows started for a request. */
     interface Listener {
-        /** The consent screen opened. */
-        fun opened()
+        /** The consent screen for [request] opened. */
+        fun opened(request: Long)
 
-        /** The flow ended: a cast [started], or the user cancelled or something was missing. */
-        fun answered(started: Boolean)
+        /**
+         * The flow for [request] ended: a cast [started], or the user cancelled or something
+         * was missing.
+         */
+        fun answered(request: Long, started: Boolean)
     }
 
     private val listeners = CopyOnWriteArraySet<Listener>()
@@ -29,9 +33,9 @@ object ConsentEvents {
         listeners.remove(listener)
     }
 
-    /** The consent screen opened. */
-    internal fun opened() = listeners.forEach { it.opened() }
+    /** The consent screen for [request] opened. */
+    internal fun opened(request: Long) = listeners.forEach { it.opened(request) }
 
-    /** The consent flow ended, with a cast [started] or not. */
-    internal fun answered(started: Boolean) = listeners.forEach { it.answered(started) }
+    /** The consent flow for [request] ended, with a cast [started] or not. */
+    internal fun answered(request: Long, started: Boolean) = listeners.forEach { it.answered(request, started) }
 }

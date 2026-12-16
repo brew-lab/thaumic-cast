@@ -5,9 +5,11 @@ package com.thaumiccast.android.routes
  * shows the outcome instead of failing at once (and the user's choice is not lost).
  *
  * The request moves through three steps: [OPENING] the consent screen, [ASKING] the user, and
- * [STARTING] the cast once they allowed it. A live cast answers it; a refusal, or a step that
- * takes too long ([expire]), fails it. Each method returns the request id to answer, if the
- * request is done. Not thread-safe: the provider calls it on the main thread.
+ * [STARTING] the cast once they allowed it. A live cast answers it; a refusal fails it, as do
+ * a consent screen that does not open ([notOpened]) and the whole flow taking longer than the
+ * router waits ([expire]). Only events for the held request count: the consent flow names the
+ * request it was started for. Each method returns the request id to answer, if the request is
+ * done. Not thread-safe: the provider calls it on the main thread.
  */
 internal class HeldRequest {
     /** Where a held request is. */
@@ -28,37 +30,39 @@ internal class HeldRequest {
     var step: Step? = null
         private set
 
-    /** Holds request [requestId]. @return false, holding nothing new, if one is already held. */
-    fun hold(requestId: Long): Boolean {
-        if (id != null) return false
+    /**
+     * Holds request [requestId] instead of any held before, whose consent flow may have been
+     * left behind. @return the request it replaced, to fail.
+     */
+    fun hold(requestId: Long): Long? = release().also {
         id = requestId
         step = Step.OPENING
-        return true
     }
 
-    /** The consent screen opened. */
-    fun opened() {
-        if (step == Step.OPENING) step = Step.ASKING
+    /** The consent screen for [requestId] opened. */
+    fun opened(requestId: Long) {
+        if (requestId == id && step == Step.OPENING) step = Step.ASKING
     }
 
     /**
-     * The consent flow ended, with a cast [started] or not. @return the request to fail when it
-     * did not start.
+     * The consent flow for [requestId] ended, with a cast [started] or not. @return the request
+     * to fail when it did not start.
      */
-    fun answered(started: Boolean): Long? {
-        if (id == null) return null
-        if (started) {
-            step = Step.STARTING
-            return null
-        }
-        return release()
+    fun answered(requestId: Long, started: Boolean): Long? {
+        if (requestId != id) return null
+        if (!started) return release()
+        step = Step.STARTING
+        return null
     }
 
-    /** A cast is live. @return the request to answer with its session. */
-    fun castLive(): Long? = release()
+    /** A cast is live. @return the request to answer with its session, if its cast was allowed. */
+    fun castLive(): Long? = if (step == Step.STARTING) release() else null
 
-    /** The step has taken too long. @return the request to fail, unless the user is choosing. */
-    fun expire(): Long? = if (step == Step.ASKING) null else release()
+    /** The consent screen has not opened in time. @return the request to fail, if it has not. */
+    fun notOpened(): Long? = if (step == Step.OPENING) release() else null
+
+    /** The flow has taken longer than the router waits. @return the request to fail. */
+    fun expire(): Long? = release()
 
     private fun release(): Long? = id.also {
         id = null
