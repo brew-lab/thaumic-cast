@@ -1874,13 +1874,18 @@ fn check_upgrade_origin(origin: Option<&str>, peer: IpAddr) -> Result<(), &'stat
 
 /// Compares a presented token with the expected one in constant time.
 ///
-/// A missing token, or one of another length, never matches. The length is
-/// not secret (every launch's token has the same one), so only the bytes are
+/// A missing token, or one of another length, never matches. An empty
+/// expected token matches nothing, so a host configured with one is closed
+/// rather than open to a request that carries no secret. The length is not
+/// secret (every launch's token has the same one), so only the bytes are
 /// compared without an early exit.
 pub(super) fn token_matches(expected: &str, presented: Option<&str>) -> bool {
     let Some(presented) = presented else {
         return false;
     };
+    if expected.is_empty() {
+        return false;
+    }
     let (expected, presented) = (expected.as_bytes(), presented.as_bytes());
     expected.len() == presented.len()
         && expected
@@ -3156,6 +3161,11 @@ mod tests {
             assert!(!token_matches(TOKEN, Some("0123456789abcde")), "shorter");
             assert!(!token_matches(TOKEN, Some("0123456789abcdef0")), "longer");
             assert!(!token_matches(TOKEN, Some("")), "empty");
+            assert!(!token_matches("", Some("")), "an empty expected token");
+            assert!(
+                !token_matches("", None),
+                "an empty expected token, none presented"
+            );
         }
 
         #[test]
