@@ -31,8 +31,9 @@ const val START_LIMIT = 30
  *
  * Once core has the first frame (`STREAM_READY`) it plays the stream in [room] with
  * `START_PLAYBACK`, no louder than [START_LIMIT]. [moveTo] plays it in another room and then
- * stops the one before, so one room plays at a time. [events] hears when a room plays and when
- * the cast cannot go on; it is called on OkHttp's threads.
+ * stops the one before, so one room plays at a time; a move that does not play leaves the cast
+ * where it was. [events] hears when a room plays, when a move fails and when the cast cannot go
+ * on; it is called on OkHttp's threads.
  */
 internal class StreamSender(
     private val core: CoreAddress,
@@ -46,6 +47,9 @@ internal class StreamSender(
 
         /** The cast cannot go on, because of [problem]. */
         fun failed(problem: CastProblem)
+
+        /** A move to another room did not play; the cast goes on in [room], which still plays. */
+        fun moveFailed(room: ChosenRoom)
     }
 
     private val heartbeat = Executors.newSingleThreadScheduledExecutor { Thread(it, "cast-heartbeat") }
@@ -58,7 +62,7 @@ internal class StreamSender(
     private var streamId = ""
     private var streamReady = false
     private var target = room
-    private var playingIp: String? = null
+    private var playing: ChosenRoom? = null
     private var calls = 0
 
     /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
@@ -115,23 +119,35 @@ internal class StreamSender(
         Log.i(TAG, "cast: START_PLAYBACK #$callId in ${room.name}")
     }
 
-    /** Takes core's answer to call [callId]: whether [ip] plays. Stale answers are ignored. */
+    /**
+     * Takes core's answer to call [callId]: whether [ip] plays. Stale answers are ignored. A
+     * failed first call ends the cast; a failed move keeps it in the room that plays.
+     */
     private fun answered(callId: String?, ip: String?, ok: Boolean) {
-        val (room, previous) = synchronized(lock) {
+        val outcome = synchronized(lock) {
             if (stopped || callId != calls.toString()) return
-            if (!ok || ip != target.ip) {
-                Log.w(TAG, "cast: ${target.name} did not start playing")
-                stopped = true
-                null to null
-            } else {
-                val previous = playingIp.takeIf { it != ip }
-                playingIp = ip
-                target to previous
+            val before = playing
+            when {
+                ok && ip == target.ip -> {
+                    playing = target
+                    Answer.Played(target, before?.ip?.takeIf { it != ip })
+                }
+                before != null -> {
+                    Log.w(TAG, "cast: ${target.name} did not start playing; staying in ${before.name}")
+                    target = before
+                    Answer.MoveFailed(before)
+                }
+                else -> {
+                    Log.w(TAG, "cast: ${target.name} did not start playing")
+                    stopped = true
+                    Answer.Failed
+                }
             }
         }
-        if (room == null) {
-            events.failed(CastProblem.PLAYBACK_FAILED)
-            return
+        val (room, previous) = when (outcome) {
+            is Answer.Played -> outcome.room to outcome.previousIp
+            is Answer.MoveFailed -> return events.moveFailed(outcome.stillPlaying)
+            Answer.Failed -> return events.failed(CastProblem.PLAYBACK_FAILED)
         }
         // The room before a move stops once the new one plays, so there is never silence.
         val id = synchronized(lock) { streamId }
@@ -156,6 +172,18 @@ internal class StreamSender(
         if (wasStopped) return
         Log.w(TAG, "cast: the connection to core went: $why")
         events.failed(CastProblem.CAST_FAILED)
+    }
+
+    /** What an answer to the newest `START_PLAYBACK` means for the cast. */
+    private sealed interface Answer {
+        /** [room] plays; [previousIp], if any, is the room before it, to stop. */
+        data class Played(val room: ChosenRoom, val previousIp: String?) : Answer
+
+        /** The move did not play; [stillPlaying] goes on. */
+        data class MoveFailed(val stillPlaying: ChosenRoom) : Answer
+
+        /** The first room did not play: the cast cannot go on. */
+        data object Failed : Answer
     }
 
     private inner class Listener : WebSocketListener() {

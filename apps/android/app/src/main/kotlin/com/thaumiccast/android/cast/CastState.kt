@@ -32,7 +32,8 @@ enum class CastProblem {
  *
  * @property phase where the cast is.
  * @property room the room it plays in; null when [phase] is [CastPhase.IDLE].
- * @property problem why the last cast ended early, until the next one starts.
+ * @property problem why the last cast ended early, until the next one starts; or, while
+ *   [CastPhase.PLAYING], why the last move to another room did not play.
  */
 data class CastState(
     val phase: CastPhase = CastPhase.IDLE,
@@ -56,6 +57,13 @@ data class CastState(
         /** The live cast plays in [room]. Ignored once the cast has ended. */
         internal fun playing(room: ChosenRoom) {
             current.update { if (it.live) CastState(CastPhase.PLAYING, room) else it }
+        }
+
+        /** A move did not play, and the live cast stays in [room], with the problem shown. */
+        internal fun moveFailed(room: ChosenRoom) {
+            current.update {
+                if (it.live) CastState(CastPhase.PLAYING, room, CastProblem.PLAYBACK_FAILED) else it
+            }
         }
 
         /** The cast ended, because of [problem] or (null) because it was stopped. */
