@@ -435,19 +435,14 @@ impl TopologyMonitor {
         let cancel_token = self.cancel_token.clone();
         let spawner = self.spawner.clone();
         spawner.spawn(async move {
-            // Wait for the server to start and port to be assigned
-            loop {
-                tokio::select! {
-                    _ = cancel_token.cancelled() => {
-                        log::info!("[TopologyMonitor] Cancelled while waiting for server");
-                        return;
-                    }
-                    _ = self.network.port_notify.notified() => {
-                        if self.network.get_port() > 0 {
-                            break;
-                        }
-                    }
+            // Wait for the server to bind its port, which the GENA callback URL needs. It may
+            // have bound already: a fast start binds before this task first runs.
+            tokio::select! {
+                _ = cancel_token.cancelled() => {
+                    log::info!("[TopologyMonitor] Cancelled while waiting for server");
+                    return;
                 }
+                _ = self.network.wait_until_bound() => {}
             }
 
             log::info!(
