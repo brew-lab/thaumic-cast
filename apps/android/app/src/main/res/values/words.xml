@@ -22,5 +22,4 @@
     <string name="local_network_needed">Thaumic Cast needs the Local network permission to find your rooms and play to them.</string>
     <string name="local_network_allow">Allow</string>
     <string name="audio_permission_needed">Android lets an app capture other apps\' sound only with the microphone permission. Thaumic Cast never records the microphone.</string>
-    <string name="output_switcher_open">Open Android\'s output switcher</string>
 </resources>

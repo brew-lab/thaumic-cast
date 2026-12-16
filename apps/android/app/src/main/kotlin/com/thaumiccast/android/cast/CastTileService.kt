@@ -12,7 +12,8 @@ import com.thaumiccast.android.ui.MainActivity
 /**
  * The Quick Settings tile: on while a cast is live. Tapping it stops a live cast, or starts one
  * to the chosen room through [ConsentActivity], which works even from a killed process. With no
- * room chosen yet it opens the app to choose one.
+ * room chosen yet it opens the app to choose one. A long press opens the app (the manifest names
+ * its screen for the tile), to choose another room.
  */
 class CastTileService : TileService() {
     override fun onStartListening() {

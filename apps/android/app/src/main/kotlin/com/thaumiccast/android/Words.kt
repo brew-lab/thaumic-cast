@@ -53,8 +53,6 @@ class Words(private val res: Resources) {
     val localNetworkAllow: String get() = res.getString(R.string.local_network_allow)
     /** `audio_permission_needed`: "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.". */
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
-    /** `output_switcher_open`: "Open Android's output switcher". */
-    val outputSwitcherOpen: String get() = res.getString(R.string.output_switcher_open)
 }
 
 /** The words for the current configuration. */
