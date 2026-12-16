@@ -48,6 +48,7 @@ fun roomIdOf(routeId: String): String? = routeId.takeIf { it.startsWith(ROUTE_PR
  * @property name the room's name.
  * @property groupedWith the other rooms in its Sonos group, for the route's description.
  * @property playing the cast plays there.
+ * @property connecting a switcher request for this room waits on consent or on the room starting.
  * @property volume its level, when the switcher may change it (the cast's room, with its level
  *   known and not fixed); null for no slider.
  */
@@ -57,6 +58,7 @@ data class RoomRoute(
     val groupedWith: List<String>,
     val playing: Boolean,
     val volume: Int?,
+    val connecting: Boolean = false,
 )
 
 /**
@@ -75,10 +77,19 @@ data class CastRoutes(
     val volume: Int?,
 )
 
-/** Every room [rooms] holds as a route, with the cast's room ([cast]) at its [level]. */
-fun roomRoutes(rooms: List<Room>, cast: CastState, level: CastLevel): List<RoomRoute> = rooms.map { room ->
+/**
+ * Every room [rooms] holds as a route, with the cast's room ([cast]) at its [level], and the
+ * room a switcher request waits for ([connecting], a player UUID) shown as connecting.
+ */
+fun roomRoutes(
+    rooms: List<Room>,
+    cast: CastState,
+    level: CastLevel,
+    connecting: String? = null,
+): List<RoomRoute> = rooms.map { room ->
     val playing = cast.live && cast.room?.id == room.id
     RoomRoute(
+        connecting = !playing && room.id == connecting,
         id = routeIdOf(room.id),
         name = room.name,
         groupedWith = room.groupedWith,

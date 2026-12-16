@@ -65,22 +65,21 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private val expire = Runnable { held.expire()?.let { fail(it, REASON_REJECTED, "the cast did not start in time") } }
 
     private val moves = MoveRequest()
+    private var connecting: Connecting? = null
+    private var alive = false
     private val moveExpire = Runnable { moves.drop()?.let { fail(it.id, REASON_REJECTED, "the move did not play in time") } }
 
     private val consent = object : ConsentEvents.Listener {
-        override fun opened(request: Long) {
-            Log.i(TAG, "routes: consent screen opened for request $request")
-            held.opened(request)
-        }
+        override fun opened(request: Long) = held.opened(request)
 
         override fun answered(request: Long, started: Boolean) {
-            Log.i(TAG, "routes: consent for request $request " + if (started) "given" else "not given")
             held.answered(request, started)?.let { fail(it, REASON_REJECTED, "consent not given") }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        alive = true
         ConsentEvents.listen(consent)
         scope.launch {
             combine(Rooms.list, CastState.flow, CastVolume.flow, ::Triple).collect { (rooms, cast, level) ->
@@ -95,6 +94,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     override fun onDestroy() {
+        alive = false
         // Unbound: nothing here would answer a held request, so the router hears it failed.
         held.expire()?.let { fail(it, REASON_REJECTED, "the provider was unbound") }
         moves.drop()?.let { fail(it.id, REASON_REJECTED, "the provider was unbound") }
@@ -111,12 +111,13 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
      * answers a held request the cast has settled.
      */
     private fun publish(rooms: List<Room>, cast: CastState, level: CastLevel) {
-        notifyRoutes(roomRoutes(rooms, cast, level).map(::info))
+        notifyRoutes(roomRoutes(rooms, cast, level, connecting?.room).map(::info))
         val routes = castRoutes(rooms, cast, level)
         val session = routes?.let(::info)
         val id = SessionId.flow.value
         val had = getSessionInfo(id) != null
         val moved = moves.cast(cast)?.also { main.removeCallbacks(moveExpire) }
+        var answered: Long? = (moved as? MoveRequest.Outcome.Played)?.held?.id
         when {
             session == null -> if (had) {
                 notifySessionReleased(id)
@@ -134,6 +135,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             else -> {
                 // A switcher request waiting on this cast is answered with its session.
                 val request = held.castLive()?.also { main.removeCallbacks(expire) } ?: REQUEST_ID_NONE
+                if (request != REQUEST_ID_NONE) answered = request
                 // Each cast's session has its own id too, so a late release of the last cast's
                 // session cannot end this one.
                 val fresh = SessionId.renew()
@@ -144,6 +146,11 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         }
         if (moved is MoveRequest.Outcome.Played && !moved.held.creates) {
             Log.i(TAG, "routes: request ${moved.held.id} answered: moved to ${cast.room?.name}")
+        }
+        // An answered request's room is no longer connecting: it plays.
+        if (answered != null && connecting?.request == answered) {
+            connecting = null
+            notifyRoutes(roomRoutes(rooms, cast, level).map(::info))
         }
         when {
             moved is MoveRequest.Outcome.Failed -> fail(moved.held.id, REASON_REJECTED, "the cast has ended")
@@ -165,10 +172,10 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             .setVolumeMax(CastVolume.MAX)
             .setVolume(route.volume ?: 0)
             .setConnectionState(
-                if (route.playing) {
-                    MediaRoute2Info.CONNECTION_STATE_CONNECTED
-                } else {
-                    MediaRoute2Info.CONNECTION_STATE_DISCONNECTED
+                when {
+                    route.playing -> MediaRoute2Info.CONNECTION_STATE_CONNECTED
+                    route.connecting -> MediaRoute2Info.CONNECTION_STATE_CONNECTING
+                    else -> MediaRoute2Info.CONNECTION_STATE_DISCONNECTED
                 },
             )
             .apply { if (Build.VERSION.SDK_INT >= 34) setType(MediaRoute2Info.TYPE_REMOTE_SPEAKER) }
@@ -195,6 +202,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         // Android opens the consent screen only while one of ours shows.
         if (!Screens.visible) return fail(requestId, REASON_REJECTED, "no screen to ask for consent from")
         held.hold(requestId)?.let { fail(it, REASON_REJECTED, "a newer cast is being started") }
+        connect(requestId, room)
         main.removeCallbacks(notOpened)
         main.removeCallbacks(expire)
         main.postDelayed(notOpened, OPEN_MS)
@@ -223,7 +231,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             return fail(move.id, REASON_REJECTED, "the cast could not be moved")
         }
         main.postDelayed(moveExpire, MOVE_MS)
-        republish()
+        connect(move.id, room)
     }
 
     override fun onReleaseSession(requestId: Long, sessionId: String) {
@@ -277,10 +285,25 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         }
     }
 
+    /** Shows [room] as connecting while the switcher's request [requestId] waits. */
+    private fun connect(requestId: Long, room: Room) {
+        connecting = Connecting(requestId, room.id)
+        republish()
+    }
+
     private fun fail(requestId: Long, reason: Int, why: String) {
         Log.i(TAG, "routes: request $requestId failed: $why")
         notifyRequestFailed(requestId, reason)
+        // Android's switcher ignores a failed transfer and would show the room connecting until
+        // reopened; the route's change back to disconnected is what makes it list the room anew.
+        if (connecting?.request == requestId) {
+            connecting = null
+            if (alive) republish()
+        }
     }
+
+    /** The room a switcher request waits for, shown as connecting until it is answered. */
+    private data class Connecting(val request: Long, val room: String)
 
     private companion object {
         /** How long the consent screen may take to open before Android is taken to have refused. */
