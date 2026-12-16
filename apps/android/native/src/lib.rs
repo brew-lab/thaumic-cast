@@ -156,6 +156,11 @@ pub fn start(token: &str, data_dir: &Path) -> anyhow::Result<u16> {
             &services,
             Arc::new(RwLock::new(config)),
             ArtworkConfig::default(),
+            // Deliberately `Server`: the phone's core is a headless companion that only this
+            // app's token can drive, and it never advertises over mDNS. The type reaches only
+            // `/health`, the token-gated handshake ack (where it picks the extension's update
+            // prompt) and the "listening" log line. An `Android` variant would be a protocol
+            // change that buys nothing until something other than this app talks to the phone.
             AppInfo::new(env!("CARGO_PKG_VERSION"), AppType::Server),
         );
         state.access_token = Some(token.into());
