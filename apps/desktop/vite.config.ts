@@ -20,7 +20,7 @@ export default defineConfig({
   build: {
     target: 'esnext',
     // CSS is not lowered either (cssTarget follows target), so light-dark() stays as written;
-    // webkit-fallbacks.css carries the tokens for WebKit without it (macOS 13, WebKitGTK 2.44).
+    // webkit-fallbacks.css carries the tokens for WebKit without it (Safari 16.4, WebKitGTK 2.44).
     minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_DEBUG,
   },

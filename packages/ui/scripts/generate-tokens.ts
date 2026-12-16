@@ -331,8 +331,8 @@ function renderFallbacks(): string {
   return `/*
  * ${HEADER}
  *
- * Desktop only. The desktop's floor is the system WebKit on macOS 13 with Safari 16.4 and
- * WebKitGTK 2.44, which have no light-dark(). This file repeats every themed token per theme,
+ * Desktop only. The desktop's floor is the system WebKit at Safari 16.4 (macOS 12 and 13 with
+ * their Safari updates) and WebKitGTK 2.44, which have no light-dark(). This file repeats every themed token per theme,
  * the component pairs included, so no module writes light-dark() (check-ds rejects it).
  * Import it after tokens.css; the extension (Chrome 125) never loads it.
  */

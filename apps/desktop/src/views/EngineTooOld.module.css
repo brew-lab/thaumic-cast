@@ -1,0 +1,10 @@
+/* The whole window: no app shell draws around this view, so it centres itself in the block
+   axis and keeps the full inline size EmptyState's container query reads. */
+.root {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-block-size: 100dvb;
+  padding: var(--space-7);
+  box-sizing: border-box;
+}

@@ -1,6 +1,6 @@
 /*
  * The floor mode (`?floor=1`): the catalogue as the desktop's WebKit floor draws it (DESIGN.md
- * §10, the floors). Playwright's WebKit is newer than macOS 13's Safari 16.4: it has
+ * §10, the floors). Playwright's WebKit is newer than the floor's Safari 16.4: it has
  * light-dark(), corner-shape and the rest, so on its own it never draws webkit-fallbacks.css
  * or the paths written for the floor. This mode takes those features away from the page:
  *
