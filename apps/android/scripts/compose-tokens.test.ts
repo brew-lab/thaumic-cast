@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'bun:test';
+import { hexToOklchCss } from '../../../packages/ui/scripts/oklch';
+import { SEMANTIC_COLORS } from '../../../packages/ui/scripts/tokens.table';
+import {
+  APP_GLYPHS,
+  argb,
+  colorsXml,
+  parseOklch,
+  px,
+  resolve,
+  tokensKotlin,
+} from './compose-tokens';
+
+describe('lengths', () => {
+  it('should turn rem into dp at 16 dp a rem, and keep px', () => {
+    expect(px('0.625rem')).toBe(10);
+    expect(px('1rem')).toBe(16);
+    expect(px('2px')).toBe(2);
+  });
+
+  it('should reject anything else', () => {
+    expect(() => px('1em')).toThrow();
+    expect(() => px('calc(1rem + 2px)')).toThrow();
+  });
+});
+
+describe('colours', () => {
+  it('should read oklch() with and without alpha', () => {
+    expect(parseOklch('oklch(50% 0.1 300)')).toEqual([0.5, 0.1, 300, 1]);
+    expect(parseOklch('oklch(20% 0.02 290 / 40%)')).toEqual([0.2, 0.02, 290, 0.4]);
+    expect(() => parseOklch('#ffffff')).toThrow();
+  });
+
+  it('should write opaque ARGB literals', () => {
+    expect(argb(1, 0, 0, 1)).toBe('0xFFFFFFFF');
+    expect(argb(0, 0, 0, 1)).toBe('0xFF000000');
+    expect(argb(0, 0, 0, 0.5)).toBe('0x80000000');
+  });
+
+  it('should round-trip a token hex through the oklch() the CSS emits', () => {
+    const ground = SEMANTIC_COLORS.tokens['ground'];
+    if (typeof ground !== 'object') throw new Error('--ground is a light/dark pair');
+    const [l, c, h] = parseOklch(hexToOklchCss(ground.light));
+    expect(resolve('ground', 'light')).toBe(argb(l, c, h, 1));
+    expect(resolve('ground', 'light')).toBe(`0xFF${ground.light.slice(1).toUpperCase()}`);
+  });
+
+  it('should follow var() references in the same theme', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      // --ring-gap is var(--ground).
+      expect(resolve('ring-gap', theme)).toBe(resolve('ground', theme));
+    }
+  });
+
+  it('should reject a token that does not exist', () => {
+    expect(() => resolve('no-such-token', 'light')).toThrow('--no-such-token');
+  });
+});
+
+describe('outputs', () => {
+  it('should write the window and launcher colours for each theme', () => {
+    const light = colorsXml('light');
+    const dark = colorsXml('dark');
+    for (const name of ['ds_ground', 'ds_primary', 'ds_on_primary']) {
+      expect(light).toContain(`<color name="${name}">#`);
+      expect(dark).toContain(`<color name="${name}">#`);
+    }
+    expect(light).toContain('<bool name="ds_light_bars">true</bool>');
+    expect(dark).toContain('<bool name="ds_light_bars">false</bool>');
+  });
+
+  it('should write a Kotlin file in the theme package with both schemes and every glyph', () => {
+    const kotlin = tokensKotlin();
+    expect(kotlin).toContain('package com.thaumiccast.android.ui.theme');
+    expect(kotlin).toContain('val LightDsColors = DsColors(');
+    expect(kotlin).toContain('val DarkDsColors = DsColors(');
+    for (const glyph of APP_GLYPHS) expect(kotlin).toContain(`val ${glyph} = listOf(`);
+  });
+});

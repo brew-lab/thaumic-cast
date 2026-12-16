@@ -1,0 +1,502 @@
+/**
+ * Writes the phone app's words from the shared locale JSON, so no string is copied by hand.
+ *
+ *   bun apps/android/scripts/android-strings.ts           # write
+ *   bun apps/android/scripts/android-strings.ts --check   # fail when the output is stale
+ *
+ * It reads two sources in i18next's JSON format (`{{var}}` slots, `_one`/`_other` plural
+ * suffixes): the extension's `src/locales/<lang>.json`, of which only the keys in
+ * {@link SHARED_KEYS} are taken (a shared word stays single-sourced there, as the web picker
+ * already imports it), and `apps/android/locales/<lang>.json`, the phone's own words, all taken.
+ * It writes `res/values/words.xml` for English, `res/values-<qualifier>/words.xml` for each other
+ * language, and `Words.kt`, a Kotlin accessor per word with a named parameter per slot.
+ *
+ * Slots become positional arguments: `count` first (an Int), then the rest in alphabetical order
+ * (Strings, as i18next stringifies values), so an index never depends on the wording or on a
+ * translation's word order, and call sites pass them by name. A key whose English source has an
+ * `_other` form becomes a `<plurals>`, one item per CLDR category its JSON has. A language that
+ * lacks a key leaves it out, so Android falls back to English, as i18next's fallbackLng does.
+ * Once a second language exists it also writes `res/resources.properties`; turn on
+ * `androidResources { generateLocaleConfig = true }` then, for the per-app language picker.
+ *
+ * Because `Words.kt` refers to every word, lint's UnusedResources cannot see an unused one, so
+ * `--check` also fails when an accessor is used nowhere in the app's Kotlin (or a resource
+ * nowhere in its XML), and when an allowlisted key is missing from the extension's JSON.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+
+const ROOT = join(import.meta.dir, '..');
+const REPO = join(ROOT, '../..');
+const RES = join(ROOT, 'app/src/main/res');
+const KOTLIN = join(ROOT, 'app/src/main/kotlin');
+const WORDS_KT = join(KOTLIN, 'com/thaumiccast/android/Words.kt');
+const MANIFEST = join(ROOT, 'app/src/main/AndroidManifest.xml');
+const SELF = 'apps/android/scripts/android-strings.ts';
+
+/**
+ * The extension's words the phone shows too, by base key (`rooms_count` takes `rooms_count_one`
+ * and `rooms_count_other`). Listing a key promises its meaning is not browser-specific; a word
+ * the phone says differently goes in `apps/android/locales` under a key of its own.
+ */
+export const SHARED_KEYS = [
+  'error_cast_failed',
+  'error_no_speakers_selected',
+  'error_playback_failed',
+  'room_grouped_with',
+  'room_level_now',
+  'speaker_availability_in_use',
+  'start_casting',
+  'start_level_starts_at',
+  'start_level_unknown',
+  'starting',
+  'stop_cast',
+  'target_speaker',
+  'volume_fixed',
+  'volume_fixed_hint',
+] as const;
+
+/** One source of words: a directory of `<lang>.json` files and which of their keys to take. */
+export interface Source {
+  /** The directory, from the repository root. */
+  dir: string;
+  /** The base keys to take, or `'all'`. */
+  keys: readonly string[] | 'all';
+}
+
+/** The sources, the extension's shared words first. */
+export const SOURCES: Source[] = [
+  { dir: 'apps/extension/src/locales', keys: SHARED_KEYS },
+  { dir: 'apps/android/locales', keys: 'all' },
+];
+
+/** The CLDR plural categories, which are i18next's v4 suffixes and Android's quantities. */
+const CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'] as const;
+const PLURAL_SUFFIX = new RegExp(`_(${CATEGORIES.join('|')})$`);
+
+/** Kotlin's hard keywords, which a parameter name has to backtick. */
+const KOTLIN_KEYWORDS = new Set(
+  'as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while'.split(
+    ' ',
+  ),
+);
+
+/** A locale file's contents: key to text. */
+export type Locale = Record<string, string>;
+
+/** One word, as the English source defines it. */
+export interface Word {
+  /** The Android resource name, `room_grouped_with`. */
+  name: string;
+  /** The source key it came from, without a plural suffix. */
+  key: string;
+  /** The source file, from the repository root, for the generated comments. */
+  from: string;
+  /** Whether it is a `<plurals>`. */
+  plural: boolean;
+  /** Its slots in argument order: `count` first, then alphabetical. */
+  args: string[];
+  /** Its text per language, by plural category (`''` for a plain string). */
+  texts: Map<string, Map<string, string>>;
+}
+
+/**
+ * Turns a resource name into its Kotlin accessor name, `room_grouped_with` to `roomGroupedWith`.
+ * @param name - The resource name
+ * @returns The camelCase name
+ */
+export function camel(name: string): string {
+  return name.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+}
+
+/**
+ * Turns a language tag into its resource directory: `en` to `values`, `de` to `values-de`,
+ * `pt-BR` to `values-b+pt+BR`.
+ * @param lang - The tag, as the JSON file is named
+ * @returns The directory name
+ */
+export function valuesDir(lang: string): string {
+  if (lang === 'en') return 'values';
+  const parts = lang.split(/[-_]/);
+  return parts.length === 1 ? `values-${lang}` : `values-b+${parts.join('+')}`;
+}
+
+/**
+ * The slots a text fills, rejecting the i18next syntax Android cannot express.
+ * @param text - The text
+ * @param where - The key and language, for the error
+ * @returns The slot names, in order of appearance
+ */
+export function slots(text: string, where: string): string[] {
+  if (/\$t\(/.test(text)) throw new Error(`${where}: nesting ($t) is not supported`);
+  if (/<\/?\d+>/.test(text)) throw new Error(`${where}: Trans tags (<0>) are not supported`);
+  if (/^\s|\s$|\s\s/.test(text)) {
+    throw new Error(`${where}: leading, trailing or doubled whitespace collapses on Android`);
+  }
+  const found: string[] = [];
+  for (const [slot, name] of text.matchAll(/\{\{(.*?)\}\}/g)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name!)) {
+      throw new Error(`${where}: ${slot} is not a plain {{name}} slot`);
+    }
+    found.push(name!);
+  }
+  return found;
+}
+
+/**
+ * Orders a word's slots for its arguments: `count` first, then alphabetical, so the index never
+ * depends on the wording.
+ * @param names - The slots, with repeats
+ * @param plural - Whether the word is a plural, which always takes `count`
+ * @returns The argument names
+ */
+export function argOrder(names: Iterable<string>, plural: boolean): string[] {
+  const set = new Set(names);
+  if (plural) set.add('count');
+  const rest = [...set].filter((n) => n !== 'count').sort();
+  return set.has('count') ? ['count', ...rest] : rest;
+}
+
+/**
+ * Escapes a text for an Android string resource and turns its slots into positional arguments.
+ * @param text - The source text
+ * @param args - The word's arguments, in order
+ * @param formatted - Whether Android runs the formatter on it (it has arguments or is a plural)
+ * @returns The resource text
+ */
+export function escape(text: string, args: readonly string[], formatted: boolean): string {
+  let out = text
+    .replace(/\\/g, '\\\\')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t')
+    .replace(/^([@?])/, '\\$1');
+  if (formatted) out = out.replace(/%/g, '%%');
+  return out.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+    const i = args.indexOf(name) + 1;
+    return `%${i}$${name === 'count' ? 'd' : 's'}`;
+  });
+}
+
+/**
+ * Splits a source key into its base and plural category, if the English source has the base's
+ * `_other` form.
+ * @param key - The key
+ * @param english - The English locale it belongs to
+ * @returns The base key and category (`''` when it is not a plural form)
+ */
+function splitKey(key: string, english: Locale): [string, string] {
+  const m = PLURAL_SUFFIX.exec(key);
+  if (m) {
+    const base = key.slice(0, m.index);
+    if (`${base}_other` in english) return [base, m[1]!];
+  }
+  return [key, ''];
+}
+
+/**
+ * Builds the words from every source's locales, checking them.
+ * @param sources - Each source's directory and its locales by language
+ * @returns The words in source order, and the languages
+ */
+export function collect(sources: { source: Source; locales: Map<string, Locale> }[]): {
+  words: Word[];
+  langs: string[];
+} {
+  const words = new Map<string, Word>();
+  const kotlinNames = new Map<string, string>();
+  const langs = new Set<string>();
+  for (const { source, locales } of sources) {
+    const english = locales.get('en');
+    if (!english) throw new Error(`${source.dir}: there is no en.json`);
+    const wanted = source.keys === 'all' ? null : new Set(source.keys);
+    const mine = new Map<string, Word>();
+    for (const key of Object.keys(english)) {
+      const [base, category] = splitKey(key, english);
+      if (wanted && !wanted.has(base)) continue;
+      let word = mine.get(base);
+      if (!word) {
+        const name = base.replace(/\./g, '_');
+        if (!/^[a-z][a-z0-9_]*$/.test(name)) {
+          throw new Error(`${source.dir}/en.json: ${base} does not make a resource name`);
+        }
+        const clash = words.get(name);
+        if (clash) {
+          throw new Error(
+            `${source.dir}: ${base} and ${clash.from}'s ${clash.key} are both ${name}`,
+          );
+        }
+        const kotlin = camel(name);
+        if (KOTLIN_KEYWORDS.has(kotlin)) throw new Error(`${base} is a Kotlin keyword`);
+        if (kotlinNames.has(kotlin)) {
+          throw new Error(`${base} and ${kotlinNames.get(kotlin)} are both ${kotlin} in Kotlin`);
+        }
+        kotlinNames.set(kotlin, base);
+        word = {
+          name,
+          key: base,
+          from: `${source.dir}/en.json`,
+          plural: category !== '',
+          args: [],
+          texts: new Map(),
+        };
+        mine.set(base, word);
+        words.set(name, word);
+      }
+    }
+    if (wanted) {
+      const missing = [...wanted].filter((k) => !mine.has(k));
+      if (missing.length > 0) {
+        throw new Error(
+          `${source.dir}/en.json has no ${missing.join(', ')} (listed in SHARED_KEYS)`,
+        );
+      }
+    }
+    for (const word of mine.values()) {
+      const names = Object.entries(english)
+        .filter(([k]) => splitKey(k, english)[0] === word.key)
+        .flatMap(([k, text]) => slots(text, `en ${k}`));
+      word.args = argOrder(names, word.plural);
+      if (word.args.includes('res')) throw new Error(`en ${word.key}: a slot may not be {{res}}`);
+    }
+    for (const [lang, locale] of locales) {
+      langs.add(lang);
+      for (const [key, text] of Object.entries(locale)) {
+        const [base, category] = splitKey(key, english);
+        if (wanted && !wanted.has(base)) continue;
+        const word = mine.get(base);
+        if (!word) throw new Error(`${source.dir}/${lang}.json: ${key} is not in en.json`);
+        if (word.plural !== (category !== '')) {
+          throw new Error(
+            `${source.dir}/${lang}.json: ${key} does not match en.json's plural form`,
+          );
+        }
+        for (const slot of slots(text, `${lang} ${key}`)) {
+          if (!word.args.includes(slot)) {
+            throw new Error(`${lang} ${key}: {{${slot}}} is not a slot in en.json`);
+          }
+        }
+        const forms = word.texts.get(lang) ?? new Map<string, string>();
+        forms.set(category, text);
+        word.texts.set(lang, forms);
+      }
+    }
+    for (const word of mine.values()) {
+      for (const [lang, forms] of word.texts) {
+        if (word.plural && !forms.has('other')) {
+          throw new Error(`${source.dir}/${lang}.json: ${word.key} has no _other form`);
+        }
+      }
+    }
+  }
+  return {
+    words: [...words.values()],
+    langs: ['en', ...[...langs].filter((l) => l !== 'en').sort()],
+  };
+}
+
+/**
+ * One language's `words.xml`.
+ * @param words - Every word
+ * @param lang - The language
+ * @param from - The source files, for the header
+ * @returns The XML
+ */
+export function wordsXml(words: readonly Word[], lang: string, from: readonly string[]): string {
+  const lines = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    `<!-- Generated by ${SELF} from ${from.join(' and ')}. Do not edit: run \`bun ${SELF}\`. -->`,
+    lang === 'en'
+      ? '<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">'
+      : '<resources>',
+  ];
+  for (const word of words) {
+    const forms = word.texts.get(lang);
+    if (!forms) continue;
+    const formatted = word.plural || word.args.length > 0;
+    if (word.plural) {
+      lines.push(`    <plurals name="${word.name}">`);
+      for (const category of CATEGORIES) {
+        const text = forms.get(category);
+        if (text === undefined) continue;
+        lines.push(`        <item quantity="${category}">${escape(text, word.args, true)}</item>`);
+      }
+      lines.push('    </plurals>');
+    } else {
+      const text = forms.get('')!;
+      const attr = !formatted && text.includes('%') ? ' formatted="false"' : '';
+      lines.push(
+        `    <string name="${word.name}"${attr}>${escape(text, word.args, formatted)}</string>`,
+      );
+    }
+  }
+  lines.push('</resources>', '');
+  return lines.join('\n');
+}
+
+/**
+ * Quotes a source text for a KDoc line.
+ * @param text - The text
+ * @returns It, safe inside a comment
+ */
+function doc(text: string): string {
+  return JSON.stringify(text).replace(/\*\//g, '*\\/');
+}
+
+/**
+ * The Kotlin accessors, `Words.kt`.
+ * @param words - Every word
+ * @returns The Kotlin
+ */
+export function wordsKotlin(words: readonly Word[]): string {
+  const out = [
+    `// Generated by ${SELF}. Do not edit: run \`bun ${SELF}\`.`,
+    'package com.thaumiccast.android',
+    '',
+    'import android.content.res.Resources',
+    'import androidx.compose.runtime.Composable',
+    'import androidx.compose.runtime.ReadOnlyComposable',
+    'import androidx.compose.ui.platform.LocalResources',
+    '',
+    '/**',
+    " * The app's words, from the shared locale JSON (see the script above). Each slot is a named",
+    ' * parameter; the argument order is internal, so pass them by name.',
+    ' */',
+    'class Words(private val res: Resources) {',
+  ];
+  for (const word of words) {
+    const english = word.texts.get('en')!;
+    const shown = [...english.values()].map(doc).join(' / ');
+    const fn = camel(word.name);
+    const params = word.args
+      .map((a) => `${KOTLIN_KEYWORDS.has(a) ? `\`${a}\`` : a}: ${a === 'count' ? 'Int' : 'String'}`)
+      .join(', ');
+    const passed = word.args.map((a) => (KOTLIN_KEYWORDS.has(a) ? `\`${a}\`` : a));
+    out.push(`    /** \`${word.key}\`: ${shown}. */`);
+    if (word.plural) {
+      const call = [`R.plurals.${word.name}`, 'count', ...passed].join(', ');
+      out.push(`    fun ${fn}(${params}): String = res.getQuantityString(${call})`);
+    } else if (word.args.length > 0) {
+      const call = [`R.string.${word.name}`, ...passed].join(', ');
+      out.push(`    fun ${fn}(${params}): String = res.getString(${call})`);
+    } else {
+      out.push(`    val ${fn}: String get() = res.getString(R.string.${word.name})`);
+    }
+  }
+  out.push(
+    '}',
+    '',
+    '/** The words for the current configuration. */',
+    '@Composable',
+    '@ReadOnlyComposable',
+    'fun words(): Words = Words(LocalResources.current)',
+    '',
+  );
+  return out.join('\n');
+}
+
+/**
+ * The words no code uses: an accessor read nowhere in the Kotlin, and a resource named nowhere
+ * in the XML (the manifest's labels). An accessor counts only when read off a value
+ * (`words.stopCast`, `Words(res).stopCast`), outside comments, so a local of the same name or a
+ * comment mentioning it does not hide a dead word.
+ * @param words - Every word
+ * @param kotlin - The app's Kotlin, without `Words.kt`
+ * @param xml - The manifest and the hand-written resources
+ * @returns The unused resource names
+ */
+export function unused(words: readonly Word[], kotlin: string, xml: string): string[] {
+  const code = kotlin.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  return words
+    .filter((w) => {
+      const inKotlin = new RegExp(`\\.\\s*${camel(w.name)}\\b`).test(code);
+      const inXml = xml.includes(`@${w.plural ? 'plurals' : 'string'}/${w.name}"`);
+      return !inKotlin && !inXml;
+    })
+    .map((w) => w.name);
+}
+
+/**
+ * Every file under a directory with an extension, recursively.
+ * @param dir - The directory
+ * @param ext - The extension, `.kt`
+ * @returns The paths
+ */
+function filesUnder(dir: string, ext: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith(ext))
+    .map((f) => join(dir, f));
+}
+
+/** Reads the sources, writes (or checks) the outputs. */
+function main(): void {
+  const check = process.argv.includes('--check');
+  const read = SOURCES.map((source) => {
+    const dir = join(REPO, source.dir);
+    const locales = new Map<string, Locale>();
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+      locales.set(
+        file.slice(0, -'.json'.length),
+        JSON.parse(readFileSync(join(dir, file), 'utf8')),
+      );
+    }
+    return { source, locales };
+  });
+  const { words, langs } = collect(read);
+  const from = SOURCES.map((s) => `${s.dir}/en.json`);
+
+  const outputs = new Map<string, string>();
+  for (const lang of langs) {
+    outputs.set(join(RES, valuesDir(lang), 'words.xml'), wordsXml(words, lang, from));
+    if (lang !== 'en') {
+      const missing = words.filter((w) => !w.texts.has(lang)).length;
+      if (missing > 0)
+        console.log(`${lang}: ${missing} of ${words.length} words fall back to English`);
+    }
+  }
+  if (langs.length > 1) {
+    outputs.set(join(RES, 'resources.properties'), 'unqualifiedResLocale=en\n');
+  }
+  outputs.set(WORDS_KT, wordsKotlin(words));
+
+  const kotlin = filesUnder(KOTLIN, '.kt')
+    .filter((f) => f !== WORDS_KT)
+    .map((f) => readFileSync(f, 'utf8'))
+    .join('\n');
+  const xml = [MANIFEST, ...filesUnder(RES, '.xml').filter((f) => !f.endsWith('/words.xml'))]
+    .map((f) => readFileSync(f, 'utf8'))
+    .join('\n');
+  const idle = unused(words, kotlin, xml);
+  const stale = filesUnder(RES, '.xml')
+    .filter((f) => f.endsWith('/words.xml') && !outputs.has(f))
+    .map((f) => relative(ROOT, f));
+
+  if (check) {
+    const problems = [
+      ...[...outputs]
+        .filter(([f, t]) => !existsSync(f) || readFileSync(f, 'utf8') !== t)
+        .map(([f]) => `${relative(ROOT, f)} is out of date`),
+      ...stale.map((f) => `${f} has no source language any more`),
+      ...idle.map((n) => `${n} is used nowhere in the app; drop it from its source`),
+    ];
+    if (problems.length > 0) {
+      for (const p of problems) console.error(p);
+      console.error(`run bun ${SELF}`);
+      process.exit(1);
+    }
+  } else {
+    for (const [file, text] of outputs) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+    for (const f of stale) console.warn(`${f} has no source language any more; delete it`);
+    for (const n of idle) console.warn(`${n} is used nowhere in the app; drop it from its source`);
+    console.log(`${words.length} words in ${langs.join(', ')}`);
+  }
+}
+
+if (import.meta.main) main();

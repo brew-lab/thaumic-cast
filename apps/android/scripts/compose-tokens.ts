@@ -1,0 +1,436 @@
+/**
+ * Writes the Compose theme from the design system's token table, so no colour or size is copied
+ * by hand.
+ *
+ *   bun apps/android/scripts/compose-tokens.ts           # write
+ *   bun apps/android/scripts/compose-tokens.ts --check   # fail when the output is stale
+ *
+ * It reads `packages/ui/scripts/tokens.table.ts` (and the glyphs from `packages/ui/src/Icon`)
+ * and writes `ui/theme/Tokens.kt`: a light and a dark colour scheme (each `light-dark()` pair
+ * split, `var()` references resolved per theme), the fixed space, radius, bevel, line, type,
+ * motion, state and size steps as Dp, Sp, ms and fractions, and the path data of the glyphs the
+ * app draws. Colours take the route the browser does: the table's hex becomes the `oklch()` that
+ * `tokens.css` emits, which is converted back to sRGB here; `oklch()` values (the scrim) are
+ * converted the same way.
+ *
+ * Fluid steps (`--space-5` up, `--text-4` up) take their minimum, the value at a 400 px
+ * container: a phone is narrower than the ramp's start. The density tokens take the popup's
+ * values with its touch (`any-pointer: coarse`) overrides, as a phone is a touch surface.
+ *
+ * It also writes `ds_colors.xml` in `res/values` and `res/values-night`, the colours Android
+ * itself draws before Compose does: the window's ground, the tone of the system bars' icons, and
+ * the launcher icon's primary and on-primary. Last, when writing, it copies Geist 600 into
+ * `res/font` as TrueType (Android's font resources take TTF or OTF, not WOFF2), decompressed
+ * with fontTools from the unmodified woff2 in packages/ui, and the font's OFL licence into the
+ * app's assets, so the licence ships with the font. `--check` does not need fontTools.
+ */
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { GLYPHS } from '../../../packages/ui/src/Icon/glyphs';
+import { hexToOklchCss, oklchToRgb } from '../../../packages/ui/scripts/oklch';
+import {
+  COMPONENT_PAIRS,
+  DENSITY,
+  PLAIN,
+  SEMANTIC_COLORS,
+  SPACE_STEPS,
+  STATUS_SETS,
+  TRACKING,
+  TYPE_STEPS,
+  type ThemedToken,
+  type TokenValue,
+} from '../../../packages/ui/scripts/tokens.table';
+
+const ROOT = join(import.meta.dir, '..');
+const UI = join(ROOT, '../../packages/ui');
+const OUT = join(ROOT, 'app/src/main/kotlin/com/thaumiccast/android/ui/theme/Tokens.kt');
+const FONT_IN = join(UI, 'src/fonts/geist-600.woff2');
+const FONT_OUT = join(ROOT, 'app/src/main/res/font/geist_semibold.ttf');
+const OFL_OUT = join(ROOT, 'app/src/main/assets/licences/geist-OFL.txt');
+const RES = join(ROOT, 'app/src/main/res');
+const SELF = 'apps/android/scripts/compose-tokens.ts';
+
+/** The glyphs the app draws. */
+export const APP_GLYPHS = ['check', 'warning'] as const;
+
+/** A colour scheme. */
+export type Theme = 'light' | 'dark';
+
+/** Every colour token by name, light/dark pairs and plain values alike. */
+const COLOR_TOKENS: Record<string, TokenValue> = {
+  ...SEMANTIC_COLORS.tokens,
+  ...COMPONENT_PAIRS.tokens,
+  ...Object.fromEntries(
+    Object.entries(STATUS_SETS).flatMap(([set, { container, on, ink }]) => [
+      [`${set}-container`, container],
+      [`on-${set}-container`, on],
+      [`${set}-ink`, ink],
+      // The glyph: the on-container colour in light, the ink in dark (DESIGN.md T-colour).
+      [`${set}-glyph`, { light: on.light, dark: ink.dark }],
+    ]),
+  ),
+};
+
+/**
+ * Converts one OKLCH colour to an opaque-or-not sRGB `0xAARRGGBB` literal.
+ * @param l - Lightness, 0 to 1
+ * @param c - Chroma
+ * @param h - Hue in degrees
+ * @param alpha - Alpha, 0 to 1
+ * @returns The Kotlin `Color(0x…)` argument
+ */
+export function argb(l: number, c: number, h: number, alpha: number): string {
+  const byte = (v: number): string =>
+    Math.round(Math.min(1, Math.max(0, v)) * 255)
+      .toString(16)
+      .padStart(2, '0')
+      .toUpperCase();
+  return `0x${byte(alpha)}${oklchToRgb({ l, c, h }).map(byte).join('')}`;
+}
+
+/**
+ * Parses an `oklch(L% C H)` or `oklch(L% C H / A%)` string.
+ * @param css - The CSS colour
+ * @returns Its lightness (0–1), chroma, hue and alpha (0–1)
+ */
+export function parseOklch(css: string): [number, number, number, number] {
+  const m = /^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+)%)?\)$/.exec(css);
+  if (!m) throw new Error(`Not an oklch() colour: ${css}`);
+  const [, l, c, h, a] = m;
+  return [Number(l) / 100, Number(c), Number(h), a === undefined ? 1 : Number(a) / 100];
+}
+
+/**
+ * Resolves a colour token for one theme to a `Color(0x…)` argument: a hex goes through the
+ * `oklch()` that tokens.css emits for it; `var()` follows the reference in the same theme.
+ * @param name - The token name, without `--`
+ * @param theme - Light or dark
+ * @returns The ARGB literal
+ */
+export function resolve(name: string, theme: Theme): string {
+  const token = COLOR_TOKENS[name];
+  if (token === undefined) throw new Error(`No colour token --${name}`);
+  const value = typeof token === 'string' ? token : (token as ThemedToken)[theme];
+  const ref = /^var\(--([\w-]+)\)$/.exec(value);
+  if (ref) return resolve(ref[1], theme);
+  if (value === 'transparent') return '0x00000000';
+  if (value.startsWith('#')) {
+    const [l, c, h] = parseOklch(hexToOklchCss(value));
+    return argb(l, c, h, 1);
+  }
+  const [l, c, h, a] = parseOklch(value);
+  return argb(l, c, h, a);
+}
+
+/**
+ * `on-surface-variant` → `onSurfaceVariant`.
+ * @param name - A token name
+ * @returns Its Kotlin name
+ */
+const camel = (name: string): string => name.replace(/-(\w)/g, (_, ch: string) => ch.toUpperCase());
+
+/**
+ * `0.625rem` → 10 (1rem = 16 dp), `2px` → 2.
+ * @param value - A CSS length
+ * @returns It in dp
+ */
+export function px(value: string): number {
+  const rem = /^([\d.]+)rem$/.exec(value);
+  if (rem) return Number(rem[1]) * 16;
+  const raw = /^([\d.]+)px$/.exec(value);
+  if (raw) return Number(raw[1]);
+  throw new Error(`Not a rem or px length: ${value}`);
+}
+
+const num = (n: number): string => String(Number(n.toFixed(4)));
+
+/**
+ * The plain tokens of one PLAIN group.
+ * @param title - The start of the group's title
+ * @returns Its tokens
+ */
+function plain(title: string): Record<string, string> {
+  const group = PLAIN.find((g) => g.title.startsWith(title));
+  if (!group) throw new Error(`No token group "${title}"`);
+  return group.tokens as Record<string, string>;
+}
+
+/**
+ * A plain token's value, following `var()`.
+ * @param name - The token name, without `--`
+ * @returns Its value
+ */
+function plainValue(name: string): string {
+  for (const group of PLAIN) {
+    const v = group.tokens[name];
+    if (typeof v === 'string') {
+      const ref = /^var\(--([\w-]+)\)$/.exec(v);
+      return ref ? plainValue(ref[1]) : v;
+    }
+  }
+  throw new Error(`No plain token --${name}`);
+}
+
+/**
+ * The colour roles and the light and dark schemes.
+ * @returns The Kotlin source
+ */
+function colorsBlock(): string {
+  const names = Object.keys(COLOR_TOKENS);
+  const props = names.map((n) => `    /** \`--${n}\`. */\n    val ${camel(n)}: Color,`).join('\n');
+  const scheme = (theme: Theme): string =>
+    names.map((n) => `    ${camel(n)} = Color(${resolve(n, theme)}),`).join('\n');
+  return `/** One theme's colour roles, named as the CSS tokens are (DESIGN.md T-colour). */
+@Immutable
+data class DsColors(
+${props}
+)
+
+/** The light theme. */
+val LightDsColors = DsColors(
+${scheme('light')}
+)
+
+/** The dark theme. */
+val DarkDsColors = DsColors(
+${scheme('dark')}
+)`;
+}
+
+/**
+ * One Kotlin object of Dp values.
+ * @param name - The object's name
+ * @param doc - Its KDoc
+ * @param entries - CSS token names (with `--`) and their values in dp
+ * @param kotlinName - The property name for a token
+ * @returns The Kotlin source
+ */
+function dpObject(
+  name: string,
+  doc: string,
+  entries: [string, number][],
+  kotlinName: (css: string) => string = (css) => camel(css.replace(/^--/, '')),
+): string {
+  const body = entries.map(
+    ([k, v]) => `    /** \`${k}\`. */\n    val ${kotlinName(k)} = ${num(v)}.dp`,
+  );
+  return `/** ${doc} */\nobject ${name} {\n${body.join('\n')}\n}`;
+}
+
+/**
+ * The space, shape and size objects.
+ * @returns The Kotlin source
+ */
+function sizesBlock(): string {
+  const space: [string, number][] = SPACE_STEPS.map((s) => [`--space-${s.name}`, s.min]);
+  const spaceKt = dpObject(
+    'DsSpace',
+    'T-space, in dp (fluid steps at their minimum).',
+    space,
+    (css) => css.replace('--space-', 's').replace('-', '_'),
+  );
+  const radii = Object.keys(plain('T-shape: radii')).filter((k) => k !== 'radius-full');
+  const shapes: [string, number][] = [
+    ...radii.map((k): [string, number] => [`--${k}`, px(plainValue(k))]),
+    ...Object.keys(plain('T-shape: bevels')).map((k): [string, number] => [
+      `--${k}`,
+      px(plainValue(k)),
+    ]),
+    ...Object.entries(plain('T-shape: lines')).map(([k, v]): [string, number] => [`--${k}`, px(v)]),
+  ];
+  const sizeNames = ['icon-sm', 'icon-md', 'icon-lg', 'size-badge', 'size-dot-sm', 'size-dot-md'];
+  const density = Object.entries(DENSITY)
+    .filter(([, d]) => /rem$/.test(d.popup))
+    .map(([k, d]): [string, number] => [`--${k}`, px(d.coarse ?? d.popup)]);
+  const sizes: [string, number][] = [
+    ...sizeNames.map((k): [string, number] => [`--${k}`, px(plainValue(k))]),
+    ...density,
+  ];
+  return [
+    spaceKt,
+    dpObject('DsShape', 'T-shape: radii, bevels (corner cut) and lines, in dp.', shapes),
+    dpObject(
+      'DsSize',
+      'T-icon, T-size and T-target (popup density with its touch values), in dp.',
+      sizes,
+    ),
+  ].join('\n\n');
+}
+
+/**
+ * The type steps.
+ * @returns The Kotlin source
+ */
+function typeBlock(): string {
+  const steps = TYPE_STEPS.map((s, i) => {
+    const leading = s.leading || Math.round((s.min + 6) / 2) * 2;
+    return `    /** \`--text-${i + 1}\`${s.min === s.max ? '' : ' (fluid; its minimum)'}. */
+    val text${i + 1} = DsTextStep(${num(s.min)}.sp, ${num(leading)}.sp, ${num(parseFloat(TRACKING[i]) || 0)}.em)`;
+  });
+  return `/** A type step: size, line height and Geist's tracking at that size (DESIGN.md T-type). */
+@Immutable
+data class DsTextStep(val size: TextUnit, val lineHeight: TextUnit, val tracking: TextUnit)
+
+/** T-type steps in sp. Line heights from 14 sp up follow \`round(nearest, 1em + .375rem, .125rem)\`. */
+object DsType {
+${steps.join('\n')}
+    /** \`--text-4-fixed\`: labels in fixed-height controls. */
+    val text4Fixed = DsTextStep(14.sp, 20.sp, 0.em)
+    /** \`--weight-body\`. */
+    const val WEIGHT_BODY = ${plainValue('weight-body')}
+    /** \`--weight-strong\` and \`--weight-head\`. */
+    const val WEIGHT_STRONG = ${plainValue('weight-strong')}
+}`;
+}
+
+/**
+ * The motion and state constants.
+ * @returns The Kotlin source
+ */
+function motionBlock(): string {
+  const ms = (k: string): number => Number(/^(\d+)ms$/.exec(plainValue(k))?.[1]);
+  const bezier = (k: string): string => {
+    const m = /^cubic-bezier\(([^)]+)\)$/.exec(plainValue(k));
+    if (!m) throw new Error(`Not a cubic-bezier: --${k}`);
+    return `CubicBezierEasing(${m[1]
+      .split(',')
+      .map((n) => `${Number(n)}f`)
+      .join(', ')})`;
+  };
+  const pct = (k: string): string => `${Number(plainValue(k).replace('%', '')) / 100}f`;
+  return `/** T-motion and T-state. */
+object DsMotion {
+    /** \`--dur-effects\`: colour and layer changes, in ms. */
+    const val DUR_EFFECTS = ${ms('dur-effects')}
+    /** \`--dur-shape\`: the bevel morph, in ms. */
+    const val DUR_SHAPE = ${ms('dur-shape')}
+    /** \`--dur-change\`: a change of state that fades (a check), in ms. */
+    const val DUR_CHANGE = ${ms('dur-change')}
+    /** \`--dur-stagger\`: the step between rows arriving together, in ms. */
+    const val DUR_STAGGER = ${ms('dur-stagger')}
+    /** \`--ease-effects\`. */
+    val easeEffects = ${bezier('ease-effects')}
+    /** \`--layer-hover\`. */
+    const val LAYER_HOVER = ${pct('layer-hover')}
+    /** \`--layer-focus\`. */
+    const val LAYER_FOCUS = ${pct('layer-focus')}
+    /** \`--layer-press\`. */
+    const val LAYER_PRESS = ${pct('layer-press')}
+    /** \`--disabled-ink\`. */
+    const val DISABLED_INK = ${pct('disabled-ink')}
+    /** \`--icon-stroke\`, in viewBox units. */
+    const val ICON_STROKE = ${plainValue('icon-stroke')}f
+}`;
+}
+
+/**
+ * The app's glyph path data.
+ * @returns The Kotlin source
+ */
+function glyphBlock(): string {
+  const entries = APP_GLYPHS.map((name) => {
+    const glyph = GLYPHS[name] as {
+      nodes: readonly (readonly [string, Readonly<Record<string, string>>])[];
+    };
+    const paths = glyph.nodes.map(([tag, attrs]) => {
+      if (tag !== 'path' || attrs.d === undefined)
+        throw new Error(`${name}: only paths are ported`);
+      return `"${attrs.d}"`;
+    });
+    return `    /** Lucide \`${name}\` (ISC), as packages/ui draws it. */\n    val ${name} = listOf(${paths.join(', ')})`;
+  });
+  return `/** SVG path data of the glyphs the app draws, on a 24-unit grid, stroked (DESIGN.md F-icons). */
+object DsGlyphs {
+${entries.join('\n')}
+}`;
+}
+
+/**
+ * The whole of `Tokens.kt`.
+ * @returns The Kotlin source
+ */
+export function tokensKotlin(): string {
+  return `// Generated by ${SELF} from packages/ui/scripts/tokens.table.ts.
+// Do not edit: run \`bun ${SELF}\`.
+package com.thaumiccast.android.ui.theme
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+
+${colorsBlock()}
+
+${sizesBlock()}
+
+${typeBlock()}
+
+${motionBlock()}
+
+${glyphBlock()}
+`;
+}
+
+/**
+ * The colours Android draws before Compose does, for one theme: the window's ground, whether the
+ * system bars' icons are dark, and the launcher icon's primary and on-primary.
+ * @param theme - Light or dark
+ * @returns The XML
+ */
+export function colorsXml(theme: Theme): string {
+  const color = (name: string): string => `#${resolve(name, theme).slice(2)}`;
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated by ${SELF} from packages/ui/scripts/tokens.table.ts. Do not edit. -->
+<resources>
+    <!-- The ground token, ${theme}. -->
+    <color name="ds_ground">${color('ground')}</color>
+    <!-- The primary token, ${theme}: the launcher icon's background. -->
+    <color name="ds_primary">${color('primary')}</color>
+    <!-- The on-primary token, ${theme}: the launcher icon's mark. -->
+    <color name="ds_on_primary">${color('on-primary')}</color>
+    <!-- ${theme === 'light' ? 'Dark' : 'Light'} system bar icons on the ${theme} ground. -->
+    <bool name="ds_light_bars">${theme === 'light'}</bool>
+</resources>
+`;
+}
+
+/** Writes the outputs, or with `--check` fails when one is stale. */
+function main(): void {
+  const outputs: [string, string][] = [
+    [OUT, tokensKotlin()],
+    [join(RES, 'values/ds_colors.xml'), colorsXml('light')],
+    [join(RES, 'values-night/ds_colors.xml'), colorsXml('dark')],
+  ];
+  if (process.argv.includes('--check')) {
+    const stale = outputs.filter(
+      ([file, text]) => !existsSync(file) || readFileSync(file, 'utf8') !== text,
+    );
+    for (const [file] of stale) console.error(`${relative(ROOT, file)} is out of date`);
+    if (!existsSync(FONT_OUT) || !existsSync(OFL_OUT)) {
+      console.error('the Geist font or its licence is missing');
+      stale.push(['', '']);
+    }
+    if (stale.length > 0) {
+      console.error(`run bun ${SELF}`);
+      process.exit(1);
+    }
+    return;
+  }
+  for (const [file, text] of outputs) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
+  mkdirSync(dirname(FONT_OUT), { recursive: true });
+  const font = spawnSync('fonttools', ['ttLib.woff2', 'decompress', FONT_IN, '-o', FONT_OUT], {
+    stdio: 'inherit',
+  });
+  if (font.status !== 0) throw new Error('fontTools (with brotli) is needed to decompress Geist');
+  mkdirSync(dirname(OFL_OUT), { recursive: true });
+  copyFileSync(join(UI, 'src/fonts/OFL.txt'), OFL_OUT);
+}
+
+if (import.meta.main) main();
