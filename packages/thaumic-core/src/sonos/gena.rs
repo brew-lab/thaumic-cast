@@ -23,6 +23,9 @@ use super::gena_store::GenaSubscriptionStore;
 use super::services::SonosService;
 use super::types::{TransportState, ZoneGroup};
 
+/// How long shutdown waits for the speakers to answer its unsubscribes.
+const SHUTDOWN_UNSUBSCRIBE_LIMIT: Duration = Duration::from_secs(2);
+
 /// Errors that can occur during GENA subscription operations.
 #[derive(Debug, Error)]
 pub enum GenaError {
@@ -439,10 +442,31 @@ impl GenaSubscriptionManager {
     }
 
     /// Stops background tasks and unsubscribes from all active subscriptions (for graceful shutdown).
+    ///
+    /// Waits at most [`SHUTDOWN_UNSUBSCRIBE_LIMIT`] for the speakers to answer. A speaker that
+    /// cannot be reached (or a network the OS has cut off) would otherwise hold shutdown for the
+    /// HTTP client's whole timeout, and the speaker drops the subscription when it expires anyway.
     pub async fn shutdown(&self) {
+        self.shutdown_within(SHUTDOWN_UNSUBSCRIBE_LIMIT).await;
+    }
+
+    async fn shutdown_within(&self, limit: Duration) {
         log::info!("[GENA] Initiating shutdown");
         self.cancel_token.cancel();
-        self.unsubscribe_all().await;
+        if tokio::time::timeout(limit, self.unsubscribe_all())
+            .await
+            .is_err()
+        {
+            let left = self.store.get_all_sids();
+            for sid in &left {
+                self.store.remove(sid);
+            }
+            log::warn!(
+                "[GENA] Gave up on {} unsubscribe(s) after {:?}; the speakers will expire them",
+                left.len(),
+                limit
+            );
+        }
     }
 
     /// Resolves a subscription ID to the speaker IP and service type.
@@ -534,6 +558,38 @@ mod tests {
             .await
             .is_empty());
         assert_eq!(manager.subscription_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn shutdown_does_not_wait_for_a_speaker_that_never_answers() {
+        // Accepts the connection and never replies, like a speaker the OS has cut off.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let held = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                open.push(sock);
+            }
+        });
+        let client = Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap();
+        let (manager, _rx) = GenaSubscriptionManager::with_speaker_port(client, port);
+        manager.store.insert(
+            "uuid:silent".to_string(),
+            "127.0.0.1".to_string(),
+            SonosService::AVTransport,
+            CURRENT_CALLBACK.to_string(),
+            300,
+        );
+
+        let began = std::time::Instant::now();
+        manager.shutdown_within(Duration::from_millis(100)).await;
+
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert_eq!(manager.subscription_count(), 0);
+        held.abort();
     }
 
     #[tokio::test]
