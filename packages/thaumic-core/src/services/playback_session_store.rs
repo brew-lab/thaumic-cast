@@ -162,6 +162,11 @@ pub(crate) struct PlaybackSessionStore {
     /// its session recorded. That NOTIFY names the old stream, which is not
     /// the one now expected, and would otherwise read as the household taking
     /// the room. See [`Self::supersede`].
+    ///
+    /// Only a start switching a room between streams sets it. A cast ended by
+    /// its own teardown (`SyncGroupManager::stop_streams`) leaves no mark: its
+    /// rooms are switched to their queue last, and a late NOTIFY naming the
+    /// queue cannot be told from the household choosing it by URI alone.
     superseded: DashMap<String, String>,
 }
 
