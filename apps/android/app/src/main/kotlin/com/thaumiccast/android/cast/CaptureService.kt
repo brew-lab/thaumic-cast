@@ -293,11 +293,12 @@ class CaptureService : Service() {
         projection = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+        val endedIn = room
         room = null
         media?.release()
         media = null
         // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
-        if (wasLive || problem != null) CastState.ended(problem)
+        if (wasLive || problem != null) CastState.ended(problem, endedIn)
         requestTileUpdate()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

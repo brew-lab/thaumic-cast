@@ -35,7 +35,8 @@ const val START_LIMIT = 30
  * stops the one before, so one room plays at a time; a move that does not play leaves the cast
  * where it was. [setVolume] sets the playing room's level, merged by a [VolumeQueue]. [events]
  * hears when a room plays, when a move fails, each level core reports and when the cast cannot
- * go on; it is called on OkHttp's threads.
+ * go on, which includes core saying the room stopped playing the stream or the stream ended
+ * ([castEndOf]); it is called on OkHttp's threads.
  */
 internal class StreamSender(
     private val core: CoreAddress,
@@ -233,6 +234,32 @@ internal class StreamSender(
         if (ip.isNotEmpty() && volume >= 0) events.levelHeard(ip, volume, fixed)
     }
 
+    /**
+     * Core reported that a stream stopped playing in a room, or ended. If it is this cast in the
+     * room it plays in, the cast cannot go on; the room before a move, which this sender stopped
+     * itself, and other casts' streams are only logged.
+     */
+    private fun streamStopped(message: JSONObject) {
+        val (problem, own) = synchronized(lock) {
+            if (stopped) return
+            val own = streamId.isNotEmpty() && message.optString("streamId") == streamId
+            val problem = castEndOf(message, streamId, (playing ?: target).ip)
+            if (problem != null) stopped = true
+            problem to own
+        }
+        if (!own) return
+        val type = message.optString("type")
+        val where = message.optString("speakerIp").takeIf { it.isNotEmpty() }?.let { " in $it" }.orEmpty()
+        val reason = message.optString("reason").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+        if (problem == null) {
+            Log.i(TAG, "cast: core says $type$where$reason, not the room the cast plays in")
+            return
+        }
+        Log.w(TAG, "cast: core says $type$where$reason: the cast cannot go on")
+        ready = false
+        events.failed(problem)
+    }
+
     /** The connection went: unless the cast was stopped, it cannot go on. */
     private fun lost(why: String) {
         ready = false
@@ -308,6 +335,10 @@ internal class StreamSender(
                     val fixed = if (message.has("fixed")) message.optBoolean("fixed") else null
                     levelHeard(message.optString("speakerIp"), message.optInt("volume", -1), fixed)
                 }
+                // Core tells every connection when a stream stops playing in a room or ends.
+                "playbackStopped", "ended" -> if (message.optString("category") == "stream") {
+                    streamStopped(message)
+                }
                 // ERROR names no command; if a volume command is in flight, it is its answer.
                 // Core sends ERROR for this sender's other commands only when its 32-command
                 // queue is full or its worker has gone; with one volume command in flight and
@@ -343,5 +374,32 @@ internal class StreamSender(
         private const val MAX_QUEUE_BYTES = 2L * 1024 * 1024
 
         private const val NORMAL_CLOSURE = 1000
+    }
+}
+
+/**
+ * What core's stream event [message] means for the cast of stream [streamId] in the room at
+ * [roomIp] (the room it plays in, or, before the first room plays, the one it starts in): the
+ * problem that ends it, or null when it goes on.
+ *
+ * `playbackStopped` for that room ends it, with a problem by its `reason`; `ended` ends it
+ * whatever room it names. Events for other streams (which core names by an alias) or other
+ * rooms, such as the room before a move, and any event before the stream has an id, do not.
+ */
+internal fun castEndOf(message: JSONObject, streamId: String, roomIp: String): CastProblem? {
+    if (message.optString("category") != "stream") return null
+    if (streamId.isEmpty() || message.optString("streamId") != streamId) return null
+    return when (message.optString("type")) {
+        "ended" -> CastProblem.ROOM_STOPPED
+        "playbackStopped" -> if (message.optString("speakerIp") != roomIp) {
+            null
+        } else {
+            when (message.optString("reason")) {
+                "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
+                "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
+                else -> CastProblem.ROOM_STOPPED
+            }
+        }
+        else -> null
     }
 }

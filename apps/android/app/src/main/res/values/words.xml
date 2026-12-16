@@ -8,6 +8,8 @@
     <string name="error_cast_failed">The cast did not start. Trying again costs nothing and sometimes works.</string>
     <string name="error_no_speakers_selected">Choose a room to cast to.</string>
     <string name="error_playback_failed">The audio was offered and no speaker began playing it. Check they play from the Sonos app, then try again.</string>
+    <string name="auto_stop_source_changed">%1$s started playing something else, and it only plays one thing at a time.</string>
+    <string name="auto_stop_speaker_taken_over">Another cast was started on %1$s, and the newer one gets it.</string>
     <string name="room_grouped_with">Grouped with %1$s</string>
     <string name="room_level_now">at %1$s now</string>
     <string name="speaker_availability_in_use">In use</string>
@@ -22,4 +24,5 @@
     <string name="local_network_needed">Thaumic Cast needs the Local network permission to find your rooms and play to them.</string>
     <string name="local_network_allow">Allow</string>
     <string name="audio_permission_needed">Android lets an app capture other apps\' sound only with the microphone permission. Thaumic Cast never records the microphone.</string>
+    <string name="cast_room_stopped">%1$s stopped playing the cast. Cast again.</string>
 </resources>

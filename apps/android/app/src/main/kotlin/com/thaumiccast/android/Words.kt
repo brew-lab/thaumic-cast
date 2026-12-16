@@ -25,6 +25,10 @@ class Words(private val res: Resources) {
     val errorNoSpeakersSelected: String get() = res.getString(R.string.error_no_speakers_selected)
     /** `error_playback_failed`: "The audio was offered and no speaker began playing it. Check they play from the Sonos app, then try again.". */
     val errorPlaybackFailed: String get() = res.getString(R.string.error_playback_failed)
+    /** `auto_stop_source_changed`: "{{name}} started playing something else, and it only plays one thing at a time.". */
+    fun autoStopSourceChanged(name: String): String = res.getString(R.string.auto_stop_source_changed, name)
+    /** `auto_stop_speaker_taken_over`: "Another cast was started on {{name}}, and the newer one gets it.". */
+    fun autoStopSpeakerTakenOver(name: String): String = res.getString(R.string.auto_stop_speaker_taken_over, name)
     /** `room_grouped_with`: "Grouped with {{names}}". */
     fun roomGroupedWith(names: String): String = res.getString(R.string.room_grouped_with, names)
     /** `room_level_now`: "at {{level}} now". */
@@ -53,6 +57,8 @@ class Words(private val res: Resources) {
     val localNetworkAllow: String get() = res.getString(R.string.local_network_allow)
     /** `audio_permission_needed`: "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.". */
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
+    /** `cast_room_stopped`: "{{name}} stopped playing the cast. Cast again.". */
+    fun castRoomStopped(name: String): String = res.getString(R.string.cast_room_stopped, name)
 }
 
 /** The words for the current configuration. */

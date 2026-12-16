@@ -86,6 +86,11 @@ fun CastScreen(
                 cast.phase == CastPhase.STARTING -> words.starting
                 cast.problem == CastProblem.CAST_FAILED -> words.errorCastFailed
                 cast.problem == CastProblem.PLAYBACK_FAILED -> words.errorPlaybackFailed
+                cast.problem == CastProblem.ROOM_SOURCE_CHANGED ->
+                    words.autoStopSourceChanged(name = cast.room?.name.orEmpty())
+                cast.problem == CastProblem.ROOM_TAKEN_OVER ->
+                    words.autoStopSpeakerTakenOver(name = cast.room?.name.orEmpty())
+                cast.problem == CastProblem.ROOM_STOPPED -> words.castRoomStopped(name = cast.room?.name.orEmpty())
                 noRoomYet && chosen == null -> words.errorNoSpeakersSelected
                 else -> null
             }

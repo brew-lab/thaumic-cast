@@ -5,5 +5,6 @@
   "rooms_looking": "Looking for rooms on this Wi-Fi…",
   "local_network_needed": "Thaumic Cast needs the Local network permission to find your rooms and play to them.",
   "local_network_allow": "Allow",
-  "audio_permission_needed": "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone."
+  "audio_permission_needed": "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.",
+  "cast_room_stopped": "{{name}} stopped playing the cast. Cast again."
 }
