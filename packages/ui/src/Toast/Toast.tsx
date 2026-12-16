@@ -29,7 +29,13 @@ export function escapeIsTaken(event: KeyboardEvent): boolean {
   if (event.defaultPrevented) return true;
   const target = event.target;
   if (!(target instanceof Element)) return false;
-  if (target.closest('dialog[open], :popover-open')) return true;
+  if (target.closest('dialog[open]')) return true;
+  // :popover-open is Safari 17; on the desktop's 16.4 floor the selector would throw.
+  try {
+    if (target.closest(':popover-open')) return true;
+  } catch {
+    // No popovers on this engine, so none is open.
+  }
   if (target instanceof HTMLSelectElement) {
     try {
       return target.matches(':open');

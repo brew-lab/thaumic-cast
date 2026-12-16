@@ -1,10 +1,39 @@
-/* The whole window: no app shell draws around this view, so it centres itself in the block
-   axis and keeps the full inline size EmptyState's container query reads. */
-.root {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-block-size: 100dvb;
-  padding: var(--space-7);
-  box-sizing: border-box;
+/*
+ * The whole window: no app shell draws around this view, so it centres itself. Engines
+ * without @layer (Safari before 15.4) drop all of this and draw the browser's own heading and
+ * paragraph, which is the point (EngineTooOld.tsx).
+ */
+@layer app {
+  .root {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-3);
+    box-sizing: border-box;
+    min-block-size: 100dvb;
+    max-inline-size: var(--page-max);
+    margin-inline: auto;
+    padding: var(--space-7);
+    text-align: center;
+  }
+
+  .title,
+  .body {
+    margin: 0;
+  }
+
+  .title {
+    color: var(--title-ink);
+    font-family: var(--font-head);
+    font-size: var(--text-6);
+    font-weight: var(--weight-head);
+    line-height: var(--leading-6);
+    text-wrap: balance;
+  }
+
+  .body {
+    color: var(--on-surface-variant);
+    line-height: var(--leading-4);
+    text-wrap: pretty;
+  }
 }

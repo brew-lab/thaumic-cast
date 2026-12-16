@@ -129,9 +129,9 @@
   "error.page_not_found": "There is no page here",
   "error.go_home": "Back to Rooms",
   "engine_floor.title": "This window needs a newer engine",
-  "engine_floor.body_macos": "Thaumic Cast draws its window with Safari's engine, and this Mac's is older than Safari 16.4. Update Safari through Software Update, then open Thaumic Cast again. On macOS 12 it is listed under More info.",
+  "engine_floor.body_macos": "Thaumic Cast draws its window with Safari's engine, and this Mac's is older than Safari 16.4. Open Software Update, install what it lists under More info (Safari, and any macOS update Safari needs first), then open Thaumic Cast again.",
   "engine_floor.body_windows": "Thaumic Cast draws its window with Microsoft Edge WebView2, and this one is too old for it. Update WebView2, then open Thaumic Cast again.",
-  "engine_floor.body_linux": "Thaumic Cast draws its window with WebKitGTK, and this one is older than 2.44. Update WebKitGTK through your package manager, then open Thaumic Cast again.",
+  "engine_floor.body_linux": "Thaumic Cast draws its window with WebKitGTK, and this one is too old for it. Update WebKitGTK through your package manager, then open Thaumic Cast again.",
 
   "network.speakers_not_responding": "The speakers were found, but nothing is getting back from them. That is nearly always a VPN or a firewall: pause it, then ask again.",
   "network.speakers_unreachable": "No speaker can be reached on this network. Firewalls and VPNs make a habit of this; pause yours.",
