@@ -353,3 +353,35 @@ async fn a_room_added_to_a_running_cast_starts_at_its_level() {
     })
     .await;
 }
+
+/// Proves: a start for a stream that has already ended touches no room's
+/// volume. It is refused anyway, so a level set first would be a volume
+/// change for a cast that never plays (switcher-8: moves after Office's
+/// stream ended each set a room's start level, then failed).
+#[tokio::test]
+async fn a_start_for_an_ended_stream_sets_no_start_level() {
+    within("ended stream", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        sys.fake.speaker_named("Kitchen").set_volume(72);
+        let stream = sys.new_stream();
+        sys.coordinator().remove_stream_async(&stream).await;
+        let seq = sys.fake.next_seq();
+
+        let results = sys
+            .start_with_volume(&stream, &["Kitchen"], false, &limit(30))
+            .await;
+
+        assert!(!results[0].success, "{results:?}");
+        assert!(results[0]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("Stream not found")));
+        let calls = sys.fake.calls_since(seq);
+        assert!(
+            !calls.iter().any(|call| call.action.contains("Volume")),
+            "{calls:?}"
+        );
+        assert_eq!(sys.fake.speaker_named("Kitchen").volume(), 72);
+    })
+    .await;
+}
