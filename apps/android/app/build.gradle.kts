@@ -1,0 +1,135 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The ABIs core is built for, and so the only ones the APK carries. Phones are arm64-v8a;
+// `-Pthaumic.abis=arm64-v8a,x86_64` adds the emulator's.
+val rustAbis: List<String> = providers.gradleProperty("thaumic.abis").getOrElse("arm64-v8a")
+    .split(',').map(String::trim).filter(String::isNotEmpty)
+
+android {
+    namespace = "com.thaumiccast.android"
+    // 37.1: Compose 1.13 needs it.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
+    // Builds libthaumic_android.so through cargo-ndk (see CargoNdk below). r30 aligns LOAD
+    // segments to 16 KB by default.
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        applicationId = "com.thaumiccast.android"
+        // AudioPlaybackCapture arrived in Android 10 (API 29).
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk {
+            abiFilters += rustAbis
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        // Dependency versions are bumped by pull request, not by lint: these checks read the
+        // newest releases from the network, so they would fail an unchanged build the day a
+        // library ships.
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
+        // Phones are the target, and the APK carries only the ABIs core is built for (see
+        // rustAbis), so it never installs where its library is missing. ChromeOS's x86_64 is a
+        // `-Pthaumic.abis` away when it becomes a target.
+        disable += "ChromeOsAbiSupport"
+    }
+}
+
+kotlin {
+    compilerOptions {
+        allWarningsAsErrors = true
+    }
+}
+
+dependencies {
+    // The /ws client, to core on loopback.
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("androidx.core:core-ktx:1.19.1")
+
+    // Compose without Material: the theme is generated from the design tokens.
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.13.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // android.jar's org.json is a stub in local unit tests; this is the real one.
+    testImplementation("org.json:json:20261213")
+}
+
+/**
+ * Builds the embedded core (the workspace crate `thaumic-android`) with cargo-ndk, one .so per
+ * ABI, into [outDir]. Cargo works out what changed, so the task always runs and is a no-op when
+ * nothing did.
+ */
+abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    /** Where cargo-ndk writes `<abi>/libthaumic_android.so`. */
+    @get:OutputDirectory abstract val outDir: DirectoryProperty
+
+    /** The Cargo profile: `android` (LTO) for release, `android-dev` for debug. */
+    @get:Input abstract val profile: Property<String>
+
+    /** The Android ABIs to build. */
+    @get:Input abstract val abis: ListProperty<String>
+
+    /** The Cargo workspace root. */
+    @get:Internal abstract val cargoDir: DirectoryProperty
+
+    /** The NDK cargo-ndk builds with. */
+    @get:Internal abstract val ndkDir: DirectoryProperty
+
+    init {
+        outputs.upToDateWhen { false }
+    }
+
+    /** Runs cargo-ndk, after clearing [outDir] so an ABI left out of this build is not packaged. */
+    @TaskAction
+    fun run() {
+        outDir.get().asFile.listFiles()?.forEach { it.deleteRecursively() }
+        exec.exec {
+            workingDir = cargoDir.get().asFile
+            environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
+            commandLine(
+                listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
+                    listOf(
+                        "-P", "29", "-o", outDir.get().asFile.absolutePath,
+                        "build", "-p", "thaumic-android", "--profile", profile.get(),
+                    ),
+            )
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val name = variant.name.replaceFirstChar { it.uppercase() }
+    val cargo = tasks.register<CargoNdk>("cargoNdk$name") {
+        cargoDir.set(rootProject.layout.projectDirectory.dir("../.."))
+        ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
+        profile.set(if (variant.buildType == "release") "android" else "android-dev")
+        abis.set(rustAbis)
+    }
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(cargo, CargoNdk::outDir)
+}

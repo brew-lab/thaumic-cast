@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The product's name: never translated, and never with "Sonos" in it. -->
+    <string name="app_name" translatable="false">Thaumic Cast</string>
+</resources>

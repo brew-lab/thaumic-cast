@@ -1,0 +1,66 @@
+package com.thaumiccast.android.cast
+
+import com.thaumiccast.android.rooms.ChosenRoom
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/** Where a cast is. */
+enum class CastPhase {
+    /** No cast. */
+    IDLE,
+
+    /** Capturing, and waiting for the room to start playing. */
+    STARTING,
+
+    /** The room is playing the cast. */
+    PLAYING,
+}
+
+/** Why the last cast ended early, for the screen to say. */
+enum class CastProblem {
+    /** Core did not start, or the connection to it went. */
+    CAST_FAILED,
+
+    /** Core offered the stream and the room did not play it. */
+    PLAYBACK_FAILED,
+}
+
+/**
+ * The cast as the screen and the tile see it.
+ *
+ * @property phase where the cast is.
+ * @property room the room it plays in; null when [phase] is [CastPhase.IDLE].
+ * @property problem why the last cast ended early, until the next one starts.
+ */
+data class CastState(
+    val phase: CastPhase = CastPhase.IDLE,
+    val room: ChosenRoom? = null,
+    val problem: CastProblem? = null,
+) {
+    /** A cast is running, starting or playing. */
+    val live: Boolean get() = phase != CastPhase.IDLE
+
+    companion object {
+        private val current = MutableStateFlow(CastState())
+
+        /** The cast now, and each change. Only the capture service writes it. */
+        val flow: StateFlow<CastState> = current.asStateFlow()
+
+        /** A cast to [room] started capturing. */
+        internal fun starting(room: ChosenRoom) {
+            current.value = CastState(CastPhase.STARTING, room)
+        }
+
+        /** The live cast plays in [room]. Ignored once the cast has ended. */
+        internal fun playing(room: ChosenRoom) {
+            current.update { if (it.live) CastState(CastPhase.PLAYING, room) else it }
+        }
+
+        /** The cast ended, because of [problem] or (null) because it was stopped. */
+        internal fun ended(problem: CastProblem?) {
+            current.value = CastState(problem = problem)
+        }
+    }
+}

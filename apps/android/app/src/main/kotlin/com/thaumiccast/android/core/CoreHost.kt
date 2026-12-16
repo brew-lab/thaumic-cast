@@ -1,0 +1,188 @@
+package com.thaumiccast.android.core
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import java.security.SecureRandom
+import java.util.concurrent.Executors
+
+/**
+ * The process's one owner of the embedded core ([NativeCore]).
+ *
+ * Holders name why core is wanted: a Thaumic screen showing ([screenShown]) or a live cast
+ * (the capture service). Core starts with the first holder and stops [GRACE_MS] after the last
+ * one leaves, so a rotation or the hand-over from the screen to a cast never restarts it. Each
+ * start makes one token, which everyone shares until the stop. A start that fails (Wi-Fi still
+ * connecting, say) is tried again every [RETRY_MS] while something holds core.
+ *
+ * While core runs, a [ControlConnection] fills the room list, so rooms are known before any
+ * cast, and a multicast lock keeps discovery's replies coming. Every start and stop runs in order
+ * on one thread. Thread-safe.
+ */
+// It holds only the application's Context, which lives as long as the process.
+@SuppressLint("StaticFieldLeak")
+object CoreHost {
+    /** How long core outlives its last holder. */
+    const val GRACE_MS = 10_000L
+
+    /** How long after a failed start core is tried again, while something still holds it. */
+    private const val RETRY_MS = 5_000L
+
+    /** Runs every start and stop in order, off the main thread, for the life of the process. */
+    private val exec = Executors.newSingleThreadExecutor { Thread(it, "core-control") }
+    private val main = Handler(Looper.getMainLooper())
+    private val lock = Any()
+
+    // All under lock.
+    private lateinit var app: Context
+    private val holders = LinkedHashMap<String, Int>()
+    private var wanted = false // A start is queued or done, and no stop since.
+    private var generation = 0 // Bumped by every start and stop, so a stale start is undone.
+    private var running: CoreAddress? = null
+    private var control: ControlConnection? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    private val stopLater = Runnable { stopIfUnheld() }
+    private val retry = Runnable {
+        synchronized(lock) { if (holders.isNotEmpty() && !wanted) begin("trying again for ${names()}") }
+    }
+
+    /**
+     * Adds a hold for [holder] (a name for the log; the same name may hold more than once) and
+     * starts core if it is not running or starting. Cancels a stop waiting out its grace period.
+     */
+    fun acquire(context: Context, holder: String) {
+        synchronized(lock) {
+            app = context.applicationContext
+            holders[holder] = (holders[holder] ?: 0) + 1
+            main.removeCallbacks(stopLater)
+            if (!wanted) begin("starting for ${names()}")
+        }
+    }
+
+    /**
+     * Takes one hold of [holder] away; core stops [GRACE_MS] after the last. A holder with no
+     * hold is ignored.
+     */
+    fun release(holder: String) {
+        synchronized(lock) {
+            val count = holders[holder] ?: return
+            if (count > 1) holders[holder] = count - 1 else holders.remove(holder)
+            if (holders.isEmpty() && wanted) main.postDelayed(stopLater, GRACE_MS)
+        }
+    }
+
+    /**
+     * Calls [ready] on the core-control thread, after any start queued before it, with the
+     * running core, or null if it did not start (or has stopped since).
+     */
+    fun whenReady(ready: (CoreAddress?) -> Unit) {
+        exec.execute { ready(synchronized(lock) { running }) }
+    }
+
+    /**
+     * Holds core for [screen] while it shows, so rooms are found before a cast, if the app may
+     * reach the LAN. [screenHidden] lets go.
+     *
+     * @return true if [screen] now holds core, so it must call [screenHidden] once.
+     */
+    fun screenShown(context: Context, screen: String): Boolean {
+        if (!LocalNetwork.allowed(context)) return false
+        acquire(context, screen)
+        return true
+    }
+
+    /** Lets go of [screen]'s hold. */
+    fun screenHidden(screen: String) = release(screen)
+
+    /** Queues a start. Under lock, with [wanted] false. */
+    private fun begin(message: String) {
+        main.removeCallbacks(retry)
+        wanted = true
+        val gen = ++generation
+        val token = newToken()
+        Log.i(TAG, "core: $message")
+        holdMulticast()
+        exec.execute { start(gen, token) }
+    }
+
+    /** Starts core on the core-control thread; on failure, retries while something holds it. */
+    private fun start(gen: Int, token: String) {
+        val context = synchronized(lock) { app }
+        val port = try {
+            NativeCore.nativeStart(token, context.filesDir.absolutePath)
+        } catch (e: Throwable) { // IllegalStateException, a Rust panic, or a missing library.
+            Log.w(TAG, "core: did not start: ${e.javaClass.simpleName}: ${e.message}")
+            synchronized(lock) {
+                if (gen == generation) {
+                    wanted = false
+                    generation++
+                    releaseMulticast()
+                    if (holders.isNotEmpty()) main.postDelayed(retry, RETRY_MS)
+                }
+            }
+            stopNative()
+            return
+        }
+        synchronized(lock) {
+            // Stopped while starting: the stop queued behind this start stops it.
+            if (gen != generation) return
+            val address = CoreAddress(port, token)
+            running = address
+            control = ControlConnection(address)
+        }
+        Log.i(TAG, "core: listening on port $port")
+    }
+
+    /** Stops core, unless a holder came back during the grace period. */
+    private fun stopIfUnheld() {
+        synchronized(lock) {
+            if (holders.isNotEmpty() || !wanted) return
+            wanted = false
+            generation++
+            running = null
+            control?.close()
+            control = null
+            releaseMulticast()
+            Log.i(TAG, "core: stopping, with no holder for ${GRACE_MS / 1000} s")
+        }
+        exec.execute { stopNative() }
+    }
+
+    /** Stops core on the core-control thread. */
+    private fun stopNative() {
+        try {
+            NativeCore.nativeStop()
+        } catch (e: Throwable) { // A Rust panic arrives as a RuntimeException.
+            Log.w(TAG, "core: did not stop cleanly: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    /** Discovery needs multicast replies, which Wi-Fi drops without this lock. Under lock. */
+    private fun holdMulticast() {
+        if (multicastLock != null) return
+        multicastLock = app.getSystemService(WifiManager::class.java)
+            .createMulticastLock("thaumic:discovery")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
+    /** Under lock. */
+    private fun releaseMulticast() {
+        multicastLock?.let { if (it.isHeld) it.release() }
+        multicastLock = null
+    }
+
+    /** The holders, for the log. Under lock. */
+    private fun names(): String =
+        holders.entries.joinToString { (name, n) -> if (n > 1) "$name x$n" else name }
+
+    /** A fresh 256-bit token, as hex. */
+    private fun newToken(): String =
+        ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+}

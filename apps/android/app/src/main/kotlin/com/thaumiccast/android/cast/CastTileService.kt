@@ -1,0 +1,52 @@
+package com.thaumiccast.android.cast
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.ui.MainActivity
+
+/**
+ * The Quick Settings tile: on while a cast is live. Tapping it stops a live cast, or starts one
+ * to the chosen room through [ConsentActivity], which works even from a killed process. With no
+ * room chosen yet it opens the app to choose one.
+ */
+class CastTileService : TileService() {
+    override fun onStartListening() {
+        qsTile?.apply {
+            state = if (CastState.flow.value.live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            subtitle = RoomChoice.get(this@CastTileService)?.name
+            updateTile()
+        }
+    }
+
+    override fun onClick() {
+        if (CastState.flow.value.live) {
+            startService(CaptureService.stopIntent(this))
+            return
+        }
+        val target = if (RoomChoice.get(this) == null) {
+            Intent(this, MainActivity::class.java)
+        } else {
+            ConsentActivity.intent(this)
+        }
+        open(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Opens [intent]'s activity and collapses the shade. */
+    private fun open(intent: Intent) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
+        } else {
+            openLegacy(intent)
+        }
+    }
+
+    // Android 10-13 have no PendingIntent overload; the SDK check above keeps 14 and up off it.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun openLegacy(intent: Intent) = startActivityAndCollapse(intent)
+}

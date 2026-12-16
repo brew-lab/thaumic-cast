@@ -1,0 +1,333 @@
+package com.thaumiccast.android.cast
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.service.quicksettings.TileService
+import android.util.Log
+import com.thaumiccast.android.R
+import com.thaumiccast.android.Words
+import com.thaumiccast.android.core.CoreHost
+import com.thaumiccast.android.core.TAG
+import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.ui.MainActivity
+
+/**
+ * The cast: a foreground service that captures the whole phone's playback and sends it to the
+ * embedded core, which plays it in the chosen room.
+ *
+ * [ConsentActivity] starts it with the system's capture consent. It holds [CoreHost] for the
+ * cast, captures with `AudioPlaybackCapture` (media, game and unknown usages from every app that
+ * allows capture, never this app's own), and hands 20 ms frames to a [StreamSender]. A partial
+ * wake lock keeps the phone serving the stream with the screen off. The cast ends from the
+ * notification, the tile or the screen ([stopIntent]), when the system revokes the projection,
+ * or when the sender says it cannot go on. Every method runs on the main thread except the
+ * capture loop.
+ */
+class CaptureService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private var projection: MediaProjection? = null
+    private var record: AudioRecord? = null
+    private var reader: Thread? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var room: ChosenRoom? = null
+    private var holdsCore = false
+
+    /** The user revoked capture from the status bar chip, or another app took it. */
+    private val projectionStopped = object : MediaProjection.Callback() {
+        override fun onStop() = stop(null)
+    }
+    @Volatile private var capturing = false
+
+    /** Read on the capture thread; set on the main thread. */
+    @Volatile private var sender: StreamSender? = null
+
+    /** Bumped by every stop, so a core that is ready only after its cast ended is not used. */
+    private var generation = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> if (room == null) start(intent) else Log.i(TAG, "cast: already running")
+            ACTION_MOVE -> move(intent)
+            ACTION_STOP -> stop(null)
+        }
+        // Without its consent a restarted service could not capture: never restart.
+        return START_NOT_STICKY
+    }
+
+    /** Starts the cast with the consent in [intent]. */
+    private fun start(intent: Intent) {
+        val chosen = intent.room()
+        // Android 14 and up need the foreground service before getMediaProjection.
+        startForeground(
+            NOTIFICATION_ID,
+            notification(chosen?.name.orEmpty()),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+        )
+        val data = intent.consent()
+        if (chosen == null || data == null) {
+            stop(null)
+            return
+        }
+        val proj = getSystemService(MediaProjectionManager::class.java)
+            .getMediaProjection(intent.getIntExtra(EXTRA_RESULT_CODE, 0), data)
+        if (proj == null) {
+            stop(null)
+            return
+        }
+        projection = proj
+        proj.registerCallback(projectionStopped, main)
+        val rec = try {
+            buildRecord(proj)
+        } catch (e: Exception) { // UnsupportedOperationException or IllegalArgumentException.
+            Log.w(TAG, "cast: AudioRecord failed: ${e.message}")
+            stop(CastProblem.CAST_FAILED)
+            return
+        }
+        record = rec
+        room = chosen
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thaumic:cast")
+            .apply { acquire(WAKE_LOCK_MAX_MS) }
+        CastState.starting(chosen)
+        connect(chosen)
+        capturing = true
+        rec.startRecording()
+        reader = Thread({ readLoop(rec) }, "capture").apply { start() }
+        requestTileUpdate()
+    }
+
+    /** Holds core for the cast and, once it listens, starts a [StreamSender] to it. */
+    private fun connect(chosen: ChosenRoom) {
+        val gen = generation
+        holdsCore = true
+        CoreHost.acquire(this, CORE_HOLDER)
+        CoreHost.whenReady { core ->
+            main.post {
+                if (gen != generation) return@post // This cast has already ended.
+                if (core == null) {
+                    stop(CastProblem.CAST_FAILED)
+                    return@post
+                }
+                sender = StreamSender(core, chosen, senderEvents(gen)).also { it.start() }
+            }
+        }
+    }
+
+    /** The sender's events, for the cast numbered [gen], brought to the main thread. */
+    private fun senderEvents(gen: Int) = object : StreamSender.Events {
+        override fun playing(room: ChosenRoom) {
+            main.post { if (gen == generation) CastState.playing(room) }
+        }
+
+        override fun failed(problem: CastProblem) {
+            main.post { if (gen == generation) stop(problem) }
+        }
+    }
+
+    /** Plays the live cast in the room in [intent] instead. */
+    private fun move(intent: Intent) {
+        val next = intent.room() ?: return
+        if (room == null || next.id == room?.id) return
+        room = next
+        updateNotification(next)
+        sender?.moveTo(next)
+    }
+
+    @SuppressLint("MissingPermission") // ConsentActivity has RECORD_AUDIO before this starts.
+    private fun buildRecord(proj: MediaProjection): AudioRecord {
+        // Whole-phone capture: exclude only this app. With no usage rules this matches media,
+        // game and unknown usages, which is what a cast wants (not calls, not alarms).
+        val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+            .excludeUid(Process.myUid())
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(StreamSender.SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+        val minBuffer = AudioRecord.getMinBufferSize(
+            StreamSender.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        return AudioRecord.Builder()
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(maxOf(minBuffer, FRAME_BYTES * 4))
+            .setAudioPlaybackCaptureConfig(config)
+            .build()
+    }
+
+    /** Reads the capture and hands it on in whole 20 ms frames, until the cast stops. */
+    private fun readLoop(rec: AudioRecord) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val buffer = ShortArray(StreamSender.FRAME_SAMPLES * StreamSender.CHANNELS)
+        // read() can return less than asked; core expects whole frames.
+        val frame = ShortArray(buffer.size)
+        var filled = 0
+        while (capturing) {
+            val n = rec.read(buffer, 0, buffer.size)
+            if (n < 0) {
+                // After a stop, read() fails as the record stops: that is no problem.
+                if (capturing) {
+                    Log.w(TAG, "cast: capture read error $n")
+                    main.post { if (capturing) stop(CastProblem.CAST_FAILED) }
+                }
+                return
+            }
+            val out = sender ?: continue
+            var i = 0
+            while (i < n) {
+                val take = minOf(n - i, frame.size - filled)
+                System.arraycopy(buffer, i, frame, filled, take)
+                filled += take
+                i += take
+                if (filled == frame.size) {
+                    out.send(frame)
+                    filled = 0
+                }
+            }
+        }
+    }
+
+    /** Ends the cast, because of [problem] or (null) because it was asked to, and the service. */
+    private fun stop(problem: CastProblem?) {
+        val wasLive = room != null
+        generation++
+        capturing = false
+        // Stop first so a blocked read() returns, then wait for the reader before releasing.
+        runCatching { record?.stop() }
+        reader?.join(READER_JOIN_MS)
+        reader = null
+        sender?.stop()
+        sender = null
+        if (holdsCore) {
+            holdsCore = false
+            CoreHost.release(CORE_HOLDER)
+        }
+        record?.release()
+        record = null
+        projection?.let {
+            it.unregisterCallback(projectionStopped)
+            it.stop()
+        }
+        projection = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        room = null
+        // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
+        if (wasLive || problem != null) CastState.ended(problem)
+        requestTileUpdate()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (room != null) stop(null)
+        super.onDestroy()
+    }
+
+    private fun requestTileUpdate() =
+        TileService.requestListeningState(this, ComponentName(this, CastTileService::class.java))
+
+    private fun updateNotification(room: ChosenRoom) =
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(room.name))
+
+    /** The cast's ongoing notification: what it does, the room, and a Stop action. */
+    private fun notification(roomName: String): Notification {
+        val words = Words(resources)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, words.notificationChannelCast, NotificationManager.IMPORTANCE_LOW),
+        )
+        val stop = PendingIntent.getService(this, 0, stopIntent(this), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mark)
+            .setContentTitle(words.castingPhoneAudio)
+            .setContentText(roomName)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(Notification.Action.Builder(null, words.stopCast, stop).build())
+            .build()
+    }
+
+    companion object {
+        private const val ACTION_START = "com.thaumiccast.android.cast.START"
+        private const val ACTION_MOVE = "com.thaumiccast.android.cast.MOVE"
+        private const val ACTION_STOP = "com.thaumiccast.android.cast.STOP"
+        private const val EXTRA_RESULT_CODE = "resultCode"
+        private const val EXTRA_CONSENT = "consent"
+        private const val EXTRA_ROOM_ID = "roomId"
+        private const val EXTRA_ROOM_NAME = "roomName"
+        private const val EXTRA_ROOM_IP = "roomIp"
+        private const val CHANNEL_ID = "cast"
+        private const val NOTIFICATION_ID = 1
+        private const val FRAME_BYTES = StreamSender.FRAME_SAMPLES * StreamSender.CHANNELS * 2
+        private const val READER_JOIN_MS = 500L
+
+        /** A bound on the wake lock, should a stop ever be missed: longer than any cast. */
+        private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
+
+        /** The cast's name among [CoreHost]'s holders. */
+        private const val CORE_HOLDER = "cast"
+
+        /** Starts a cast to [room] with the consent dialog's [resultCode] and [consent]. */
+        fun startIntent(context: Context, room: ChosenRoom, resultCode: Int, consent: Intent): Intent =
+            Intent(context, CaptureService::class.java)
+                .setAction(ACTION_START)
+                .putRoom(room)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_CONSENT, consent)
+
+        /** Plays the live cast in [room] instead; nothing if no cast is live. */
+        fun moveIntent(context: Context, room: ChosenRoom): Intent =
+            Intent(context, CaptureService::class.java).setAction(ACTION_MOVE).putRoom(room)
+
+        /** Stops the cast. */
+        fun stopIntent(context: Context): Intent =
+            Intent(context, CaptureService::class.java).setAction(ACTION_STOP)
+
+        private fun Intent.putRoom(room: ChosenRoom): Intent = putExtra(EXTRA_ROOM_ID, room.id)
+            .putExtra(EXTRA_ROOM_NAME, room.name)
+            .putExtra(EXTRA_ROOM_IP, room.ip)
+
+        private fun Intent.room(): ChosenRoom? {
+            val id = getStringExtra(EXTRA_ROOM_ID) ?: return null
+            val ip = getStringExtra(EXTRA_ROOM_IP) ?: return null
+            return ChosenRoom(id, getStringExtra(EXTRA_ROOM_NAME).orEmpty(), ip)
+        }
+
+        private fun Intent.consent(): Intent? = if (Build.VERSION.SDK_INT >= 33) {
+            getParcelableExtra(EXTRA_CONSENT, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION") // The typed overload arrived in API 33.
+            getParcelableExtra(EXTRA_CONSENT)
+        }
+    }
+}

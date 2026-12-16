@@ -1,0 +1,232 @@
+package com.thaumiccast.android.cast
+
+import android.util.Log
+import com.thaumiccast.android.core.CoreAddress
+import com.thaumiccast.android.core.HEARTBEAT
+import com.thaumiccast.android.core.HEARTBEAT_MS
+import com.thaumiccast.android.core.TAG
+import com.thaumiccast.android.core.loopbackClient
+import com.thaumiccast.android.rooms.ChosenRoom
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * The level a room starts no louder than: the extension's default (`START_CEILING_DEFAULT`).
+ * A room already quieter starts at its own level.
+ */
+const val START_LIMIT = 30
+
+/**
+ * Sends captured PCM to core over `/ws`, as the extension's PCM worker does: a `HANDSHAKE` with
+ * the encoder config, then one binary message per 20 ms frame of interleaved little-endian
+ * 16-bit samples, and a `HEARTBEAT` every [HEARTBEAT_MS].
+ *
+ * Once core has the first frame (`STREAM_READY`) it plays the stream in [room] with
+ * `START_PLAYBACK`, no louder than [START_LIMIT]. [moveTo] plays it in another room and then
+ * stops the one before, so one room plays at a time. [events] hears when a room plays and when
+ * the cast cannot go on; it is called on OkHttp's threads.
+ */
+internal class StreamSender(
+    private val core: CoreAddress,
+    room: ChosenRoom,
+    private val events: Events,
+) {
+    /** What the capture service hears from the sender. */
+    interface Events {
+        /** [room] now plays the cast. */
+        fun playing(room: ChosenRoom)
+
+        /** The cast cannot go on, because of [problem]. */
+        fun failed(problem: CastProblem)
+    }
+
+    private val heartbeat = Executors.newSingleThreadScheduledExecutor { Thread(it, "cast-heartbeat") }
+    private val frameBytes = ByteBuffer.allocate(FRAME_SAMPLES * CHANNELS * 2).order(ByteOrder.LITTLE_ENDIAN)
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var ready = false
+
+    private val lock = Any()
+    private var stopped = false // Under lock, as are all below.
+    private var streamId = ""
+    private var streamReady = false
+    private var target = room
+    private var playingIp: String? = null
+    private var calls = 0
+
+    /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
+    fun start() {
+        socket = loopbackClient.newWebSocket(core.wsRequest(), Listener())
+        heartbeat.scheduleWithFixedDelay(
+            { socket?.send(HEARTBEAT) },
+            HEARTBEAT_MS,
+            HEARTBEAT_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    /**
+     * Sends one frame of [FRAME_SAMPLES] interleaved stereo samples. Called on the capture thread.
+     *
+     * OkHttp queues sends and refuses past 16 MiB; this drops frames well before that, so a
+     * stalled link costs a gap rather than minutes of stale audio.
+     */
+    fun send(samples: ShortArray) {
+        val ws = socket
+        if (!ready || ws == null || ws.queueSize() > MAX_QUEUE_BYTES) return
+        frameBytes.clear()
+        frameBytes.asShortBuffer().put(samples, 0, FRAME_SAMPLES * CHANNELS)
+        ws.send(frameBytes.array().toByteString())
+    }
+
+    /** Plays the cast in [room] instead: at once if the stream is ready, else when it is. */
+    fun moveTo(room: ChosenRoom) {
+        val now = synchronized(lock) {
+            target = room
+            streamReady && !stopped
+        }
+        if (now) play(room)
+    }
+
+    /** Closes the connection; core ends the stream, and the room stops, when it goes. */
+    fun stop() {
+        synchronized(lock) { stopped = true }
+        ready = false
+        heartbeat.shutdownNow()
+        socket?.close(NORMAL_CLOSURE, "cast stopped")
+        socket = null
+    }
+
+    /** Sends `START_PLAYBACK` for [room], as a new call; only the newest call's answer counts. */
+    private fun play(room: ChosenRoom) {
+        val callId = synchronized(lock) { ++calls }
+        val payload = JSONObject()
+            .put("speakerIps", JSONArray().put(room.ip))
+            .put("callId", callId.toString())
+            .put("startVolume", JSONObject().put("limit", START_LIMIT))
+        send("START_PLAYBACK", payload)
+        Log.i(TAG, "cast: START_PLAYBACK #$callId in ${room.name}")
+    }
+
+    /** Takes core's answer to call [callId]: whether [ip] plays. Stale answers are ignored. */
+    private fun answered(callId: String?, ip: String?, ok: Boolean) {
+        val (room, previous) = synchronized(lock) {
+            if (stopped || callId != calls.toString()) return
+            if (!ok || ip != target.ip) {
+                Log.w(TAG, "cast: ${target.name} did not start playing")
+                stopped = true
+                null to null
+            } else {
+                val previous = playingIp.takeIf { it != ip }
+                playingIp = ip
+                target to previous
+            }
+        }
+        if (room == null) {
+            events.failed(CastProblem.PLAYBACK_FAILED)
+            return
+        }
+        // The room before a move stops once the new one plays, so there is never silence.
+        val id = synchronized(lock) { streamId }
+        if (previous != null) {
+            send(
+                "STOP_PLAYBACK_SPEAKER",
+                JSONObject().put("streamId", id).put("ip", previous).put("reason", "user_removed"),
+            )
+        }
+        events.playing(room)
+    }
+
+    /** Sends one `{type, payload}` control message. */
+    private fun send(type: String, payload: JSONObject) {
+        socket?.send(JSONObject().put("type", type).put("payload", payload).toString())
+    }
+
+    /** The connection went: unless the cast was stopped, it cannot go on. */
+    private fun lost(why: String) {
+        ready = false
+        val wasStopped = synchronized(lock) { stopped.also { stopped = true } }
+        if (wasStopped) return
+        Log.w(TAG, "cast: the connection to core went: $why")
+        events.failed(CastProblem.CAST_FAILED)
+    }
+
+    private inner class Listener : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            val config = JSONObject()
+                .put("codec", "pcm")
+                .put("sampleRate", SAMPLE_RATE)
+                .put("channels", CHANNELS)
+                .put("bitsPerSample", 16)
+                .put("bitrate", 0)
+                .put("frameSizeSamples", FRAME_SAMPLES)
+            webSocket.send(
+                JSONObject()
+                    .put("type", "HANDSHAKE")
+                    .put("payload", JSONObject().put("encoderConfig", config))
+                    .toString(),
+            )
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+            val payload = message.optJSONObject("payload")
+            when (message.optString("type")) {
+                "HANDSHAKE_ACK" -> {
+                    synchronized(lock) { streamId = payload?.optString("streamId").orEmpty() }
+                    ready = true
+                }
+                "STREAM_READY" -> {
+                    val room = synchronized(lock) {
+                        streamReady = true
+                        target.takeUnless { stopped }
+                    }
+                    room?.let(::play)
+                }
+                "PLAYBACK_RESULTS" -> {
+                    val ip = synchronized(lock) { target.ip }
+                    val results = payload?.optJSONArray("results")
+                    val result = (0 until (results?.length() ?: 0))
+                        .mapNotNull { results?.optJSONObject(it) }
+                        .firstOrNull { it.optString("speakerIp") == ip }
+                    answered(payload?.optString("callId"), ip, result?.optBoolean("success") == true)
+                }
+                "PLAYBACK_ERROR" -> {
+                    Log.w(TAG, "cast: PLAYBACK_ERROR ${payload?.optString("message")}")
+                    answered(payload?.optString("callId"), null, false)
+                }
+            }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(NORMAL_CLOSURE, null)
+            lost("closed ($code $reason)")
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+            lost("${t.javaClass.simpleName}: ${t.message}")
+    }
+
+    companion object {
+        /** The capture's sample rate, in Hz. */
+        const val SAMPLE_RATE = 48_000
+
+        /** Stereo. */
+        const val CHANNELS = 2
+
+        /** Samples per channel in one frame: 20 ms, the extension's default PCM frame. */
+        const val FRAME_SAMPLES = 960
+
+        /** About 10 s of 48 kHz stereo 16-bit: past this, frames are dropped. */
+        private const val MAX_QUEUE_BYTES = 2L * 1024 * 1024
+
+        private const val NORMAL_CLOSURE = 1000
+    }
+}

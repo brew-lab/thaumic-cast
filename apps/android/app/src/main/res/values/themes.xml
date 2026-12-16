@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The design system's ground behind the system bars and under a screen that has not
+         painted yet (light or dark from the generated ds_colors.xml), and no action bar. -->
+    <style name="Theme.Thaumic" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowBackground">@color/ds_ground</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">@bool/ds_light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/ds_light_bars</item>
+    </style>
+
+    <!-- ConsentActivity: draws nothing, so only the system's dialogs show. -->
+    <style name="Theme.Thaumic.Invisible" parent="@android:style/Theme.Translucent.NoTitleBar" />
+</resources>
