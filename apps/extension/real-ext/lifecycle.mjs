@@ -522,6 +522,11 @@ async function closedDocumentPass() {
       gone && !text.includes(lib.part('cast_stop_failed')),
       text,
     );
+    const told = await until(
+      async () => (await p.text()).includes(lib.t('auto_stop_offscreen_gone')),
+      5000,
+    );
+    check('and the popup says why the cast ended', told, await p.text());
     p.close();
   } finally {
     await env.close();

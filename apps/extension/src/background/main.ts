@@ -90,7 +90,7 @@ const initPromise = (async () => {
   // Restore all persisted state in registration order
   await persistenceManager.restoreAll();
   // The restored casts lived in an offscreen document; with none left, they are over.
-  if (!(await recoverOffscreenState())) endCastsWithoutOffscreen();
+  if (!(await recoverOffscreenState())) await endCastsWithoutOffscreen();
   log.info('Background initialized');
 })();
 
