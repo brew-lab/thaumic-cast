@@ -4,7 +4,7 @@ export default {
     'scope-enum': [
       2,
       'always',
-      ['desktop', 'extension', 'protocol', 'ui', 'core', 'server', 'docs', 'ci', 'deps'],
+      ['desktop', 'extension', 'protocol', 'ui', 'core', 'server', 'android', 'docs', 'ci', 'deps'],
     ],
   },
 };
