@@ -66,6 +66,8 @@ export default {
     '**/dist/**',
     '**/node_modules/**',
     '**/target/**',
+    // Gradle's output, which holds its own test report styles.
+    'apps/android/**/build/**',
     '**/old/**',
     '.claude/worktrees/**',
   ],
