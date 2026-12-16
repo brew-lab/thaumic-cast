@@ -1,0 +1,25 @@
+[package]
+name = "thaumic-android"
+version = "0.0.1"
+edition = "2021"
+description = "Thaumic Cast's core, embedded in the Android app through JNI."
+license = "AGPL-3.0"
+publish = false
+
+[lib]
+# cdylib is the library the app loads; rlib lets the host tests link it.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+thaumic-core = { path = "../../../packages/thaumic-core" }
+jni = "0.22"
+log = "0.4"
+anyhow = "1"
+parking_lot = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+
+[dev-dependencies]
+tempfile = "3"
