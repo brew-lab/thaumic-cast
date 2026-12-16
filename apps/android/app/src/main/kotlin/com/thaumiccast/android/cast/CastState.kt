@@ -42,8 +42,8 @@ enum class CastProblem {
  * The cast as the screen and the tile see it.
  *
  * @property phase where the cast is.
- * @property room the room it plays in; when [phase] is [CastPhase.IDLE], the room the last cast
- *   was in if it ended with a [problem], which names it, else null.
+ * @property room the room it plays in; when [phase] is [CastPhase.IDLE], the room that stopped
+ *   playing the last cast if it ended with a [problem] that names one, else null.
  * @property problem why the last cast ended early, until the next one starts; or, while
  *   [CastPhase.PLAYING], why the last move to another room did not play.
  */
@@ -91,8 +91,8 @@ data class CastState(
         }
 
         /**
-         * The cast in [room] ended, because of [problem] or (null) because it was stopped. The
-         * room is kept only with a problem, for the screen to name.
+         * The cast ended, because of [problem] or (null) because it was stopped. [room], the
+         * room that stopped playing it, is kept only with a problem, for the screen to name.
          */
         internal fun ended(problem: CastProblem?, room: ChosenRoom?) {
             current.value = CastState(room = room.takeIf { problem != null }, problem = problem)
