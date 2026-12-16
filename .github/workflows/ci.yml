@@ -429,8 +429,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-android-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-android-
+          key: ${{ runner.os }}-android-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-android-cargo-
 
       - name: Install cargo-ndk
         run: |
