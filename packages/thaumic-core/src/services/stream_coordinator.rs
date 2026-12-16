@@ -23,6 +23,7 @@ use crate::context::NetworkContext;
 use crate::error::ThaumicResult;
 use crate::events::{EventEmitter, SpeakerRemovalReason, StreamEvent};
 use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
+use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::types::TransportState;
@@ -1653,6 +1654,19 @@ impl StreamCoordinator {
         // The start level goes in before the speaker is given the stream.
         if let Some(levels) = start_levels {
             levels.apply(&level_rooms).await;
+        }
+
+        // The client that asked for this start has gone (see
+        // `run_abandonable`): nothing has been given to the speaker yet, so
+        // stopping here leaves it as a failed `play_uri` would.
+        if abandoned() {
+            log::info!(
+                "[Playback] Not starting {} on {}: nobody is waiting for it",
+                stream_id,
+                speaker_ip
+            );
+            self.sessions.clear_superseded(speaker_ip);
+            return outcome(failed(speaker_ip, "The cast was stopped"), left_group);
         }
 
         log::info!("Starting playback: {} -> {}", speaker_ip, stream_url);

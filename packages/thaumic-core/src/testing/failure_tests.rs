@@ -13,8 +13,10 @@
 
 use std::time::Duration;
 
+use tokio_util::sync::CancellationToken;
+
 use crate::events::StreamEvent;
-use crate::sonos::retry::with_retry;
+use crate::sonos::retry::{run_abandonable, with_retry};
 use crate::sonos::services::SonosService;
 use crate::sonos::soap::{soap_request, SoapError};
 use crate::sonos::zone_groups::get_zone_group_state;
@@ -405,6 +407,150 @@ async fn a_direct_start_with_upnp_off_says_why() {
             results[0].error.as_deref(),
             Some(crate::protocol_constants::SPEAKERS_UPNP_DISABLED)
         );
+    })
+    .await;
+}
+
+/// Whether the start left anything behind: a session, a stream admission or a
+/// `PlaybackStarted`.
+fn assert_nothing_started(sys: &TestSystem, stream: &str) {
+    assert!(sys.sessions().is_empty());
+    assert!(sys.coordinator().allowed_reader_ips(stream).is_empty());
+    assert!(!sys
+        .events
+        .stream_events()
+        .iter()
+        .any(|event| matches!(event, StreamEvent::PlaybackStarted { .. })));
+}
+
+/// Proves: a start to a room that never answers stops after the attempt in
+/// flight once nobody waits for it (the client stopped and closed its socket),
+/// instead of running out every retry. Switcher-8: a move to an unplugged
+/// Kitchen held the stopped cast's teardown for 44 s of retries.
+#[tokio::test]
+async fn an_abandoned_start_to_a_silent_room_stops_after_the_attempt_in_flight() {
+    let timeout = Duration::from_millis(300);
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen"])
+        .soap_timeout(timeout)
+        .build()
+        .await;
+    let kitchen = sys.ip("Kitchen");
+    sys.fake.fail(&kitchen, "SetAVTransportURI", Failure::Hang);
+    let stream = sys.new_stream();
+    let token = CancellationToken::new();
+    let cancel = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(timeout / 2).await;
+        cancel.cancel();
+    });
+
+    let started = std::time::Instant::now();
+    let results = run_abandonable(token, sys.start(&stream, &["Kitchen"], false)).await;
+    let elapsed = started.elapsed();
+
+    assert!(!results[0].success, "{results:?}");
+    assert_eq!(
+        av_actions_since(&sys, &kitchen, 0),
+        ["SetAVTransportURI"],
+        "the attempt in flight runs out; no retry follows"
+    );
+    let budget = timeout * 2 + Duration::from_millis(500);
+    assert!(elapsed < budget, "took {elapsed:?}, more than {budget:?}");
+    assert_nothing_started(&sys, &stream);
+}
+
+/// Proves: a start abandoned before the room is given the stream sends it
+/// nothing and says it was stopped.
+#[tokio::test]
+async fn an_abandoned_start_gives_the_room_nothing() {
+    within("abandoned start", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let results = run_abandonable(token, sys.start(&stream, &["Kitchen"], false)).await;
+
+        assert!(!results[0].success, "{results:?}");
+        assert_eq!(results[0].error.as_deref(), Some("The cast was stopped"));
+        assert!(av_actions_since(&sys, &kitchen, 0).is_empty());
+        assert_nothing_started(&sys, &stream);
+    })
+    .await;
+}
+
+/// Proves: abandoning a start never strands a room half-way. Once
+/// `SetAVTransportURI` has been answered, `Play` is still sent and the
+/// session recorded, so the teardown that abandoned it can stop the room.
+#[tokio::test]
+async fn a_start_abandoned_after_the_room_took_the_stream_is_followed_through() {
+    within("abandoned mid start", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let kitchen = sys.ip("Kitchen");
+        let delay = Duration::from_millis(200);
+        sys.fake
+            .fail(&kitchen, "SetAVTransportURI", Failure::Delay(delay));
+        let stream = sys.new_stream();
+        let token = CancellationToken::new();
+        let cancel = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay / 2).await;
+            cancel.cancel();
+        });
+
+        let results = run_abandonable(token, sys.start(&stream, &["Kitchen"], false)).await;
+
+        assert!(results[0].success, "{results:?}");
+        assert_eq!(
+            av_actions_since(&sys, &kitchen, 0),
+            ["SetAVTransportURI", "Play"]
+        );
+        assert!(sys.session(&stream, "Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Proves: a grouped start abandoned while its coordinator is being given the
+/// stream follows the coordinator through, then tells no further room to
+/// join, so the teardown that abandoned it has one recorded room to stop.
+#[tokio::test]
+async fn an_abandoned_grouped_start_joins_no_further_room() {
+    within("abandoned grouped start", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let delay = Duration::from_millis(200);
+        for room in ["Kitchen", "Office"] {
+            sys.fake.fail(&sys.ip(room), "Play", Failure::Delay(delay));
+        }
+        let stream = sys.new_stream();
+        let token = CancellationToken::new();
+        let cancel = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay / 2).await;
+            cancel.cancel();
+        });
+
+        let results = run_abandonable(
+            token,
+            sys.start_rooms(&stream, &["Kitchen", "Office"], None),
+        )
+        .await;
+
+        assert_eq!(results.len(), 2, "{results:?}");
+        assert_eq!(
+            results.iter().filter(|result| result.success).count(),
+            1,
+            "{results:?}"
+        );
+        assert!(results.iter().any(
+            |result| !result.success && result.error.as_deref() == Some("The cast was stopped")
+        ));
+        assert!(sys.fake.joins().is_empty(), "{:?}", sys.fake.joins());
+        assert_eq!(sys.sessions().len(), 1);
     })
     .await;
 }

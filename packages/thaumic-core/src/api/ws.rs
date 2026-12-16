@@ -28,6 +28,7 @@ use crate::protocol_constants::{
 use crate::services::start_volume::StartVolumeRequest;
 use crate::services::stream_coordinator::{RoomsRequest, StartLevels};
 use crate::services::{PlaybackSession, StreamCoordinator};
+use crate::sonos::retry::run_abandonable;
 use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -465,7 +466,10 @@ const BEST_EFFORT_SOAP_ACTION_WORST_CASE_SECS: u64 = SOAP_TIMEOUT_SECS;
 /// whole slave phase as well. A synchronized multi-speaker start still runs the
 /// coordinator phase before the slave phase (and then GENA subscription work),
 /// so one command can exceed this. Overrunning only costs the ordering guarantee
-/// — the command itself is never cancelled (see [`await_control_worker`]).
+/// — the command itself is never aborted (see [`await_control_worker`]). The
+/// bound is the worst case: on a stream-owning teardown the command in flight
+/// is abandoned first and stops at its next safe point (see
+/// [`run_control_worker`]).
 const CONTROL_WORKER_GRACE: Duration = Duration::from_secs(
     2 * BEST_EFFORT_SOAP_ACTION_WORST_CASE_SECS + 2 * SOAP_ACTION_WORST_CASE_SECS,
 );
@@ -601,10 +605,13 @@ async fn execute_control_command(state: &AppState, command: ControlCommand) -> O
 /// (see [`drain_control_worker`]). Cancelling `cancel` likewise stops the worker
 /// from starting further commands.
 ///
-/// A command that is already running is always run to completion: aborting it
-/// mid-SOAP could leave a speaker joined and playing with no `PlaybackSession`
-/// recorded, which no cleanup path could then stop. Callers bound the wait
-/// instead (see `CONTROL_WORKER_GRACE`).
+/// A command that is already running is never aborted: aborting it mid-SOAP
+/// could leave a speaker joined and playing with no `PlaybackSession` recorded,
+/// which no cleanup path could then stop. It runs inside a
+/// [`run_abandonable`] scope on `cancel` instead, so once `cancel` fires it
+/// stops at its next safe point (no retry of a failed SOAP call, no new
+/// speaker given the stream) rather than running out every retry for a client
+/// that has gone. Callers still bound the wait (see `CONTROL_WORKER_GRACE`).
 async fn run_control_worker<F, Fut>(
     cancel: CancellationToken,
     mut cmd_rx: mpsc::Receiver<ControlCommand>,
@@ -636,7 +643,7 @@ async fn run_control_worker<F, Fut>(
             let _ = ack.send(());
             continue;
         }
-        if let Some(reply) = execute(command).await {
+        if let Some(reply) = run_abandonable(cancel.clone(), execute(command)).await {
             if reply_tx.send(reply).await.is_err() {
                 // Connection closed while the command was running: drop the reply.
                 break;
@@ -730,6 +737,10 @@ async fn quiesce_control_worker<S>(
 }
 
 /// Waits for the control worker to finish, then lets go of it.
+///
+/// The caller cancels the worker's token first, so a command in flight stops
+/// at its next safe point (see [`run_control_worker`]) and this wait is
+/// usually one SOAP call, not a speaker's whole retry budget.
 ///
 /// The worker is never aborted. A SOAP call torn apart mid-flight can leave a
 /// speaker joined or playing while `PlaybackSession` registration (which happens
@@ -2046,9 +2057,13 @@ async fn handle_ws(
     // `reply_rx` and are forwarded to the client in command order.
     let (cmd_tx, cmd_rx) = mpsc::channel::<ControlCommand>(CONTROL_COMMAND_QUEUE_CAPACITY);
     let (reply_tx, mut reply_rx) = mpsc::channel::<WsOutgoing>(CONTROL_COMMAND_QUEUE_CAPACITY);
+    // Cancelled when the connection goes away while it owns a stream (and by
+    // a force-close, through the parent token): the worker then starts nothing
+    // more, and the command in flight stops at its next safe point.
+    let closing = cancel_token.child_token();
     let control_worker = tokio::spawn({
         let state = state.clone();
-        let cancel = cancel_token.clone();
+        let cancel = closing.clone();
         run_control_worker(cancel, cmd_rx, reply_tx, move |command| {
             let state = state.clone();
             async move { execute_control_command(&state, command).await }
@@ -2381,10 +2396,13 @@ async fn handle_ws(
         // to stop picking up work, so a queued `START_PLAYBACK` cannot race the
         // stream removal below (it would leave a speaker playing a stream that
         // is already gone), and a force-close means stop, not finish the queue.
-        // A command already in flight is run to completion (never cancelled
-        // mid-SOAP) so the stream cleanup below sees any speaker it just
-        // started. Its reply is dropped because nobody is reading `reply_rx`.
+        // A command already in flight is never torn apart mid-SOAP, so the
+        // stream cleanup below sees any speaker it just started; but nobody
+        // waits for it any more, so it stops at its next safe point instead of
+        // running out its retries (see `run_abandonable`). Its reply is dropped
+        // because nobody is reading `reply_rx`.
         drop(reply_rx);
+        closing.cancel();
         if stream_guard.is_some() || capture.session.is_some() {
             // Only a stream removal needs the worker's speaker registrations to
             // be in place first. A force-closed control-only connection has
@@ -3814,6 +3832,47 @@ mod tests {
         worker
             .await
             .expect("worker exits quietly when nobody reads replies");
+    }
+
+    /// The command in flight sees its connection's token through
+    /// `run_abandonable`, so speaker work stops at its next safe point once the
+    /// connection is gone; a force-close (the parent token) reaches it too.
+    #[tokio::test]
+    async fn the_command_in_flight_sees_the_worker_token_as_abandonment() {
+        for force_close in [false, true] {
+            let (cmd_tx, cmd_rx) = mpsc::channel(4);
+            let (reply_tx, _reply_rx) = mpsc::channel(4);
+            let connection = CancellationToken::new();
+            let closing = connection.child_token();
+            let started = Arc::new(tokio::sync::Notify::new());
+            let worker = tokio::spawn(run_control_worker(closing.clone(), cmd_rx, reply_tx, {
+                let started = Arc::clone(&started);
+                move |_command| {
+                    let started = Arc::clone(&started);
+                    async move {
+                        assert!(!crate::sonos::retry::abandoned());
+                        started.notify_one();
+                        while !crate::sonos::retry::abandoned() {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        None
+                    }
+                }
+            }));
+
+            dispatch_control_command(&cmd_tx, set_volume(5)).unwrap();
+            started.notified().await;
+            if force_close {
+                connection.cancel();
+            } else {
+                closing.cancel();
+            }
+
+            tokio::time::timeout(Duration::from_secs(1), worker)
+                .await
+                .expect("the command in flight sees the abandonment and returns")
+                .expect("worker did not panic");
+        }
     }
 
     #[tokio::test]

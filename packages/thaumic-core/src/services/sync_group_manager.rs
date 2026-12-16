@@ -15,6 +15,7 @@ use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, Notify};
 
 use crate::context::NetworkContext;
 use crate::events::{EventEmitter, SonosEvent, SpeakerRemovalReason, StreamEvent};
+use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::{SonosTopology, SonosVolumeControl};
@@ -303,6 +304,19 @@ impl SyncGroupManager {
             levels
                 .apply(&[(room_uuid.to_string(), room_ip.to_string())])
                 .await;
+        }
+
+        // Nobody waits for this start any more (see `run_abandonable`): the
+        // room has not been told to join, so it is left as a failed join would.
+        if abandoned() {
+            log::info!(
+                "[Regroup] Not joining {room_ip} to {coordinator_ip}: nobody is waiting for it"
+            );
+            self.sessions.clear_superseded(room_ip);
+            return JoinOutcome {
+                result: failed(room_ip, "The cast was stopped".to_string()),
+                left_group,
+            };
         }
 
         match self.sonos.join_group(room_ip, coordinator_uuid).await {
