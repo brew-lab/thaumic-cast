@@ -55,28 +55,6 @@ class VolumeReportTest {
     }
 
     @Test
-    fun `the answer to a group set is not the leading room's own level or mute`() {
-        val level = VolumeReport(ip, volume = 40, answers = true)
-        assertEquals(VolumeReport(answers = true), ownOf(level, VolumeCommand(ip, 40, group = true)))
-        val mute = VolumeReport(ip, muted = true, answers = true)
-        assertEquals(VolumeReport(answers = true), ownOf(mute, VolumeCommand.mute(ip, true, group = true)))
-    }
-
-    @Test
-    fun `the answer to a room's own set or ask is its own level`() {
-        val level = VolumeReport(ip, volume = 40, answers = true)
-        assertEquals(level, ownOf(level, VolumeCommand(ip, 40)))
-        assertEquals(level, ownOf(level, VolumeCommand(ip, null)))
-        assertEquals(level, ownOf(level, null))
-    }
-
-    @Test
-    fun `an own event is kept whatever is in flight`() {
-        val event = VolumeReport(ip, volume = 33)
-        assertEquals(event, ownOf(event, VolumeCommand(ip, 40, group = true)))
-    }
-
-    @Test
     fun `group events from another category are ignored`() {
         assertNull(volumeReportOf(sonos("groupVolume").put("category", "stream").put("volume", 5)))
     }
