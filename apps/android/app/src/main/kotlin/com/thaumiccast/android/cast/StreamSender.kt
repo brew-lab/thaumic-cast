@@ -30,37 +30,43 @@ const val START_LIMIT = 30
  * the encoder config, then one binary message per 20 ms frame of interleaved little-endian
  * 16-bit samples, and a `HEARTBEAT` every [HEARTBEAT_MS].
  *
- * Once core has the first frame (`STREAM_READY`) it plays the stream in [room] with
- * `START_PLAYBACK`, naming the room as the extension does ([startPlaybackPayload]), no louder
- * than [START_LIMIT]. Core plays the room alone, out of any Sonos group it was in, and puts it
- * back when it leaves the cast. [moveTo] has another room join the cast and then stops the one
- * before, so one room plays at a time; a move that does not play leaves the cast where it was.
- * A move is not gapless: stopping the room that leads the cast stops the new room following
- * it, and core then starts the stream afresh in the new room, which buffers before it plays. If
- * that fresh start fails, core stops the new room too, and the cast ends. [setVolume] and
- * [setMute] set the playing room's own level and mute, merged by a [VolumeQueue]. [events]
- * hears when a room plays, when a move fails, each own level and mute core reports and when the
- * cast cannot go on, which includes core saying the room stopped playing the stream or the
+ * Once core has the first frame (`STREAM_READY`) it plays the stream in [rooms] with one
+ * `START_PLAYBACK` naming them as the extension does ([startPlaybackPayload]), each no louder
+ * than [START_LIMIT]. Core plays the rooms as one Sonos group of their own, out of any group
+ * they were in, and puts each back when it leaves the cast. [add] asks for more rooms the same
+ * way, as the extension's ADD_ROOMS does, and [remove] stops one, as its Remove does; [only]
+ * adds a room and, once it plays, stops every other (the switcher's move). Which rooms play,
+ * which are joining and which did not join is kept by a [RoomSet], from each call's own answer.
+ * Moving the cast off the room that leads it is not gapless: core hands the cast to another
+ * room, which starts the stream afresh and buffers before it plays.
+ *
+ * [setVolume] and [setMute] set a room's own level and mute, or with `group` the whole cast's,
+ * merged by a [VolumeQueue]. [events] hears the rooms that play and join, the rooms that did not
+ * join or that left a cast that carries on, each own level and mute core reports, and when the
+ * cast cannot go on, which includes core saying its last room stopped playing the stream or the
  * stream ended ([castEndOf]); it is called on OkHttp's threads.
  */
 internal class StreamSender(
     private val core: CoreAddress,
-    room: ChosenRoom,
+    rooms: List<ChosenRoom>,
     private val events: Events,
 ) : LevelSender {
     /** What the capture service hears from the sender. */
     interface Events {
-        /** [room] now plays the cast. */
-        fun playing(room: ChosenRoom)
+        /** The cast plays in [playing] and waits for [joining]. */
+        fun rooms(playing: List<ChosenRoom>, joining: List<ChosenRoom>)
+
+        /** [rooms] were asked to play the cast and did not; it goes on in the others. */
+        fun joinFailed(rooms: List<ChosenRoom>)
+
+        /** [room] stopped playing the cast, for [reason]; it goes on in the others. */
+        fun roomLeft(room: ChosenRoom, reason: LeftReason)
 
         /**
          * The cast cannot go on, because of [problem]. [room] is the room that stopped playing
          * it, for the screen to name, or null when no room is to blame.
          */
         fun failed(problem: CastProblem, room: ChosenRoom?)
-
-        /** The move to [failed] did not play; the cast goes on in [room], which still plays. */
-        fun moveFailed(room: ChosenRoom, failed: ChosenRoom)
 
         /**
          * Core reported [ip]'s own level: the answer to a volume command, or a change made on
@@ -82,12 +88,10 @@ internal class StreamSender(
     private var stopped = false // Under lock, as are all below.
     private var streamId = ""
     private var streamReady = false
-    private var target = room
-    private var playing: ChosenRoom? = null
+    private val set = RoomSet().apply { add(rooms) }
     private var calls = 0
     private val volumes = VolumeQueue()
-    private var resync: ScheduledFuture<*>? = null
-    private var muteResync: ScheduledFuture<*>? = null
+    private val resyncs = mutableMapOf<VolumeCommand, ScheduledFuture<*>>()
 
     /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
     fun start() {
@@ -114,54 +118,78 @@ internal class StreamSender(
         ws.send(frameBytes.array().toByteString())
     }
 
-    /** Plays the cast in [room] instead: at once if the stream is ready, else when it is. */
-    fun moveTo(room: ChosenRoom) {
-        val now = synchronized(lock) {
-            target = room
-            streamReady && !stopped
+    /**
+     * Adds [rooms] to the cast, each at its level in [startLevels] (by player UUID) if it has one
+     * and else no louder than [START_LIMIT]: at once if the stream is ready, else when it is.
+     */
+    fun add(rooms: List<ChosenRoom>, startLevels: Map<String, Int> = emptyMap()) = change {
+        set.add(rooms, startLevels)
+        emptyList()
+    }
+
+    /** Takes [room] out of the cast, unless it is the last room playing. */
+    fun remove(room: ChosenRoom) = change { listOfNotNull(set.remove(room)) }
+
+    /** Plays the cast in [room] only: it joins, and once it plays every other room stops. */
+    fun only(room: ChosenRoom) = change { set.only(room) }
+
+    /**
+     * Makes [what] to the room set, under the lock: then stops the IPs it returns, asks for any
+     * room waiting if the stream is ready, and tells [events] the rooms now.
+     */
+    private fun change(what: () -> List<String>) {
+        val (playing, joining) = synchronized(lock) {
+            if (stopped) return
+            stopRooms(what())
+            if (streamReady) call()
+            set.playing to set.joining
         }
-        if (now) play(room)
+        events.rooms(playing, joining)
     }
 
     /**
-     * Sets [ip]'s own Sonos level to [volume] (0-100) with `SET_VOLUME` (not `group`), as the
-     * extension sets a room's level, merged with the changes before it. Once changes stop for
-     * [CastVolume.ECHO_MS] it asks for the level, as levels heard meanwhile were taken as echoes
-     * and a set may have failed.
+     * Sets [ip]'s own Sonos level to [volume] (0-100) with `SET_VOLUME`, as the extension sets a
+     * room's level, or with [group] the level of the whole cast [ip] plays in, as its master
+     * does; merged with the changes before it. Once changes stop for [CastVolume.ECHO_MS] it asks
+     * for the level of [ip], or of every room after a group set, as levels heard meanwhile were
+     * taken as echoes and a set may have failed.
      *
      * @return false when the connection has gone, so nothing will be sent.
      */
-    override fun setVolume(ip: String, volume: Int): Boolean = synchronized(lock) {
-        if (!volumeCommand(VolumeCommand(ip, volume))) return false
-        resync?.cancel(false)
-        resync = askLater(VolumeCommand(ip, null))
+    override fun setVolume(ip: String, volume: Int, group: Boolean): Boolean = synchronized(lock) {
+        if (!volumeCommand(VolumeCommand(ip, volume, group = group))) return false
+        val ips = if (group) set.playing.map { it.ip } else listOf(ip)
+        ips.forEach { askLater(VolumeCommand(it, null)) }
         true
     }
 
     /**
-     * Mutes ([muted]) or unmutes [ip] with `SET_MUTE` (not `group`), as the extension does for a
-     * room's own mute. Then, as for [setVolume], it asks once mute changes stop for
+     * Mutes ([muted]) or unmutes [ip] with `SET_MUTE`, or with [group] the whole cast, as the
+     * extension does. Then, as for [setVolume], it asks once mute changes stop for
      * [CastVolume.ECHO_MS].
      *
      * @return false when the connection has gone, so nothing will be sent.
      */
-    override fun setMute(ip: String, muted: Boolean): Boolean = synchronized(lock) {
-        if (!volumeCommand(VolumeCommand.mute(ip, muted))) return false
-        muteResync?.cancel(false)
-        muteResync = askLater(VolumeCommand.mute(ip, null))
+    override fun setMute(ip: String, muted: Boolean, group: Boolean): Boolean = synchronized(lock) {
+        if (!volumeCommand(VolumeCommand.mute(ip, muted, group))) return false
+        val ips = if (group) set.playing.map { it.ip } else listOf(ip)
+        ips.forEach { askLater(VolumeCommand.mute(it, null)) }
         true
     }
 
-    /** Sends [ask] after [CastVolume.ECHO_MS]. Under lock. @return its future, or null once stopped. */
-    private fun askLater(ask: VolumeCommand): ScheduledFuture<*>? = runCatching {
-        heartbeat.schedule(
-            { synchronized(lock) { volumeCommand(ask) } },
-            CastVolume.ECHO_MS,
-            TimeUnit.MILLISECONDS,
-        )
-    }.getOrNull() // Rejected only once stopped.
+    /** Sends [ask] after [CastVolume.ECHO_MS], in place of the same ask waiting. Under lock. */
+    private fun askLater(ask: VolumeCommand) {
+        resyncs.remove(ask)?.cancel(false)
+        runCatching {
+            heartbeat.schedule(
+                { synchronized(lock) { volumeCommand(ask) } },
+                CastVolume.ECHO_MS,
+                TimeUnit.MILLISECONDS,
+            )
+        }.getOrNull()?.let { resyncs[ask] = it } // Rejected only once stopped.
+    }
 
-    /** Closes the connection; core ends the stream, and the room stops, when it goes. */
+    /** Closes the connection; core ends the stream, and the rooms stop, when it goes. */
     fun stop() {
         synchronized(lock) {
             stopped = true
@@ -173,89 +201,64 @@ internal class StreamSender(
         socket = null
     }
 
-    /** Sends `START_PLAYBACK` for [room], as a new call; only the newest call's answer counts. */
-    private fun play(room: ChosenRoom) {
-        val callId = synchronized(lock) { ++calls }
-        send("START_PLAYBACK", startPlaybackPayload(room, callId.toString()))
-        Log.i(TAG, "cast: START_PLAYBACK #$callId in ${room.name}")
+    /** Sends `START_PLAYBACK` for the rooms waiting, if any, as a new call. Under lock. */
+    private fun call() {
+        val (rooms, levels) = set.takeWaiting()
+        if (rooms.isEmpty()) return
+        val callId = (++calls).toString()
+        set.call(callId, rooms)
+        send("START_PLAYBACK", startPlaybackPayload(rooms, callId, levels))
+        Log.i(TAG, "cast: START_PLAYBACK #$callId in ${rooms.joinToString { it.name }}")
+    }
+
+    /** Stops each room at [ips], which the cast no longer plays in. Under lock. */
+    private fun stopRooms(ips: List<String>) {
+        for (ip in ips) {
+            Log.i(TAG, "cast: stopping $ip")
+            send("STOP_PLAYBACK_SPEAKER", JSONObject().put("streamId", streamId).put("ip", ip).put("reason", "user_removed"))
+        }
     }
 
     /**
-     * Takes core's answer to call [callId]: whether [ip] plays. Stale answers are ignored. A
-     * failed first call ends the cast; a failed move keeps it in the room that plays.
+     * Takes core's answer to call [callId]: [played] says whether each room's IP plays, and
+     * [gone] that core no longer has the stream. Answers to no call of this cast are ignored. The
+     * rooms that did not play are failed joins; the cast ends only when no room plays and none
+     * is joining.
      */
-    private fun answered(callId: String?, ip: String?, ok: Boolean, error: String? = null) {
+    private fun answered(callId: String?, played: (String) -> Boolean, gone: Boolean = false) {
         val outcome = synchronized(lock) {
-            if (stopped || callId != calls.toString()) return
-            val before = playing
-            when {
-                // Core no longer has the stream, so no room can play it: its `ended` was missed.
-                !ok && streamGone(error, streamId) -> {
-                    Log.w(TAG, "cast: core no longer has the stream; the cast cannot go on")
-                    stopped = true
-                    Answer.Gone(before ?: target)
-                }
-                ok && ip == target.ip -> {
-                    playing = target
-                    Answer.Played(target, before?.ip?.takeIf { it != ip })
-                }
-                before != null -> {
-                    Log.w(TAG, "cast: ${target.name} did not start playing; staying in ${before.name}")
-                    val failed = target
-                    target = before
-                    Answer.MoveFailed(before, failed)
-                }
-                else -> {
-                    Log.w(TAG, "cast: ${target.name} did not start playing")
-                    stopped = true
-                    Answer.Failed
-                }
+            if (stopped) return
+            // Core no longer has the stream, so no room can play it: its `ended` was missed.
+            if (gone) {
+                Log.w(TAG, "cast: core no longer has the stream; the cast cannot go on")
+                stopped = true
+                return@synchronized Outcome.Gone(set.playing.firstOrNull())
             }
+            val answer = set.answered(callId, played) ?: return
+            answer.failed.forEach { Log.w(TAG, "cast: ${it.name} did not start playing") }
+            stopRooms(answer.stops)
+            if (answer.over) {
+                stopped = true
+                return@synchronized Outcome.Over
+            }
+            for (room in answer.joined) {
+                // The volume line waits for the room's level, which core may have just lowered
+                // to the start limit: ask for it, and whether the room is muted.
+                volumeCommand(VolumeCommand(room.ip, null))
+                volumeCommand(VolumeCommand.mute(room.ip, null))
+            }
+            Outcome.Rooms(set.playing, set.joining, answer.failed)
         }
-        val (room, previous) = when (outcome) {
-            is Answer.Played -> outcome.room to outcome.previousIp
-            is Answer.MoveFailed -> return events.moveFailed(outcome.stillPlaying, outcome.failed)
-            Answer.Failed -> return events.failed(CastProblem.PLAYBACK_FAILED, null)
-            is Answer.Gone -> {
+        when (outcome) {
+            is Outcome.Gone -> {
                 ready = false
-                return events.failed(CastProblem.ROOM_STOPPED, outcome.room)
+                events.failed(CastProblem.ROOM_STOPPED, outcome.room)
             }
-        }
-        // The room before a move is stopped once the new one has joined the cast. Core then
-        // hands the cast to the new room: it stops both and starts the stream again in the new
-        // room, so a move has a gap while that room buffers.
-        val id = synchronized(lock) { streamId }
-        if (previous != null) {
-            send(
-                "STOP_PLAYBACK_SPEAKER",
-                JSONObject().put("streamId", id).put("ip", previous).put("reason", "user_removed"),
-            )
-        }
-        events.playing(room)
-        // The volume keys wait for the room's level, which core may have just lowered to the
-        // start limit: ask for it, and whether the room is muted.
-        synchronized(lock) {
-            volumeCommand(VolumeCommand(room.ip, null))
-            volumeCommand(VolumeCommand.mute(room.ip, null))
-        }
-    }
-
-    /**
-     * Stops each room that core says played for call [callId], in [results], when that call is
-     * no longer the newest and the room is neither the one the cast moves to nor the one it plays
-     * in. A move overtaken by another before core answered it still joins its room to the cast,
-     * and nothing else would stop that room: it would play on with the cast until Stop, and core
-     * could hand the cast to it when the room before is stopped. Sent under the lock, so a move
-     * back to that room always reaches core after the stop.
-     */
-    private fun stopStrays(callId: String?, results: JSONArray?) = synchronized(lock) {
-        if (stopped || callId.isNullOrEmpty() || callId == calls.toString()) return@synchronized
-        for (ip in strayIps(results, setOfNotNull(target.ip, playing?.ip))) {
-            Log.i(TAG, "cast: $ip joined for a move since replaced; stopping it")
-            send(
-                "STOP_PLAYBACK_SPEAKER",
-                JSONObject().put("streamId", streamId).put("ip", ip).put("reason", "user_removed"),
-            )
+            Outcome.Over -> events.failed(CastProblem.PLAYBACK_FAILED, null)
+            is Outcome.Rooms -> {
+                if (outcome.failed.isNotEmpty()) events.joinFailed(outcome.failed)
+                events.rooms(outcome.playing, outcome.joining)
+            }
         }
     }
 
@@ -286,7 +289,7 @@ internal class StreamSender(
         socket?.send(JSONObject().put("type", type).put("payload", payload).toString()) == true
 
     /**
-     * Passes on the room's own level or mute in [report] (not the answer to a group set, see
+     * Passes on a room's own level or mute in [report] (not the answer to a group set, see
      * [ownOf]), then, if it is an answer, sends the next command.
      */
     private fun volumeReported(report: VolumeReport) {
@@ -299,30 +302,45 @@ internal class StreamSender(
     }
 
     /**
-     * Core reported that a stream stopped playing in a room, or ended. If it is this cast in the
-     * room it plays in, the cast cannot go on; the room before a move, which this sender stopped
-     * itself, and other casts' streams are only logged.
+     * Core reported that a stream stopped playing in a room, or ended. If it is this cast in its
+     * last room, or the stream ended, the cast cannot go on; another room of it leaves, and the
+     * cast carries on. Rooms this sender stopped itself, and other casts' streams, are only
+     * logged.
      */
     private fun streamStopped(message: JSONObject) {
-        val (problem, own, room) = synchronized(lock) {
+        val (stop, own, room) = synchronized(lock) {
             if (stopped) return
             val own = streamId.isNotEmpty() && message.optString("streamId") == streamId
-            val room = playing ?: target
-            val problem = castEndOf(message, streamId, room.ip)
-            if (problem != null) stopped = true
-            Triple(problem, own, room)
+            val playing = set.playing
+            val stop = castEndOf(message, streamId, playing.map { it.ip }.toSet())
+            val room = when (stop) {
+                is StreamStop.Ended -> {
+                    stopped = true
+                    playing.firstOrNull { it.ip == stop.ip } ?: playing.firstOrNull()
+                }
+                is StreamStop.Left -> set.left(stop.ip)
+                null -> null
+            }
+            Triple(stop, own, room)
         }
         if (!own) return
         val type = message.optString("type")
         val where = message.optString("speakerIp").takeIf { it.isNotEmpty() }?.let { " in $it" }.orEmpty()
         val reason = message.optString("reason").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
-        if (problem == null) {
-            Log.i(TAG, "cast: core says $type$where$reason, not the room the cast plays in")
-            return
+        when (stop) {
+            null -> Log.i(TAG, "cast: core says $type$where$reason, not a room the cast plays in")
+            is StreamStop.Ended -> {
+                Log.w(TAG, "cast: core says $type$where$reason: the cast cannot go on")
+                ready = false
+                events.failed(stop.problem, room)
+            }
+            is StreamStop.Left -> {
+                Log.i(TAG, "cast: core says $type$where$reason: the cast carries on without it")
+                val (playing, joining) = synchronized(lock) { set.playing to set.joining }
+                room?.let { events.roomLeft(it, stop.reason) }
+                events.rooms(playing, joining)
+            }
         }
-        Log.w(TAG, "cast: core says $type$where$reason: the cast cannot go on")
-        ready = false
-        events.failed(problem, room)
     }
 
     /** The connection went: unless the cast was stopped, it cannot go on. */
@@ -334,19 +352,17 @@ internal class StreamSender(
         events.failed(CastProblem.CAST_FAILED, null)
     }
 
-    /** What an answer to the newest `START_PLAYBACK` means for the cast. */
-    private sealed interface Answer {
-        /** [room] plays; [previousIp], if any, is the room before it, to stop. */
-        data class Played(val room: ChosenRoom, val previousIp: String?) : Answer
+    /** What an answer to a `START_PLAYBACK` means for the cast. */
+    private sealed interface Outcome {
+        /** The cast plays in [playing], waits for [joining], and [failed] did not join. */
+        data class Rooms(val playing: List<ChosenRoom>, val joining: List<ChosenRoom>, val failed: List<ChosenRoom>) :
+            Outcome
 
-        /** The move to [failed] did not play; [stillPlaying] goes on. */
-        data class MoveFailed(val stillPlaying: ChosenRoom, val failed: ChosenRoom) : Answer
-
-        /** The first room did not play: the cast cannot go on. */
-        data object Failed : Answer
+        /** No room plays it and none is joining: the cast cannot go on. */
+        data object Over : Outcome
 
         /** Core no longer has the stream: the cast, last playing in [room], cannot go on. */
-        data class Gone(val room: ChosenRoom) : Answer
+        data class Gone(val room: ChosenRoom?) : Outcome
     }
 
     private inner class Listener : WebSocketListener() {
@@ -374,30 +390,22 @@ internal class StreamSender(
                     synchronized(lock) { streamId = payload?.optString("streamId").orEmpty() }
                     ready = true
                 }
-                "STREAM_READY" -> {
-                    val room = synchronized(lock) {
-                        streamReady = true
-                        target.takeUnless { stopped }
-                    }
-                    room?.let(::play)
+                "STREAM_READY" -> synchronized(lock) {
+                    streamReady = true
+                    if (!stopped) call()
                 }
                 "PLAYBACK_RESULTS" -> {
-                    val ip = synchronized(lock) { target.ip }
-                    val results = payload?.optJSONArray("results")
-                    stopStrays(payload?.optString("callId"), results)
-                    val result = (0 until (results?.length() ?: 0))
-                        .mapNotNull { results?.optJSONObject(it) }
-                        .firstOrNull { it.optString("speakerIp") == ip }
+                    val results = resultsOf(payload?.optJSONArray("results"))
+                    val id = synchronized(lock) { streamId }
                     answered(
                         payload?.optString("callId"),
-                        ip,
-                        result?.optBoolean("success") == true,
-                        result?.optString("error"),
+                        { ip -> results[ip]?.first == true },
+                        gone = results.values.any { (ok, error) -> !ok && streamGone(error, id) },
                     )
                 }
                 "PLAYBACK_ERROR" -> {
                     Log.w(TAG, "cast: PLAYBACK_ERROR ${payload?.optString("message")}")
-                    answered(payload?.optString("callId"), null, false)
+                    answered(payload?.optString("callId"), { false })
                 }
                 "VOLUME_STATE", "MUTE_STATE", "groupVolume", "groupMute" ->
                     volumeReportOf(message)?.let(::volumeReported)
@@ -408,8 +416,8 @@ internal class StreamSender(
                 // ERROR names no command; if a volume command is in flight, it is its answer.
                 // Core sends ERROR for this sender's other commands only when its 32-command
                 // queue is full or its worker has gone; with one volume command in flight and
-                // at most a START_PLAYBACK and a STOP_PLAYBACK_SPEAKER beside it, neither
-                // happens while the connection lives.
+                // a START_PLAYBACK and a few STOP_PLAYBACK_SPEAKER beside it, neither happens
+                // while the connection lives.
                 "ERROR" -> {
                     Log.w(TAG, "cast: ERROR ${payload?.optString("message")}")
                     volumeReportOf(message)?.let(::volumeReported)
@@ -443,61 +451,91 @@ internal class StreamSender(
     }
 }
 
+/** What core's stream event means for a cast that goes on in other rooms or ends. */
+internal sealed interface StreamStop {
+    /** The cast cannot go on, because of [problem]; [ip] is the room that stopped, if one did. */
+    data class Ended(val problem: CastProblem, val ip: String?) : StreamStop
+
+    /** The room at [ip] stopped playing the cast, for [reason]; the cast carries on in the others. */
+    data class Left(val ip: String, val reason: LeftReason) : StreamStop
+}
+
 /**
- * What core's stream event [message] means for the cast of stream [streamId] in the room at
- * [roomIp] (the room it plays in, or, before the first room plays, the one it starts in): the
- * problem that ends it, or null when it goes on.
+ * What core's stream event [message] means for the cast of stream [streamId] playing in the
+ * rooms at [playing]: null when it goes on as it was.
  *
- * `playbackStopped` for that room ends it, with a problem by its `reason`; `ended` ends it
- * whatever room it names. Events for other streams (which core names by an alias) or other
- * rooms, such as the room before a move, and any event before the stream has an id, do not.
+ * `playbackStopped` for its last room ends it, with a problem by its `reason`; for one of
+ * several, that room leaves and the cast carries on. `ended` ends it whatever room it names.
+ * Events for other streams (which core names by an alias) or other rooms, such as a room the
+ * sender stopped itself or one still joining, and any event before the stream has an id, do
+ * not count.
  */
-internal fun castEndOf(message: JSONObject, streamId: String, roomIp: String): CastProblem? {
+internal fun castEndOf(message: JSONObject, streamId: String, playing: Set<String>): StreamStop? {
     if (message.optString("category") != "stream") return null
     if (streamId.isEmpty() || message.optString("streamId") != streamId) return null
+    val ip = message.optString("speakerIp")
     return when (message.optString("type")) {
-        "ended" -> CastProblem.ROOM_STOPPED
-        "playbackStopped" -> if (message.optString("speakerIp") != roomIp) {
-            null
-        } else {
-            when (message.optString("reason")) {
-                "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
-                "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
-                else -> CastProblem.ROOM_STOPPED
-            }
+        "ended" -> StreamStop.Ended(CastProblem.ROOM_STOPPED, ip.takeIf { it in playing })
+        "playbackStopped" -> when {
+            ip !in playing -> null
+            playing.size > 1 -> StreamStop.Left(ip, leftReasonOf(message.optString("reason")))
+            else -> StreamStop.Ended(
+                when (message.optString("reason")) {
+                    "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
+                    "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
+                    else -> CastProblem.ROOM_STOPPED
+                },
+                ip,
+            )
         }
         else -> null
     }
 }
 
-/**
- * The `START_PLAYBACK` payload that plays the cast in [room], for call [callId], as the
- * extension sends it to a companion that regroups (the core built into the app always does, so
- * nothing is asked of `/health` first): `rooms` names the room by its player UUID, `speakerIps`
- * gives its own IP in the same place, and `syncSpeakers` is false
- * (core reads it only without `rooms`). Core plays exactly the named room, alone: a room in a
- * Sonos group with other rooms leaves it for the cast, and goes back when it leaves the cast.
- * Sent while a cast plays, the room joins it. `startVolume` starts the room no louder than
- * [START_LIMIT].
- */
-internal fun startPlaybackPayload(room: ChosenRoom, callId: String): JSONObject = JSONObject()
-    .put("speakerIps", JSONArray().put(room.ip))
-    .put("rooms", JSONArray().put(room.id))
-    .put("syncSpeakers", false)
-    .put("callId", callId)
-    .put("startVolume", JSONObject().put("limit", START_LIMIT))
+/** The [LeftReason] for core's `playbackStopped` [reason]. */
+internal fun leftReasonOf(reason: String): LeftReason = when (reason) {
+    "source_changed" -> LeftReason.SOURCE_CHANGED
+    "speaker_stopped" -> LeftReason.SPEAKER_STOPPED
+    "speaker_taken_over" -> LeftReason.TAKEN_OVER
+    "continuation_failed" -> LeftReason.CONTINUATION_FAILED
+    else -> LeftReason.OTHER
+}
 
 /**
- * The rooms that `PLAYBACK_RESULTS` [results] say now play, other than those in [keep]: by
- * `speakerIp`, in order, each once.
+ * The `START_PLAYBACK` payload that plays the cast in [rooms], for call [callId], as the
+ * extension sends it to a companion that regroups (the core built into the app always does, so
+ * nothing is asked of `/health` first): `rooms` names each room by its player UUID, in order,
+ * `speakerIps` gives each one's own IP in the same place, and `syncSpeakers` is false (core
+ * reads it only without `rooms`). Core plays exactly the named rooms, as one Sonos group: a room
+ * in a group with other rooms leaves it for the cast, and goes back when it leaves the cast.
+ * Sent while a cast plays, the rooms join it. `startVolume` starts each room at its level in
+ * [levels] (by player UUID), as a hand-set start or Undo does, and else no louder than
+ * [START_LIMIT].
  */
-internal fun strayIps(results: JSONArray?, keep: Set<String>): List<String> =
-    (0 until (results?.length() ?: 0))
-        .mapNotNull { results?.optJSONObject(it) }
-        .filter { it.optBoolean("success") }
-        .map { it.optString("speakerIp") }
-        .filter { it.isNotEmpty() && it !in keep }
-        .distinct()
+internal fun startPlaybackPayload(rooms: List<ChosenRoom>, callId: String, levels: Map<String, Int> = emptyMap()): JSONObject {
+    val start = JSONObject().put("limit", START_LIMIT)
+    if (levels.isNotEmpty()) start.put("rooms", JSONObject(levels.toMap()))
+    return JSONObject()
+        .put("speakerIps", JSONArray(rooms.map { it.ip }))
+        .put("rooms", JSONArray(rooms.map { it.id }))
+        .put("syncSpeakers", false)
+        .put("callId", callId)
+        .put("startVolume", start)
+}
+
+/**
+ * Each room's result in `PLAYBACK_RESULTS` [results], by `speakerIp`: whether it plays, and the
+ * error when it does not. A room named twice keeps its first result.
+ */
+internal fun resultsOf(results: JSONArray?): Map<String, Pair<Boolean, String?>> {
+    val out = LinkedHashMap<String, Pair<Boolean, String?>>()
+    for (i in 0 until (results?.length() ?: 0)) {
+        val result = results?.optJSONObject(i) ?: continue
+        val ip = result.optString("speakerIp").takeIf { it.isNotEmpty() } ?: continue
+        if (ip !in out) out[ip] = result.optBoolean("success") to result.optString("error").takeIf { it.isNotEmpty() }
+    }
+    return out
+}
 
 /**
  * The control message that carries [command]: its type and payload. A set with

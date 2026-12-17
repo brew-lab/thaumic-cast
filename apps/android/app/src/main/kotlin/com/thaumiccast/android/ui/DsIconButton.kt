@@ -1,5 +1,6 @@
 package com.thaumiccast.android.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -68,5 +69,36 @@ fun DsToggleIconButton(
         contentAlignment = Alignment.Center,
     ) {
         Glyph(if (pressed) pressedGlyph else glyph, ink, DsSize.iconMd)
+    }
+}
+
+/**
+ * A-iconbtn, quiet kind at md, as a plain action (Remove): a `--control-sm` box with the
+ * [glyph] at `--icon-md` in `--on-surface-variant` and no fill; [filled] draws a glyph packages/ui
+ * fills. The state layer mixes the ink into the box; focus and press take the bevel. Its hit
+ * area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label] as a button.
+ */
+@Composable
+fun DsIconButton(
+    glyph: List<String>,
+    label: String,
+    onPress: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+) {
+    val c = LocalDsColors.current
+    val source = remember { MutableInteractionSource() }
+    val state = rememberControlState(source)
+    val t by animateShape(state)
+    val fill by animateDsColor(mixOklch(c.onSurfaceVariant, state.layer, Color.Transparent))
+    Box(
+        modifier
+            .size(DsSize.controlSm)
+            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
+            .clickable(source, indication = null, role = Role.Button, onClick = onPress)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(glyph, c.onSurfaceVariant, DsSize.iconMd, filled = filled)
     }
 }

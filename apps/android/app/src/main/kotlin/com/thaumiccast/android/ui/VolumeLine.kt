@@ -1,8 +1,10 @@
 package com.thaumiccast.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -15,17 +17,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsGlyphs
+import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.words
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * One volume line (DESIGN.md M-roomrow `cast`, M-groupvol one room; packages/ui VolumeLine):
- * mute (IconButton quiet md, pressed swaps the glyph, no fill) › Slider › its value in a
- * `--ch-volume` box. A cast's only room keeps no Remove slot, so the line runs the card's full
- * width. It owns the timing ([VolumeLineControl]): the slider answers at once, the speaker is
- * told after a pause, and levels from the speaker wait until the hand is still.
+ * One volume line (DESIGN.md M-roomrow `cast`, M-groupvol; packages/ui VolumeLine): mute
+ * (IconButton quiet md, pressed swaps the glyph, no fill) › Slider › its value in a
+ * `--ch-volume` box › with [slot], the Remove slot, an IconButton wide, holding [trailing] or
+ * nothing, so every row of a cast lines up. A cast's only room and the master keep no slot, so
+ * their line runs the card's full width. It owns the timing ([VolumeLineControl]): the slider
+ * answers at once, the speaker is told after a pause, and levels from the speaker wait until the
+ * hand is still.
  *
  * @param name who it is for ("Kitchen").
  * @param volume the speaker's level, or null while not known ("…").
@@ -34,8 +39,10 @@ import kotlinx.coroutines.launch
  * @param onVolume tells the speaker a new level, after the pause, and unmutes a muted one;
  *   false when it could not, so the slider goes back to the speaker's level.
  * @param onMute mutes (true) or unmutes.
- * @param disabled inert for now (no room plays the cast yet): mute and the slider keep their
- *   places, drawn disabled.
+ * @param disabled inert for now (no room plays the cast yet, or the room is joining): mute and
+ *   the slider keep their places, drawn disabled.
+ * @param slot keep the Remove slot at the end.
+ * @param trailing what the slot holds (Remove), if anything.
  */
 @Composable
 fun VolumeLine(
@@ -47,6 +54,8 @@ fun VolumeLine(
     onMute: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     disabled: Boolean = false,
+    slot: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val words = words()
     val scope = rememberCoroutineScope()
@@ -88,5 +97,6 @@ fun VolumeLine(
             onPointerDown = control::pointerDown,
             onPointerUp = control::pointerUp,
         )
+        if (slot) Box(Modifier.size(DsSize.controlSm), contentAlignment = Alignment.Center) { trailing?.invoke() }
     }
 }

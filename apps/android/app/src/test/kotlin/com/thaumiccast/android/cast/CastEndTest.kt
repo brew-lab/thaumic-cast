@@ -25,54 +25,78 @@ class CastEndTest {
     private fun ended(streamId: String = ours): JSONObject =
         JSONObject().put("category", "stream").put("type", "ended").put("streamId", streamId)
 
+    private val one = setOf(office)
+    private val two = setOf(office, kitchen)
+
     @Test
-    fun `a source change in the room the cast plays in ends it with that problem`() {
-        assertEquals(CastProblem.ROOM_SOURCE_CHANGED, castEndOf(stopped(office, "source_changed"), ours, office))
+    fun `a source change in the cast's last room ends it with that problem`() {
+        assertEquals(
+            StreamStop.Ended(CastProblem.ROOM_SOURCE_CHANGED, office),
+            castEndOf(stopped(office, "source_changed"), ours, one),
+        )
     }
 
     @Test
-    fun `another cast taking the room ends it with that problem`() {
-        assertEquals(CastProblem.ROOM_TAKEN_OVER, castEndOf(stopped(office, "speaker_taken_over"), ours, office))
+    fun `another cast taking the last room ends it with that problem`() {
+        assertEquals(
+            StreamStop.Ended(CastProblem.ROOM_TAKEN_OVER, office),
+            castEndOf(stopped(office, "speaker_taken_over"), ours, one),
+        )
     }
 
     @Test
     fun `any other reason, or none, ends it as the room stopping`() {
         for (reason in listOf("playback_stopped", "speaker_stopped", "continuation_failed", "something_new", null)) {
-            assertEquals(reason, CastProblem.ROOM_STOPPED, castEndOf(stopped(office, reason), ours, office))
+            assertEquals(reason, StreamStop.Ended(CastProblem.ROOM_STOPPED, office), castEndOf(stopped(office, reason), ours, one))
         }
     }
 
     @Test
-    fun `the room before a move, stopped by the sender, does not end it`() {
-        assertNull(castEndOf(stopped(office, "user_removed"), ours, kitchen))
+    fun `one of several rooms stopping leaves, and the cast carries on`() {
+        assertEquals(
+            StreamStop.Left(kitchen, LeftReason.SOURCE_CHANGED),
+            castEndOf(stopped(kitchen, "source_changed"), ours, two),
+        )
+        assertEquals(
+            StreamStop.Left(office, LeftReason.TAKEN_OVER),
+            castEndOf(stopped(office, "speaker_taken_over"), ours, two),
+        )
     }
 
     @Test
-    fun `a move's target stopping while another room plays does not end it`() {
-        // The answer to the move decides it; the room the cast plays in is the one passed.
-        assertNull(castEndOf(stopped(kitchen, "playback_stopped"), ours, office))
+    fun `a leaving room's reason is the extension's speaker_removed reason, or other`() {
+        assertEquals(LeftReason.SPEAKER_STOPPED, leftReasonOf("speaker_stopped"))
+        assertEquals(LeftReason.CONTINUATION_FAILED, leftReasonOf("continuation_failed"))
+        assertEquals(LeftReason.OTHER, leftReasonOf("playback_stopped"))
+        assertEquals(LeftReason.OTHER, leftReasonOf(""))
     }
 
     @Test
-    fun `before the first room plays, the room it starts in stopping ends it`() {
-        assertEquals(CastProblem.ROOM_STOPPED, castEndOf(stopped(kitchen, "playback_stopped"), ours, kitchen))
+    fun `a room the sender stopped, or one still joining, does not count`() {
+        assertNull(castEndOf(stopped(kitchen, "user_removed"), ours, one))
+        assertNull(castEndOf(stopped(kitchen, "playback_stopped"), ours, one))
+        assertNull(castEndOf(stopped(kitchen, "playback_stopped"), ours, emptySet()))
     }
 
     @Test
-    fun `the stream ending ends it`() {
-        assertEquals(CastProblem.ROOM_STOPPED, castEndOf(ended(), ours, office))
+    fun `the stream ending ends it, naming the room if it plays`() {
+        assertEquals(StreamStop.Ended(CastProblem.ROOM_STOPPED, null), castEndOf(ended(), ours, two))
+        assertEquals(
+            StreamStop.Ended(CastProblem.ROOM_STOPPED, office),
+            castEndOf(ended().put("speakerIp", office), ours, two),
+        )
     }
 
     @Test
     fun `another stream's events do not end it`() {
-        assertNull(castEndOf(ended("stream-1"), ours, office))
-        assertNull(castEndOf(stopped(office, "source_changed", "stream-1"), ours, office))
+        assertNull(castEndOf(ended("stream-1"), ours, one))
+        assertNull(castEndOf(stopped(office, "source_changed", "stream-1"), ours, one))
     }
 
     @Test
     fun `nothing ends it before the stream has an id`() {
-        assertNull(castEndOf(ended(""), "", office))
-        assertNull(castEndOf(stopped(office, "source_changed", ""), "", office))
+        assertNull(castEndOf(ended(""), "", one))
+        assertNull(castEndOf(stopped(office, "source_changed", ""), "", one))
     }
 
     @Test
@@ -82,9 +106,9 @@ class CastEndTest {
             .put("type", "groupVolume")
             .put("streamId", ours)
             .put("speakerIp", office)
-        assertNull(castEndOf(volume, ours, office))
-        assertNull(castEndOf(stopped(office, "source_changed").put("category", "sonos"), ours, office))
-        assertNull(castEndOf(stopped(office, null).put("type", "playbackStarted"), ours, office))
+        assertNull(castEndOf(volume, ours, one))
+        assertNull(castEndOf(stopped(office, "source_changed").put("category", "sonos"), ours, one))
+        assertNull(castEndOf(stopped(office, null).put("type", "playbackStarted"), ours, one))
     }
 }
 
@@ -112,28 +136,54 @@ class StreamGoneTest {
 
 class CastStateEndedTest {
     private val office = ChosenRoom("RINCON_1", "Office", "192.168.150.23")
+    private val kitchen = ChosenRoom("RINCON_2", "Kitchen", "192.168.150.22")
 
     @Test
     fun `a cast that ended with a problem keeps its room to name`() {
-        CastState.starting(office)
+        CastState.starting(listOf(office))
         CastState.ended(CastProblem.ROOM_SOURCE_CHANGED, office)
         val state = CastState.flow.value
         assertEquals(CastPhase.IDLE, state.phase)
-        assertEquals(office, state.room)
+        assertEquals(listOf(office), state.rooms)
         assertEquals(CastProblem.ROOM_SOURCE_CHANGED, state.problem)
     }
 
     @Test
     fun `a cast that was stopped keeps no room`() {
-        CastState.starting(office)
+        CastState.starting(listOf(office))
         CastState.ended(null, office)
         assertEquals(CastState(), CastState.flow.value)
     }
 
     @Test
-    fun `the next cast clears the problem`() {
+    fun `the next cast clears the problem, and its rooms join`() {
         CastState.ended(CastProblem.ROOM_STOPPED, office)
-        CastState.starting(office)
-        assertEquals(CastState(CastPhase.STARTING, office), CastState.flow.value)
+        CastState.starting(listOf(office, kitchen))
+        assertEquals(CastState(CastPhase.STARTING, joining = listOf(office, kitchen)), CastState.flow.value)
+    }
+
+    @Test
+    fun `the cast plays from its first room, and keeps playing`() {
+        CastState.starting(listOf(office, kitchen))
+        CastState.rooms(emptyList(), listOf(office, kitchen))
+        assertEquals(CastPhase.STARTING, CastState.flow.value.phase)
+        CastState.rooms(listOf(office), listOf(kitchen))
+        assertEquals(CastState(CastPhase.PLAYING, listOf(office), listOf(kitchen)), CastState.flow.value)
+        assertTrue(CastState.flow.value.has(kitchen.id))
+        CastState.rooms(listOf(office), emptyList())
+        assertFalse(CastState.flow.value.has(kitchen.id))
+        CastState.ended(null, null)
+    }
+
+    @Test
+    fun `a note shows while the cast lives, and goes with it`() {
+        CastState.starting(listOf(office))
+        CastState.rooms(listOf(office, kitchen), emptyList())
+        val note = CastNote.Left(kitchen, LeftReason.SOURCE_CHANGED)
+        CastState.note(note)
+        assertEquals(note, CastState.flow.value.note)
+        CastState.ended(null, null)
+        CastState.note(note)
+        assertNull(CastState.flow.value.note)
     }
 }

@@ -18,8 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -40,9 +39,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,9 +77,10 @@ import kotlin.math.min
 private const val STAGGER_CAP = 5
 
 /**
- * RoomPicker (DESIGN.md C-picker), drawn natively, for one room at a time: the legend "Cast to"
- * and a RoomRow `pick` per room. [chosen] is the chosen room's id; [onPick] is called with the
- * room a row picks. With no rooms yet, it says it is looking.
+ * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Cast to", or "Add to this
+ * cast" for the add list) and a RoomRow `pick` per room, each a checkbox, as the extension
+ * chooses rooms. [chosen] holds the chosen rooms' ids; [onToggle] is called with the room a row
+ * chooses or lets go. With no rooms yet, it says it is looking.
  *
  * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
  * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
@@ -87,16 +88,17 @@ private const val STAGGER_CAP = 5
 @Composable
 fun RoomPicker(
     rooms: List<Room>,
-    chosen: String?,
-    onPick: (Room) -> Unit,
+    chosen: Collection<String>,
+    onToggle: (Room) -> Unit,
     modifier: Modifier = Modifier,
+    legend: String = words().targetSpeaker,
 ) {
     val c = LocalDsColors.current
     val words = words()
     // The fieldset's gap, --space-2, is the only space under the legend.
     Column(modifier, verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         BasicText(
-            words.targetSpeaker,
+            legend,
             Modifier
                 .padding(horizontal = DsSpace.s3)
                 .semantics { heading() },
@@ -111,7 +113,7 @@ fun RoomPicker(
             return@Column
         }
         val still = LocalInspectionMode.current
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
+        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
             rooms.forEachIndexed { i, room ->
                 key(room.id) {
                     val entrance = remember { Animatable(if (still) 1f else 0f) }
@@ -127,12 +129,12 @@ fun RoomPicker(
                     }
                     PickRow(
                         room,
-                        room.id == chosen,
+                        room.id in chosen,
                         Modifier.graphicsLayer {
                             alpha = entrance.value
                             translationY = (1 - entrance.value) * DsSpace.s2.toPx()
                         },
-                    ) { onPick(room) }
+                    ) { onToggle(room) }
                 }
             }
         }
@@ -140,13 +142,12 @@ fun RoomPicker(
 }
 
 /**
- * RoomRow `pick` (M-roomrow), one of a single choice: the box, then the room's lines (the name,
- * and a sub line of "Grouped with …", a Badge and "at 32 now") and the level it starts at
- * ("30", "…", "Fixed"). The row is the target; it takes the layer, and the bevel on focus and
- * press. A screen reader hears it as a radio button, as one room plays at a time for now.
+ * RoomRow `pick` (M-roomrow): the box, then the room's lines (the name, and a sub line of
+ * "Grouped with …", a Badge and "at 32 now") and the level it starts at ("30", "…", "Fixed").
+ * The row is the target, a checkbox; it takes the layer, and the bevel on focus and press.
  */
 @Composable
-private fun PickRow(room: Room, selected: Boolean, modifier: Modifier, onPick: () -> Unit) {
+private fun PickRow(room: Room, selected: Boolean, modifier: Modifier, onToggle: () -> Unit) {
     val c = LocalDsColors.current
     val words = words()
     val start = startWords(room)
@@ -167,11 +168,11 @@ private fun PickRow(room: Room, selected: Boolean, modifier: Modifier, onPick: (
             .fillMaxWidth()
             .heightIn(min = rowMin)
             .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
-            .selectable(selected, source, indication = null, role = Role.RadioButton, onClick = onPick)
+            .toggleable(selected, source, indication = null, role = Role.Checkbox) { onToggle() }
             .clearAndSetSemantics {
                 contentDescription = spoken
-                role = Role.RadioButton
-                this.selected = selected
+                role = Role.Checkbox
+                toggleableState = ToggleableState(selected)
             }
             .padding(horizontal = DsSpace.s3, vertical = DsSpace.s1),
         verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +199,7 @@ private fun PickRow(room: Room, selected: Boolean, modifier: Modifier, onPick: (
                     ) {
                         val phrase = body(DsType.text2, c.onSurfaceVariant, tabular = true)
                         grouped?.let { BasicText(it, style = phrase) }
-                        badge?.let { WarningBadge(it) }
+                        badge?.let { RowBadge(it, warning = true) }
                         // A phrase after another item reads apart from it: "· at 32 now".
                         sub?.let { BasicText(if (grouped != null || badge != null) "· $it" else it, style = phrase) }
                     }
@@ -249,26 +250,36 @@ private fun CheckBox(checked: Boolean, hovered: Boolean, t: Float) {
 }
 
 /**
- * Badge, warning tone (A-badge): the warning container, the glyph and the word in Geist 600
- * caps at `--text-1`, `--size-badge` tall, fully round. Never colour alone: the glyph and word.
+ * Badge (A-badge): the word in Geist 600 caps at `--text-1`, `--size-badge` tall, fully round.
+ * The [warning] tone puts the glyph and the word on the warning container (never colour alone);
+ * the plain tone ("Joining…") has a `--line-hair` `--outline` edge and `--on-surface-variant`
+ * ink, with no fill. The web's busy tone leads with an animated Clacks glyph, which is not drawn
+ * here: the word carries it.
  */
 @Composable
-private fun WarningBadge(label: String) {
+internal fun RowBadge(label: String, warning: Boolean) {
     val c = LocalDsColors.current
+    val shape = RoundedCornerShape(50)
     Row(
         Modifier
             .height(DsSize.sizeBadge)
-            .background(c.warningContainer, RoundedCornerShape(50))
+            .then(
+                if (warning) {
+                    Modifier.background(c.warningContainer, shape)
+                } else {
+                    Modifier.border(DsShape.lineHair, c.outline, shape)
+                },
+            )
             .padding(horizontal = DsShape.lineHair)
-            .padding(start = DsSpace.s2, end = DsSpace.s3),
+            .padding(start = if (warning) DsSpace.s2 else DsSpace.s3, end = DsSpace.s3),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
     ) {
-        Glyph(DsGlyphs.warning, c.warningGlyph, DsSize.iconSm * 0.75f)
+        if (warning) Glyph(DsGlyphs.warning, c.warningGlyph, DsSize.iconSm * 0.75f)
         BasicText(
             label.uppercase(LocalLocale.current.platformLocale),
             style = TextStyle(
-                color = c.onWarningContainer,
+                color = if (warning) c.onWarningContainer else c.onSurfaceVariant,
                 fontFamily = Geist,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = DsType.text1.size,

@@ -14,17 +14,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.thaumiccast.android.cast.CaptureService
+import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
+import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
+import com.thaumiccast.android.rooms.chosenOf
+import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsTheme
 
 /**
- * The app's screen ([CastScreen]): choose a room, then cast the phone's audio to it or stop.
+ * The app's screen ([CastScreen]): choose rooms, then cast the phone's audio to them; during the
+ * cast, change each room's level and the cast's, add rooms, remove them (with Undo), or stop.
  *
  * While it shows, it holds the embedded core ([CoreHost]), so rooms are found before a cast.
  * That needs the Local network permission, which it asks for on its first start; once refused
@@ -55,33 +61,103 @@ class MainActivity : ComponentActivity() {
             DsTheme {
                 val rooms by Rooms.list.collectAsState()
                 val cast by CastState.flow.collectAsState()
-                val level by CastVolume.flow.collectAsState()
-                var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this)?.id) }
+                val levels by CastVolume.flow.collectAsState()
+                var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this).map { it.id }) }
                 var noRoomYet by rememberSaveable { mutableStateOf(false) }
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                var addOpen by rememberSaveable { mutableStateOf(false) }
+                var toAdd by rememberSaveable { mutableStateOf(emptyList<String>()) }
                 LaunchedEffect(rooms) { RoomChoice.refresh(this@MainActivity, rooms) }
-                // The picker follows each change to the cast, so a failed move shows the room
-                // that still plays.
-                LaunchedEffect(cast) { cast.room?.let { chosen = it.id } }
+                // A new cast starts with the fold shut and no add list; once it ends, the picker
+                // shows the rooms it played in (or chosen since), as the tile casts to them.
+                LaunchedEffect(cast.live) {
+                    expanded = false
+                    addOpen = false
+                    toAdd = emptyList()
+                    if (!cast.live) chosen = RoomChoice.get(this@MainActivity).map { it.id }
+                }
+                val addable = rooms.filter { !cast.has(it.id) }
+                // Nothing left to add: "Add a room" goes, and an open add list shuts.
+                LaunchedEffect(addable.isEmpty()) { if (addable.isEmpty()) addOpen = false }
+                val add = addable.takeIf { cast.live && it.isNotEmpty() }?.let { list ->
+                    val picked = toAdd.filter { id -> list.any { it.id == id } }
+                    AddRooms(addOpen, list, picked, leavingLine(picked, rooms, words()))
+                }
+                val actions = object : CastActions {
+                    override fun toggle(room: Room) {
+                        val now = RoomChoice.get(this@MainActivity)
+                        val next = if (now.any { it.id == room.id }) now.filter { it.id != room.id } else now + chosenOf(room)
+                        RoomChoice.set(this@MainActivity, next)
+                        chosen = next.map { it.id }
+                    }
+
+                    override fun cast() {
+                        // Only the chosen rooms found on this Wi-Fi are cast to.
+                        val present = RoomChoice.get(this@MainActivity).filter { c -> rooms.any { it.id == c.id } }
+                        noRoomYet = present.isEmpty()
+                        if (present.isEmpty()) return
+                        RoomChoice.set(this@MainActivity, present)
+                        startActivity(ConsentActivity.intent(this@MainActivity))
+                    }
+
+                    override fun stop() {
+                        startService(CaptureService.stopIntent(this@MainActivity, "app"))
+                    }
+
+                    override fun undo(removed: CastNote.Removed) {
+                        val levels = removed.level?.let { mapOf(removed.room.id to it) }.orEmpty()
+                        startService(CaptureService.addIntent(this@MainActivity, listOf(removed.room), "app's Undo", levels))
+                    }
+
+                    override fun allowNetwork() = this@MainActivity.allowNetwork()
+
+                    override fun volume(ip: String?, volume: Int): Boolean =
+                        CastVolume.set(volume, from(ip), ip)
+
+                    override fun mute(ip: String?, muted: Boolean) {
+                        CastVolume.setMuted(muted, from(ip), ip)
+                    }
+
+                    override fun remove(room: ChosenRoom) {
+                        startService(CaptureService.removeIntent(this@MainActivity, room, "app"))
+                    }
+
+                    override fun fold(open: Boolean) {
+                        expanded = open
+                    }
+
+                    override fun openAdd(open: Boolean) {
+                        addOpen = open
+                        toAdd = emptyList()
+                    }
+
+                    override fun toggleAdd(room: Room) {
+                        toAdd = if (room.id in toAdd) toAdd - room.id else toAdd + room.id
+                    }
+
+                    override fun addChosen() {
+                        val picked = toAdd.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) }
+                        addOpen = false
+                        toAdd = emptyList()
+                        if (picked.isEmpty()) return
+                        // The new rows show in the fold, as the extension opens it on Add.
+                        expanded = true
+                        startService(CaptureService.addIntent(this@MainActivity, picked, "app"))
+                    }
+
+                    /** The app's control at [ip], for the log: the cast's line, or a room's. */
+                    private fun from(ip: String?): String = if (ip == null) "the app" else "the app's room line"
+                }
                 CastScreen(
                     rooms = rooms,
                     chosen = chosen,
                     cast = cast,
-                    level = level,
+                    levels = levels,
                     networkAllowed = networkAllowed,
                     noRoomYet = noRoomYet,
-                    onPick = { room ->
-                        chosen = room.id
-                        val next = RoomChoice.set(this, room)
-                        if (cast.live) startService(CaptureService.moveIntent(this, next))
-                    },
-                    onCast = {
-                        noRoomYet = chosen == null
-                        if (chosen != null) startActivity(ConsentActivity.intent(this))
-                    },
-                    onStop = { startService(CaptureService.stopIntent(this, "app")) },
-                    onVolume = { CastVolume.set(it, "the app") },
-                    onMute = { CastVolume.setMuted(it, "the app") },
-                    onAllowNetwork = ::allowNetwork,
+                    expanded = expanded,
+                    add = add,
+                    actions = actions,
                 )
             }
         }

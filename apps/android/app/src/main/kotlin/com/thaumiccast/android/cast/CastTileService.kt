@@ -10,16 +10,17 @@ import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.ui.MainActivity
 
 /**
- * The Quick Settings tile: on while a cast is live. Tapping it stops a live cast, or starts one
- * to the chosen room through [ConsentActivity], which works even from a killed process. With no
- * room chosen yet it opens the app to choose one. A long press opens the app (the manifest names
- * its screen for the tile), to choose another room.
+ * The Quick Settings tile: on while a cast is live, named by the chosen rooms (the last cast's,
+ * or the ones chosen on the screen since), joined as a list in the phone's language. Tapping it
+ * stops a live cast, or starts one to those rooms through [ConsentActivity], which works even
+ * from a killed process. With no room chosen yet it opens the app to choose. A long press opens
+ * the app (the manifest names its screen for the tile), to choose other rooms.
  */
 class CastTileService : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
             state = if (CastState.flow.value.live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            subtitle = RoomChoice.get(this@CastTileService)?.name
+            subtitle = RoomChoice.get(this@CastTileService).takeIf { it.isNotEmpty() }?.let(CaptureService::namesOf)
             updateTile()
         }
     }
@@ -29,7 +30,7 @@ class CastTileService : TileService() {
             startService(CaptureService.stopIntent(this, "tile"))
             return
         }
-        val target = if (RoomChoice.get(this) == null) {
+        val target = if (RoomChoice.get(this).isEmpty()) {
             Intent(this, MainActivity::class.java)
         } else {
             ConsentActivity.intent(this)

@@ -95,3 +95,14 @@ fun roomsOf(groups: JSONArray?, levels: Levels): List<Room> {
     }
     return rooms.sortedWith(compareBy(Room::name, Room::id))
 }
+
+/**
+ * The rooms with ids in [chosen] that leave a Sonos group for a cast to them, sorted by name, as
+ * the extension's cast plan works out `leaving`: each shares its group with a room not chosen.
+ * Core plays exactly the chosen rooms, so such a room leaves its group until the cast stops.
+ */
+fun leavingRooms(chosen: Collection<String>, rooms: List<Room>): List<Room> {
+    val picked = rooms.filter { it.id in chosen }
+    val names = picked.map { it.name }.toSet()
+    return picked.filter { room -> room.groupedWith.any { it !in names } }.sortedBy { it.name }
+}

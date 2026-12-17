@@ -4,9 +4,10 @@ import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastState
 
 /**
- * A switcher request to move the live cast to another room, held until the room plays, so the
- * switcher hears how the move went. A newer request replaces it. Not thread-safe: the provider
- * calls it on the main thread.
+ * A switcher request to play the live cast in one room only, held until the room plays, so the
+ * switcher hears how the move went. The sender stops the other rooms in the same change that
+ * has the room play, so the first state with the room playing is the move done. A newer request
+ * replaces it. Not thread-safe: the provider calls it on the main thread.
  */
 internal class MoveRequest {
     /**
@@ -38,13 +39,13 @@ internal class MoveRequest {
         val move = held ?: return null
         return when {
             !cast.live -> Outcome.Failed(move)
-            cast.phase == CastPhase.PLAYING && cast.room?.id == move.roomId -> Outcome.Played(move)
+            cast.phase == CastPhase.PLAYING && cast.rooms.any { it.id == move.roomId } -> Outcome.Played(move)
             else -> return null
         }.also { held = null }
     }
 
-    /** A move to [roomId] did not play. @return the held move to fail, if it went there. */
-    fun failed(roomId: String): Held? = held?.takeIf { it.roomId == roomId }?.also { held = null }
+    /** The rooms [roomIds] did not join. @return the held move to fail, if it went to one of them. */
+    fun failed(roomIds: Collection<String>): Held? = held?.takeIf { it.roomId in roomIds }?.also { held = null }
 
     /** Gives the held move up, as when it took too long. @return it, to fail. */
     fun drop(): Held? = held.also { held = null }

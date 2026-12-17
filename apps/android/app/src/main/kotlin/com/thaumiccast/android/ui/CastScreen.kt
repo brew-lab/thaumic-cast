@@ -1,5 +1,6 @@
 package com.thaumiccast.android.ui
 
+import android.icu.text.ListFormatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,11 +21,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.thaumiccast.android.cast.CastLevel
+import com.thaumiccast.android.Words
+import com.thaumiccast.android.cast.CastLevels
+import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.rooms.leavingRooms
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
@@ -34,39 +39,59 @@ import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
 
+/** What the screen does when touched, beyond the live cast's volume group. */
+interface CastActions : GroupActions {
+    /** Chooses [room] for the next cast, or lets it go. */
+    fun toggle(room: Room)
+
+    /** Starts a cast to the chosen rooms. */
+    fun cast()
+
+    /** Stops the cast. */
+    fun stop()
+
+    /** Adds back the room [removed] took out, at its level then. */
+    fun undo(removed: CastNote.Removed)
+
+    /** Asks for the Local network permission. */
+    fun allowNetwork()
+}
+
 /**
- * The app's one screen: a Card on the ground holding the room picker, a line saying what the
- * cast is doing or why it ended, and Cast or Stop. While a cast is live, the playing room's
- * volume line follows Stop, --space-2 below it, as the extension's compact CastTile puts its
- * GroupVolume after the head row that holds Stop (DESIGN.md C-casttile, M-groupvol one room;
- * CastTile.module.css `.tile` gap). Without the Local network
- * permission the picker gives way to a note and a button that asks for it.
+ * The app's one screen: a Card on the ground. Before a cast it holds the room picker, a line
+ * saying why the last cast ended (or that no room is chosen), the line saying which chosen rooms
+ * leave their Sonos groups, and Cast, which reads "Cast to {{count}} rooms" once rooms are
+ * chosen, as the extension's cast bar does. During a cast it holds a line saying what the cast
+ * is doing or what became of a room (with Undo after a removal, the extension's toast), Stop,
+ * and the cast's [GroupVolume], --space-2 below Stop, as the extension's open CastTile puts its
+ * GroupVolume after the head row that holds Stop (DESIGN.md C-casttile, M-groupvol). Without
+ * the Local network permission the picker gives way to a note and a button that asks for it.
  *
  * @param rooms the rooms core has found.
- * @param chosen the chosen room's id, or null.
+ * @param chosen the chosen rooms' ids, in the order chosen.
  * @param cast the cast now.
- * @param level the playing room's level and mute ([CastVolume]).
+ * @param levels the cast's levels and mutes ([com.thaumiccast.android.cast.CastVolume]).
  * @param networkAllowed whether the app may reach the LAN.
  * @param noRoomYet Cast was pressed with no room chosen.
+ * @param expanded the cast's rooms fold is open.
+ * @param add "Add a room" and its list, or null when no room is left to add.
  */
 @Composable
 fun CastScreen(
     rooms: List<Room>,
-    chosen: String?,
+    chosen: List<String>,
     cast: CastState,
-    level: CastLevel,
+    levels: CastLevels,
     networkAllowed: Boolean,
     noRoomYet: Boolean,
-    onPick: (Room) -> Unit,
-    onCast: () -> Unit,
-    onStop: () -> Unit,
-    onVolume: (Int) -> Boolean,
-    onMute: (Boolean) -> Unit,
-    onAllowNetwork: () -> Unit,
+    expanded: Boolean,
+    add: AddRooms?,
+    actions: CastActions,
 ) {
     val c = LocalDsColors.current
     val words = words()
     val card = RoundedCornerShape(DsShape.radiusCard)
+    val present = rooms.filter { it.id in chosen }
     Box(
         Modifier
             .fillMaxSize()
@@ -84,55 +109,81 @@ fun CastScreen(
                 .padding(horizontal = DsSpace.s1 + DsSpace.s3, vertical = DsSpace.s4),
             verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
         ) {
-            if (networkAllowed) {
-                RoomPicker(rooms, chosen, onPick)
-            } else {
+            if (!networkAllowed) {
                 Note(words.localNetworkNeeded, warning = false)
-                DsButton(words.localNetworkAllow, onAllowNetwork, kind = ButtonKind.QUIET)
+                DsButton(words.localNetworkAllow, actions::allowNetwork, kind = ButtonKind.QUIET)
+            } else if (!cast.live) {
+                RoomPicker(rooms, chosen, actions::toggle)
             }
+            val named = cast.rooms.firstOrNull()?.name.orEmpty()
+            val note = cast.note.takeIf { cast.phase == CastPhase.PLAYING }
             val status = when {
                 cast.phase == CastPhase.STARTING -> words.starting
+                note != null -> noteText(note, words)
                 cast.problem == CastProblem.CAST_FAILED -> words.errorCastFailed
                 cast.problem == CastProblem.PLAYBACK_FAILED -> words.errorPlaybackFailed
-                cast.problem == CastProblem.ROOM_SOURCE_CHANGED ->
-                    words.autoStopSourceChanged(name = cast.room?.name.orEmpty())
-                cast.problem == CastProblem.ROOM_TAKEN_OVER ->
-                    words.autoStopSpeakerTakenOver(name = cast.room?.name.orEmpty())
-                cast.problem == CastProblem.ROOM_STOPPED -> words.castRoomStopped(name = cast.room?.name.orEmpty())
-                noRoomYet && chosen == null -> words.errorNoSpeakersSelected
+                cast.problem == CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
+                cast.problem == CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
+                cast.problem == CastProblem.ROOM_STOPPED -> words.castRoomStopped(name = named)
+                noRoomYet && present.isEmpty() -> words.errorNoSpeakersSelected
                 else -> null
             }
+            val warning = cast.problem != null || noRoomYet || note is CastNote.JoinFailed || note is CastNote.Left
             Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                status?.let { Note(it, warning = cast.problem != null || noRoomYet) }
+                status?.let { text ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Note(text, warning, Modifier.weight(1f))
+                        if (note is CastNote.Removed) DsButton(words.undo, { actions.undo(note) }, kind = ButtonKind.QUIET)
+                    }
+                }
             }
             if (cast.live) {
-                // One group, --space-2 apart, as the compact CastTile spaces its head row and
-                // its volume line, inside the card's --space-4 rhythm.
+                // One group, --space-2 apart, as the open CastTile spaces its head row and its
+                // GroupVolume, inside the card's --space-4 rhythm.
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-                    DsButton(words.stopCast, onStop, Modifier.fillMaxWidth())
-                    VolumeLine(
-                        name = cast.room?.name.orEmpty(),
-                        volume = level.volume,
-                        muted = level.muted,
-                        fixed = level.fixed,
-                        onVolume = onVolume,
-                        onMute = onMute,
-                        disabled = level.ip.isEmpty(),
-                    )
+                    DsButton(words.stopCast, actions::stop, Modifier.fillMaxWidth())
+                    GroupVolume(cast.rooms, cast.joining, rooms, levels, expanded, add, actions)
                 }
             } else {
-                DsButton(words.startCasting, onCast, Modifier.fillMaxWidth())
+                if (networkAllowed) leavingLine(present.map { it.id }, rooms, words)?.let { Note(it, warning = false) }
+                val label = if (present.isEmpty()) words.startCasting else words.castToNRooms(count = present.size)
+                DsButton(label, actions::cast, Modifier.fillMaxWidth())
             }
         }
     }
 }
 
+/** What the screen says about [note]. */
+private fun noteText(note: CastNote, words: Words): String = when (note) {
+    is CastNote.JoinFailed -> words.roomJoinFailed(name = ListFormatter.getInstance().format(note.rooms.map { it.name }))
+    is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
+    is CastNote.Left -> when (note.reason) {
+        LeftReason.SOURCE_CHANGED -> words.speakerRemovedSourceChanged(name = note.room.name)
+        LeftReason.SPEAKER_STOPPED -> words.speakerRemovedSpeakerStopped(name = note.room.name)
+        LeftReason.TAKEN_OVER -> words.speakerRemovedSpeakerTakenOver(name = note.room.name)
+        LeftReason.CONTINUATION_FAILED -> words.speakerRemovedContinuationFailed(name = note.room.name)
+        LeftReason.OTHER -> words.roomLeftCast(name = note.room.name)
+    }
+}
+
+/**
+ * The extension's cast bar line about Sonos groups (lib/cast-plan `castBarLines`
+ * `cast_leaves_group`): which of the rooms with ids [chosen] leave a Sonos group they share with
+ * rooms not chosen, until the cast stops; null when none do.
+ */
+internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words): String? {
+    val leaving = leavingRooms(chosen, rooms)
+    if (leaving.isEmpty()) return null
+    val names = ListFormatter.getInstance().format(leaving.map { it.name })
+    return words.castLeavesGroup(count = leaving.size, name = leaving.first().name, names = names)
+}
+
 /** A line of text in the card, with the warning glyph when it says something went wrong. */
 @Composable
-private fun Note(text: String, warning: Boolean) {
+internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier) {
     val c = LocalDsColors.current
     Row(
-        Modifier.padding(horizontal = DsSpace.s3),
+        modifier.padding(horizontal = DsSpace.s3),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
     ) {

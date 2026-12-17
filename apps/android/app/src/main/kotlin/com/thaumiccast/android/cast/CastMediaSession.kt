@@ -30,15 +30,16 @@ import kotlinx.coroutines.launch
  * The live cast's place in the system's media controls, from its start to its stop.
  *
  * A remote media session: its token on the cast's notification makes that notification the
- * cast's media card, showing the room, with a Stop button. Its volume is the room's Sonos level
- * ([CastVolume]), so the volume keys (a [CastVolume.STEP] a press) and the volume panel's slider
- * move the room whenever Android gives them to the session: home and lock screen, screen off,
- * and apps that do not claim the keys. A key or the panel's mute mutes the room, and a level
- * change while muted unmutes it, as in the app. Until the level is known, or the output is fixed,
- * the volume is fixed and the keys fall to the phone, as a step from a guess could make the room
- * jump. On Android 11 and up its volume control id is the [SessionId], which pairs the card with the
- * route provider's session, so the card's output chip names the room and opens a switcher
- * listing the others; a [RoomScan] keeps the provider bound meanwhile.
+ * cast's media card, naming the rooms, with a Stop button. Its volume is the cast's level
+ * ([CastVolume]): the only room's own Sonos level, or with several rooms the master, which sets
+ * them as one Sonos group. So the volume keys (a [CastVolume.STEP] a press) and the volume
+ * panel's slider move the cast whenever Android gives them to the session: home and lock screen,
+ * screen off, and apps that do not claim the keys. A key or the panel's mute mutes the cast, and
+ * a level change while muted unmutes it, as in the app. Until the level is known, or the output
+ * is fixed, the volume is fixed and the keys fall to the phone, as a step from a guess could make
+ * the room jump. On Android 11 and up its volume control id is the [SessionId], which pairs the
+ * card with the route provider's session, so the card's output chip names the rooms and opens a
+ * switcher listing the others; a [RoomScan] keeps the provider bound meanwhile.
  *
  * A music app takes the volume keys back each time it starts playing. When another player
  * starts, the session moves from paused to playing to take them back again (playing to playing
@@ -119,11 +120,12 @@ internal class CastMediaSession(private val context: Context, private val stop: 
     }
 
     /**
-     * Shows the cast's room as the card's title, and its level as the session's volume, paired
-     * with the routing session [id].
+     * Shows the cast's rooms as the card's title, and the cast's level as the session's volume,
+     * paired with the routing session [id].
      */
-    private fun show(cast: CastState, level: CastLevel, id: String) {
-        val name = cast.room?.name.orEmpty()
+    private fun show(cast: CastState, levels: CastLevels, id: String) {
+        val level = levels.cast
+        val name = CaptureService.namesOf(cast.rooms.ifEmpty { cast.joining })
         if (name != title) {
             title = name
             session.setMetadata(
@@ -154,7 +156,7 @@ internal class CastMediaSession(private val context: Context, private val stop: 
         )
         .build()
 
-    /** The session's volume: each change goes to the room through [CastVolume]. */
+    /** The session's volume: each change goes to the cast through [CastVolume]. */
     private inner class Knob : VolumeProvider {
         constructor(type: Int, volume: Int) : super(type, CastVolume.MAX, volume)
 
@@ -163,7 +165,9 @@ internal class CastMediaSession(private val context: Context, private val stop: 
 
         override fun onSetVolumeTo(volume: Int) {
             // Refused (no level yet, or no connection): the slider goes back.
-            if (!CastVolume.set(volume, "the volume panel or media card")) currentVolume = CastVolume.flow.value.volume ?: 0
+            if (!CastVolume.set(volume, "the volume panel or media card")) {
+                currentVolume = CastVolume.flow.value.cast.volume ?: 0
+            }
         }
 
         override fun onAdjustVolume(direction: Int) {
