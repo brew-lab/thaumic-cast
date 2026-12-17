@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
             DsTheme {
                 val rooms by Rooms.list.collectAsState()
                 val cast by CastState.flow.collectAsState()
+                val level by CastVolume.flow.collectAsState()
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this)?.id) }
                 var noRoomYet by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(rooms) { RoomChoice.refresh(this@MainActivity, rooms) }
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     rooms = rooms,
                     chosen = chosen,
                     cast = cast,
+                    level = level,
                     networkAllowed = networkAllowed,
                     noRoomYet = noRoomYet,
                     onPick = { room ->
@@ -76,6 +79,8 @@ class MainActivity : ComponentActivity() {
                         if (chosen != null) startActivity(ConsentActivity.intent(this))
                     },
                     onStop = { startService(CaptureService.stopIntent(this, "app")) },
+                    onVolume = { CastVolume.set(it) },
+                    onMute = { CastVolume.setMuted(it) },
                     onAllowNetwork = ::allowNetwork,
                 )
             }

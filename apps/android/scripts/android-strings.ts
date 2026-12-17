@@ -45,6 +45,7 @@ export const SHARED_KEYS = [
   'error_cast_failed',
   'error_no_speakers_selected',
   'error_playback_failed',
+  'mute_speaker',
   'room_grouped_with',
   'room_level_now',
   'speaker_availability_in_use',
@@ -56,6 +57,8 @@ export const SHARED_KEYS = [
   'target_speaker',
   'volume_fixed',
   'volume_fixed_hint',
+  'volume_not_known',
+  'volume_speaker',
 ] as const;
 
 /** One source of words: a directory of `<lang>.json` files and which of their keys to take. */

@@ -35,6 +35,12 @@ class Words(private val res: Resources) {
     fun roomLevelNow(level: String): String = res.getString(R.string.room_level_now, level)
     /** `speaker_availability_in_use`: "In use". */
     val speakerAvailabilityInUse: String get() = res.getString(R.string.speaker_availability_in_use)
+    /** `volume_speaker`: "{{name}} volume". */
+    fun volumeSpeaker(name: String): String = res.getString(R.string.volume_speaker, name)
+    /** `mute_speaker`: "Mute {{name}}". */
+    fun muteSpeaker(name: String): String = res.getString(R.string.mute_speaker, name)
+    /** `volume_not_known`: "Not known yet". */
+    val volumeNotKnown: String get() = res.getString(R.string.volume_not_known)
     /** `volume_fixed`: "Fixed". */
     val volumeFixed: String get() = res.getString(R.string.volume_fixed)
     /** `volume_fixed_hint`: "fixed level; turn the amplifier instead". */

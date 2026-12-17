@@ -9,11 +9,12 @@ itself, over JNI, and the speakers fetch the stream from the phone.
   while a screen shows or a cast runs, and stops it 10 s after the last one goes.
 - **Cast:** the app sends 20 ms PCM frames to core's `/ws` on loopback (`cast/StreamSender.kt`),
   locked to the app by a per-launch token.
-- **UI:** one Compose screen (`ui/`), with the room picker and Cast or Stop, and a Quick Settings
-  tile. One room at a time for now.
+- **UI:** one Compose screen (`ui/`), with the room picker, Cast or Stop, and during a cast the
+  room's volume line (mute, slider and level, as the extension's), and a Quick Settings tile.
+  One room at a time for now.
 - **System controls:** the cast's one notification is its media card (`cast/CastMediaSession.kt`),
   with Stop. The volume keys and the volume panel move the room's Sonos level, 2 a press, once
-  core has reported it (`cast/CastVolume.kt`). The rooms are media routes
+  core has reported it (`cast/CastVolume.kt`, which the screen's volume line and its mute share). The rooms are media routes
   (`routes/RoomRouteProvider.kt`) in Thaumic's own output switcher, opened from the card during a
   cast: choosing a room moves the cast there. A cast starts from the screen or the tile (a long
   press on the tile opens the screen to choose a room). Android lists the rooms in no other

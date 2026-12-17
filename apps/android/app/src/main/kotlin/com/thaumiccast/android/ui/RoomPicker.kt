@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.cast.START_LIMIT
 import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
@@ -206,7 +207,7 @@ private fun PickRow(room: Room, selected: Boolean, modifier: Modifier, onPick: (
             val trail = body(DsType.text3, c.onSurface, tabular = true)
             BasicText(
                 start.text,
-                Modifier.widthIn(min = chWidth(3, trail)),
+                Modifier.widthIn(min = chWidth(DsCh.CH_VOLUME, trail)),
                 style = trail.copy(textAlign = TextAlign.End),
             )
         }
@@ -310,7 +311,7 @@ internal fun body(step: DsTextStep, color: Color, strong: Boolean = false, tabul
 
 /** `n ch` in [style]: the width of n zeros (`--ch-volume` is 3ch). */
 @Composable
-private fun chWidth(n: Int, style: TextStyle): Dp {
+internal fun chWidth(n: Int, style: TextStyle): Dp {
     val measurer = rememberTextMeasurer()
     val px = remember(style) { measurer.measure("0".repeat(n), style).size.width }
     return with(LocalDensity.current) { px.toDp() }

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
@@ -35,12 +36,15 @@ import com.thaumiccast.android.words
 
 /**
  * The app's one screen: a Card on the ground holding the room picker, a line saying what the
- * cast is doing or why it ended, and Cast or Stop. Without the Local network permission the
- * picker gives way to a note and a button that asks for it.
+ * cast is doing or why it ended, and Cast or Stop. While a cast is live, the playing room's
+ * volume line follows Stop, as the extension's CastTile puts its GroupVolume after the head row
+ * that holds Stop (DESIGN.md C-casttile, M-groupvol one room). Without the Local network
+ * permission the picker gives way to a note and a button that asks for it.
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen room's id, or null.
  * @param cast the cast now.
+ * @param level the playing room's level and mute ([CastVolume]).
  * @param networkAllowed whether the app may reach the LAN.
  * @param noRoomYet Cast was pressed with no room chosen.
  */
@@ -49,11 +53,14 @@ fun CastScreen(
     rooms: List<Room>,
     chosen: String?,
     cast: CastState,
+    level: CastLevel,
     networkAllowed: Boolean,
     noRoomYet: Boolean,
     onPick: (Room) -> Unit,
     onCast: () -> Unit,
     onStop: () -> Unit,
+    onVolume: (Int) -> Unit,
+    onMute: (Boolean) -> Unit,
     onAllowNetwork: () -> Unit,
 ) {
     val c = LocalDsColors.current
@@ -99,6 +106,15 @@ fun CastScreen(
             }
             if (cast.live) {
                 DsButton(words.stopCast, onStop, Modifier.fillMaxWidth())
+                VolumeLine(
+                    name = cast.room?.name.orEmpty(),
+                    volume = level.volume,
+                    muted = level.muted,
+                    fixed = level.fixed,
+                    onVolume = onVolume,
+                    onMute = onMute,
+                    disabled = level.ip.isEmpty(),
+                )
             } else {
                 DsButton(words.startCasting, onCast, Modifier.fillMaxWidth())
             }

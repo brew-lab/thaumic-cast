@@ -13,6 +13,9 @@
     <string name="room_grouped_with">Grouped with %1$s</string>
     <string name="room_level_now">at %1$s now</string>
     <string name="speaker_availability_in_use">In use</string>
+    <string name="volume_speaker">%1$s volume</string>
+    <string name="mute_speaker">Mute %1$s</string>
+    <string name="volume_not_known">Not known yet</string>
     <string name="volume_fixed">Fixed</string>
     <string name="volume_fixed_hint">fixed level; turn the amplifier instead</string>
     <string name="start_level_unknown">not known yet; starts no louder than %1$s</string>
