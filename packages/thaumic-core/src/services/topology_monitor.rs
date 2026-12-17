@@ -615,6 +615,9 @@ impl TopologyMonitor {
     /// five seconds of every refresh interval, and a regroup in the Sonos app
     /// that fell into it would otherwise only be seen once it is over.
     ///
+    /// The two are joined, not raced in one `select!`: the search collects
+    /// replies against a deadline, so it must be polled during a quick refresh.
+    ///
     /// A quick refresh under way when the search ends is finished, not
     /// dropped: it may be in the middle of moving subscriptions. One that
     /// fails is only logged, as the groups are read next anyway.
@@ -1534,6 +1537,7 @@ impl TopologyMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::harness::within;
 
     use std::sync::Mutex;
 
@@ -1728,6 +1732,23 @@ mod tests {
         )
     }
 
+    /// Creates a monitor whose search finds one speaker, and ends only once
+    /// the returned handle is notified.
+    fn create_searching_monitor(
+        groups: Vec<ZoneGroup>,
+        sonos_state: Arc<SonosState>,
+        emitter: Arc<dyn EventEmitter>,
+    ) -> (TopologyMonitor, Arc<Notify>) {
+        let search_ends = Arc::new(Notify::new());
+        let mut client =
+            StubTopologyClient::new(groups, Arc::new(Mutex::new(HouseholdTopology::default())));
+        client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
+        client.search_ends = Some(Arc::clone(&search_ends));
+        let monitor =
+            create_monitor_with_client(client, NetworkContext::for_test(), sonos_state, emitter);
+        (monitor, search_ends)
+    }
+
     #[test]
     fn zero_refresh_interval_is_clamped_to_one_second() {
         assert_eq!(clamp_refresh_interval_secs(0), 1);
@@ -1815,19 +1836,11 @@ mod tests {
         let sonos_state = Arc::new(SonosState::default());
         *sonos_state.groups.write() = vec![group("192.168.1.10", "RINCON_A")];
         let emitter = Arc::new(CollectingEmitter::new());
-        let search_ends = Arc::new(Notify::new());
-        let mut client = StubTopologyClient::new(
+        let (monitor, search_ends) = create_searching_monitor(
             vec![
                 group("192.168.1.10", "RINCON_A"),
                 group("192.168.1.20", "RINCON_C"),
             ],
-            Arc::new(Mutex::new(HouseholdTopology::default())),
-        );
-        client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
-        client.search_ends = Some(Arc::clone(&search_ends));
-        let monitor = create_monitor_with_client(
-            client,
-            NetworkContext::for_test(),
             Arc::clone(&sonos_state),
             Arc::clone(&emitter) as Arc<dyn EventEmitter>,
         );
@@ -1838,18 +1851,15 @@ mod tests {
             while reads() == 0 {
                 tokio::task::yield_now().await;
             }
-            let seen_during_search = sonos_state.groups.read().len();
+            assert_eq!(sonos_state.groups.read().len(), 2);
             search_ends.notify_one();
-            seen_during_search
         };
-        let (refreshed, seen) = tokio::time::timeout(Duration::from_secs(10), async {
+        let (refreshed, ()) = within("the regroup to be seen during the search", async {
             tokio::join!(monitor.refresh_topology(), regroup)
         })
-        .await
-        .expect("the regroup is seen while the search runs");
+        .await;
 
         refreshed.unwrap();
-        assert_eq!(seen, 2);
         assert_eq!(reads(), 2, "the full refresh reads the groups itself");
     }
 
@@ -1858,19 +1868,10 @@ mod tests {
     #[tokio::test]
     async fn a_refresh_during_the_first_search_does_not_disturb_it() {
         let sonos_state = Arc::new(SonosState::default());
-        let emitter = Arc::new(CollectingEmitter::new());
-        let search_ends = Arc::new(Notify::new());
-        let mut client = StubTopologyClient::new(
+        let (monitor, search_ends) = create_searching_monitor(
             vec![group("192.168.1.10", "RINCON_A")],
-            Arc::new(Mutex::new(HouseholdTopology::default())),
-        );
-        client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
-        client.search_ends = Some(Arc::clone(&search_ends));
-        let monitor = create_monitor_with_client(
-            client,
-            NetworkContext::for_test(),
             Arc::clone(&sonos_state),
-            Arc::clone(&emitter) as Arc<dyn EventEmitter>,
+            Arc::new(CollectingEmitter::new()),
         );
 
         monitor.trigger_refresh();
@@ -1880,7 +1881,10 @@ mod tests {
             }
             search_ends.notify_one();
         };
-        let (refreshed, ()) = tokio::join!(monitor.refresh_topology(), end_search);
+        let (refreshed, ()) = within("the first search to end", async {
+            tokio::join!(monitor.refresh_topology(), end_search)
+        })
+        .await;
 
         refreshed.unwrap();
         assert_eq!(sonos_state.groups.read().len(), 1);
