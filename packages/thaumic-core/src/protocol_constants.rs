@@ -218,6 +218,13 @@ pub const MAX_PCM_CONNECT_BURST_MS: u64 = 2000;
 /// asked from 1.0 to 1.5 s behind a leader with a full reserve (2026-12-17).
 pub const HANDOVER_LAG_MS: u64 = 1000;
 
+/// The furthest behind its old leader a room taking over is believed to be
+/// (ms). A group whose reserve has grown, as it does over a pause, hands over
+/// further back than the ring holds (2.9 s seen at a 500 ms head start,
+/// 2026-12-17); a figure beyond this one compares two clocks a pause has set
+/// apart (47.8 s seen) and says nothing.
+pub const MAX_HANDOVER_LAG_MS: u64 = 5000;
+
 /// The most audio a PCM connection can be sent at once (ms): what the ring
 /// ([`pcm_ring_frames`]) holds beyond a jitter buffer of `jitter_buffer_ms`.
 pub const fn max_catch_up_ms(jitter_buffer_ms: u64) -> u64 {
