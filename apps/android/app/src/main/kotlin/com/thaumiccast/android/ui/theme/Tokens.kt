@@ -277,6 +277,12 @@ object DsSize {
     val sizeDotSm = 6.dp
     /** `--size-dot-md`. */
     val sizeDotMd = 8.dp
+    /** `--size-track`. */
+    val sizeTrack = 12.dp
+    /** `--size-handle-w`. */
+    val sizeHandleW = 4.dp
+    /** `--size-handle-h`. */
+    val sizeHandleH = 28.dp
     /** `--control-xs`. */
     val controlXs = 28.dp
     /** `--control-sm`. */
@@ -329,6 +335,8 @@ object DsType {
 
 /** T-motion and T-state. */
 object DsMotion {
+    /** `--dur-fast`: a quick change of size (the Slider's handle narrowing), in ms. */
+    const val DUR_FAST = 183
     /** `--dur-effects`: colour and layer changes, in ms. */
     const val DUR_EFFECTS = 268
     /** `--dur-shape`: the bevel morph, in ms. */
@@ -347,6 +355,8 @@ object DsMotion {
     const val LAYER_PRESS = 0.12f
     /** `--disabled-ink`. */
     const val DISABLED_INK = 0.38f
+    /** `--disabled-fill`. */
+    const val DISABLED_FILL = 0.12f
     /** `--icon-stroke`, in viewBox units. */
     const val ICON_STROKE = 1.75f
 }
@@ -357,4 +367,8 @@ object DsGlyphs {
     val check = listOf("M20 6 9 17l-5-5")
     /** Lucide `warning` (ISC), as packages/ui draws it. */
     val warning = listOf("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01")
+    /** Lucide `volume` (ISC), as packages/ui draws it. */
+    val volume = listOf("M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z", "M16 9a5 5 0 0 1 0 6", "M19.364 18.364a9 9 0 0 0 0-12.728")
+    /** Lucide `volume-off` (ISC), as packages/ui draws it. */
+    val volumeOff = listOf("M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z", "M22 9 16 15", "M16 9 22 15")
 }
