@@ -15,6 +15,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevels
@@ -202,12 +203,15 @@ internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words):
     return words.castLeavesGroup(count = leaving.size, name = leaving.first().name, names = names)
 }
 
-/** A line of text in the card, with the warning glyph when it says something went wrong. */
+/**
+ * A line of text in the card, with the warning glyph when it says something went wrong. [inset]
+ * puts it on the room rows' text edge.
+ */
 @Composable
-internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier) {
+internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier, inset: Dp = DsSpace.s3) {
     val c = LocalDsColors.current
     Row(
-        modifier.padding(horizontal = DsSpace.s3),
+        modifier.padding(horizontal = inset),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
     ) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +57,8 @@ fun Page(
             .fillMaxSize()
             .background(ground)
             .semantics { paneTitle = title }
+            // Outside the scroll, so a field can scroll clear of the keyboard.
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .safeDrawingPadding()
             .padding(DsSpace.s5),

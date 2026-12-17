@@ -239,7 +239,7 @@ internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, limit: 
  * clipped, in no ink (the extension's Announcer, which is visually hidden). Empty says nothing.
  */
 @Composable
-private fun Announcer(text: String) {
+internal fun Announcer(text: String) {
     BasicText(
         text,
         Modifier
@@ -361,7 +361,7 @@ private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: Fo
 
 /** A Divider (A-divider): `--line-hair` of `--divider`. */
 @Composable
-private fun Divider() {
+internal fun Divider() {
     Box(
         Modifier
             .fillMaxWidth()

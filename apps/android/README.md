@@ -37,10 +37,10 @@ later.
 
 Do not edit these by hand. Change the source, run the script, and commit the output.
 
-| Output                                                                      | Source                                                       | Script                       |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------- |
-| `ui/theme/Tokens.kt`, `res/values*/ds_colors.xml`, `res/font/`, the licence | `packages/ui/scripts/tokens.table.ts`                        | `scripts/compose-tokens.ts`  |
-| `Words.kt`, `res/values/words.xml`                                          | `apps/extension/src/locales` (listed keys), `locales/` (all) | `scripts/android-strings.ts` |
+| Output                                                                      | Source                                                                          | Script                       |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------- |
+| `ui/theme/Tokens.kt`, `res/values*/ds_colors.xml`, `res/font/`, the licence | `packages/ui/scripts/tokens.table.ts`                                           | `scripts/compose-tokens.ts`  |
+| `Words.kt`, `res/values/words.xml`                                          | the extension's and desktop app's `src/locales` (listed keys), `locales/` (all) | `scripts/android-strings.ts` |
 
 ```sh
 bun apps/android/scripts/compose-tokens.ts     # needs fontTools with brotli, for the font
@@ -49,8 +49,9 @@ bun apps/android/scripts/compose-tokens.ts --check && bun apps/android/scripts/a
 bun test apps/android/scripts
 ```
 
-A word the phone shares with the extension is listed in `SHARED_KEYS` in `android-strings.ts`; a
-word only the phone says goes in `locales/en.json`. `--check` also fails when a word is used
+A word the phone shares with the extension is listed in `SHARED_KEYS` in `android-strings.ts`, and
+one it shares with the desktop app in `DESKTOP_KEYS`; a word only the phone says goes in
+`locales/en.json`. `--check` also fails when a word is used
 nowhere in the app.
 
 ## Build

@@ -78,11 +78,11 @@ pub use events::{
     NetworkHealth, SonosEvent, SpeakerRemovalReason, StreamEvent, TopologyEvent,
 };
 pub use runtime::TokioSpawner;
+pub use services::manual_speakers::{add_manual_speaker, AddSpeakerError};
 pub use services::DriftMode;
 pub use state::{Config, ManualSpeakerConfig, SonosState, StreamingConfig};
 pub use utils::{
-    now_millis, priority_boost_disabled, validate_speaker_ip, IpValidationError,
-    NO_PRIORITY_BOOST_ENV,
+    now_millis, parse_speaker_ip, priority_boost_disabled, IpValidationError, NO_PRIORITY_BOOST_ENV,
 };
 
 // Re-export Sonos types

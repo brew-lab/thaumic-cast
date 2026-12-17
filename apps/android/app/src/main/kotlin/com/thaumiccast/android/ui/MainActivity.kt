@@ -21,6 +21,7 @@ import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
+import com.thaumiccast.android.core.AddedSpeakers
 import com.thaumiccast.android.core.Connection
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.core.CoreHost
@@ -181,14 +182,21 @@ class MainActivity : ComponentActivity() {
                 }
                 if (settingsOpen) {
                     BackHandler { settingsOpen = false }
+                    val added by AddedSpeakers.list.collectAsState()
+                    val lastTry by AddedSpeakers.lastTry.collectAsState()
+                    LaunchedEffect(Unit) { AddedSpeakers.open(applicationContext) }
                     SettingsScreen(
                         settings,
                         version,
+                        added,
+                        lastTry,
                         onChange = { change ->
                             val before = settings.headStartMs
                             val next = Settings.update(this, change)
                             if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
                         },
+                        onAdd = { AddedSpeakers.add(applicationContext, it) },
+                        onRemove = { AddedSpeakers.remove(applicationContext, it) },
                         onBack = { settingsOpen = false },
                     )
                     return@DsTheme

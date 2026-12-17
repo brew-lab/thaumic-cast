@@ -75,6 +75,7 @@ jobs:
               - 'packages/ui/src/Icon/**'
               - 'packages/ui/src/fonts/**'
               - 'apps/extension/src/locales/**'
+              - 'apps/desktop/src/locales/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'package.json'

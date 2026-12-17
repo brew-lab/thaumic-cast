@@ -29,6 +29,8 @@ class Words(private val res: Resources) {
     val undo: String get() = res.getString(R.string.undo)
     /** `error_cast_failed`: "The cast did not start. Trying again costs nothing and sometimes works.". */
     val errorCastFailed: String get() = res.getString(R.string.error_cast_failed)
+    /** `try_again`: "Try again". */
+    val tryAgain: String get() = res.getString(R.string.try_again)
     /** `error_no_speakers_selected`: "Choose a room to cast to.". */
     val errorNoSpeakersSelected: String get() = res.getString(R.string.error_no_speakers_selected)
     /** `error_playback_failed`: "The audio was offered and no speaker began playing it. Check they play from the Sonos app, then try again.". */
@@ -111,6 +113,28 @@ class Words(private val res: Resources) {
     val startCeilingEnable: String get() = res.getString(R.string.start_ceiling_enable)
     /** `start_ceiling_description`: "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.". */
     val startCeilingDescription: String get() = res.getString(R.string.start_ceiling_description)
+    /** `settings.manual_speakers`: "Added by IP address". */
+    val settingsManualSpeakers: String get() = res.getString(R.string.settings_manual_speakers)
+    /** `settings.add_speaker`: "Add a speaker by IP address". */
+    val settingsAddSpeaker: String get() = res.getString(R.string.settings_add_speaker)
+    /** `settings.remove_speaker_address`: "Remove {{address}}". */
+    fun settingsRemoveSpeakerAddress(address: String): String = res.getString(R.string.settings_remove_speaker_address, address)
+    /** `settings.manual_added`: "{{address}} is on the list.". */
+    fun settingsManualAdded(address: String): String = res.getString(R.string.settings_manual_added, address)
+    /** `onboarding.speakers.manual_ip_placeholder`: "192.168.1.100". */
+    val onboardingSpeakersManualIpPlaceholder: String get() = res.getString(R.string.onboarding_speakers_manual_ip_placeholder)
+    /** `onboarding.speakers.manual_testing`: "Knocking politely…". */
+    val onboardingSpeakersManualTesting: String get() = res.getString(R.string.onboarding_speakers_manual_testing)
+    /** `onboarding.speakers.manual_add`: "Add speaker". */
+    val onboardingSpeakersManualAdd: String get() = res.getString(R.string.onboarding_speakers_manual_add)
+    /** `onboarding.speakers.manual_error_unreachable`: "Nothing answered at that address. Check the speaker is switched on, and that the address is its own.". */
+    val onboardingSpeakersManualErrorUnreachable: String get() = res.getString(R.string.onboarding_speakers_manual_error_unreachable)
+    /** `onboarding.speakers.manual_error_not_sonos`: "Something answered at that address, and it was not a Sonos speaker. Check the address.". */
+    val onboardingSpeakersManualErrorNotSonos: String get() = res.getString(R.string.onboarding_speakers_manual_error_not_sonos)
+    /** `onboarding.speakers.manual_error_invalid`: "That is not an address a Sonos speaker can have. Theirs look like 192.168.1.100.". */
+    val onboardingSpeakersManualErrorInvalid: String get() = res.getString(R.string.onboarding_speakers_manual_error_invalid)
+    /** `onboarding.speakers.manual_error_generic`: "The speaker could not be added, and the reason did not make it this far. Check the address, then try again.". */
+    val onboardingSpeakersManualErrorGeneric: String get() = res.getString(R.string.onboarding_speakers_manual_error_generic)
     /** `casting_phone_audio`: "Casting phone audio". */
     val castingPhoneAudio: String get() = res.getString(R.string.casting_phone_audio)
     /** `tile_label`: "Cast phone audio". */

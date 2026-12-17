@@ -24,8 +24,9 @@ use jni::sys::jint;
 use jni::{jni_mangle, jni_str, EnvUnowned};
 use parking_lot::{Mutex, RwLock};
 use thaumic_core::{
-    bootstrap_services_with_network, start_server, AppInfo, AppState, AppType, ArtworkConfig,
-    BootstrappedServices, Config, LocalIpDetector, NetworkContext, ServerError,
+    add_manual_speaker, bootstrap_services_with_network, start_server, AppInfo, AppState, AppType,
+    ArtworkConfig, BootstrappedServices, Config, ErrorCode, LocalIpDetector, ManualSpeakerConfig,
+    NetworkContext, ServerError,
 };
 use tokio::task::JoinHandle;
 
@@ -215,6 +216,45 @@ pub fn set_head_start(ms: u64) {
     }
 }
 
+/// Keeps the speaker at the address `typed` in `data_dir`, once a Sonos speaker
+/// answers there, and has core read the rooms again. Blocks until the speaker
+/// answers or the request times out.
+///
+/// # Errors
+///
+/// Core's code for what is wrong (`thaumic_core::AddSpeakerError`), or `core_not_running`.
+pub fn add_speaker(typed: &str, data_dir: &Path) -> Result<(), &'static str> {
+    // Cloned out of the lock, so a start or stop never waits for the speaker.
+    let (runtime, client) = {
+        let engine = ENGINE.lock();
+        let engine = engine.as_ref().ok_or("core_not_running")?;
+        (
+            engine.rt.handle().clone(),
+            engine.services.http_client().clone(),
+        )
+    };
+    runtime
+        .block_on(add_manual_speaker(&client, data_dir, typed))
+        .map_err(|e| {
+            log::info!("[Android] Speaker not added: {e}");
+            e.code()
+        })?;
+    refresh();
+    Ok(())
+}
+
+/// Takes the speaker at `ip` off those kept in `data_dir`, and has a running
+/// core read the rooms again.
+///
+/// # Errors
+///
+/// Fails if the list cannot be written.
+pub fn remove_speaker(ip: &str, data_dir: &Path) -> std::io::Result<()> {
+    ManualSpeakerConfig::remove_ip_atomic(data_dir, ip)?;
+    refresh();
+    Ok(())
+}
+
 /// `NativeCore.nativeStart(token, dataDir)`: starts core and returns its port.
 /// A failure throws `IllegalStateException` with the error chain; a panic
 /// throws `RuntimeException`.
@@ -279,11 +319,95 @@ pub extern "system" fn nativeSetHeadStart<'l>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `NativeCore.nativeAddSpeaker(typed, dataDir)`: see [`add_speaker`]. A
+/// failure throws `IllegalArgumentException` with the code as its message.
+#[jni_mangle("com.thaumiccast.android.core.NativeCore")]
+pub extern "system" fn nativeAddSpeaker<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    typed: JString<'l>,
+    data_dir: JString<'l>,
+) {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let typed = typed.try_to_string(env)?;
+        let data_dir = data_dir.try_to_string(env)?;
+        if let Err(code) = add_speaker(&typed, Path::new(&data_dir)) {
+            env.throw_new(
+                jni_str!("java/lang/IllegalArgumentException"),
+                JNIString::from(code),
+            )?;
+        }
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeCore.nativeRemoveSpeaker(ip, dataDir)`: see [`remove_speaker`]. A
+/// failure throws `IllegalStateException`.
+#[jni_mangle("com.thaumiccast.android.core.NativeCore")]
+pub extern "system" fn nativeRemoveSpeaker<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    ip: JString<'l>,
+    data_dir: JString<'l>,
+) {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let ip = ip.try_to_string(env)?;
+        let data_dir = data_dir.try_to_string(env)?;
+        if let Err(e) = remove_speaker(&ip, Path::new(&data_dir)) {
+            env.throw_new(
+                jni_str!("java/lang/IllegalStateException"),
+                JNIString::from(e.to_string()),
+            )?;
+        }
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeCore.nativeSpeakers(dataDir)`: the addresses kept, one to a line.
+#[jni_mangle("com.thaumiccast.android.core.NativeCore")]
+pub extern "system" fn nativeSpeakers<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    data_dir: JString<'l>,
+) -> JString<'l> {
+    env.with_env(|env| -> jni::errors::Result<JString<'l>> {
+        let data_dir = data_dir.try_to_string(env)?;
+        let kept = ManualSpeakerConfig::load(Path::new(&data_dir)).speaker_ips;
+        env.new_string(kept.join("\n"))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::io::{Read, Write};
     use std::net::TcpStream;
+
+    #[test]
+    fn a_speaker_is_not_added_without_a_core() {
+        let data_dir = tempfile::tempdir().expect("temp data dir");
+        assert_eq!(
+            add_speaker("192.168.1.100", data_dir.path()),
+            Err("core_not_running")
+        );
+        let kept = ManualSpeakerConfig::load(data_dir.path()).speaker_ips;
+        assert!(kept.is_empty(), "{kept:?}");
+    }
+
+    #[test]
+    fn a_speaker_is_removed_without_a_core() {
+        let data_dir = tempfile::tempdir().expect("temp data dir");
+        for ip in ["192.168.1.100", "192.168.1.101"] {
+            ManualSpeakerConfig::add_ip_atomic(data_dir.path(), ip.into()).expect("add");
+        }
+        remove_speaker("192.168.1.100", data_dir.path()).expect("remove");
+        let kept = ManualSpeakerConfig::load(data_dir.path()).speaker_ips;
+        assert_eq!(kept, ["192.168.1.101"]);
+    }
 
     /// How many threads this process has, from `/proc/self/task`.
     fn thread_count() -> usize {
