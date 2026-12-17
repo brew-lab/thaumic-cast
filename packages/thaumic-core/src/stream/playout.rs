@@ -243,6 +243,12 @@ impl SegmentStart {
         })
     }
 
+    /// Whether the speaker already holds some of the segment's audio, and
+    /// asks for what follows it.
+    pub(crate) fn is_mid_audio(&self) -> bool {
+        self.consumed > 0
+    }
+
     /// Whether the fetch asked for part of the segment rather than all of
     /// it, to be answered `206`.
     pub fn is_partial(&self) -> bool {
@@ -2148,6 +2154,20 @@ impl PlayoutChain {
             inner.pump.waker = Some(cx.waker().clone());
         }
         Poll::Pending
+    }
+
+    /// How far this playout has got beyond where `start` begins, in ms: what
+    /// a speaker taking this one's place from `start` is missing. A playout
+    /// whose connection closed keeps its pace while parked, so it still
+    /// counts. `None` when the two cannot be compared: `start` is in another
+    /// segment, or further on than the playout.
+    pub(crate) fn ms_past(&self, start: &SegmentStart) -> Option<u64> {
+        let inner = self.inner.lock();
+        if inner.seg.url_segment != start.url_segment {
+            return None;
+        }
+        let position = inner.produced.checked_sub(inner.seg.start)?;
+        Some(self.layout.ms(position.checked_sub(start.consumed)?))
     }
 
     /// Output bytes taken from the cadence so far.

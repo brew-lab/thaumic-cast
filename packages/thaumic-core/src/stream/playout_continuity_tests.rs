@@ -555,6 +555,34 @@ async fn a_ranged_fetch_replaces_the_plain_one_before_it() {
     }
 }
 
+/// Proves: how far a playout has got beyond a byte of its segment is known
+/// while it is served, keeps growing after its connection closes, and is
+/// unknown for a byte it has not reached or one of another segment.
+#[tokio::test(start_paused = true)]
+async fn a_playouts_position_outlives_its_connection() {
+    let rig = Rig::new(10_000_000);
+    let per_ms = u64::from(PER_MS) * FRAME as u64;
+    let at = |segment, ms: u64| {
+        SegmentStart::new(segment, Some(44 + ms * per_ms), &rig.layout).expect("in the segment")
+    };
+    // It began with a range itself, 5 s in.
+    let mut body = rig.start(at(0, 5_000));
+    let playout = Arc::clone(body.playout());
+    let sent = read_at_least(&mut body, 400 * per_ms as usize).await.len() as u64 / per_ms;
+    assert_eq!(playout.ms_past(&at(0, 5_000)), Some(sent));
+    assert_eq!(playout.ms_past(&at(0, 4_700)), Some(sent + 300));
+    assert_eq!(playout.ms_past(&at(0, 9_000)), None);
+    assert_eq!(playout.ms_past(&at(1, 5_000)), None);
+
+    drop(body);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let parked = playout.ms_past(&at(0, 5_000)).expect("still known");
+    assert!(
+        (sent + 450..=sent + 550).contains(&parked),
+        "{sent} ms, then {parked} ms"
+    );
+}
+
 /// A playout parked with no fetch for longer than [`PARK_MAX`] is dropped,
 /// and the next fetch starts afresh.
 #[tokio::test(start_paused = true)]

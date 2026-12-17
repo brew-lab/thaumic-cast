@@ -209,6 +209,21 @@ pub const DEFAULT_PCM_CONNECT_BURST_MS: u64 = 500;
 /// the stream's ring must hold this much on top of [`MAX_JITTER_BUFFER_MS`].
 pub const MAX_PCM_CONNECT_BURST_MS: u64 = 2000;
 
+/// How far behind its old leader a room taking over its group's stream is
+/// taken to be beyond the head start, when that cannot be measured (ms).
+///
+/// The room plays on at the group's pace, so it needs all the audio the old
+/// leader had been sent beyond the point it asks from; sent less, it runs dry
+/// and never catches up. At a head start of 500 ms, Play:1 and Playbar rooms
+/// asked from 1.0 to 1.5 s behind a leader with a full reserve (2026-12-17).
+pub const HANDOVER_LAG_MS: u64 = 1000;
+
+/// The most audio a PCM connection can be sent at once (ms): what the ring
+/// ([`pcm_ring_frames`]) holds beyond a jitter buffer of `jitter_buffer_ms`.
+pub const fn max_catch_up_ms(jitter_buffer_ms: u64) -> u64 {
+    (MAX_PCM_CONNECT_BURST_MS + MAX_JITTER_BUFFER_MS).saturating_sub(jitter_buffer_ms)
+}
+
 /// The speaker head start (PCM connect burst) steps a speaker notice may
 /// suggest, in ms, ending at [`MAX_PCM_CONNECT_BURST_MS`]. A speaker that
 /// would need more than the last step gets the no-remedy notice instead.
