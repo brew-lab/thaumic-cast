@@ -270,14 +270,13 @@ internal class StreamSender(
     private fun send(type: String, payload: JSONObject): Boolean =
         socket?.send(JSONObject().put("type", type).put("payload", payload).toString()) == true
 
-    /** Passes a level core reported on, if it is one. */
-    private fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
-        if (ip.isNotEmpty() && volume >= 0) events.levelHeard(ip, volume, fixed)
-    }
-
-    /** Passes a mute core reported on in [json]'s [key], if it has one. */
-    private fun muteHeard(ip: String, json: JSONObject, key: String = "mute") {
-        if (ip.isNotEmpty() && json.has(key)) events.muteHeard(ip, json.optBoolean(key))
+    /** Passes on the level or mute in [report], then, if it is an answer, sends the next command. */
+    private fun volumeReported(report: VolumeReport) {
+        if (report.ip.isNotEmpty()) {
+            report.volume?.let { events.levelHeard(report.ip, it, report.fixed) }
+            report.muted?.let { events.muteHeard(report.ip, it) }
+        }
+        if (report.answers) synchronized(lock) { volumeAnswered() }
     }
 
     /**
@@ -380,24 +379,8 @@ internal class StreamSender(
                     Log.w(TAG, "cast: PLAYBACK_ERROR ${payload?.optString("message")}")
                     answered(payload?.optString("callId"), null, false)
                 }
-                "VOLUME_STATE" -> {
-                    payload?.let { levelHeard(it.optString("ip"), it.optInt("volume", -1), null) }
-                    synchronized(lock) { volumeAnswered() }
-                }
-                "MUTE_STATE" -> {
-                    payload?.let { muteHeard(it.optString("ip"), it) }
-                    synchronized(lock) { volumeAnswered() }
-                }
-                // A change on the Sonos side. A room's own level (`own`) is not the one a lone
-                // room's SET_VOLUME and GET_VOLUME use, which is its group's.
-                "groupVolume" -> if (message.optString("category") == "sonos" && !message.optBoolean("own")) {
-                    val fixed = if (message.has("fixed")) message.optBoolean("fixed") else null
-                    levelHeard(message.optString("speakerIp"), message.optInt("volume", -1), fixed)
-                }
-                // The same for mute: a room's own mute is not its group's.
-                "groupMute" -> if (message.optString("category") == "sonos" && !message.optBoolean("own")) {
-                    muteHeard(message.optString("speakerIp"), message, key = "muted")
-                }
+                "VOLUME_STATE", "MUTE_STATE", "groupVolume", "groupMute" ->
+                    volumeReportOf(message)?.let(::volumeReported)
                 // Core tells every connection when a stream stops playing in a room or ends.
                 "playbackStopped", "ended" -> if (message.optString("category") == "stream") {
                     streamStopped(message)
@@ -409,7 +392,7 @@ internal class StreamSender(
                 // happens while the connection lives.
                 "ERROR" -> {
                     Log.w(TAG, "cast: ERROR ${payload?.optString("message")}")
-                    synchronized(lock) { volumeAnswered() }
+                    volumeReportOf(message)?.let(::volumeReported)
                 }
             }
         }
@@ -463,6 +446,53 @@ internal fun castEndOf(message: JSONObject, streamId: String, roomIp: String): C
                 else -> CastProblem.ROOM_STOPPED
             }
         }
+        else -> null
+    }
+}
+
+/**
+ * A level or mute core reported, and whether its message answers the volume command in flight.
+ *
+ * @property ip the speaker it is about; empty when the message names none.
+ * @property volume its level, or null when the message carries none (or one below 0).
+ * @property fixed whether its output is fixed, or null when the message does not say.
+ * @property muted whether it is muted, or null when the message does not say.
+ * @property answers the message answers the volume command in flight, so the next can go.
+ */
+internal data class VolumeReport(
+    val ip: String = "",
+    val volume: Int? = null,
+    val fixed: Boolean? = null,
+    val muted: Boolean? = null,
+    val answers: Boolean = false,
+)
+
+/**
+ * What core's [message] says about a room's level or mute, or null when it says nothing.
+ *
+ * `VOLUME_STATE {ip, volume}` and `MUTE_STATE {ip, mute}` answer `GET_`/`SET_VOLUME` and
+ * `GET_`/`SET_MUTE`. `ERROR` names no command, so it answers the one in flight, if any (see the
+ * listener for why no other command's). `groupVolume
+ * {speakerIp, volume, fixed?}` and `groupMute {speakerIp, muted}` (category `sonos`) are changes
+ * on the Sonos side and answer nothing; those marked `own` are a room's own level or mute, not
+ * its group's, which a lone room's commands use, so they are ignored.
+ */
+internal fun volumeReportOf(message: JSONObject): VolumeReport? {
+    val payload = message.optJSONObject("payload")
+    fun JSONObject.level(): Int? = optInt("volume", -1).takeIf { it >= 0 }
+    fun JSONObject.flag(key: String): Boolean? = if (has(key)) optBoolean(key) else null
+    val sonos = message.optString("category") == "sonos" && !message.optBoolean("own")
+    return when (message.optString("type")) {
+        "VOLUME_STATE" -> VolumeReport(payload?.optString("ip").orEmpty(), payload?.level(), answers = true)
+        "MUTE_STATE" ->
+            VolumeReport(payload?.optString("ip").orEmpty(), muted = payload?.flag("mute"), answers = true)
+        "ERROR" -> VolumeReport(answers = true)
+        "groupVolume" -> if (sonos) {
+            VolumeReport(message.optString("speakerIp"), message.level(), fixed = message.flag("fixed"))
+        } else {
+            null
+        }
+        "groupMute" -> if (sonos) VolumeReport(message.optString("speakerIp"), muted = message.flag("muted")) else null
         else -> null
     }
 }
