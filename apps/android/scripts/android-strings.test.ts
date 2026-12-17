@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { networkHealthReasons } from '../../extension/src/test-support/locale-keys';
 import {
   argOrder,
   collect,
@@ -237,5 +240,18 @@ describe('unused', () => {
         'android:label="@string/tile_label"',
       ),
     ).toEqual([]);
+  });
+});
+
+describe('network health', () => {
+  it('should have a problem in Connection.kt for every reason core gives', () => {
+    const repo = join(import.meta.dir, '../../..');
+    const connection = readFileSync(
+      join(repo, 'apps/android/app/src/main/kotlin/com/thaumiccast/android/core/Connection.kt'),
+      'utf8',
+    );
+    const reasons = networkHealthReasons(repo);
+    expect(reasons.length).toBeGreaterThan(0);
+    expect(reasons.filter((reason) => !connection.includes(`"${reason}"`))).toEqual([]);
   });
 });

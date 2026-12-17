@@ -53,6 +53,8 @@ export const SHARED_KEYS = [
   'error_no_speakers_selected',
   'error_playback_failed',
   'mute_speaker',
+  'network.speakers_not_responding',
+  'network.speakers_upnp_disabled',
   'remove_speaker',
   'room_grouped_with',
   'room_join_failed',

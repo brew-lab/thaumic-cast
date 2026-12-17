@@ -19,8 +19,9 @@ import java.util.concurrent.Executors
  * connecting, say) is tried again every [RETRY_MS] while something holds core.
  *
  * While core runs, a [ControlConnection] fills the room list, so rooms are known before any
- * cast, and a multicast lock keeps discovery's replies coming. Every start and stop runs in order
- * on one thread. Thread-safe.
+ * cast, a multicast lock keeps discovery's replies coming, and a [NetworkWatch] has core look for
+ * them as soon as the phone is on another Wi-Fi. Every start and stop runs in order on one thread.
+ * Thread-safe.
  */
 // It holds only the application's Context, which lives as long as the process.
 @SuppressLint("StaticFieldLeak")
@@ -44,6 +45,7 @@ object CoreHost {
     private var running: CoreAddress? = null
     private var control: ControlConnection? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var networkWatch: NetworkWatch? = null
 
     private val stopLater = Runnable { stopIfUnheld() }
     private val retry = Runnable {
@@ -52,14 +54,16 @@ object CoreHost {
 
     /**
      * Adds a hold for [holder] (a name for the log; the same name may hold more than once) and
-     * starts core if it is not running or starting. Cancels a stop waiting out its grace period.
+     * starts core if it is not running or starting. Cancels a stop waiting out its grace period,
+     * and has core look again, as Android may have kept it off the network meanwhile.
      */
     fun acquire(context: Context, holder: String) {
         synchronized(lock) {
             app = context.applicationContext
+            val unheld = holders.isEmpty()
             holders[holder] = (holders[holder] ?: 0) + 1
             main.removeCallbacks(stopLater)
-            if (!wanted) begin("starting for ${names()}")
+            if (!wanted) begin("starting for ${names()}") else if (unheld) refresh("held again by ${names()}")
         }
     }
 
@@ -105,7 +109,7 @@ object CoreHost {
         val gen = ++generation
         val token = newToken()
         Log.i(TAG, "core: $message")
-        holdMulticast()
+        holdNetwork()
         exec.execute { start(gen, token) }
     }
 
@@ -120,7 +124,7 @@ object CoreHost {
                 if (gen == generation) {
                     wanted = false
                     generation++
-                    releaseMulticast()
+                    releaseNetwork()
                     if (holders.isNotEmpty()) main.postDelayed(retry, RETRY_MS)
                 }
             }
@@ -146,36 +150,51 @@ object CoreHost {
             running = null
             control?.close()
             control = null
-            releaseMulticast()
+            releaseNetwork()
+            Connection.coreStopped()
             Log.i(TAG, "core: stopping, with no holder for ${GRACE_MS / 1000} s")
         }
         exec.execute { stopNative() }
     }
 
     /** Stops core on the core-control thread. */
-    private fun stopNative() {
+    private fun stopNative() = native("stop cleanly", NativeCore::nativeStop)
+
+    /** Has core look for the rooms now, on the core-control thread. */
+    private fun refresh(why: String) {
+        Log.i(TAG, "core: looking again, $why")
+        exec.execute { native("look again", NativeCore::nativeRefresh) }
+    }
+
+    /** Makes [call] on the core-control thread; a failure to [act] is only logged. */
+    private fun native(act: String, call: () -> Unit) {
         try {
-            NativeCore.nativeStop()
+            call()
         } catch (e: Throwable) { // A Rust panic arrives as a RuntimeException.
-            Log.w(TAG, "core: did not stop cleanly: ${e.javaClass.simpleName}: ${e.message}")
+            Log.w(TAG, "core: did not $act: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
-    /** Discovery needs multicast replies, which Wi-Fi drops without this lock. Under lock. */
-    private fun holdMulticast() {
-        if (multicastLock != null) return
+    /**
+     * Takes what core needs of the network: multicast replies, which Wi-Fi drops without the
+     * lock, and word of a change. Under lock, once until [releaseNetwork].
+     */
+    private fun holdNetwork() {
         multicastLock = app.getSystemService(WifiManager::class.java)
             .createMulticastLock("thaumic:discovery")
             .apply {
                 setReferenceCounted(false)
                 acquire()
             }
+        networkWatch = NetworkWatch(app) { refresh("on another network") }
     }
 
     /** Under lock. */
-    private fun releaseMulticast() {
+    private fun releaseNetwork() {
         multicastLock?.let { if (it.isHeld) it.release() }
         multicastLock = null
+        networkWatch?.close()
+        networkWatch = null
     }
 
     /** The holders, for the log. Under lock. */

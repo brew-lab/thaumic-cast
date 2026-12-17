@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.thaumiccast.android.cast.CaptureService
@@ -18,6 +19,8 @@ import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
+import com.thaumiccast.android.core.Connection
+import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
 import com.thaumiccast.android.rooms.ChosenRoom
@@ -27,6 +30,7 @@ import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsTheme
+import kotlinx.coroutines.delay
 
 /**
  * The app's screen ([CastScreen]): choose rooms, then cast the phone's audio to them; during the
@@ -60,6 +64,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             DsTheme {
                 val rooms by Rooms.list.collectAsState()
+                val problemNow by Connection.problem.collectAsState()
+                // Late to show, never to go: moving between networks, or coming back to the app,
+                // leaves a problem that the next answer clears.
+                val problem by produceState<ConnectionProblem?>(null, problemNow) {
+                    if (problemNow != null) delay(PROBLEM_DELAY_MS)
+                    value = problemNow
+                }
                 val cast by CastState.flow.collectAsState()
                 val levels by CastVolume.flow.collectAsState()
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this).map { it.id }) }
@@ -162,6 +173,7 @@ class MainActivity : ComponentActivity() {
                     cast = cast,
                     levels = levels,
                     networkAllowed = networkAllowed,
+                    problem = problem,
                     noRoomYet = noRoomYet,
                     expanded = expanded,
                     add = add,
@@ -215,6 +227,9 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** This screen's name among core's holders. */
         const val SCREEN = "screen"
+
+        /** How long a connection problem has to last before the screen says so. */
+        const val PROBLEM_DELAY_MS = 1_500L
         const val ASKED_FOR_NETWORK = "askedForNetwork"
     }
 }

@@ -28,6 +28,7 @@ import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.LeftReason
+import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.leavingRooms
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -69,14 +70,15 @@ interface CastActions : GroupActions {
  * CastTile puts its GroupVolume after the head row that holds Stop (DESIGN.md C-casttile,
  * M-groupvol). After it comes the line about what became of a room, as the tile's notes follow
  * its GroupVolume: after a removal it is the extension's Toast, with Undo and Dismiss, which
- * goes on the next action (M-toast). Without the Local network permission the picker gives way
- * to a note and a button that asks for it.
+ * goes on the next action (M-toast). A line on top says why the speakers cannot be used. Without
+ * the Local network permission the picker gives way to a note and a button that asks for it.
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
  * @param cast the cast now.
  * @param levels the cast's levels and mutes ([com.thaumiccast.android.cast.CastVolume]).
  * @param networkAllowed whether the app may reach the LAN.
+ * @param problem why the speakers cannot be used, or null.
  * @param noRoomYet Cast was pressed with no room chosen.
  * @param expanded the cast's rooms fold is open.
  * @param add "Add a room" and its list, or null when no room is left to add.
@@ -88,6 +90,7 @@ fun CastScreen(
     cast: CastState,
     levels: CastLevels,
     networkAllowed: Boolean,
+    problem: ConnectionProblem?,
     noRoomYet: Boolean,
     expanded: Boolean,
     add: AddRooms?,
@@ -117,8 +120,13 @@ fun CastScreen(
             if (!networkAllowed) {
                 Note(words.localNetworkNeeded, warning = false)
                 DsButton(words.localNetworkAllow, actions::allowNetwork, kind = ButtonKind.QUIET)
-            } else if (!cast.live) {
-                RoomPicker(rooms, chosen, actions::toggle)
+            } else {
+                // Not in a box of its own like the lines below: on top, an empty one would leave a gap.
+                problem?.let {
+                    Note(problemText(it, words), warning = true, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                // With no rooms the picker only says it is looking, and the problem says more.
+                if (!cast.live && (rooms.isNotEmpty() || problem == null)) RoomPicker(rooms, chosen, actions::toggle)
             }
             val named = ListFormatter.getInstance().format(cast.rooms.map { it.name })
             val note = cast.note.takeIf { cast.phase == CastPhase.PLAYING }
@@ -176,6 +184,14 @@ private fun NoteLine(note: CastNote, text: String, warning: Boolean, actions: Ca
             }
         }
     }
+}
+
+/** What the screen says about [problem]. */
+private fun problemText(problem: ConnectionProblem, words: Words): String = when (problem) {
+    ConnectionProblem.NO_WIFI -> words.connectionNoWifi
+    ConnectionProblem.UNREACHABLE -> words.connectionUnreachable
+    ConnectionProblem.NOT_RESPONDING -> words.networkSpeakersNotResponding
+    ConnectionProblem.UPNP_OFF -> words.networkSpeakersUpnpDisabled
 }
 
 /** What the screen says about [note]. */

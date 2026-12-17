@@ -193,6 +193,14 @@ pub fn stop() {
     }
 }
 
+/// Has a running core check this phone's address and read the groups now,
+/// rather than at its next refresh.
+pub fn refresh() {
+    if let Some(engine) = ENGINE.lock().as_ref() {
+        engine.services.discovery_service.trigger_refresh();
+    }
+}
+
 /// `NativeCore.nativeStart(token, dataDir)`: starts core and returns its port.
 /// A failure throws `IllegalStateException` with the error chain; a panic
 /// throws `RuntimeException`.
@@ -227,6 +235,16 @@ pub extern "system" fn nativeStart<'l>(
 pub extern "system" fn nativeStop<'l>(mut env: EnvUnowned<'l>, _class: JClass<'l>) {
     env.with_env(|_| -> jni::errors::Result<()> {
         stop();
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeCore.nativeRefresh()`: see [`refresh`]. Does nothing without a core.
+#[jni_mangle("com.thaumiccast.android.core.NativeCore")]
+pub extern "system" fn nativeRefresh<'l>(mut env: EnvUnowned<'l>, _class: JClass<'l>) {
+    env.with_env(|_| -> jni::errors::Result<()> {
+        refresh();
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()

@@ -53,6 +53,10 @@ class Words(private val res: Resources) {
     fun roomLevelNow(level: String): String = res.getString(R.string.room_level_now, level)
     /** `speaker_availability_in_use`: "In use". */
     val speakerAvailabilityInUse: String get() = res.getString(R.string.speaker_availability_in_use)
+    /** `network.speakers_not_responding`: "The speakers were found, but nothing is getting back from them. That is nearly always a VPN or a firewall: pause it, or let Thaumic Cast through.". */
+    val networkSpeakersNotResponding: String get() = res.getString(R.string.network_speakers_not_responding)
+    /** `network.speakers_upnp_disabled`: "The speakers answered, and the answer was no. In the Sonos app, switch on Account > Privacy & Security > Connection Security > UPnP.". */
+    val networkSpeakersUpnpDisabled: String get() = res.getString(R.string.network_speakers_upnp_disabled)
     /** `volume_speaker`: "{{name}} volume". */
     fun volumeSpeaker(name: String): String = res.getString(R.string.volume_speaker, name)
     /** `mute_speaker`: "Mute {{name}}". */
@@ -99,6 +103,10 @@ class Words(private val res: Resources) {
     val localNetworkNeeded: String get() = res.getString(R.string.local_network_needed)
     /** `local_network_allow`: "Allow". */
     val localNetworkAllow: String get() = res.getString(R.string.local_network_allow)
+    /** `connection_no_wifi`: "This phone is not using Wi-Fi, which is where the speakers are.". */
+    val connectionNoWifi: String get() = res.getString(R.string.connection_no_wifi)
+    /** `connection_unreachable`: "No speaker can be reached on this Wi-Fi. Check that they have power, and pause any VPN on this phone.". */
+    val connectionUnreachable: String get() = res.getString(R.string.connection_unreachable)
     /** `audio_permission_needed`: "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.". */
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
     /** `cast_room_stopped`: "{{name}} stopped playing the cast. Cast again.". */
