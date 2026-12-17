@@ -456,8 +456,8 @@ impl GenaSubscriptionManager {
     /// Stops background tasks and unsubscribes from all active subscriptions (for graceful shutdown).
     ///
     /// Waits at most [`SHUTDOWN_UNSUBSCRIBE_LIMIT`] for the speakers to answer. A speaker that
-    /// cannot be reached (or a network the OS has cut off) would otherwise hold shutdown for the
-    /// HTTP client's whole timeout, and the speaker drops the subscription when it expires anyway.
+    /// cannot be reached (or a network the OS has cut off) would otherwise hold shutdown for as
+    /// long as the HTTP client waits, and the speaker drops the subscription when it expires anyway.
     pub async fn shutdown(&self) {
         self.shutdown_within(SHUTDOWN_UNSUBSCRIBE_LIMIT).await;
     }

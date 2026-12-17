@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, Notify};
 
 use crate::context::NetworkContext;
@@ -78,6 +79,11 @@ pub(crate) struct SyncGroupManager {
 
 /// How long one fresh read of the household's grouping may take.
 const FRESH_TOPOLOGY_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long each speaker asked for the grouping has before the next is asked
+/// too. One that is there answers in well under this; one that is switched off
+/// would otherwise hold up the start for the whole timeout.
+const FRESH_TOPOLOGY_HEAD_START: Duration = Duration::from_millis(500);
 
 /// How long one read of a room's own level or mute may take.
 const OWN_LEVEL_TIMEOUT: Duration = Duration::from_secs(1);
@@ -189,7 +195,8 @@ impl SyncGroupManager {
     /// The household's grouping, read from a speaker now rather than from
     /// the GENA cache, which can trail a change made a moment ago. Asks the
     /// rooms in `ask_first` (the rooms at hand), then the cached
-    /// coordinators, a few at most; an error when none of them answers, or
+    /// coordinators, a few at most, each a little after the one before, and
+    /// takes the first answer; an error when none of them answers, or
     /// at once when one refuses control (UPnP off is per household). With
     /// no topology source set, the cache. The cache itself is left to the
     /// topology monitor, so clients still hear of every change.
@@ -211,10 +218,16 @@ impl SyncGroupManager {
                 ips.push(ip);
             }
         }
-        for ip in ips.iter().take(FRESH_TOPOLOGY_ATTEMPTS) {
-            match tokio::time::timeout(FRESH_TOPOLOGY_TIMEOUT, topology.get_zone_group_state(ip))
-                .await
-            {
+        let mut answers: FuturesUnordered<_> = (0..)
+            .zip(ips.iter().take(FRESH_TOPOLOGY_ATTEMPTS))
+            .map(|(earlier, ip)| async move {
+                tokio::time::sleep(FRESH_TOPOLOGY_HEAD_START * earlier).await;
+                let read = topology.get_zone_group_state(ip);
+                (ip, tokio::time::timeout(FRESH_TOPOLOGY_TIMEOUT, read).await)
+            })
+            .collect();
+        while let Some((ip, answer)) = answers.next().await {
+            match answer {
                 Ok(Ok(snapshot)) if !snapshot.groups.is_empty() => return Ok(snapshot.groups),
                 Ok(Ok(_)) => log::debug!("[Regroup] {ip} reported no groups"),
                 Ok(Err(SoapError::UpnpDisabled)) => {

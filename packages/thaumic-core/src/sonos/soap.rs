@@ -73,6 +73,8 @@ impl SoapError {
     /// - 701: Transition not available (device changing states)
     /// - 714: Illegal seek target (previous source still loading)
     /// - 716: Resource not found (device busy initializing)
+    ///
+    /// So is a request the speaker took and did not answer in time.
     #[must_use]
     pub fn is_transient(&self) -> bool {
         match self {
@@ -80,8 +82,9 @@ impl SoapError {
                 matches!(code, Some(701 | 714 | 716))
                     || message.to_lowercase().contains("transition")
             }
-            // Network timeouts can also be transient
-            SoapError::Http(e) => e.is_timeout(),
+            // A speaker that took the connection may only be slow to answer. One
+            // that never took it is most likely switched off.
+            SoapError::Http(e) => e.is_timeout() && !e.is_connect(),
             _ => false,
         }
     }

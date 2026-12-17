@@ -21,7 +21,9 @@ use crate::context::{LocalIpDetector, NetworkContext};
 use crate::error::{ThaumicError, ThaumicResult};
 use crate::events::{BroadcastEvent, BroadcastEventBridge, EventEmitter};
 use crate::mdns_advertise::{advertiser_handle, MdnsAdvertiserHandle};
-use crate::protocol_constants::{EVENT_CHANNEL_CAPACITY, SOAP_TIMEOUT_SECS};
+use crate::protocol_constants::{
+    EVENT_CHANNEL_CAPACITY, SOAP_TIMEOUT_SECS, SPEAKER_CONNECT_TIMEOUT_SECS,
+};
 use crate::runtime::TokioSpawner;
 use crate::services::speaker_monitor::GenaTransportView;
 use crate::services::{DiscoveryService, SpeakerMonitor, StreamCoordinator};
@@ -156,9 +158,10 @@ pub struct StopAllOutcome {
 ///
 /// Using a shared client enables connection pooling for better performance.
 /// This is created once during bootstrap and injected into services that need it.
-fn create_http_client(soap_timeout: Duration) -> Client {
+pub(crate) fn create_http_client(soap_timeout: Duration) -> Client {
     Client::builder()
         .timeout(soap_timeout)
+        .connect_timeout(Duration::from_secs(SPEAKER_CONNECT_TIMEOUT_SECS))
         .build()
         .expect("Failed to create HTTP client")
 }

@@ -28,6 +28,7 @@ pub use types::{
     DiscoveryMethod, DiscoveryResult, Speaker,
 };
 
+use futures::stream::{FuturesUnordered, StreamExt};
 use mdns_sd::ServiceDaemon;
 use quick_xml::events::Event;
 use quick_xml::name::QName;
@@ -550,9 +551,10 @@ async fn probe_url(client: &Client, url: &str) -> ProbeResult {
 
 /// Probes a single IP address to verify it's a Sonos speaker.
 ///
-/// Tries port 1400 first (standard Sonos UPnP port used by most devices), then
-/// port 1410 as fallback. Port 1410 is used by Sonos Connect and some older Boost
-/// devices for HTTP control instead of the standard 1400. See Sonos API docs.
+/// Asks port 1400 (standard Sonos UPnP port used by most devices) and port 1410
+/// at once, and takes the first Sonos answer. Port 1410 is used by Sonos Connect
+/// and some older Boost devices for HTTP control instead of the standard 1400.
+/// See Sonos API docs.
 ///
 /// Returns speaker metadata if successful.
 ///
@@ -564,47 +566,44 @@ async fn probe_url(client: &Client, url: &str) -> ProbeResult {
 /// * `IpUnreachable` - No whole answer from the IP address on either port
 /// * `NotSonosDevice` - IP responds but is not a valid Sonos device description
 pub async fn probe_speaker_by_ip(client: &Client, ip: &str) -> Result<Speaker, DiscoveryError> {
-    // Track if any port was reachable (even if not Sonos)
-    let mut any_reachable = false;
+    probe_ports(client, ip, [1400, 1410]).await
+}
 
-    // Try port 1400 first (standard Sonos control port)
-    let url_1400 = format!("http://{}:1400/xml/device_description.xml", ip);
-    match probe_url(client, &url_1400).await {
-        ProbeResult::Success(info) => {
-            return Ok(Speaker {
-                ip: ip.to_string(),
-                uuid: normalize_uuid(&info.uuid),
-                name: info.friendly_name,
-                model_name: info.model_name,
-            });
-        }
-        ProbeResult::NotSonos => {
-            any_reachable = true;
-            // Try fallback port
-        }
-        ProbeResult::Unreachable => {
-            // Try fallback port
+/// [`probe_speaker_by_ip`] on the given `ports`.
+async fn probe_ports(
+    client: &Client,
+    ip: &str,
+    ports: [u16; 2],
+) -> Result<Speaker, DiscoveryError> {
+    let mut answers: FuturesUnordered<_> = ports
+        .into_iter()
+        .map(|port| async move {
+            let url = format!("http://{}:{}/xml/device_description.xml", ip, port);
+            probe_url(client, &url).await
+        })
+        .collect();
+
+    // An answer on either port means the device exists, even if not Sonos
+    let mut any_reachable = false;
+    while let Some(answer) = answers.next().await {
+        match answer {
+            ProbeResult::Success(info) => {
+                return Ok(Speaker {
+                    ip: ip.to_string(),
+                    uuid: normalize_uuid(&info.uuid),
+                    name: info.friendly_name,
+                    model_name: info.model_name,
+                });
+            }
+            ProbeResult::NotSonos => any_reachable = true,
+            ProbeResult::Unreachable => {}
         }
     }
 
-    // Try port 1410 as fallback (some Sonos devices)
-    let url_1410 = format!("http://{}:1410/xml/device_description.xml", ip);
-    match probe_url(client, &url_1410).await {
-        ProbeResult::Success(info) => Ok(Speaker {
-            ip: ip.to_string(),
-            uuid: normalize_uuid(&info.uuid),
-            name: info.friendly_name,
-            model_name: info.model_name,
-        }),
-        ProbeResult::NotSonos => Err(DiscoveryError::NotSonosDevice(ip.to_string())),
-        ProbeResult::Unreachable => {
-            // If either port was reachable, the device exists but isn't Sonos
-            if any_reachable {
-                Err(DiscoveryError::NotSonosDevice(ip.to_string()))
-            } else {
-                Err(DiscoveryError::IpUnreachable(ip.to_string()))
-            }
-        }
+    if any_reachable {
+        Err(DiscoveryError::NotSonosDevice(ip.to_string()))
+    } else {
+        Err(DiscoveryError::IpUnreachable(ip.to_string()))
     }
 }
 
@@ -634,6 +633,33 @@ mod tests {
 
         let whole = probe_answer("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<root>").await;
         assert!(matches!(whole, ProbeResult::NotSonos));
+    }
+
+    #[tokio::test]
+    async fn a_speaker_on_one_port_is_found_while_the_other_is_silent() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Connects from its queue, and never answers.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let speaker = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ports = [&silent, &speaker].map(|l| l.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            let body = "<root><device><friendlyName>Kitchen</friendlyName>\
+                        <modelName>Sonos One</modelName><UDN>uuid:RINCON_1</UDN></device></root>";
+            let (mut conn, _) = speaker.accept().await.unwrap();
+            let _ = conn.read(&mut [0; 1024]).await.unwrap();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            conn.write_all((head + body).as_bytes()).await.unwrap();
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let found = tokio::time::timeout(
+            Duration::from_secs(5),
+            probe_ports(&client, "127.0.0.1", ports),
+        )
+        .await
+        .expect("does not wait for the silent port");
+        assert_eq!(found.unwrap().uuid, "RINCON_1");
     }
 
     #[test]
