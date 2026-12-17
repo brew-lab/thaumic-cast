@@ -1,33 +1,50 @@
 package com.thaumiccast.android.cast
 
+/** What a [VolumeCommand] sets or asks for. */
+internal enum class Setting {
+    /** The level: `SET_VOLUME` and `GET_VOLUME`. */
+    LEVEL,
+
+    /** Mute: `SET_MUTE` and `GET_MUTE`. */
+    MUTE,
+}
+
 /**
- * One volume command for core: set [ip]'s level to [volume] (`SET_VOLUME`), or, with a null
- * [volume], ask for it (`GET_VOLUME`).
+ * One volume command for core: set [ip]'s [setting] to [value], or, with a null [value], ask
+ * for it.
  *
  * @property ip the speaker's IP.
- * @property volume the level to set (0-100), or null to ask.
+ * @property value the level (0-100) for [Setting.LEVEL], 1 (muted) or 0 for [Setting.MUTE], or
+ *   null to ask.
+ * @property setting what it sets or asks for.
  */
-internal data class VolumeCommand(val ip: String, val volume: Int?)
+internal data class VolumeCommand(val ip: String, val value: Int?, val setting: Setting = Setting.LEVEL) {
+    companion object {
+        /** Mutes [ip] ([muted]) or unmutes it, or with null asks whether it is muted. */
+        fun mute(ip: String, muted: Boolean?) = VolumeCommand(ip, muted?.let { if (it) 1 else 0 }, Setting.MUTE)
+    }
+}
 
 /**
  * Merges volume commands so a held volume key or a dragged slider never floods core.
  *
  * Core runs a connection's control commands one at a time from a queue of 32, shared with
  * `START_PLAYBACK`; past that it answers `ERROR` and drops the command. So one volume command
- * is in flight at a time, and while it is, a newer level for a speaker replaces the waiting one:
- * a held key sends its latest level, not every step. An ask never replaces a waiting set, which
- * answers with the level anyway. Not thread-safe: the caller locks.
+ * is in flight at a time, and while it is, a newer value for a speaker's setting replaces the
+ * waiting one: a held key sends its latest level, not every step. An ask never replaces a
+ * waiting set, which answers with the value anyway. Not thread-safe: the caller locks.
  */
 internal class VolumeQueue {
     private var busy = false
-    private val waiting = LinkedHashMap<String, Int?>()
+    private val waiting = LinkedHashMap<Pair<String, Setting>, Int?>()
 
     /**
      * Takes [command]. @return the command to send now, or null when one is in flight (this one
-     * then waits, merged with any other for its speaker).
+     * then waits, merged with any other for its speaker and setting).
      */
     fun offer(command: VolumeCommand): VolumeCommand? {
-        if (command.volume != null || command.ip !in waiting) waiting[command.ip] = command.volume
+        val key = command.ip to command.setting
+        if (command.value != null || key !in waiting) waiting[key] = command.value
         return if (busy) null else next()
     }
 
@@ -41,8 +58,8 @@ internal class VolumeQueue {
     }
 
     private fun next(): VolumeCommand? {
-        val ip = waiting.keys.firstOrNull()
-        busy = ip != null
-        return ip?.let { VolumeCommand(it, waiting.remove(it)) }
+        val key = waiting.keys.firstOrNull()
+        busy = key != null
+        return key?.let { VolumeCommand(it.first, waiting.remove(it), it.second) }
     }
 }

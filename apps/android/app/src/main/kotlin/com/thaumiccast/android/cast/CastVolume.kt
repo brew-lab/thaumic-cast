@@ -11,13 +11,32 @@ import kotlinx.coroutines.flow.asStateFlow
  * @property ip the speaker the cast plays on; empty while no room plays it yet.
  * @property volume that speaker's Sonos level (0 to [CastVolume.MAX]), or null while not known.
  * @property fixed its output is fixed (line level), so its level cannot be set.
+ * @property muted that speaker is muted; false until core says otherwise, as the extension
+ *   takes it.
  */
-data class CastLevel(val ip: String = "", val volume: Int? = null, val fixed: Boolean = false) {
+data class CastLevel(
+    val ip: String = "",
+    val volume: Int? = null,
+    val fixed: Boolean = false,
+    val muted: Boolean = false,
+) {
     /**
      * The level can be changed: a room plays, its output is not fixed, and its level is known,
      * as a step from a guessed level could make the room jump.
      */
     val adjustable: Boolean get() = ip.isNotEmpty() && !fixed && volume != null
+
+    /** It can be muted or unmuted: a room plays and its output is not fixed. */
+    val mutable: Boolean get() = ip.isNotEmpty() && !fixed
+}
+
+/** Carries a change to core: what [CastVolume] sends through. */
+internal interface LevelSender {
+    /** Sets [ip]'s level to [volume]. @return false when it cannot be sent. */
+    fun setVolume(ip: String, volume: Int): Boolean
+
+    /** Mutes [ip] ([muted]) or unmutes it. @return false when it cannot be sent. */
+    fun setMute(ip: String, muted: Boolean): Boolean
 }
 
 /**
@@ -30,6 +49,7 @@ internal class LevelTracker(private val clock: () -> Long) {
         private set
 
     private var localSetAt: Long? = null
+    private var muteSetAt: Long? = null
 
     /**
      * The cast now plays on [ip], whose output is [fixed] as far as the room list knows. Its
@@ -39,6 +59,7 @@ internal class LevelTracker(private val clock: () -> Long) {
         if (ip == level.ip) return
         level = CastLevel(ip, null, fixed)
         localSetAt = null
+        muteSetAt = null
     }
 
     /**
@@ -50,6 +71,30 @@ internal class LevelTracker(private val clock: () -> Long) {
         if (ip.isEmpty() || ip != level.ip || volume !in 0..CastVolume.MAX) return
         val echo = level.volume != null && localSetAt?.let { clock() - it < CastVolume.ECHO_MS } == true
         level = level.copy(volume = if (echo) level.volume else volume, fixed = fixed ?: level.fixed)
+    }
+
+    /**
+     * Core reported whether [ip] is muted. Only the tracked speaker's counts, and, as for a
+     * level, one within [CastVolume.ECHO_MS] of a local mute or unmute is ignored as its echo.
+     */
+    fun heardMute(ip: String, muted: Boolean) {
+        if (ip.isEmpty() || ip != level.ip) return
+        if (muteSetAt?.let { clock() - it < CastVolume.ECHO_MS } == true) return
+        level = level.copy(muted = muted)
+    }
+
+    /**
+     * Mutes ([muted]) or unmutes the room through [send] (the speaker's IP and the state).
+     *
+     * @return false, with nothing sent, when it is not [CastLevel.mutable] or [send] could not
+     *   send it.
+     */
+    fun setMute(muted: Boolean, send: (String, Boolean) -> Boolean): Boolean {
+        if (!level.mutable) return false
+        if (!send(level.ip, muted)) return false
+        muteSetAt = clock()
+        level = level.copy(muted = muted)
+        return true
     }
 
     /**
@@ -77,17 +122,19 @@ internal class LevelTracker(private val clock: () -> Long) {
     fun clear() {
         level = CastLevel()
         localSetAt = null
+        muteSetAt = null
     }
 }
 
 /**
- * The live cast's room level: what the volume keys, the volume panel and the output switcher
- * show and change.
+ * The live cast's room level and mute: what the app's volume line, the volume keys, the volume
+ * panel and the output switcher show and change.
  *
- * The capture service keeps it: [track] when a room plays the cast, [heard] for each level core
- * reports, [ended] when the cast stops, and [attach] for the sender that carries a change to
- * core. The media session and the route provider read [flow] and call [set] and [step]. One
- * level for the whole process, so the controls never disagree. Thread-safe.
+ * The capture service keeps it: [track] when a room plays the cast, [heard] and [heardMute] for
+ * each level and mute core reports, [ended] when the cast stops, and [attach] for the sender
+ * that carries a change to core. The screen, the media session and the route provider read
+ * [flow] and call [set], [step] and [setMuted]. One level for the whole process, so the controls
+ * never disagree. Thread-safe.
  */
 object CastVolume {
     /** The top of a Sonos level, and of the session's and the routes' volume. */
@@ -98,13 +145,14 @@ object CastVolume {
 
     /**
      * How long a level heard from core is ignored after a local change, as the echo of an older
-     * set. The sender asks for the level once changes have stopped this long.
+     * set. The sender asks for the level once changes have stopped this long. A mute heard this
+     * soon after a local mute or unmute is ignored the same way.
      */
     const val ECHO_MS = 1_500L
 
     private val lock = Any()
     private val tracker = LevelTracker(SystemClock::elapsedRealtime) // Under lock.
-    private var send: ((String, Int) -> Boolean)? = null // Under lock.
+    private var sender: LevelSender? = null // Under lock.
     private val current = MutableStateFlow(CastLevel())
 
     /** The level now, and each change. */
@@ -116,13 +164,21 @@ object CastVolume {
      * @return false, with nothing sent, when no room plays, its output is fixed, its level is
      *   not known yet, or there is no connection to send it on.
      */
-    fun set(volume: Int): Boolean = change { tracker.set(volume, it) }
+    fun set(volume: Int): Boolean = change { tracker.set(volume, it::setVolume) }
 
     /** Moves the level one [STEP] up ([raise]) or down. @return false as for [set]. */
-    fun step(raise: Boolean): Boolean = change { tracker.step(raise, it) }
+    fun step(raise: Boolean): Boolean = change { tracker.step(raise, it::setVolume) }
 
-    /** Carries changes to core through [sender] (the speaker's IP and the level); null for none. */
-    internal fun attach(sender: ((String, Int) -> Boolean)?) = synchronized(lock) { send = sender }
+    /**
+     * Mutes ([muted]) or unmutes the room.
+     *
+     * @return false, with nothing sent, when no room plays, its output is fixed, or there is no
+     *   connection to send it on.
+     */
+    fun setMuted(muted: Boolean): Boolean = change { tracker.setMute(muted, it::setMute) }
+
+    /** Carries changes to core through [next]; null for none. */
+    internal fun attach(next: LevelSender?) = synchronized(lock) { sender = next }
 
     /** The cast plays on [ip]; its output is [fixed] as far as the room list knows. */
     internal fun track(ip: String, fixed: Boolean) = publish { tracker.track(ip, fixed) }
@@ -130,16 +186,19 @@ object CastVolume {
     /** Core reported [ip]'s level ([fixed] null when it did not say). */
     internal fun heard(ip: String, volume: Int, fixed: Boolean?) = publish { tracker.heard(ip, volume, fixed) }
 
+    /** Core reported whether [ip] is muted. */
+    internal fun heardMute(ip: String, muted: Boolean) = publish { tracker.heardMute(ip, muted) }
+
     /** The cast ended. */
     internal fun ended() = synchronized(lock) {
-        send = null
+        sender = null
         tracker.clear()
         current.value = tracker.level
     }
 
-    private fun change(action: ((String, Int) -> Boolean) -> Boolean): Boolean = synchronized(lock) {
-        val sender = send ?: return false
-        action(sender).also { current.value = tracker.level }
+    private fun change(action: (LevelSender) -> Boolean): Boolean = synchronized(lock) {
+        val to = sender ?: return false
+        action(to).also { current.value = tracker.level }
     }
 
     private fun publish(action: () -> Unit) = synchronized(lock) {

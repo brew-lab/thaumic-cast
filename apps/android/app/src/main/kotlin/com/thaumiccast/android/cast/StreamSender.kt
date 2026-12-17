@@ -33,8 +33,9 @@ const val START_LIMIT = 30
  * Once core has the first frame (`STREAM_READY`) it plays the stream in [room] with
  * `START_PLAYBACK`, no louder than [START_LIMIT]. [moveTo] plays it in another room and then
  * stops the one before, so one room plays at a time; a move that does not play leaves the cast
- * where it was. [setVolume] sets the playing room's level, merged by a [VolumeQueue]. [events]
- * hears when a room plays, when a move fails, each level core reports and when the cast cannot
+ * where it was. [setVolume] and [setMute] set the playing room's level and mute, merged by a
+ * [VolumeQueue]. [events] hears when a room plays, when a move fails, each level and mute core
+ * reports and when the cast cannot
  * go on, which includes core saying the room stopped playing the stream or the stream ended
  * ([castEndOf]); it is called on OkHttp's threads.
  */
@@ -42,7 +43,7 @@ internal class StreamSender(
     private val core: CoreAddress,
     room: ChosenRoom,
     private val events: Events,
-) {
+) : LevelSender {
     /** What the capture service hears from the sender. */
     interface Events {
         /** [room] now plays the cast. */
@@ -63,6 +64,9 @@ internal class StreamSender(
          * whether the output is fixed.
          */
         fun levelHeard(ip: String, volume: Int, fixed: Boolean?)
+
+        /** Core reported whether [ip] is muted: an answer, or a change on the Sonos side. */
+        fun muteHeard(ip: String, muted: Boolean)
     }
 
     private val heartbeat = Executors.newSingleThreadScheduledExecutor { Thread(it, "cast-heartbeat") }
@@ -79,6 +83,7 @@ internal class StreamSender(
     private var calls = 0
     private val volumes = VolumeQueue()
     private var resync: ScheduledFuture<*>? = null
+    private var muteResync: ScheduledFuture<*>? = null
 
     /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
     fun start() {
@@ -121,18 +126,35 @@ internal class StreamSender(
      *
      * @return false when the connection has gone, so nothing will be sent.
      */
-    fun setVolume(ip: String, volume: Int): Boolean = synchronized(lock) {
+    override fun setVolume(ip: String, volume: Int): Boolean = synchronized(lock) {
         if (!volumeCommand(VolumeCommand(ip, volume))) return false
         resync?.cancel(false)
-        resync = runCatching {
-            heartbeat.schedule(
-                { synchronized(lock) { volumeCommand(VolumeCommand(ip, null)) } },
-                CastVolume.ECHO_MS,
-                TimeUnit.MILLISECONDS,
-            )
-        }.getOrNull() // Rejected only once stopped.
+        resync = askLater(VolumeCommand(ip, null))
         true
     }
+
+    /**
+     * Mutes ([muted]) or unmutes [ip] with `SET_MUTE`, as the extension does for a room playing
+     * alone (not `group`: core routes it to the room's group). Then, as for [setVolume], it asks
+     * once mute changes stop for [CastVolume.ECHO_MS].
+     *
+     * @return false when the connection has gone, so nothing will be sent.
+     */
+    override fun setMute(ip: String, muted: Boolean): Boolean = synchronized(lock) {
+        if (!volumeCommand(VolumeCommand.mute(ip, muted))) return false
+        muteResync?.cancel(false)
+        muteResync = askLater(VolumeCommand.mute(ip, null))
+        true
+    }
+
+    /** Sends [ask] after [CastVolume.ECHO_MS]. Under lock. @return its future, or null once stopped. */
+    private fun askLater(ask: VolumeCommand): ScheduledFuture<*>? = runCatching {
+        heartbeat.schedule(
+            { synchronized(lock) { volumeCommand(ask) } },
+            CastVolume.ECHO_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }.getOrNull() // Rejected only once stopped.
 
     /** Closes the connection; core ends the stream, and the room stops, when it goes. */
     fun stop() {
@@ -208,8 +230,11 @@ internal class StreamSender(
         }
         events.playing(room)
         // The volume keys wait for the room's level, which core may have just lowered to the
-        // start limit: ask for it.
-        synchronized(lock) { volumeCommand(VolumeCommand(room.ip, null)) }
+        // start limit: ask for it, and whether the room is muted.
+        synchronized(lock) {
+            volumeCommand(VolumeCommand(room.ip, null))
+            volumeCommand(VolumeCommand.mute(room.ip, null))
+        }
     }
 
     /**
@@ -230,10 +255,13 @@ internal class StreamSender(
 
     /** Sends [command]; if it cannot go, forgets every waiting one. Under lock. */
     private fun sendVolume(command: VolumeCommand) {
-        val sent = if (command.volume == null) {
-            send("GET_VOLUME", JSONObject().put("ip", command.ip))
-        } else {
-            send("SET_VOLUME", JSONObject().put("ip", command.ip).put("volume", command.volume))
+        val ip = JSONObject().put("ip", command.ip)
+        val value = command.value
+        val sent = when (command.setting) {
+            Setting.LEVEL ->
+                if (value == null) send("GET_VOLUME", ip) else send("SET_VOLUME", ip.put("volume", value))
+            Setting.MUTE ->
+                if (value == null) send("GET_MUTE", ip) else send("SET_MUTE", ip.put("mute", value == 1))
         }
         if (!sent) volumes.clear()
     }
@@ -245,6 +273,11 @@ internal class StreamSender(
     /** Passes a level core reported on, if it is one. */
     private fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
         if (ip.isNotEmpty() && volume >= 0) events.levelHeard(ip, volume, fixed)
+    }
+
+    /** Passes a mute core reported on in [json]'s [key], if it has one. */
+    private fun muteHeard(ip: String, json: JSONObject, key: String = "mute") {
+        if (ip.isNotEmpty() && json.has(key)) events.muteHeard(ip, json.optBoolean(key))
     }
 
     /**
@@ -351,11 +384,19 @@ internal class StreamSender(
                     payload?.let { levelHeard(it.optString("ip"), it.optInt("volume", -1), null) }
                     synchronized(lock) { volumeAnswered() }
                 }
+                "MUTE_STATE" -> {
+                    payload?.let { muteHeard(it.optString("ip"), it) }
+                    synchronized(lock) { volumeAnswered() }
+                }
                 // A change on the Sonos side. A room's own level (`own`) is not the one a lone
                 // room's SET_VOLUME and GET_VOLUME use, which is its group's.
                 "groupVolume" -> if (message.optString("category") == "sonos" && !message.optBoolean("own")) {
                     val fixed = if (message.has("fixed")) message.optBoolean("fixed") else null
                     levelHeard(message.optString("speakerIp"), message.optInt("volume", -1), fixed)
+                }
+                // The same for mute: a room's own mute is not its group's.
+                "groupMute" -> if (message.optString("category") == "sonos" && !message.optBoolean("own")) {
+                    muteHeard(message.optString("speakerIp"), message, key = "muted")
                 }
                 // Core tells every connection when a stream stops playing in a room or ends.
                 "playbackStopped", "ended" -> if (message.optString("category") == "stream") {
