@@ -97,6 +97,18 @@ class LevelTrackerTest {
     }
 
     @Test
+    fun `the room list's later word on a fixed output is taken for the same room`() {
+        val t = tracker(level = 20)
+        t.heardMute("10.0.0.2", true)
+        // A room that led a Sonos group: the list knows its output only once it plays alone.
+        t.track("10.0.0.2", fixed = true)
+        assertEquals(CastLevel("10.0.0.2", 20, fixed = true, muted = true), t.level)
+        assertFalse(t.step(raise = true, send))
+        t.track("10.0.0.2", fixed = false)
+        assertTrue(t.step(raise = true, send))
+    }
+
+    @Test
     fun `a set that cannot be sent changes nothing`() {
         val t = tracker(level = 20)
         assertFalse(t.set(40, refuse))

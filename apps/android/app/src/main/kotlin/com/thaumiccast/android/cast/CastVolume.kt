@@ -56,10 +56,17 @@ internal class LevelTracker(private val clock: () -> Long) {
 
     /**
      * The cast now plays on [ip], whose output is [fixed] as far as the room list knows. Its
-     * level is not known until core reports it, unless [ip] is the speaker already tracked.
+     * level is not known until core reports it, unless [ip] is the speaker already tracked: then
+     * only [fixed] is taken. The room list is the only word on a fixed output during a cast, as
+     * core's reports of a room's own level never say, and it knows it for a room that led a
+     * Sonos group only once the room has left that group for the cast, so it is taken again
+     * each time the list changes.
      */
     fun track(ip: String, fixed: Boolean) {
-        if (ip == level.ip) return
+        if (ip == level.ip) {
+            level = level.copy(fixed = fixed)
+            return
+        }
         level = CastLevel(ip, null, fixed)
         localSetAt = null
         muteSetAt = null
@@ -198,7 +205,10 @@ object CastVolume {
     /** Carries changes to core through [next]; null for none. */
     internal fun attach(next: LevelSender?) = synchronized(lock) { sender = next }
 
-    /** The cast plays on [ip]; its output is [fixed] as far as the room list knows. */
+    /**
+     * The cast plays on [ip]; its output is [fixed] as far as the room list knows. Called again
+     * for the same [ip] when the list changes, which keeps the level and takes [fixed].
+     */
     internal fun track(ip: String, fixed: Boolean) = publish { tracker.track(ip, fixed) }
 
     /** Core reported [ip]'s level ([fixed] null when it did not say). */
