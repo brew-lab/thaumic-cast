@@ -610,26 +610,41 @@ impl TopologyMonitor {
         Ok(())
     }
 
-    /// Performs a single topology refresh cycle.
+    /// Finds the speakers (see [`Self::find_speakers`]), and answers each
+    /// refresh asked for meanwhile with a quick one. The search takes about
+    /// five seconds of every refresh interval, and a regroup in the Sonos app
+    /// that fell into it would otherwise only be seen once it is over.
     ///
-    /// Discovers speakers, fetches zone groups, updates state, and syncs subscriptions.
-    /// Tracks network health based on discovery and communication success.
-    ///
-    /// Address detection is re-run as soon as discovery has found anything,
-    /// against the speakers it found, and before the groups are published or a
-    /// single subscription is made. At launch nothing is known yet, so the
-    /// address picked then is a guess from the interface list alone - and on a
-    /// machine whose default route runs through a VPN adapter the filter does
-    /// not recognise, it is the tunnel's. Waiting for the next pass of the loop
-    /// to correct it would build the first round of subscriptions, and any
-    /// stream cast in the meantime, on an address no speaker can reach.
-    async fn refresh_topology(&self) -> ThaumicResult<()> {
-        log::info!(
-            "[TopologyMonitor] Refreshing topology (speakers_discovered={})",
-            self.speakers_discovered.load(Ordering::Relaxed)
-        );
+    /// A quick refresh under way when the search ends is finished, not
+    /// dropped: it may be in the middle of moving subscriptions. One that
+    /// fails is only logged, as the groups are read next anyway.
+    async fn find_speakers_following_regroups(&self) -> Vec<Speaker> {
+        let found = Notify::new();
+        let search = async {
+            let speakers = self.find_speakers().await;
+            found.notify_one();
+            speakers
+        };
+        let follow = async {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = found.notified() => break,
+                    _ = self.refresh_notify.notified() => {
+                        log::info!("[TopologyMonitor] Manual refresh triggered during discovery");
+                        if let Err(e) = self.quick_refresh_zone_groups().await {
+                            log::info!("[TopologyMonitor] Quick refresh during discovery: {e}");
+                        }
+                    }
+                }
+            }
+        };
+        tokio::join!(search, follow).0
+    }
 
-        // Phase 1a: SSDP Discovery
+    /// Finds the speakers on the network: those discovery finds, and the
+    /// manually configured ones that answer.
+    async fn find_speakers(&self) -> Vec<Speaker> {
         let mut speakers = match self.sonos.discover_speakers().await {
             Ok(speakers) => {
                 log::info!(
@@ -649,7 +664,7 @@ impl TopologyMonitor {
             }
         };
 
-        // Phase 1b: Probe manual speaker IPs
+        // Probe manual speaker IPs
         let manual_speakers = self.probe_manual_speakers().await;
         if !manual_speakers.is_empty() {
             log::info!(
@@ -664,6 +679,30 @@ impl TopologyMonitor {
                 }
             }
         }
+        speakers
+    }
+
+    /// Performs a single topology refresh cycle.
+    ///
+    /// Discovers speakers, fetches zone groups, updates state, and syncs subscriptions.
+    /// Tracks network health based on discovery and communication success.
+    ///
+    /// Address detection is re-run as soon as discovery has found anything,
+    /// against the speakers it found, and before the groups are published or a
+    /// single subscription is made. At launch nothing is known yet, so the
+    /// address picked then is a guess from the interface list alone - and on a
+    /// machine whose default route runs through a VPN adapter the filter does
+    /// not recognise, it is the tunnel's. Waiting for the next pass of the loop
+    /// to correct it would build the first round of subscriptions, and any
+    /// stream cast in the meantime, on an address no speaker can reach.
+    async fn refresh_topology(&self) -> ThaumicResult<()> {
+        log::info!(
+            "[TopologyMonitor] Refreshing topology (speakers_discovered={})",
+            self.speakers_discovered.load(Ordering::Relaxed)
+        );
+
+        // Phase 1: find the speakers, following regroups meanwhile
+        let speakers = self.find_speakers_following_regroups().await;
 
         if speakers.is_empty() {
             // Atomically read and reset the discovery flag
@@ -1520,6 +1559,8 @@ mod tests {
         /// While set, zone group reads are refused as by a household with
         /// Sonos UPnP switched off.
         upnp_off: Arc<AtomicBool>,
+        /// When set, a search ends only once this is notified.
+        search_ends: Option<Arc<Notify>>,
     }
 
     impl StubTopologyClient {
@@ -1531,6 +1572,7 @@ mod tests {
                 network: None,
                 ip_at_soap: Arc::new(Mutex::new(None)),
                 upnp_off: Arc::new(AtomicBool::new(false)),
+                search_ends: None,
             }
         }
     }
@@ -1554,6 +1596,9 @@ mod tests {
     #[async_trait]
     impl crate::sonos::traits::SonosDiscovery for StubTopologyClient {
         async fn discover_speakers(&self) -> DiscoveryResult<Vec<Speaker>> {
+            if let Some(end) = &self.search_ends {
+                end.notified().await;
+            }
             Ok(self.speakers.clone())
         }
     }
@@ -1761,6 +1806,84 @@ mod tests {
 
         assert_eq!(sonos_state.groups.read().len(), 2);
         assert_eq!(emitter.topology.lock().unwrap().len(), 1);
+    }
+
+    /// Proves: a refresh asked for while discovery is searching reads the
+    /// groups at once, and the full refresh still completes afterwards.
+    #[tokio::test]
+    async fn a_regroup_during_discovery_is_seen_before_the_search_ends() {
+        let sonos_state = Arc::new(SonosState::default());
+        *sonos_state.groups.write() = vec![group("192.168.1.10", "RINCON_A")];
+        let emitter = Arc::new(CollectingEmitter::new());
+        let search_ends = Arc::new(Notify::new());
+        let mut client = StubTopologyClient::new(
+            vec![
+                group("192.168.1.10", "RINCON_A"),
+                group("192.168.1.20", "RINCON_C"),
+            ],
+            Arc::new(Mutex::new(HouseholdTopology::default())),
+        );
+        client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
+        client.search_ends = Some(Arc::clone(&search_ends));
+        let monitor = create_monitor_with_client(
+            client,
+            NetworkContext::for_test(),
+            Arc::clone(&sonos_state),
+            Arc::clone(&emitter) as Arc<dyn EventEmitter>,
+        );
+        let reads = || emitter.topology.lock().unwrap().len();
+
+        let regroup = async {
+            monitor.trigger_refresh();
+            while reads() == 0 {
+                tokio::task::yield_now().await;
+            }
+            let seen_during_search = sonos_state.groups.read().len();
+            search_ends.notify_one();
+            seen_during_search
+        };
+        let (refreshed, seen) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(monitor.refresh_topology(), regroup)
+        })
+        .await
+        .expect("the regroup is seen while the search runs");
+
+        refreshed.unwrap();
+        assert_eq!(seen, 2);
+        assert_eq!(reads(), 2, "the full refresh reads the groups itself");
+    }
+
+    /// Proves: before any speaker is known, a refresh asked for during the
+    /// first search fails quietly and does not disturb it.
+    #[tokio::test]
+    async fn a_refresh_during_the_first_search_does_not_disturb_it() {
+        let sonos_state = Arc::new(SonosState::default());
+        let emitter = Arc::new(CollectingEmitter::new());
+        let search_ends = Arc::new(Notify::new());
+        let mut client = StubTopologyClient::new(
+            vec![group("192.168.1.10", "RINCON_A")],
+            Arc::new(Mutex::new(HouseholdTopology::default())),
+        );
+        client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
+        client.search_ends = Some(Arc::clone(&search_ends));
+        let monitor = create_monitor_with_client(
+            client,
+            NetworkContext::for_test(),
+            Arc::clone(&sonos_state),
+            Arc::clone(&emitter) as Arc<dyn EventEmitter>,
+        );
+
+        monitor.trigger_refresh();
+        let end_search = async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            search_ends.notify_one();
+        };
+        let (refreshed, ()) = tokio::join!(monitor.refresh_topology(), end_search);
+
+        refreshed.unwrap();
+        assert_eq!(sonos_state.groups.read().len(), 1);
     }
 
     #[tokio::test]
