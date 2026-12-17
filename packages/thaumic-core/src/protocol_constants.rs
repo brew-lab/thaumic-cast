@@ -116,6 +116,10 @@ pub const PROTOCOL_VERSION: &str = "0.6.1";
 /// desktop app and standalone server.
 pub const SERVICE_ID: &str = "thaumic-cast";
 
+/// The network health reason when speakers were found, but a question to them
+/// failed, or none of the events we subscribed to arrive.
+pub const SPEAKERS_NOT_RESPONDING: &str = "speakers_not_responding";
+
 /// The network health reason while no speaker answers.
 pub const SPEAKERS_UNREACHABLE: &str = "speakers_unreachable";
 

@@ -176,6 +176,18 @@ impl GenaSubscriptionManager {
         self.store.is_subscribed(ip, service)
     }
 
+    /// Records a subscription no speaker was asked for.
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&self, ip: &str, service: SonosService) {
+        self.store.insert(
+            format!("uuid:{ip}-{service:?}"),
+            ip.to_string(),
+            service,
+            String::new(),
+            3600,
+        );
+    }
+
     /// Gets all IPs that have an active subscription for the given service.
     #[must_use]
     pub fn get_subscribed_ips(&self, service: SonosService) -> Vec<String> {
