@@ -1,6 +1,5 @@
 package com.thaumiccast.android.routes
 
-import android.content.pm.ApplicationInfo
 import android.icu.text.ListFormatter
 import android.media.MediaRoute2Info
 import android.media.MediaRoute2ProviderService
@@ -44,10 +43,10 @@ import kotlinx.coroutines.launch
  * (it opens from the cast's card), so a request to start one is failed at once.
  *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
- * for. Rooms are added and removed on the app's screen; in a debuggable build only, for a
- * device test, the other rooms are offered as selectable too, so the switcher shows its add
- * control, and adding (or removing) a room there is logged and refused, and the session
- * published again so the switcher does not wait on it.
+ * for. Rooms are added and removed on the app's screen: no room is offered as selectable or
+ * deselectable, in any build, so the switcher shows no add or remove control. A request to add
+ * or remove one anyway is logged and refused, and the session published again so the switcher
+ * does not wait on it.
  *
  * Android binds it while the app asks for rooms ([RoomScan]) or has a session. Every callback
  * runs on the main thread.
@@ -57,7 +56,6 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val moves = MoveRequest()
-    private val debuggable by lazy { applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
     private var connecting: Connecting? = null
     private var alive = false
     private val moveExpire = Runnable { moves.drop()?.let { fail(it.id, REASON_REJECTED, "the move did not play in time") } }
@@ -92,7 +90,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
      */
     private fun publish(rooms: List<Room>, cast: CastState, levels: CastLevels) {
         notifyRoutes(roomRoutes(rooms, cast, levels, setOfNotNull(connecting?.room)).map(::info))
-        val routes = castRoutes(rooms, cast, levels, offerAdds = debuggable)
+        val routes = castRoutes(rooms, cast, levels)
         val session = routes?.let(::info)
         val id = SessionId.flow.value
         val had = getSessionInfo(id) != null
@@ -163,7 +161,6 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             .setName(ListFormatter.getInstance().format(routes.names))
             .apply {
                 routes.selected.forEach(::addSelectedRoute)
-                routes.selectable.forEach(::addSelectableRoute)
                 routes.transferable.forEach(::addTransferableRoute)
             }
             .setVolumeHandling(handling(routes.volume))
