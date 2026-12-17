@@ -103,6 +103,71 @@ describe('stream events for other clients’ streams', () => {
     expect(notifications).toEqual([]);
   });
 
+  it('should add a room that joined this client’s cast in the Sonos app', async () => {
+    const leader = freshIp();
+    const added = freshIp();
+    registerOwnCast(1, 'own-stream', [leader]);
+    setSonosState({
+      ...createEmptySonosState(),
+      groups: [
+        {
+          id: 'RINCON_K:1',
+          name: 'Kitchen + 1',
+          coordinatorUuid: 'RINCON_K',
+          coordinatorIp: leader,
+          members: [
+            { uuid: 'RINCON_K', ip: leader, zoneName: 'Kitchen', model: 'One' },
+            { uuid: 'RINCON_O', ip: added, zoneName: 'Office', model: 'One' },
+          ],
+        },
+      ],
+    });
+    const started = { type: 'playbackStarted', streamId: 'own-stream', streamUrl: '' };
+
+    await handleSonosEvent(streamEvent({ ...started, speakerIp: added }));
+
+    const session = getSession(1);
+    expect(session?.speakerIps).toEqual([leader, added]);
+    expect(session?.speakerNames[1]).toBe('Office');
+    expect(session?.roomIds).toEqual(['RINCON_O']);
+    expect(session?.roomTargets).toEqual({ RINCON_O: added });
+    expect(getSonosState().sessions).toBeUndefined();
+
+    await handleSonosEvent(streamEvent({ ...started, speakerIp: freshIp() }));
+    expect(getSession(1)?.speakerIps).toEqual([leader, added]);
+  });
+
+  it('should resume the tab when the leader plays, with a room that follows it', async () => {
+    const leader = freshIp();
+    const follower = freshIp();
+    registerOwnCast(21, 'own-stream', [leader, follower]);
+    setSonosState({
+      ...createEmptySonosState(),
+      groups: [
+        {
+          id: 'RINCON_K:1',
+          name: 'Kitchen + 1',
+          coordinatorUuid: 'RINCON_K',
+          coordinatorIp: leader,
+          members: [
+            { uuid: 'RINCON_K', ip: leader, zoneName: 'Kitchen', model: 'One' },
+            { uuid: 'RINCON_O', ip: follower, zoneName: 'Office', model: 'One' },
+          ],
+        },
+      ],
+    });
+
+    for (const state of ['PAUSED_PLAYBACK', 'Playing']) {
+      await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp: leader, state }));
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    }
+
+    expect(tabMessages.map(({ message }) => message)).toEqual([
+      { type: 'CONTROL_MEDIA', action: 'pause' },
+      { type: 'CONTROL_MEDIA', action: 'play' },
+    ]);
+  });
+
   it('should forget the speaker’s remote session on playbackStopped', async () => {
     const stopped = freshIp();
     const stillPlaying = freshIp();
