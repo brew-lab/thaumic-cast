@@ -1,5 +1,6 @@
 package com.thaumiccast.android.core
 
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,7 @@ object Connection {
     private fun update(change: (ConnectionState) -> ConnectionState) {
         synchronized(lock) {
             state = change(state)
+            if (state.problem != current.value) Log.i(TAG, "connection: ${state.problem ?: "no problem"}")
             current.value = state.problem
         }
     }
