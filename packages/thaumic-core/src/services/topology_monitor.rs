@@ -28,7 +28,7 @@ use crate::context::{NetworkContext, NetworkError};
 use crate::error::{ThaumicError, ThaumicResult};
 use crate::events::{EventEmitter, NetworkEvent, NetworkHealth, SonosEvent, TopologyEvent};
 use crate::mdns_advertise::{self, MdnsAdvertiserHandle};
-use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
+use crate::protocol_constants::{SPEAKERS_UNREACHABLE, SPEAKERS_UPNP_DISABLED};
 use crate::runtime::TokioSpawner;
 use crate::services::speaker_monitor::monitor::MemberChangeSink;
 use crate::services::speaker_monitor::topology_diff::summarize;
@@ -48,13 +48,10 @@ use crate::state::{
 /// (see [`TopologyMonitor::correct_stale_transport`]).
 const TRANSPORT_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long the known speakers have to answer after a search that found no
-/// room. Speakers that are switched off never do, and the room list should
-/// not wait out a whole SOAP timeout to say so.
+/// How long the known speakers have to answer, when discovery has not just
+/// found them. Speakers that are switched off never do, and neither the room
+/// list nor a refresh should wait out a whole SOAP timeout for them.
 const KNOWN_SPEAKERS_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// The health reason while no speaker answers.
-const SPEAKERS_UNREACHABLE: &str = "speakers_unreachable";
 
 /// Current network health state with reason.
 #[derive(Debug, Clone)]
@@ -583,24 +580,39 @@ impl TopologyMonitor {
     /// when its coordinator left) gets its AVTransport subscription here, instead of
     /// waiting up to a full refresh interval for one.
     pub(crate) async fn quick_refresh_zone_groups(&self) -> ThaumicResult<()> {
-        // Pick a coordinator IP from current state
+        let snapshot = self.read_known_groups().await?;
+        self.take_groups(snapshot).await;
+        Ok(())
+    }
+
+    /// Reads the household's groups without discovery: from the first group's
+    /// coordinator, or while there are no groups from any speaker we know of.
+    async fn read_known_groups(&self) -> ThaumicResult<ZoneGroupSnapshot> {
         let coordinator_ip = {
             let groups = self.sonos_state.groups.read();
             groups.first().map(|g| g.coordinator_ip.clone())
         };
-
-        let ip = coordinator_ip.ok_or_else(|| {
-            ThaumicError::SpeakerNotFound("no known speakers for quick refresh".to_string())
-        })?;
-
-        log::info!(
-            "[TopologyMonitor] Quick refresh: fetching zone groups from {} (SOAP only)",
-            ip
-        );
-
-        let snapshot = self.read_groups(&ip).await?;
-        self.take_groups(snapshot).await;
-        Ok(())
+        let read = async {
+            match coordinator_ip {
+                Some(ip) => {
+                    log::info!(
+                        "[TopologyMonitor] Quick refresh: fetching zone groups from {} (SOAP only)",
+                        ip
+                    );
+                    self.read_groups(&ip).await
+                }
+                None => self.ask_known_speakers(&[]).await.ok_or_else(|| {
+                    ThaumicError::SpeakerNotFound("no known speaker has the groups".to_string())
+                }),
+            }
+        };
+        tokio::time::timeout(KNOWN_SPEAKERS_TIMEOUT, read)
+            .await
+            .unwrap_or_else(|_| {
+                Err(ThaumicError::SpeakerNotFound(
+                    "no known speaker answered in time".to_string(),
+                ))
+            })
     }
 
     /// Reads the household's groups from the speaker at `ip`, when discovery
@@ -617,6 +629,11 @@ impl TopologyMonitor {
             .await
             .map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?;
         log::info!("[TopologyMonitor] {} groups found", snapshot.groups.len());
+        if snapshot.groups.is_empty() {
+            return Err(ThaumicError::SpeakerNotFound(
+                "the speaker returned no groups".to_string(),
+            ));
+        }
         // A speaker answering means that one can be reached, and that the
         // household's UPnP switch is on.
         let reason = self.network_health.read().reason.clone();
@@ -625,11 +642,6 @@ impl TopologyMonitor {
             Some(SPEAKERS_UNREACHABLE | SPEAKERS_UPNP_DISABLED)
         ) {
             self.set_network_health(NetworkHealth::Ok, None);
-        }
-        if snapshot.groups.is_empty() {
-            return Err(ThaumicError::SpeakerNotFound(
-                "the speaker returned no groups".to_string(),
-            ));
         }
         Ok(snapshot)
     }
@@ -691,50 +703,56 @@ impl TopologyMonitor {
     /// five seconds of every refresh interval, and a regroup in the Sonos app
     /// that fell into it would otherwise only be seen once it is over.
     ///
+    /// With no groups to show, as at the start of a run or after an outage, the
+    /// search itself begins with such a refresh.
+    ///
     /// The two are joined, not raced in one `select!`: the search collects
     /// replies against a deadline, so it must be polled during a quick refresh.
     ///
-    /// A quick refresh under way when the search ends is finished, not
-    /// dropped: it may be in the middle of moving subscriptions. One that
-    /// fails is only logged, as the groups are read next anyway. Only shutdown
-    /// drops one, and it unsubscribes from everything then.
+    /// Reading the groups is dropped when the search ends, as they are read next
+    /// anyway, and starts afresh when another refresh is asked for: the machine
+    /// may just have joined the network the speakers are on. Taking them is
+    /// finished: it may be in the middle of moving subscriptions. Only shutdown
+    /// drops that, and it unsubscribes from everything then.
     ///
-    /// With no groups to refresh, as at the start of a run or after an outage,
-    /// the known speakers are asked for them.
-    async fn find_speakers_following_regroups(&self) -> Vec<Speaker> {
+    /// Returns the speakers, and whether a refresh was asked for that no speaker
+    /// has answered.
+    async fn find_speakers_following_regroups(&self) -> (Vec<Speaker>, bool) {
         let found = Notify::new();
         let search = async {
             let speakers = self.find_speakers().await;
             found.notify_one();
             speakers
         };
-        let no_groups = self.sonos_state.groups.read().is_empty();
         let follow = async {
-            if no_groups {
-                tokio::select! {
-                    biased;
-                    _ = found.notified() => return,
-                    answer = self.ask_known_speakers(&[]) => {
-                        if let Some(snapshot) = answer {
-                            self.take_groups(snapshot).await;
-                        }
-                    }
-                }
-            }
+            let mut asked = self.sonos_state.groups.read().is_empty();
+            let mut unanswered = false;
             loop {
                 tokio::select! {
                     biased;
-                    _ = found.notified() => break,
+                    _ = found.notified() => return unanswered,
                     _ = self.refresh_notify.notified() => {
                         log::info!("[TopologyMonitor] Manual refresh triggered during discovery");
-                        if let Err(e) = self.quick_refresh_zone_groups().await {
-                            log::info!("[TopologyMonitor] Quick refresh during discovery: {e}");
+                        self.sync_local_ip(&self.known_speaker_ips());
+                        asked = true;
+                        unanswered = true;
+                    }
+                    groups = self.read_known_groups(), if asked => {
+                        asked = false;
+                        match groups {
+                            Ok(snapshot) => {
+                                unanswered = false;
+                                self.take_groups(snapshot).await;
+                            }
+                            Err(e) => {
+                                log::info!("[TopologyMonitor] Quick refresh during discovery: {e}");
+                            }
                         }
                     }
                 }
             }
         };
-        tokio::join!(search, follow).0
+        tokio::join!(search, follow)
     }
 
     /// Finds the speakers on the network: those discovery finds, and the
@@ -804,7 +822,7 @@ impl TopologyMonitor {
         let upnp_was_off = self.upnp_is_off();
 
         // Phase 1: find the speakers, following regroups meanwhile
-        let speakers = self.find_speakers_following_regroups().await;
+        let (speakers, unanswered) = self.find_speakers_following_regroups().await;
 
         // Now that we know where the speakers are, advertise the address they
         // can reach, before anything below builds a URL from it.
@@ -825,6 +843,11 @@ impl TopologyMonitor {
                     Ok(Some(snapshot)) => snapshot,
                     _ => {
                         self.clear_groups(!was_first_discovery);
+                        // The search may have begun on the network before, so one that
+                        // a refresh was asked of is made again, not left to the interval.
+                        if unanswered {
+                            self.trigger_refresh();
+                        }
                         return Err(ThaumicError::SpeakerNotFound(
                             "no speakers discovered".to_string(),
                         ));
@@ -1851,13 +1874,22 @@ mod tests {
         sonos_state: Arc<SonosState>,
         emitter: Arc<dyn EventEmitter>,
     ) -> (TopologyMonitor, Arc<Notify>) {
+        create_searching_monitor_on(NetworkContext::for_test(), groups, sonos_state, emitter)
+    }
+
+    /// A [`create_searching_monitor`] advertising through `network`.
+    fn create_searching_monitor_on(
+        network: NetworkContext,
+        groups: Vec<ZoneGroup>,
+        sonos_state: Arc<SonosState>,
+        emitter: Arc<dyn EventEmitter>,
+    ) -> (TopologyMonitor, Arc<Notify>) {
         let search_ends = Arc::new(Notify::new());
         let mut client =
             StubTopologyClient::new(groups, Arc::new(Mutex::new(HouseholdTopology::default())));
         client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
         client.search_ends = Some(Arc::clone(&search_ends));
-        let monitor =
-            create_monitor_with_client(client, NetworkContext::for_test(), sonos_state, emitter);
+        let monitor = create_monitor_with_client(client, network, sonos_state, emitter);
         (monitor, search_ends)
     }
 
@@ -1994,6 +2026,112 @@ mod tests {
 
         refreshed.unwrap();
         assert_eq!(reads(), 2, "the full refresh reads the groups itself");
+    }
+
+    /// Proves: a network joined during a search that shows no rooms brings them
+    /// back before the search ends, on the new address, although the question
+    /// the search began with is still waiting on the network before.
+    #[tokio::test]
+    async fn a_refresh_during_a_search_asks_again_on_the_network_just_joined() {
+        let network = tunnel_network();
+        let sonos_state = Arc::new(SonosState::default());
+        let (monitor, search_ends) = create_searching_monitor_on(
+            network.clone(),
+            vec![group("192.168.2.204", "RINCON_A")],
+            Arc::clone(&sonos_state),
+            Arc::new(CollectingEmitter::new()),
+        );
+        *monitor.remembered_speaker_ips.write() = vec![DEAD_IP];
+
+        let joined = async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            assert!(sonos_state.groups.read().is_empty());
+            *monitor.remembered_speaker_ips.write() = vec![Ipv4Addr::new(192, 168, 2, 204)];
+            monitor.trigger_refresh();
+            while sonos_state.groups.read().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(network.get_local_ip(), "192.168.2.50");
+            search_ends.notify_one();
+        };
+        let (refreshed, ()) = within("the rooms during the search", async {
+            tokio::join!(monitor.refresh_topology(), joined)
+        })
+        .await;
+
+        refreshed.unwrap();
+    }
+
+    /// Proves: when no speaker answers a refresh asked for during a search, and
+    /// the search finds none either, one more is asked for. A search that no
+    /// refresh was asked of leaves the next to the interval.
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_no_speaker_answered_is_asked_for_again_after_the_search() {
+        for asked in [true, false] {
+            let sonos_state = Arc::new(SonosState::default());
+            *sonos_state.groups.write() = vec![group(&DEAD_IP.to_string(), "RINCON_A")];
+            let search_ends = Arc::new(Notify::new());
+            let mut client =
+                StubTopologyClient::new(vec![], Arc::new(Mutex::new(HouseholdTopology::default())));
+            client.search_ends = Some(Arc::clone(&search_ends));
+            let monitor = create_monitor_with_client(
+                client,
+                NetworkContext::for_test(),
+                sonos_state,
+                Arc::new(CollectingEmitter::new()),
+            );
+
+            if asked {
+                monitor.trigger_refresh();
+            }
+            let end_search = async {
+                tokio::time::sleep(KNOWN_SPEAKERS_TIMEOUT * 2).await;
+                search_ends.notify_one();
+            };
+            let (refreshed, ()) = tokio::join!(monitor.refresh_topology(), end_search);
+            assert!(refreshed.is_err());
+
+            let again = monitor.refresh_notify.notified();
+            let again = tokio::time::timeout(Duration::from_secs(1), again).await;
+            assert_eq!(again.is_ok(), asked);
+        }
+    }
+
+    /// Proves: a Boost that answers without groups does not count as a speaker
+    /// that can be reached, so the problem stays while the rooms are off.
+    #[tokio::test]
+    async fn an_answer_without_groups_leaves_the_problem() {
+        let sonos_state = Arc::new(SonosState::default());
+        let emitter = Arc::new(CollectingEmitter::new());
+        let monitor = create_unfound_monitor(BOOST_IP, vec![boost()], &sonos_state, &emitter);
+        monitor.set_network_health(
+            NetworkHealth::Degraded,
+            Some(SPEAKERS_UNREACHABLE.to_string()),
+        );
+
+        assert!(monitor.read_groups(BOOST_IP).await.is_err());
+
+        assert_eq!(
+            monitor.network_health.read().reason.as_deref(),
+            Some(SPEAKERS_UNREACHABLE)
+        );
+    }
+
+    /// Proves: a quick refresh gives up on a speaker that does not answer well
+    /// before a SOAP call would, so that a full one can follow.
+    #[tokio::test(start_paused = true)]
+    async fn a_quick_refresh_does_not_wait_long_for_a_dead_speaker() {
+        let sonos_state = Arc::new(SonosState::default());
+        let emitter = Arc::new(CollectingEmitter::new());
+        let monitor = create_unfound_monitor(&DEAD_IP.to_string(), vec![], &sonos_state, &emitter);
+
+        let started = tokio::time::Instant::now();
+        assert!(monitor.quick_refresh_zone_groups().await.is_err());
+
+        assert_eq!(started.elapsed(), KNOWN_SPEAKERS_TIMEOUT);
+        assert_eq!(sonos_state.groups.read().len(), 1);
     }
 
     /// Proves: before any speaker is known, a refresh asked for during the

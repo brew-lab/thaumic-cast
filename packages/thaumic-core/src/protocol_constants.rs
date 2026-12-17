@@ -116,6 +116,9 @@ pub const PROTOCOL_VERSION: &str = "0.6.1";
 /// desktop app and standalone server.
 pub const SERVICE_ID: &str = "thaumic-cast";
 
+/// The network health reason while no speaker answers.
+pub const SPEAKERS_UNREACHABLE: &str = "speakers_unreachable";
+
 /// The `error` of a room's `PlaybackResult` when the speakers refused control
 /// because the household has Sonos UPnP switched off. The same word is the
 /// network health reason, so clients name the setting either way. Kept in
