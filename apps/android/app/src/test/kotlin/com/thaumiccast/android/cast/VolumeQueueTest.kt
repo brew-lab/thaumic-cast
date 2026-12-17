@@ -103,4 +103,42 @@ class VolumeQueueTest {
         queue.offer(VolumeCommand.mute("a", null))
         assertEquals(VolumeCommand("a", 1, Setting.MUTE), queue.answered())
     }
+
+    @Test
+    fun `a group set and the room's own set on one IP wait apart, each keeping its newest`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 1))
+        queue.offer(VolumeCommand("a", 10, group = true))
+        queue.offer(VolumeCommand("a", 20))
+        queue.offer(VolumeCommand("a", 30, group = true))
+        assertEquals(VolumeCommand("a", 30, group = true), queue.answered())
+        assertEquals(VolumeCommand("a", 20), queue.answered())
+        assertNull(queue.answered())
+    }
+
+    @Test
+    fun `a group mute waits apart from the room's own mute`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 1))
+        queue.offer(VolumeCommand.mute("a", true, group = true))
+        queue.offer(VolumeCommand.mute("a", false))
+        assertEquals(VolumeCommand("a", 1, Setting.MUTE, group = true), queue.answered())
+        assertEquals(VolumeCommand("a", 0, Setting.MUTE), queue.answered())
+    }
+
+    @Test
+    fun `the command in flight is known until it is answered`() {
+        val queue = VolumeQueue()
+        assertNull(queue.inFlight)
+        queue.offer(VolumeCommand("a", 10, group = true))
+        queue.offer(VolumeCommand("a", null))
+        assertEquals(VolumeCommand("a", 10, group = true), queue.inFlight)
+        queue.answered()
+        assertEquals(VolumeCommand("a", null), queue.inFlight)
+        queue.answered()
+        assertNull(queue.inFlight)
+        queue.offer(VolumeCommand("b", 5))
+        queue.clear()
+        assertNull(queue.inFlight)
+    }
 }
