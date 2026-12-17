@@ -11,8 +11,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A control-only `/ws` connection to core: it sends no handshake, so it carries no stream. Core
- * sends `INITIAL_STATE` on connect and topology and Sonos broadcasts after, which go to [Rooms].
- * A dropped connection is opened again after [RECONNECT_S] until [close].
+ * sends `INITIAL_STATE` on connect and topology, Sonos and network broadcasts after, which go to
+ * [Rooms] and [Connection]. A dropped connection is opened again after [RECONNECT_S] until
+ * [close], after which nothing more is passed on.
  */
 internal class ControlConnection(private val core: CoreAddress) {
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "core-watch") }
@@ -63,7 +64,12 @@ internal class ControlConnection(private val core: CoreAddress) {
 
     private inner class Listener : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
-            runCatching { JSONObject(text) }.getOrNull()?.let(Rooms::heard)
+            val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+            synchronized(lock) {
+                if (closed) return
+                Rooms.heard(message)
+                Connection.heard(message)
+            }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

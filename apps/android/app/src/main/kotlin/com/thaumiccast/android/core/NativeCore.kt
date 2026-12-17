@@ -3,7 +3,7 @@ package com.thaumiccast.android.core
 /**
  * The embedded Thaumic core (`libthaumic_android.so`, built from `apps/android/native`).
  *
- * Only [CoreHost] calls these. A Rust panic in either arrives as a `RuntimeException`, and its
+ * Only [CoreHost] calls these. A Rust panic in any of them arrives as a `RuntimeException`, and its
  * message and location go to logcat under the tag `thaumic`.
  */
 internal object NativeCore {
@@ -22,4 +22,7 @@ internal object NativeCore {
 
     /** Ends every cast and stops core. Idempotent. Blocks: never call it on the main thread. */
     @JvmStatic external fun nativeStop()
+
+    /** Has a running core check the phone's address and read the rooms now. Does nothing without one. */
+    @JvmStatic external fun nativeRefresh()
 }

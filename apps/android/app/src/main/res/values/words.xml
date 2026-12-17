@@ -31,6 +31,8 @@
     <string name="room_grouped_with">Grouped with %1$s</string>
     <string name="room_level_now">at %1$s now</string>
     <string name="speaker_availability_in_use">In use</string>
+    <string name="network_speakers_not_responding">The speakers were found, but nothing is getting back from them. That is nearly always a VPN or a firewall: pause it, or let Thaumic Cast through.</string>
+    <string name="network_speakers_upnp_disabled">The speakers answered, and the answer was no. In the Sonos app, switch on Account &gt; Privacy &amp; Security &gt; Connection Security &gt; UPnP.</string>
     <string name="volume_speaker">%1$s volume</string>
     <string name="mute_speaker">Mute %1$s</string>
     <string name="volume_summary_muted">muted</string>
@@ -57,6 +59,8 @@
     <string name="rooms_looking">Looking for rooms on this Wi-Fi…</string>
     <string name="local_network_needed">Thaumic Cast needs the Local network permission to find your rooms and play to them.</string>
     <string name="local_network_allow">Allow</string>
+    <string name="connection_no_wifi">This phone is not using Wi-Fi, which is where the speakers are.</string>
+    <string name="connection_unreachable">No speaker can be reached on this Wi-Fi. Check that they have power, and pause any VPN on this phone.</string>
     <string name="audio_permission_needed">Android lets an app capture other apps\' sound only with the microphone permission. Thaumic Cast never records the microphone.</string>
     <string name="cast_room_stopped">%1$s stopped playing the cast. Cast again.</string>
 </resources>
