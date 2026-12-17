@@ -37,7 +37,7 @@ class StartPlaybackTest {
     }
 
     @Test
-    fun `a room's own set and ask name only its IP`() {
+    fun `a room's own set and ask carry no group`() {
         val (set, setPayload) = volumeMessageOf(VolumeCommand("10.0.0.2", 40))
         assertEquals("SET_VOLUME", set)
         assertJson("""{"ip": "10.0.0.2", "volume": 40}""", setPayload)
@@ -73,5 +73,22 @@ class StartPlaybackTest {
     fun `no results means no strays`() {
         assertEquals(emptyList<String>(), strayIps(null, emptySet()))
         assertEquals(emptyList<String>(), strayIps(JSONArray(), setOf("10.0.0.2")))
+    }
+
+    @Test
+    fun `a group set carries group true`() {
+        val (set, payload) = volumeMessageOf(VolumeCommand("10.0.0.2", 40, group = true))
+        assertEquals("SET_VOLUME", set)
+        assertJson("""{"ip": "10.0.0.2", "volume": 40, "group": true}""", payload)
+        val (mute, mutePayload) = volumeMessageOf(VolumeCommand.mute("10.0.0.2", false, group = true))
+        assertEquals("SET_MUTE", mute)
+        assertJson("""{"ip": "10.0.0.2", "mute": false, "group": true}""", mutePayload)
+    }
+
+    @Test
+    fun `core has no group ask, so an ask never carries group`() {
+        val (ask, payload) = volumeMessageOf(VolumeCommand("10.0.0.2", null, group = true))
+        assertEquals("GET_VOLUME", ask)
+        assertJson("""{"ip": "10.0.0.2"}""", payload)
     }
 }
