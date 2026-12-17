@@ -98,10 +98,25 @@ class RoomRoutesTest {
     }
 
     @Test
-    fun `a room not found yet is left out, and a cast with none found has no session`() {
-        val attic = ChosenRoom("X", "Attic", "10.0.0.9")
-        val both = CastState(CastPhase.PLAYING, listOf(attic, chosen(kitchen)))
-        assertEquals(listOf("room:K"), castRoutes(rooms, both, CastLevels())?.selected)
-        assertNull(castRoutes(rooms, CastState(CastPhase.PLAYING, listOf(attic)), CastLevels()))
+    fun `a cast has its session and routes before any room is found`() {
+        val cast = playingIn(kitchen, joining = listOf(study))
+        assertEquals(listOf("room:K"), castRoutes(emptyList(), cast, CastLevels())?.selected)
+        assertEquals(listOf("Kitchen"), castRoutes(emptyList(), cast, CastLevels())?.names)
+        val routes = roomRoutes(emptyList(), cast, levels(CastLevel("10.0.0.2", 26)))
+        assertEquals(listOf("room:K", "room:S"), routes.map { it.id })
+        assertEquals(listOf(true, false), routes.map { it.playing })
+        assertEquals(listOf(false, true), routes.map { it.connecting })
+        assertEquals(listOf(26, null), routes.map { it.volume })
+    }
+
+    @Test
+    fun `a cast's room that drops out of the list while Sonos regroups keeps its session and route`() {
+        val without = listOf(study, office)
+        assertEquals(
+            listOf("room:K") to listOf("room:S", "room:O"),
+            castRoutes(without, playingIn(kitchen), CastLevels())?.let { it.selected to it.transferable },
+        )
+        assertEquals(listOf("room:S", "room:O", "room:K"), roomRoutes(without, playingIn(kitchen), CastLevels()).map { it.id })
+        assertEquals(listOf("room:S", "room:O"), roomRoutes(without, CastState(), CastLevels()).map { it.id })
     }
 }
