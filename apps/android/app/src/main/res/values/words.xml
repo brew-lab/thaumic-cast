@@ -13,6 +13,7 @@
     </plurals>
     <string name="starting">Starting…</string>
     <string name="stop_cast">Stop</string>
+    <string name="dismiss">Dismiss</string>
     <string name="undo">Undo</string>
     <string name="error_cast_failed">The cast did not start. Trying again costs nothing and sometimes works.</string>
     <string name="error_no_speakers_selected">Choose a room to cast to.</string>
@@ -47,6 +48,7 @@
     <string name="start_level_unknown">not known yet; starts no louder than %1$s</string>
     <string name="start_level_starts_at">starts at %1$s</string>
     <string name="room_left_cast">%1$s left this cast</string>
+    <string name="room_still_playing">%1$s is still playing</string>
     <string name="room_join_failed">%1$s did not join</string>
     <string name="remove_speaker">Remove %1$s</string>
     <string name="casting_phone_audio">Casting phone audio</string>

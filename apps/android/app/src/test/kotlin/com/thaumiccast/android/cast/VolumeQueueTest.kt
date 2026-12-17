@@ -141,4 +141,38 @@ class VolumeQueueTest {
         queue.clear()
         assertNull(queue.inFlight)
     }
+
+    @Test
+    fun `a room that left loses its waiting commands, and a group set moves to a room still in the cast`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("x", 1))
+        queue.offer(VolumeCommand("a", 20))
+        queue.offer(VolumeCommand("a", 30, group = true))
+        queue.offer(VolumeCommand.mute("a", null))
+        queue.offer(VolumeCommand("b", 40))
+        queue.forget(setOf("a"), "b")
+        assertEquals(VolumeCommand("b", 40), queue.answered())
+        assertEquals(VolumeCommand("b", 30, group = true), queue.answered())
+        assertNull(queue.answered())
+    }
+
+    @Test
+    fun `a newer group set waiting on the room still in the cast is kept`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("x", 1))
+        queue.offer(VolumeCommand("a", 30, group = true))
+        queue.offer(VolumeCommand("b", 35, group = true))
+        queue.forget(setOf("a"), "b")
+        assertEquals(VolumeCommand("b", 35, group = true), queue.answered())
+        assertNull(queue.answered())
+    }
+
+    @Test
+    fun `a group set with no room left to take it is forgotten`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("x", 1))
+        queue.offer(VolumeCommand("a", 30, group = true))
+        queue.forget(setOf("a"), null)
+        assertNull(queue.answered())
+    }
 }

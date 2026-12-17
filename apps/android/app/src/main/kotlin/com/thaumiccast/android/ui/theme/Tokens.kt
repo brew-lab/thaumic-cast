@@ -383,4 +383,6 @@ object DsGlyphs {
     val plus = listOf("M5 12h14", "M12 5v14")
     /** Lucide `chevron-down` (ISC), as packages/ui draws it. */
     val chevronDown = listOf("m6 9 6 6 6-6")
+    /** Lucide `x` (ISC), as packages/ui draws it. */
+    val x = listOf("M18 6 6 18", "m6 6 12 12")
 }

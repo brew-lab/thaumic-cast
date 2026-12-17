@@ -44,7 +44,8 @@ enum class ButtonKind {
 /**
  * A-button at md, with a text [label] and an optional leading [glyph]: `--control-md` tall,
  * `2 × --space-3` inline padding, the `--text-4-fixed` label at `--weight-strong`, the glyph at
- * `--icon-md` `--space-2` before it. The state layer mixes the ink into the fill; focus and
+ * `--icon-md` `--space-2` before it. At sm ([small]) it is `--control-sm` tall, with `--space-4`
+ * inline padding, the `--text-3` label and the glyph at `--icon-sm` (F-size). The state layer mixes the ink into the fill; focus and
  * press take the bevel, as every control does ([rememberControlState]). Disabled ([enabled]
  * false), the fill is `--on-surface` at `--disabled-fill` (none for quiet), the ink `--on-surface`
  * at `--disabled-ink`, and nothing reacts.
@@ -57,6 +58,7 @@ fun DsButton(
     kind: ButtonKind = ButtonKind.FILLED,
     enabled: Boolean = true,
     glyph: List<String>? = null,
+    small: Boolean = false,
 ) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
@@ -73,22 +75,22 @@ fun DsButton(
     val fill by animateDsColor(mixOklch(fg, state.layer, bg))
     Row(
         modifier
-            .heightIn(min = DsSize.controlMd)
+            .heightIn(min = if (small) DsSize.controlSm else DsSize.controlMd)
             .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = DsSpace.s3 * 2),
+            .padding(horizontal = if (small) DsSpace.s4 else DsSpace.s3 * 2),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        glyph?.let { Glyph(it, fg, DsSize.iconMd) }
+        glyph?.let { Glyph(it, fg, if (small) DsSize.iconSm else DsSize.iconMd) }
         BasicText(
             label,
             style = TextStyle(
                 color = fg,
                 fontFamily = FontFamily.Default,
                 fontWeight = FontWeight(DsType.WEIGHT_STRONG),
-                fontSize = DsType.text4Fixed.size,
-                lineHeight = DsType.text4Fixed.lineHeight,
+                fontSize = (if (small) DsType.text3 else DsType.text4Fixed).size,
+                lineHeight = (if (small) DsType.text3 else DsType.text4Fixed).lineHeight,
             ),
         )
     }

@@ -94,7 +94,7 @@ class RoomSetTest {
     fun `removing a playing room stops it, but never the last`() {
         val set = asked(kitchen, study)
         set.answer("1", kitchen, study)
-        assertEquals(study.ip, set.remove(study))
+        assertEquals(listOf(study.ip), set.remove(study))
         assertEquals(listOf(kitchen), set.playing)
         assertNull(set.remove(kitchen))
         assertEquals(listOf(kitchen), set.playing)
@@ -106,7 +106,7 @@ class RoomSetTest {
         set.answer("1", kitchen)
         set.add(listOf(study))
         set.send("2")
-        assertNull(set.remove(study))
+        assertEquals(emptyList<String>(), set.remove(study))
         assertTrue(set.joining.isEmpty())
         val answer = set.answer("2", study)!!
         assertEquals(listOf(study.ip), answer.stops)
@@ -119,8 +119,9 @@ class RoomSetTest {
     fun `a room removed before it was asked for is never asked for`() {
         val set = RoomSet()
         set.add(listOf(kitchen, study))
-        assertNull(set.remove(study))
+        assertEquals(emptyList<String>(), set.remove(study))
         assertEquals(listOf(kitchen), set.takeWaiting().first)
+        assertNull(set.remove(office))
     }
 
     @Test
@@ -143,8 +144,101 @@ class RoomSetTest {
         assertEquals(listOf(kitchen, study), set.playing)
         set.send("2")
         val answer = set.answer("2", office)!!
-        assertEquals(listOf(kitchen.ip, study.ip), answer.stops)
+        // The room leading the cast stops last, so core never hands it the lead in between.
+        assertEquals(listOf(study.ip, kitchen.ip), answer.stops)
         assertEquals(listOf(office), set.playing)
+    }
+
+    @Test
+    fun `only this room stops the leading room last, wherever it is`() {
+        val set = asked(kitchen, study, office)
+        set.answer("1", kitchen, study, office)
+        assertEquals(listOf(study.ip, kitchen.ip), set.only(office))
+        assertEquals(listOf(office), set.choice)
+    }
+
+    @Test
+    fun `a room added after a move was asked for stays once it lands`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.only(study)
+        set.send("2")
+        set.add(listOf(office))
+        set.send("3")
+        assertEquals(listOf(kitchen.ip), set.answer("2", study)!!.stops)
+        assertEquals(listOf(office), set.answer("3", office)!!.joined)
+        assertEquals(listOf(study, office), set.playing)
+        assertEquals(listOf(study, office), set.choice)
+    }
+
+    @Test
+    fun `the choice follows adds, removals and failed joins`() {
+        val set = asked(kitchen, study)
+        assertEquals(listOf(kitchen, study), set.choice)
+        set.answer("1", kitchen)
+        assertEquals(listOf(kitchen), set.choice)
+        set.add(listOf(office))
+        set.send("2")
+        set.answer("2", office)
+        set.remove(kitchen)
+        assertEquals(listOf(office), set.choice)
+    }
+
+    @Test
+    fun `a room that stops by itself stays in the choice`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a move whose room did not join leaves the choice to the rooms that play`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.only(office)
+        assertEquals(listOf(office), set.choice)
+        set.send("2")
+        set.answer("2")
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
+    fun `a joining room keeps its start level until it answers`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.add(listOf(study), mapOf("S" to 12))
+        set.send("2")
+        assertEquals(mapOf("S" to 12), set.now().joinLevels)
+        set.answer("2", study)
+        assertTrue(set.now().joinLevels.isEmpty())
+    }
+
+    @Test
+    fun `a room whose stop failed plays again`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.remove(study)
+        assertEquals(listOf(kitchen), set.choice)
+        assertEquals(study, set.stopFailed(study.ip, sessionGone = false))
+        assertEquals(listOf(kitchen, study), set.playing)
+        assertEquals(listOf(kitchen, study), set.choice)
+        // Only once: the stop is no longer pending.
+        assertNull(set.stopFailed(study.ip, sessionGone = false))
+    }
+
+    @Test
+    fun `a stop core confirmed, or one for a room it had no session for, does not come back`() {
+        val set = asked(kitchen, study, office)
+        set.answer("1", kitchen, study, office)
+        set.remove(study)
+        assertNull(set.left(study.ip))
+        assertNull(set.stopFailed(study.ip, sessionGone = false))
+        set.remove(office)
+        assertNull(set.stopFailed(office.ip, sessionGone = true))
+        assertEquals(listOf(kitchen), set.playing)
+        // A room this set never stopped is not taken.
+        assertNull(set.stopFailed("10.0.0.99", sessionGone = false))
     }
 
     @Test

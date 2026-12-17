@@ -20,7 +20,8 @@ internal enum class Setting {
  * @property group it sets the level or mute of the whole cast that [ip] plays in (`group:
  *   true`: core finds the cast's leading room and sets its Sonos group), not [ip]'s own. Only
  *   a set is sent so; core has no group ask, and its answer to a group set (`VOLUME_STATE` or
- *   `MUTE_STATE` naming the leading room) is not any room's own level or mute.
+ *   `MUTE_STATE` naming the IP the set was sent to, with the value sent to the whole group) is
+ *   not any room's own level or mute.
  */
 internal data class VolumeCommand(
     val ip: String,
@@ -67,6 +68,22 @@ internal class VolumeQueue {
 
     /** Core answered the command in flight. @return the next command to send, if any. */
     fun answered(): VolumeCommand? = if (inFlight != null) next() else null
+
+    /**
+     * Forgets the waiting commands for the speakers at [ips], which have left the cast: their
+     * own sets and asks go, and a group set moves to [groupTo], a room still in the cast, unless
+     * one waits there already (it is newer) or there is none (null). The command in flight has
+     * gone already.
+     */
+    fun forget(ips: Set<String>, groupTo: String?) {
+        val gone = waiting.keys.filter { it.ip in ips }
+        for (key in gone) {
+            val value = waiting.remove(key)
+            if (!key.group || groupTo == null || groupTo in ips) continue
+            val moved = key.copy(ip = groupTo)
+            if (moved !in waiting) waiting[moved] = value
+        }
+    }
 
     /** Forgets every command, as when the connection has gone. */
     fun clear() {

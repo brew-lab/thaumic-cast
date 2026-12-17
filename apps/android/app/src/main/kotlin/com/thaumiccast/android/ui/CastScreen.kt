@@ -53,6 +53,9 @@ interface CastActions : GroupActions {
     /** Adds back the room [removed] took out, at its level then. */
     fun undo(removed: CastNote.Removed)
 
+    /** Clears the line that a room was removed (its Dismiss). */
+    fun dismiss()
+
     /** Asks for the Local network permission. */
     fun allowNetwork()
 }
@@ -61,11 +64,13 @@ interface CastActions : GroupActions {
  * The app's one screen: a Card on the ground. Before a cast it holds the room picker, a line
  * saying why the last cast ended (or that no room is chosen), the line saying which chosen rooms
  * leave their Sonos groups, and Cast, which reads "Cast to {{count}} rooms" once rooms are
- * chosen, as the extension's cast bar does. During a cast it holds a line saying what the cast
- * is doing or what became of a room (with Undo after a removal, the extension's toast), Stop,
- * and the cast's [GroupVolume], --space-2 below Stop, as the extension's open CastTile puts its
- * GroupVolume after the head row that holds Stop (DESIGN.md C-casttile, M-groupvol). Without
- * the Local network permission the picker gives way to a note and a button that asks for it.
+ * chosen, as the extension's cast bar does. During a cast it holds "Starting…" until a room
+ * plays, Stop, and the cast's [GroupVolume], --space-2 below Stop, as the extension's open
+ * CastTile puts its GroupVolume after the head row that holds Stop (DESIGN.md C-casttile,
+ * M-groupvol). After it comes the line about what became of a room, as the tile's notes follow
+ * its GroupVolume: after a removal it is the extension's Toast, with Undo and Dismiss, which
+ * goes on the next action (M-toast). Without the Local network permission the picker gives way
+ * to a note and a button that asks for it.
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
@@ -115,11 +120,10 @@ fun CastScreen(
             } else if (!cast.live) {
                 RoomPicker(rooms, chosen, actions::toggle)
             }
-            val named = cast.rooms.firstOrNull()?.name.orEmpty()
+            val named = ListFormatter.getInstance().format(cast.rooms.map { it.name })
             val note = cast.note.takeIf { cast.phase == CastPhase.PLAYING }
             val status = when {
                 cast.phase == CastPhase.STARTING -> words.starting
-                note != null -> noteText(note, words)
                 cast.problem == CastProblem.CAST_FAILED -> words.errorCastFailed
                 cast.problem == CastProblem.PLAYBACK_FAILED -> words.errorPlaybackFailed
                 cast.problem == CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
@@ -128,21 +132,20 @@ fun CastScreen(
                 noRoomYet && present.isEmpty() -> words.errorNoSpeakersSelected
                 else -> null
             }
-            val warning = cast.problem != null || noRoomYet || note is CastNote.JoinFailed || note is CastNote.Left
             Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                status?.let { text ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Note(text, warning, Modifier.weight(1f))
-                        if (note is CastNote.Removed) DsButton(words.undo, { actions.undo(note) }, kind = ButtonKind.QUIET)
-                    }
-                }
+                status?.let { Note(it, cast.problem != null || noRoomYet) }
             }
             if (cast.live) {
                 // One group, --space-2 apart, as the open CastTile spaces its head row and its
                 // GroupVolume, inside the card's --space-4 rhythm.
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
                     DsButton(words.stopCast, actions::stop, Modifier.fillMaxWidth())
-                    GroupVolume(cast.rooms, cast.joining, rooms, levels, expanded, add, actions)
+                    GroupVolume(cast.rooms, cast.joining, cast.joinLevels, rooms, levels, expanded, add, actions)
+                }
+                // A failed join or a room still playing is a warning; a room that left is news.
+                val warning = note is CastNote.JoinFailed || note is CastNote.StillPlaying
+                Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                    note?.let { NoteLine(it, noteText(it, words), warning, actions) }
                 }
             } else {
                 if (networkAllowed) leavingLine(present.map { it.id }, rooms, words)?.let { Note(it, warning = false) }
@@ -153,10 +156,33 @@ fun CastScreen(
     }
 }
 
+/**
+ * The line about a room of the live cast: after a removal, the extension's Toast (M-toast), its
+ * words with Undo (A-button quiet sm) and Dismiss (IconButton sm, the x glyph); else the words.
+ */
+@Composable
+private fun NoteLine(note: CastNote, text: String, warning: Boolean, actions: CastActions) {
+    val words = words()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+        Note(text, warning, Modifier.weight(1f))
+        if (note is CastNote.Removed) {
+            // --gap-target apart (F-size): max(--space-3, --hit-min - --control-xs).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(maxOf(DsSpace.s3, DsSize.hitMin - DsSize.controlXs)),
+            ) {
+                DsButton(words.undo, { actions.undo(note) }, kind = ButtonKind.QUIET, small = true)
+                DsIconButton(DsGlyphs.x, words.dismiss, actions::dismiss)
+            }
+        }
+    }
+}
+
 /** What the screen says about [note]. */
 private fun noteText(note: CastNote, words: Words): String = when (note) {
     is CastNote.JoinFailed -> words.roomJoinFailed(name = ListFormatter.getInstance().format(note.rooms.map { it.name }))
     is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
+    is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
     is CastNote.Left -> when (note.reason) {
         LeftReason.SOURCE_CHANGED -> words.speakerRemovedSourceChanged(name = note.room.name)
         LeftReason.SPEAKER_STOPPED -> words.speakerRemovedSpeakerStopped(name = note.room.name)
