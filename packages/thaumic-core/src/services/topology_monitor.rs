@@ -53,6 +53,9 @@ const TRANSPORT_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// not wait out a whole SOAP timeout to say so.
 const KNOWN_SPEAKERS_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// The health reason while no speaker answers.
+const SPEAKERS_UNREACHABLE: &str = "speakers_unreachable";
+
 /// Current network health state with reason.
 #[derive(Debug, Clone)]
 pub struct NetworkHealthState {
@@ -482,93 +485,90 @@ impl TopologyMonitor {
     /// - Manages GENA subscriptions for all discovered speakers
     /// - Handles IP changes by re-subscribing
     /// - Responds to manual refresh requests
-    /// - Stops gracefully when the cancellation token is triggered
+    /// - Stops at once on [`Self::shutdown`], even part way through a refresh
     pub fn start_monitoring(self: Arc<Self>) {
-        let cancel_token = self.cancel_token.clone();
         let spawner = self.spawner.clone();
         spawner.spawn(async move {
-            // Wait for the server to bind its port, which the GENA callback URL needs. It may
-            // have bound already: a fast start binds before this task first runs.
-            tokio::select! {
-                _ = cancel_token.cancelled() => {
-                    log::info!("[TopologyMonitor] Cancelled while waiting for server");
-                    return;
-                }
-                _ = self.network.wait_until_bound() => {}
-            }
-
-            log::info!(
-                "[TopologyMonitor] GENA callback URL: {}",
-                self.network.gena_callback_url()
-            );
-
-            let mut interval =
-                tokio::time::interval(Duration::from_secs(self.topology_refresh_interval_secs));
-            // Keep at least one interval between full refreshes: a burst of topology
-            // events (each one iteration of this loop) must not leave a pile of missed
-            // ticks that then fire back to back.
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
-            loop {
-                let is_manual_refresh = tokio::select! {
-                    _ = cancel_token.cancelled() => {
-                        log::info!("[TopologyMonitor] Shutting down monitoring loop");
-                        break;
-                    }
-                    _ = interval.tick() => false,
-                    _ = self.refresh_notify.notified() => {
-                        log::info!("[TopologyMonitor] Manual refresh triggered");
-                        true
-                    }
-                };
-
-                // Check for IP changes (e.g., laptop moved networks, VPN up or down).
-                // Nothing is unsubscribed here: every existing subscription now
-                // holds a callback URL we no longer answer on, and the
-                // reconciliation below drops exactly those at the moment it can
-                // replace them — rather than leaving us with none at all if this
-                // refresh turns out to fail.
-                self.sync_local_ip(&self.known_speaker_ips());
-
-                // Manual refreshes (sync session join/unjoin, GENA topology events, a
-                // lost subscription) use the quick path that skips SSDP discovery (~5s)
-                // and goes straight to SOAP (~300ms). It reconciles subscriptions and
-                // cached state exactly like the full refresh, and deliberately leaves
-                // the periodic interval alone so a stream of topology events cannot
-                // keep pushing the full refresh out of reach.
-                // Falls back to full refresh if quick path fails (no known speakers, etc).
-                if is_manual_refresh {
-                    match self.quick_refresh_zone_groups().await {
-                        Ok(()) => {
-                            log::info!("[TopologyMonitor] Quick refresh succeeded");
-                            continue;
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "[TopologyMonitor] Quick refresh failed ({}), falling back to full refresh",
-                                e
-                            );
-                        }
-                    }
-                }
-
-                if let Err(e) = self.refresh_topology().await {
-                    match &e {
-                        ThaumicError::SpeakerNotFound(_) => {
-                            log::debug!("[TopologyMonitor] No speakers discovered");
-                        }
-                        // Said once, with the setting, when the speakers first
-                        // refused; every refresh after would only repeat it.
-                        _ if self.upnp_is_off() => {
-                            log::debug!("[TopologyMonitor] {}", e);
-                        }
-                        _ => {
-                            log::error!("[TopologyMonitor] {}", e);
-                        }
-                    }
-                }
-            }
+            // Wherever it is: a search takes seconds, and one that ends after the
+            // shutdown would go on to ask speakers and subscribe to them.
+            self.cancel_token.run_until_cancelled(self.monitor()).await;
+            log::info!("[TopologyMonitor] Monitoring stopped");
         });
+    }
+
+    /// The loop [`Self::start_monitoring`] runs, which never ends by itself.
+    async fn monitor(&self) {
+        // Wait for the server to bind its port, which the GENA callback URL needs. It may
+        // have bound already: a fast start binds before this task first runs.
+        self.network.wait_until_bound().await;
+
+        log::info!(
+            "[TopologyMonitor] GENA callback URL: {}",
+            self.network.gena_callback_url()
+        );
+
+        let mut interval =
+            tokio::time::interval(Duration::from_secs(self.topology_refresh_interval_secs));
+        // Keep at least one interval between full refreshes: a burst of topology
+        // events (each one iteration of this loop) must not leave a pile of missed
+        // ticks that then fire back to back.
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        loop {
+            let is_manual_refresh = tokio::select! {
+                _ = interval.tick() => false,
+                _ = self.refresh_notify.notified() => {
+                    log::info!("[TopologyMonitor] Manual refresh triggered");
+                    true
+                }
+            };
+
+            // Check for IP changes (e.g., laptop moved networks, VPN up or down).
+            // Nothing is unsubscribed here: every existing subscription now
+            // holds a callback URL we no longer answer on, and the
+            // reconciliation below drops exactly those at the moment it can
+            // replace them — rather than leaving us with none at all if this
+            // refresh turns out to fail.
+            self.sync_local_ip(&self.known_speaker_ips());
+
+            // Manual refreshes (sync session join/unjoin, GENA topology events, a
+            // lost subscription) use the quick path that skips SSDP discovery (~5s)
+            // and goes straight to SOAP (~300ms). It reconciles subscriptions and
+            // cached state exactly like the full refresh, and deliberately leaves
+            // the periodic interval alone so a stream of topology events cannot
+            // keep pushing the full refresh out of reach.
+            // Falls back to full refresh if quick path fails (no known speakers, etc).
+            if is_manual_refresh {
+                match self.quick_refresh_zone_groups().await {
+                    Ok(()) => {
+                        log::info!("[TopologyMonitor] Quick refresh succeeded");
+                        continue;
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "[TopologyMonitor] Quick refresh failed ({}), falling back to full refresh",
+                            e
+                        );
+                    }
+                }
+            }
+
+            if let Err(e) = self.refresh_topology().await {
+                match &e {
+                    ThaumicError::SpeakerNotFound(_) => {
+                        log::debug!("[TopologyMonitor] No speakers discovered");
+                    }
+                    // Said once, with the setting, when the speakers first
+                    // refused; every refresh after would only repeat it.
+                    _ if self.upnp_is_off() => {
+                        log::debug!("[TopologyMonitor] {}", e);
+                    }
+                    _ => {
+                        log::error!("[TopologyMonitor] {}", e);
+                    }
+                }
+            }
+        }
     }
 
     /// Performs a lightweight zone group refresh using a known speaker IP.
@@ -617,8 +617,13 @@ impl TopologyMonitor {
             .await
             .map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?;
         log::info!("[TopologyMonitor] {} groups found", snapshot.groups.len());
-        // A speaker answering means the household's UPnP switch is back on.
-        if self.upnp_is_off() {
+        // A speaker answering means that one can be reached, and that the
+        // household's UPnP switch is on.
+        let reason = self.network_health.read().reason.clone();
+        if matches!(
+            reason.as_deref(),
+            Some(SPEAKERS_UNREACHABLE | SPEAKERS_UPNP_DISABLED)
+        ) {
             self.set_network_health(NetworkHealth::Ok, None);
         }
         if snapshot.groups.is_empty() {
@@ -691,11 +696,11 @@ impl TopologyMonitor {
     ///
     /// A quick refresh under way when the search ends is finished, not
     /// dropped: it may be in the middle of moving subscriptions. One that
-    /// fails is only logged, as the groups are read next anyway.
+    /// fails is only logged, as the groups are read next anyway. Only shutdown
+    /// drops one, and it unsubscribes from everything then.
     ///
-    /// The first search of a run has no groups to refresh, so the known speakers
-    /// are asked for them. Only the first: [`Self::refresh_topology`] asks them
-    /// after any search that finds no room.
+    /// With no groups to refresh, as at the start of a run or after an outage,
+    /// the known speakers are asked for them.
     async fn find_speakers_following_regroups(&self) -> Vec<Speaker> {
         let found = Notify::new();
         let search = async {
@@ -703,9 +708,9 @@ impl TopologyMonitor {
             found.notify_one();
             speakers
         };
-        let first = self.topology_diff.lock().current().is_none();
+        let no_groups = self.sonos_state.groups.read().is_empty();
         let follow = async {
-            if first {
+            if no_groups {
                 tokio::select! {
                     biased;
                     _ = found.notified() => return,
@@ -931,7 +936,7 @@ impl TopologyMonitor {
         // Warn about potential VPN/firewall issues
         self.set_network_health(
             NetworkHealth::Degraded,
-            Some("speakers_unreachable".to_string()),
+            Some(SPEAKERS_UNREACHABLE.to_string()),
         );
     }
 
@@ -2035,30 +2040,38 @@ mod tests {
         (monitor, search_ends, dir)
     }
 
-    /// Proves: the first search of a run asks the speakers remembered from the
-    /// last one and has the groups before it ends, even when a speaker added
-    /// by hand does not answer.
+    /// Proves: a search with no groups shown, as at the start of a run or after
+    /// an outage, asks the remembered speakers and has the groups before it
+    /// ends, even when a speaker added by hand does not answer.
     #[tokio::test]
-    async fn the_first_search_asks_the_remembered_speakers() {
-        let sonos_state = Arc::new(SonosState::default());
-        let (monitor, search_ends, dir) =
-            create_returning_monitor(&[Ipv4Addr::new(192, 168, 1, 10)], &sonos_state);
-        ManualSpeakerConfig::add_ip_atomic(dir.path(), DEAD_IP.to_string()).unwrap();
-        // The monitoring loop picks our own address before each refresh.
-        monitor.sync_local_ip(&monitor.known_speaker_ips());
+    async fn a_search_with_no_groups_asks_the_remembered_speakers() {
+        use crate::sonos::test_fixtures::HT_HOUSEHOLD;
+        use crate::sonos::zone_groups::parse_household_topology;
 
-        let groups_first = async {
-            while sonos_state.groups.read().is_empty() {
-                tokio::task::yield_now().await;
+        for after_outage in [false, true] {
+            let sonos_state = Arc::new(SonosState::default());
+            let (monitor, search_ends, dir) =
+                create_returning_monitor(&[Ipv4Addr::new(192, 168, 1, 10)], &sonos_state);
+            ManualSpeakerConfig::add_ip_atomic(dir.path(), DEAD_IP.to_string()).unwrap();
+            if after_outage {
+                monitor.observe_household(parse_household_topology(HT_HOUSEHOLD), false);
             }
-            search_ends.notify_one();
-        };
-        let (refreshed, ()) = within("the groups before the search ends", async {
-            tokio::join!(monitor.refresh_topology(), groups_first)
-        })
-        .await;
+            // The monitoring loop picks our own address before each refresh.
+            monitor.sync_local_ip(&monitor.known_speaker_ips());
 
-        refreshed.unwrap();
+            let groups_first = async {
+                while sonos_state.groups.read().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                search_ends.notify_one();
+            };
+            let (refreshed, ()) = within("the groups before the search ends", async {
+                tokio::join!(monitor.refresh_topology(), groups_first)
+            })
+            .await;
+
+            refreshed.unwrap();
+        }
     }
 
     /// Proves: a remembered speaker that never answers does not hold up the
@@ -2150,6 +2163,8 @@ mod tests {
         assert!(monitor.refresh_topology().await.is_err());
         assert!(sonos_state.groups.read().is_empty());
 
+        // Nothing reported yet, so the answer alone shows that all is well.
+        sonos_state.transport_states.clear();
         *monitor.remembered_speaker_ips.write() = vec![Ipv4Addr::new(192, 168, 1, 10)];
         monitor.refresh_topology().await.unwrap();
 
@@ -2164,6 +2179,30 @@ mod tests {
                 (NetworkHealth::Ok, None),
             ]
         );
+    }
+
+    /// Proves: shutting down ends a search under way, so that nothing is asked
+    /// of the speakers afterwards.
+    #[tokio::test(start_paused = true)]
+    async fn shutting_down_ends_the_search() {
+        let sonos_state = Arc::new(SonosState::default());
+        let (monitor, search_ends) = create_searching_monitor(
+            vec![group("192.168.1.10", "RINCON_A")],
+            Arc::clone(&sonos_state),
+            Arc::new(CollectingEmitter::new()),
+        );
+        let monitor = Arc::new(monitor);
+        // Time is paused, so it only moves on once every task is waiting.
+        let settle = || tokio::time::sleep(Duration::from_secs(1));
+
+        monitor.network.set_port(49400);
+        Arc::clone(&monitor).start_monitoring();
+        settle().await;
+        within("the shutdown", monitor.shutdown()).await;
+        search_ends.notify_one();
+        settle().await;
+
+        assert!(sonos_state.groups.read().is_empty());
     }
 
     #[tokio::test]
