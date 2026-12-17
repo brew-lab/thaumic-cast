@@ -16,6 +16,7 @@ use crate::services::stream_coordinator::StreamCoordinator;
 use crate::sonos::gena::GenaSubscriptionManager;
 use crate::sonos::gena_parser;
 use crate::sonos::services::SonosService;
+use crate::sonos::types::TransportState;
 use crate::state::SonosState;
 
 /// Dependencies required for event processing.
@@ -105,7 +106,8 @@ impl GenaEventProcessor {
     ///   away from: acting on it would end the stream the speaker was just
     ///   given;
     /// - the household regrouping the cast's rooms while they keep playing
-    ///   it (the room leads its group with the cast's stream now, or follows
+    ///   it (the room leads its group with the cast's stream now, playing
+    ///   rather than stopped as a room is that left the group, or follows
     ///   another room of the cast): the sessions follow the new grouping and
     ///   the cast plays on (see [`StreamCoordinator::follow_regroup`]).
     ///
@@ -115,12 +117,22 @@ impl GenaEventProcessor {
     /// coordinator when the speaker has caught up with a switch.
     fn screen_source_changes(&self, ip: &str, events: Vec<SonosEvent>) -> Vec<SonosEvent> {
         let coordinator = &self.deps.stream_coordinator;
+        let stopped = events.iter().any(|event| {
+            matches!(
+                event,
+                SonosEvent::TransportState {
+                    speaker_ip,
+                    state: TransportState::Stopped,
+                    ..
+                } if speaker_ip == ip
+            )
+        });
         let mut kept = Vec::with_capacity(events.len());
         for event in events {
             match &event {
                 SonosEvent::SourceChanged { current_uri, .. }
                     if coordinator.is_superseded_echo(ip, current_uri)
-                        || coordinator.follow_regroup(ip, current_uri) =>
+                        || coordinator.follow_regroup(ip, current_uri, stopped) =>
                 {
                     continue;
                 }
@@ -234,7 +246,8 @@ impl GenaEventProcessor {
                     expected_uri
                 );
                 // Clean up playback session - speaker is no longer playing our stream
-                deps.stream_coordinator.handle_source_changed(speaker_ip);
+                deps.stream_coordinator
+                    .handle_source_changed(speaker_ip, current_uri);
             }
             SonosEvent::SubscriptionLost {
                 speaker_ip,

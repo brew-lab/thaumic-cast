@@ -2019,7 +2019,8 @@ async fn a_room_switched_to_other_music_leaves_the_sync_session() {
                 .fake
                 .subscription(&ip, SonosService::RenderingControl)
                 .is_some());
-            sys.coordinator().handle_source_changed(&ip);
+            sys.coordinator()
+                .handle_source_changed(&ip, "x-sonos-spotify:spotify%3atrack%3a1");
             for _ in 0..100 {
                 if sys
                     .fake
