@@ -303,6 +303,13 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   The room given the stream plays on at the group's pace and asks for it from the byte after the
   audio it holds, so its connect burst is as long as it is behind the old leader
   (`handover_catch_up_ms` in `api/stream.rs`); the usual head start would leave it short for good.
+- **A room added in the Sonos app**: after each topology read, `StreamCoordinator::follow_household`
+  looks for rooms in a cast leader's group that the cast has no session for. One that a fresh read a
+  second later still has there becomes a room of the cast, and clients hear `playbackStarted` for it.
+  Nothing is sent to the room, and when the cast stops it stays in the group. The second read keeps
+  out a room the companion has just removed, which Sonos lists in its old group for a moment. A cast
+  by an older client, which names a speaker for its whole group, gains no rooms. The same look ends
+  the session of a room taken out of the group that has stopped, whose own report may name no track.
 - **The extension**: the plan names the chosen rooms that leave their groups (`leaving`) and the
   unchosen rooms whose playing group's coordinator is chosen, whose music Sonos restarts from the
   top (`restarting`); the CastBar says both before Cast. `ADD_ROOMS` sends the new rooms the same
