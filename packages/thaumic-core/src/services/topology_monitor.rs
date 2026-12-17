@@ -28,7 +28,9 @@ use crate::context::{NetworkContext, NetworkError};
 use crate::error::{ThaumicError, ThaumicResult};
 use crate::events::{EventEmitter, NetworkEvent, NetworkHealth, SonosEvent, TopologyEvent};
 use crate::mdns_advertise::{self, MdnsAdvertiserHandle};
-use crate::protocol_constants::{SPEAKERS_UNREACHABLE, SPEAKERS_UPNP_DISABLED};
+use crate::protocol_constants::{
+    SPEAKERS_NOT_RESPONDING, SPEAKERS_UNREACHABLE, SPEAKERS_UPNP_DISABLED,
+};
 use crate::runtime::TokioSpawner;
 use crate::services::speaker_monitor::monitor::MemberChangeSink;
 use crate::services::speaker_monitor::topology_diff::summarize;
@@ -635,15 +637,29 @@ impl TopologyMonitor {
             ));
         }
         // A speaker answering means that one can be reached, and that the
-        // household's UPnP switch is on.
+        // household's UPnP switch is on. It does not show that events arrive.
         let reason = self.network_health.read().reason.clone();
-        if matches!(
-            reason.as_deref(),
-            Some(SPEAKERS_UNREACHABLE | SPEAKERS_UPNP_DISABLED)
-        ) {
+        let cleared = match reason.as_deref() {
+            Some(SPEAKERS_NOT_RESPONDING) => !self.events_are_missing(),
+            Some(_) => true,
+            None => false,
+        };
+        if cleared {
             self.set_network_health(NetworkHealth::Ok, None);
         }
         Ok(snapshot)
+    }
+
+    /// Whether we hold subscriptions, and yet no speaker has ever reported what
+    /// it is doing.
+    fn events_are_missing(&self) -> bool {
+        let subscribed = [
+            SonosService::AVTransport,
+            SonosService::GroupRenderingControl,
+        ]
+        .into_iter()
+        .any(|service| !self.gena_manager.get_subscribed_ips(service).is_empty());
+        subscribed && self.sonos_state.transport_states.is_empty()
     }
 
     /// Stores and broadcasts the groups [`Self::read_groups`] returned, and
@@ -927,7 +943,7 @@ impl TopologyMonitor {
             );
             self.set_network_health(
                 NetworkHealth::Degraded,
-                Some("speakers_not_responding".to_string()),
+                Some(SPEAKERS_NOT_RESPONDING.to_string()),
             );
         } else if has_groups && !transport_states_empty {
             // Everything is working - set health to Ok
@@ -1007,7 +1023,7 @@ impl TopologyMonitor {
                 // Discovery worked but communication failed - this is the VPN/firewall scenario
                 self.set_network_health(
                     NetworkHealth::Degraded,
-                    Some("speakers_not_responding".to_string()),
+                    Some(SPEAKERS_NOT_RESPONDING.to_string()),
                 );
                 Err(e.into())
             }
@@ -2096,6 +2112,34 @@ mod tests {
             let again = monitor.refresh_notify.notified();
             let again = tokio::time::timeout(Duration::from_secs(1), again).await;
             assert_eq!(again.is_ok(), asked);
+        }
+    }
+
+    /// Proves: an answer ends "not responding" at once, as after a VPN goes off,
+    /// unless it was reported for events that still do not arrive.
+    #[tokio::test]
+    async fn an_answer_ends_not_responding_unless_events_are_missing() {
+        for events_missing in [false, true] {
+            let sonos_state = Arc::new(SonosState::default());
+            let monitor = create_monitor(
+                vec![group("192.168.1.10", "RINCON_A")],
+                sonos_state,
+                Arc::new(CollectingEmitter::new()),
+            );
+            if events_missing {
+                monitor
+                    .gena_manager
+                    .insert_for_test("192.168.1.10", SonosService::AVTransport);
+            }
+            monitor.set_network_health(
+                NetworkHealth::Degraded,
+                Some(SPEAKERS_NOT_RESPONDING.to_string()),
+            );
+
+            monitor.read_groups("192.168.1.10").await.unwrap();
+
+            let reason = monitor.get_network_health().reason;
+            assert_eq!(reason.is_some(), events_missing);
         }
     }
 
