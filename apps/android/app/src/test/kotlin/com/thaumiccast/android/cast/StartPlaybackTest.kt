@@ -51,4 +51,27 @@ class StartPlaybackTest {
         assertEquals("GET_MUTE", askMute)
         assertJson("""{"ip": "10.0.0.2"}""", askMutePayload)
     }
+
+    @Test
+    fun `a superseded move's rooms that played, other than those kept, are strays`() {
+        val results = JSONArray(
+            """
+            [
+              {"speakerIp": "10.0.0.3", "success": true},
+              {"speakerIp": "10.0.0.4", "success": false, "error": "Coordinator failed to start"},
+              {"speakerIp": "10.0.0.2", "success": true},
+              {"speakerIp": "10.0.0.3", "success": true},
+              {"success": true}
+            ]
+            """,
+        )
+        assertEquals(listOf("10.0.0.3"), strayIps(results, setOf("10.0.0.2", "10.0.0.5")))
+        assertEquals(listOf("10.0.0.3", "10.0.0.2"), strayIps(results, emptySet()))
+    }
+
+    @Test
+    fun `no results means no strays`() {
+        assertEquals(emptyList<String>(), strayIps(null, emptySet()))
+        assertEquals(emptyList<String>(), strayIps(JSONArray(), setOf("10.0.0.2")))
+    }
 }
