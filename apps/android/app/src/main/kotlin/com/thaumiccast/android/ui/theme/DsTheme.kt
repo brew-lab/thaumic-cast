@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -268,15 +269,25 @@ fun Modifier.controlSurface(
     }
 }
 
-/** A packages/ui glyph ([DsGlyphs]) stroked in [color] at `--icon-stroke` times [weight]. */
+/**
+ * A packages/ui glyph ([DsGlyphs]) stroked in [color] at `--icon-stroke` times [weight], or, for
+ * a glyph packages/ui fills (its KDoc says so), [filled] with it.
+ */
 @Composable
-fun Glyph(paths: List<String>, color: Color, size: Dp, modifier: Modifier = Modifier, weight: Float = 1f) {
+fun Glyph(
+    paths: List<String>,
+    color: Color,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    weight: Float = 1f,
+    filled: Boolean = false,
+) {
     val parsed = remember(paths) { paths.map { PathParser().parsePathString(it).toPath() } }
     Canvas(modifier.size(size)) {
         val k = this.size.minDimension / 24f
-        val stroke = Stroke(DsMotion.ICON_STROKE * weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val style = if (filled) Fill else Stroke(DsMotion.ICON_STROKE * weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
         scale(k, k, pivot = Offset.Zero) {
-            parsed.forEach { drawPath(it, color, style = stroke) }
+            parsed.forEach { drawPath(it, color, style = style) }
         }
     }
 }

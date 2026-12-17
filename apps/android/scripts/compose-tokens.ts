@@ -52,7 +52,15 @@ const RES = join(ROOT, 'app/src/main/res');
 const SELF = 'apps/android/scripts/compose-tokens.ts';
 
 /** The glyphs the app draws. */
-export const APP_GLYPHS = ['check', 'warning', 'volume', 'volume-off'] as const;
+export const APP_GLYPHS = [
+  'check',
+  'warning',
+  'volume',
+  'volume-off',
+  'stop',
+  'plus',
+  'chevron-down',
+] as const;
 
 /** A colour scheme. */
 export type Theme = 'light' | 'dark';
@@ -346,7 +354,8 @@ object DsMotion {
 }
 
 /**
- * One glyph node as SVG path data: a `path` as it is, a `line` as the path that draws it.
+ * One glyph node as SVG path data: a `path` as it is, a `line` or a `rect` (with an optional
+ * `rx`) as the path that draws it.
  * @param glyph - The glyph's name, for the error
  * @param tag - The node's element
  * @param attrs - Its attributes
@@ -362,7 +371,19 @@ export function pathData(
     const { x1, y1, x2, y2 } = attrs;
     if ([x1, y1, x2, y2].every((v) => v !== undefined)) return `M${x1} ${y1} ${x2} ${y2}`;
   }
-  throw new Error(`${glyph}: only paths and lines are ported`);
+  if (tag === 'rect') {
+    const [x, y, w, h] = [attrs.x, attrs.y, attrs.width, attrs.height].map(Number);
+    const r = Math.min(Number(attrs.rx ?? 0), w! / 2, h! / 2);
+    if ([x, y, w, h, r].every((v) => Number.isFinite(v))) {
+      if (r === 0) return `M${x} ${y}h${w}v${h}h${-w!}z`;
+      const arc = (dx: number, dy: number): string => `a${r} ${r} 0 0 1 ${dx} ${dy}`;
+      return (
+        `M${x! + r} ${y}h${w! - 2 * r}${arc(r, r)}v${h! - 2 * r}${arc(-r, r)}` +
+        `h${-(w! - 2 * r)}${arc(-r, -r)}v${-(h! - 2 * r)}${arc(r, -r)}z`
+      );
+    }
+  }
+  throw new Error(`${glyph}: only paths, lines and rects are ported`);
 }
 
 /**
@@ -372,10 +393,14 @@ export function pathData(
 function glyphBlock(): string {
   const entries = APP_GLYPHS.map((name) => {
     const glyph = GLYPHS[name] as {
+      filled?: boolean;
       nodes: readonly (readonly [string, Readonly<Record<string, string>>])[];
     };
     const paths = glyph.nodes.map(([tag, attrs]) => `"${pathData(name, tag, attrs)}"`);
-    return `    /** Lucide \`${name}\` (ISC), as packages/ui draws it. */\n    val ${camel(name)} = listOf(${paths.join(', ')})`;
+    const doc = glyph.filled
+      ? `packages/ui's \`${name}\`, filled: draw it with \`filled = true\`.`
+      : `Lucide \`${name}\` (ISC), as packages/ui draws it.`;
+    return `    /** ${doc} */\n    val ${camel(name)} = listOf(${paths.join(', ')})`;
   });
   return `/** SVG path data of the glyphs the app draws, on a 24-unit grid, stroked (DESIGN.md F-icons). */
 object DsGlyphs {
