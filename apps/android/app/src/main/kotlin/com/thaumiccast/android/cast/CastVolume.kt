@@ -1,6 +1,8 @@
 package com.thaumiccast.android.cast
 
 import android.os.SystemClock
+import android.util.Log
+import com.thaumiccast.android.core.TAG
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -163,29 +165,34 @@ object CastVolume {
     val flow: StateFlow<CastLevel> = current.asStateFlow()
 
     /**
-     * Sets the level to [volume] (clamped to 0-[MAX]), and unmutes a muted room.
+     * Sets the level to [volume] (clamped to 0-[MAX]), and unmutes a muted room. [from] names
+     * the control in the log.
      *
      * @return false, with nothing sent, when no room plays, its output is fixed, its level is
      *   not known yet, or there is no connection to send it on.
      */
-    fun set(volume: Int): Boolean = change { tracker.set(volume, it) }
+    fun set(volume: Int, from: String): Boolean = change("volume: $volume from $from") { tracker.set(volume, it) }
 
     /**
-     * Moves the level one [STEP] up ([raise]) or down, and unmutes a muted room.
+     * Moves the level one [STEP] up ([raise]) or down, and unmutes a muted room. [from] names
+     * the control in the log.
      * @return false as for [set].
      */
-    fun step(raise: Boolean): Boolean = change { tracker.step(raise, it) }
+    fun step(raise: Boolean, from: String): Boolean =
+        change("volume: ${if (raise) "up" else "down"} from $from") { tracker.step(raise, it) }
 
     /**
-     * Mutes ([muted]) or unmutes the room.
+     * Mutes ([muted]) or unmutes the room. [from] names the control in the log.
      *
      * @return false, with nothing sent, when no room plays, its output is fixed, or there is no
      *   connection to send it on.
      */
-    fun setMuted(muted: Boolean): Boolean = change { tracker.setMute(muted, it) }
+    fun setMuted(muted: Boolean, from: String): Boolean =
+        change("mute: ${if (muted) "on" else "off"} from $from") { tracker.setMute(muted, it) }
 
     /** Mutes the room if it plays unmuted, else unmutes it. @return false as for [setMuted]. */
-    fun toggleMuted(): Boolean = change { tracker.setMute(!tracker.level.muted, it) }
+    fun toggleMuted(from: String): Boolean =
+        change("mute: toggle from $from") { tracker.setMute(!tracker.level.muted, it) }
 
     /** Carries changes to core through [next]; null for none. */
     internal fun attach(next: LevelSender?) = synchronized(lock) { sender = next }
@@ -194,10 +201,16 @@ object CastVolume {
     internal fun track(ip: String, fixed: Boolean) = publish { tracker.track(ip, fixed) }
 
     /** Core reported [ip]'s level ([fixed] null when it did not say). */
-    internal fun heard(ip: String, volume: Int, fixed: Boolean?) = publish { tracker.heard(ip, volume, fixed) }
+    internal fun heard(ip: String, volume: Int, fixed: Boolean?) = publish {
+        Log.i(TAG, "volume: $ip reports $volume")
+        tracker.heard(ip, volume, fixed)
+    }
 
     /** Core reported whether [ip] is muted. */
-    internal fun heardMute(ip: String, muted: Boolean) = publish { tracker.heardMute(ip, muted) }
+    internal fun heardMute(ip: String, muted: Boolean) = publish {
+        Log.i(TAG, "mute: $ip reports ${if (muted) "on" else "off"}")
+        tracker.heardMute(ip, muted)
+    }
 
     /** The cast ended. */
     internal fun ended() = synchronized(lock) {
@@ -206,9 +219,11 @@ object CastVolume {
         current.value = tracker.level
     }
 
-    private fun change(action: (LevelSender) -> Boolean): Boolean = synchronized(lock) {
-        val to = sender ?: return false
-        action(to).also { current.value = tracker.level }
+    private fun change(what: String, action: (LevelSender) -> Boolean): Boolean = synchronized(lock) {
+        val to = sender
+        val sent = to != null && action(to).also { current.value = tracker.level }
+        Log.i(TAG, if (sent) what else "$what, refused")
+        sent
     }
 
     private fun publish(action: () -> Unit) = synchronized(lock) {

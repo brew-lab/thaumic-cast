@@ -163,16 +163,16 @@ internal class CastMediaSession(private val context: Context, private val stop: 
 
         override fun onSetVolumeTo(volume: Int) {
             // Refused (no level yet, or no connection): the slider goes back.
-            if (!CastVolume.set(volume)) currentVolume = CastVolume.flow.value.volume ?: 0
+            if (!CastVolume.set(volume, "the volume panel or media card")) currentVolume = CastVolume.flow.value.volume ?: 0
         }
 
         override fun onAdjustVolume(direction: Int) {
             when (direction) {
-                AudioManager.ADJUST_RAISE -> CastVolume.step(raise = true)
-                AudioManager.ADJUST_LOWER -> CastVolume.step(raise = false)
-                AudioManager.ADJUST_MUTE -> CastVolume.setMuted(true)
-                AudioManager.ADJUST_UNMUTE -> CastVolume.setMuted(false)
-                AudioManager.ADJUST_TOGGLE_MUTE -> CastVolume.toggleMuted()
+                AudioManager.ADJUST_RAISE -> CastVolume.step(raise = true, KEY)
+                AudioManager.ADJUST_LOWER -> CastVolume.step(raise = false, KEY)
+                AudioManager.ADJUST_MUTE -> CastVolume.setMuted(true, KEY)
+                AudioManager.ADJUST_UNMUTE -> CastVolume.setMuted(false, KEY)
+                AudioManager.ADJUST_TOGGLE_MUTE -> CastVolume.toggleMuted(KEY)
                 // ADJUST_SAME opens the panel.
             }
         }
@@ -182,5 +182,8 @@ internal class CastMediaSession(private val context: Context, private val stop: 
         const val SESSION_TAG = "thaumic-cast"
         const val ACTION_STOP = "stop"
         const val RECLAIM_DELAY_MS = 1_000L
+
+        /** The volume keys, or the panel's mute; Android does not say which. */
+        const val KEY = "a volume key"
     }
 }

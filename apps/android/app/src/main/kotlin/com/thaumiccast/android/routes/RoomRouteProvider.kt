@@ -222,11 +222,11 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     override fun onSetRouteVolume(requestId: Long, routeId: String, volume: Int) {
         // Only the cast's room has a slider.
         val room = roomOf(routeId) ?: return
-        if (room.id != CastState.flow.value.room?.id || !CastVolume.set(volume)) republish()
+        if (room.id != CastState.flow.value.room?.id || !CastVolume.set(volume, "the switcher's room slider")) republish()
     }
 
     override fun onSetSessionVolume(requestId: Long, sessionId: String, volume: Int) {
-        if (!CastVolume.set(volume)) republish()
+        if (!CastVolume.set(volume, "the switcher's slider")) republish()
     }
 
     /**
