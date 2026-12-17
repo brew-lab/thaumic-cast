@@ -57,6 +57,7 @@ pub(crate) struct OldGroup {
     /// Whether the room stayed in that group for the cast: it is the cast's
     /// coordinator, or one of its rooms that were already grouped with it.
     /// Such a room goes nowhere when the cast stops: the group is still there.
+    /// So does a room the household put in the cast's group while it played.
     pub kept: bool,
 }
 
@@ -101,14 +102,15 @@ pub(crate) enum PlanError {
 
 /// One Sonos group seen as rooms.
 #[derive(Debug, Clone)]
-struct GroupRooms {
-    coordinator_uuid: String,
+pub(crate) struct GroupRooms {
+    /// The player UUID of the group's coordinator.
+    pub coordinator_uuid: String,
     /// The group's rooms, its coordinator's first.
-    rooms: Vec<RoomRef>,
+    pub rooms: Vec<RoomRef>,
 }
 
 /// The household's groups as rooms, satellites folded into their primaries.
-fn group_rooms(groups: &[ZoneGroup]) -> Vec<GroupRooms> {
+pub(crate) fn group_rooms(groups: &[ZoneGroup]) -> Vec<GroupRooms> {
     let mut out: Vec<GroupRooms> = groups
         .iter()
         .map(|group| GroupRooms {

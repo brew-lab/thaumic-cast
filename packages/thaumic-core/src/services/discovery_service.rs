@@ -68,6 +68,7 @@ impl DiscoveryService {
         mdns_advertiser: MdnsAdvertiserHandle,
         member_changes: Option<MemberChangeSink>,
     ) -> Self {
+        let casts = Arc::clone(&stream_coordinator);
         let topology_monitor = Arc::new(TopologyMonitor::new(
             sonos,
             Arc::clone(&gena_manager),
@@ -81,6 +82,7 @@ impl DiscoveryService {
                 spawner: spawner.clone(),
                 mdns_advertiser,
                 member_changes,
+                on_groups: Some(Arc::new(move || casts.follow_household())),
             },
             arbiter,
         ));

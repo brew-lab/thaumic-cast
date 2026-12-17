@@ -39,7 +39,7 @@ use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionStore,
 };
 use super::regroup::{plan_regroup, OldGroup, RoomRef};
-use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, SyncGroupManager};
+use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager};
 use super::volume_router::VolumeRouter;
 
 mod continuation;
@@ -300,6 +300,11 @@ impl AudioSink for LateBoundSink {
 /// at this rate or the jitter buffer fills faster than it drains.
 const CAPTURE_PACKET_DURATION_MS: u32 = 10;
 
+/// How long after a room is first seen to have joined or left a cast's group
+/// it is looked for again before that counts. Sonos lists a room in the group it
+/// has just left for a few hundred ms.
+const HOUSEHOLD_CONFIRM: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// How long [`StreamCoordinator::clear_all`] spends on speaker calls in all:
 /// reading the grouping, stopping every speaker and putting rooms back.
 const CLEAR_ALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
@@ -450,10 +455,14 @@ pub struct StreamCoordinator {
     /// Where a PCM handoff's watch runs, off the streaming runtime (see
     /// [`Self::set_control_runtime`]); the current runtime when unset.
     control_runtime: Option<tokio::runtime::Handle>,
-    /// For an older client's synced cast, per stream: each speaker it named
-    /// and the other rooms of its group that the cast plays too, which that
-    /// client has no row for (see [`Self::start_playback_multi`]).
+    /// The streams cast by an older client, which names speakers and not
+    /// rooms. For its synced cast, each speaker it named and the other rooms
+    /// of its group that the cast plays too, which that client has no row for
+    /// (see [`Self::start_playback_multi`]); empty for any other.
     legacy_extras: Mutex<HashMap<String, HashMap<String, Vec<String>>>>,
+    /// The look at the casts' groups under way, and whether the grouping was
+    /// read again during it (see [`Self::follow_household`]).
+    household_look: Mutex<Option<bool>>,
 }
 
 impl StreamCoordinator {
@@ -496,6 +505,7 @@ impl StreamCoordinator {
             continuations: continuation::Continuations::default(),
             control_runtime: None,
             legacy_extras: Mutex::new(HashMap::new()),
+            household_look: Mutex::new(None),
         }
     }
 
@@ -1239,7 +1249,11 @@ impl StreamCoordinator {
             plan.join.iter().partition(|join| !starting(&join.room));
         for join in gone {
             self.sync_group
-                .drop_regrouped_room(stream_id, &join.room.ip)
+                .drop_regrouped_room(
+                    stream_id,
+                    &join.room.ip,
+                    SpeakerRemovalReason::SourceChanged,
+                )
                 .await;
             by_room.push((
                 join.room.uuid.clone(),
@@ -1358,6 +1372,14 @@ impl StreamCoordinator {
         };
         let codec = stream_state.codec;
         let audio_format = stream_state.audio_format;
+        // A cast that plays already was classed when it started: its resume
+        // may name no rooms.
+        if !self.sessions.has_sessions_for_stream(stream_id) {
+            self.legacy_extras
+                .lock()
+                .entry(stream_id.to_string())
+                .or_default();
+        }
 
         let (stream_url, artwork_url) = self.speaker_urls(stream_id, speaker_ips, artwork_url);
         let artwork_url = artwork_url.as_str();
@@ -1967,6 +1989,57 @@ impl StreamCoordinator {
             });
         }
         true
+    }
+
+    /// Follows what someone did to the casts' groups in the Sonos app: a room
+    /// added to one becomes a room of the cast, and one taken out leaves it
+    /// (see `SyncGroupManager::follow_household`). Called each time the
+    /// household's grouping has been read; what is found is looked for again
+    /// [`HOUSEHOLD_CONFIRM`] later and acted on if it still holds. One look
+    /// runs at a time, so a room the companion has taken out since an earlier
+    /// one is never brought back by it.
+    ///
+    /// A cast by an older client is left as it is: it names a speaker for its
+    /// whole Sonos group, so removing the speaker has to stop the group, not
+    /// hand the cast to a room that client does not know it has.
+    pub fn follow_household(self: &Arc<Self>) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut look = self.household_look.lock();
+        if let Some(again) = look.as_mut() {
+            *again = true;
+            return;
+        }
+        let Some((joined, departed)) = self.household_changes() else {
+            return;
+        };
+        *look = Some(false);
+        drop(look);
+        let coordinator = Arc::clone(self);
+        runtime.spawn(async move {
+            tokio::time::sleep(HOUSEHOLD_CONFIRM).await;
+            coordinator
+                .sync_group
+                .follow_household(&joined, &departed)
+                .await;
+            let again = coordinator.household_look.lock().take();
+            if again == Some(true) {
+                coordinator.follow_household();
+            }
+        });
+    }
+
+    /// The rooms that joined and that left a cast's group, by the grouping as
+    /// last read; `None` when there are none.
+    fn household_changes(&self) -> Option<(Vec<JoinedRoom>, Vec<PlaybackSession>)> {
+        let groups = self.sonos_state.groups.read().clone();
+        let mut joined = self.sync_group.joined_rooms(&groups);
+        let mut departed = self.sync_group.departed_rooms(&groups);
+        let older = self.legacy_extras.lock();
+        joined.retain(|room| !older.contains_key(&room.stream_id));
+        departed.retain(|room| !older.contains_key(&room.stream_id));
+        (!joined.is_empty() || !departed.is_empty()).then_some((joined, departed))
     }
 
     /// Handles a source change event for a speaker.

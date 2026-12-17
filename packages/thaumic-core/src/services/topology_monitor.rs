@@ -81,7 +81,12 @@ pub struct TopologyMonitorConfig {
     /// Where household changes concerning a speaker fetching one of our
     /// streams are sent, for its timeline in the speaker monitor.
     pub member_changes: Option<MemberChangeSink>,
+    /// Called each time the household's groups have been read and stored.
+    pub on_groups: Option<GroupsHook>,
 }
+
+/// What to call when the household's groups have been read.
+pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
 
 /// Clamps a topology refresh interval to a period `tokio::time::interval` accepts.
 ///
@@ -299,6 +304,8 @@ pub struct TopologyMonitor {
     topology_diff: Mutex<TopologyDiff>,
     /// Where household changes concerning a fetching speaker are sent.
     member_changes: Option<MemberChangeSink>,
+    /// Called each time the household's groups have been read and stored.
+    on_groups: Option<GroupsHook>,
     /// The address mDNS was last registered at, to tell when it must move.
     advertised_ip: Mutex<String>,
     /// The last detection failure reported, so it is logged on change only.
@@ -344,6 +351,7 @@ impl TopologyMonitor {
             remembered_speaker_ips: RwLock::new(Vec::new()),
             topology_diff: Mutex::new(TopologyDiff::new()),
             member_changes: config.member_changes,
+            on_groups: config.on_groups,
             advertised_ip,
             detection_failure: Mutex::new(None),
         }
@@ -1209,6 +1217,10 @@ impl TopologyMonitor {
         let coordinator_ips: HashSet<String> =
             groups.iter().map(|g| g.coordinator_ip.clone()).collect();
 
+        if let Some(on_groups) = &self.on_groups {
+            on_groups();
+        }
+
         // Clean up stale state entries for speakers that left the network
         self.sonos_state.cleanup_stale_entries(current_speaker_ips);
 
@@ -1665,6 +1677,7 @@ mod tests {
                 spawner: TokioSpawner::new(tokio::runtime::Handle::current()),
                 mdns_advertiser: crate::mdns_advertise::advertiser_handle(),
                 member_changes: None,
+                on_groups: None,
             },
             arbiter,
         )

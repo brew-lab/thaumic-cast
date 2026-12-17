@@ -1,0 +1,250 @@
+//! A room added to a cast's Sonos group in the Sonos app, end to end: the
+//! fake household is regrouped, the topology refreshed, and the room must
+//! become a room of the cast, which can carry it on, be taken out of it, and
+//! keeps the grouping the household made when the cast stops.
+
+use std::time::Duration;
+
+use crate::events::StreamEvent;
+use crate::services::GroupRole;
+use crate::sonos::types::TransportState;
+
+use super::harness::{within, TestSystem};
+
+/// Longer than a room is watched before it counts as added.
+const PAST_CONFIRM: Duration = Duration::from_millis(1600);
+
+/// A household of Kitchen, Office and Den, with a cast in Kitchen.
+async fn cast_in_kitchen() -> (TestSystem, String) {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen", "Office", "Den"])
+        .build()
+        .await;
+    let stream = sys.new_stream();
+    let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    (sys, stream)
+}
+
+/// Adds `room` to Kitchen's group in the Sonos app and waits until the
+/// clients hear that it plays the cast.
+async fn add_in_sonos_app(sys: &TestSystem, stream: &str, room: &str) {
+    sys.fake.regroup_externally(room, "Kitchen");
+    sys.refresh_topology().await;
+    let ip = sys.ip(room);
+    sys.events
+        .wait_for_stream(|event| {
+            matches!(event, StreamEvent::PlaybackStarted { stream_id, speaker_ip, .. }
+                if stream_id == stream && *speaker_ip == ip)
+        })
+        .await;
+}
+
+/// Proves: the room is recorded as following the cast's leader, nothing is
+/// sent to it to make it play, and the clients hear of it once.
+#[tokio::test]
+async fn a_room_added_in_the_sonos_app_is_a_room_of_the_cast() {
+    within("room added", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+
+        let office = sys.session(&stream, "Office").expect("a room of the cast");
+        assert_eq!(office.role, GroupRole::Slave);
+        assert_eq!(office.coordinator_ip, Some(sys.ip("Kitchen")));
+        let ip = sys.ip("Office");
+        for action in ["SetAVTransportURI", "Play", "SetVolume"] {
+            assert!(
+                !sys.fake.calls_for(&ip).iter().any(|c| c.is(&ip, action)),
+                "{action} sent to Office\n{}",
+                sys.fake.format_log()
+            );
+        }
+
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        let started = sys
+            .events
+            .stream_events()
+            .into_iter()
+            .filter(|e| matches!(e, StreamEvent::PlaybackStarted { speaker_ip, .. } if *speaker_ip == ip))
+            .count();
+        assert_eq!(started, 1);
+        assert!(sys.session(&stream, "Den").is_none());
+    })
+    .await;
+}
+
+/// Proves: when the only room the cast was started in leaves the group, the
+/// room added in the Sonos app may fetch the stream and carries the cast on.
+#[tokio::test]
+async fn an_added_room_carries_the_cast_on_when_its_leader_leaves() {
+    within("leader leaves an added room", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        let office = sys.ip("Office");
+        assert!(sys
+            .coordinator()
+            .allowed_reader_ips(&stream)
+            .contains(&office));
+
+        sys.fake.make_standalone_externally("Kitchen");
+        sys.refresh_topology().await;
+        sys.fake
+            .notify_av_transport(&office, TransportState::Playing, &sys.speaker_uri(&stream))
+            .await;
+
+        let session = sys.session(&stream, "Office").expect("still in the cast");
+        assert_eq!(session.role, GroupRole::Coordinator);
+        assert!(sys.session(&stream, "Kitchen").is_none());
+        assert!(sys.coordinator().get_stream(&stream).is_some());
+
+        // Kitchen was taken away from it, so a stop does not join the two again.
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+        assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Kitchen");
+    })
+    .await;
+}
+
+/// Proves: stopping the cast leaves the group as the household made it, even
+/// when the cast had taken its leader out of another group.
+#[tokio::test]
+async fn stopping_keeps_the_group_the_household_made() {
+    within("stop with an added room", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .groups(&[&["Den", "Kitchen"], &["Office"]])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        add_in_sonos_app(&sys, &stream, "Office").await;
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert!(sys.sessions().is_empty());
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
+        assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Kitchen");
+    })
+    .await;
+}
+
+/// Proves: a room that was added and then removed by the client leaves the
+/// group and stays out of the cast, even when a refresh made just before
+/// still had it in the group.
+#[tokio::test]
+async fn a_removed_room_does_not_come_back() {
+    within("remove an added room", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        let office = sys.ip("Office");
+        let before = sys.services.sonos_state.groups.read().clone();
+
+        let stopped = sys
+            .coordinator()
+            .stop_playback_speaker(&stream, &office, None)
+            .await;
+        assert_eq!(stopped, vec![office.clone()]);
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+
+        // What a read in the moment after would still say.
+        *sys.services.sonos_state.groups.write() = before;
+        sys.coordinator().follow_household();
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(sys.session(&stream, "Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Proves: a cast by an older client, which names a speaker for its whole
+/// group, gains no rooms that client does not know of.
+#[tokio::test]
+async fn an_older_clients_cast_gains_no_rooms() {
+    within("older client", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .groups(&[&["Kitchen", "Den"], &["Office"]])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start(&stream, &["Kitchen"], false).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.regroup_externally("Office", "Kitchen");
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert_eq!(sys.sessions().len(), 1);
+    })
+    .await;
+}
+
+/// Proves: with two added rooms, the one that follows the room taking over
+/// from the leader stays in its group when the cast stops.
+#[tokio::test]
+async fn added_rooms_stay_grouped_after_the_leader_changed() {
+    within("stop after a handover between added rooms", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        add_in_sonos_app(&sys, &stream, "Den").await;
+
+        sys.fake.make_standalone_externally("Kitchen");
+        sys.refresh_topology().await;
+        let leader = sys.fake.coordinator_name_of("Den");
+        assert_ne!(leader, "Kitchen");
+        assert_eq!(sys.fake.coordinator_name_of("Office"), leader);
+        sys.fake
+            .notify_av_transport(
+                &sys.ip(&leader),
+                TransportState::Playing,
+                &sys.speaker_uri(&stream),
+            )
+            .await;
+        assert_eq!(sys.sessions().len(), 2);
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(sys.fake.coordinator_name_of("Den"), leader);
+        assert_eq!(sys.fake.coordinator_name_of("Office"), leader);
+    })
+    .await;
+}
+
+/// Proves: a room taken out in the Sonos app that reports only that it
+/// stopped, naming no track, leaves the cast, and can be added again.
+#[tokio::test]
+async fn a_room_taken_out_and_added_again_is_back_in_the_cast() {
+    within("out and in again", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        let office = sys.ip("Office");
+
+        sys.fake.make_standalone_externally("Office");
+        sys.refresh_topology().await;
+        sys.fake
+            .notify_av_transport(&office, TransportState::Stopped, "")
+            .await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(sys.session(&stream, "Kitchen").is_some());
+
+        sys.fake.regroup_externally("Office", "Kitchen");
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_some());
+    })
+    .await;
+}
+
+/// Proves: a room Sonos has handed the stream, which has not reported it
+/// yet, is not taken for one that left.
+#[tokio::test]
+async fn a_room_taking_over_is_not_taken_for_one_that_left() {
+    within("slow handover", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        sys.fake.make_standalone_externally("Kitchen");
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_some());
+    })
+    .await;
+}

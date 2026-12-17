@@ -29,7 +29,7 @@ use crate::utils::now_millis;
 use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionKey, PlaybackSessionStore,
 };
-use super::regroup::{plan_restore, Leaving, OldGroup};
+use super::regroup::{group_rooms, plan_restore, Leaving, OldGroup, RoomRef};
 use super::stream_coordinator::StartLevels;
 
 /// Why [`SyncGroupManager::read_groups`] has no fresh grouping.
@@ -415,16 +415,173 @@ impl SyncGroupManager {
         }
     }
 
+    /// The rooms `groups` has in a group that a room leading a cast leads,
+    /// which that cast has no session for: someone added them in the Sonos
+    /// app, and they play the cast.
+    pub(crate) fn joined_rooms(&self, groups: &[ZoneGroup]) -> Vec<JoinedRoom> {
+        let mut joined = Vec::new();
+        for group in group_rooms(groups) {
+            let Some(leader) = group
+                .rooms
+                .iter()
+                .find(|room| room.uuid == group.coordinator_uuid)
+                .and_then(|room| self.sessions.get_by_speaker_ip(&room.ip))
+                .filter(|session| session.role == GroupRole::Coordinator)
+            else {
+                continue;
+            };
+            joined.extend(
+                group
+                    .rooms
+                    .into_iter()
+                    .filter(|room| room.uuid != group.coordinator_uuid)
+                    .filter(|room| self.sessions.get(&leader.stream_id, &room.ip).is_none())
+                    .map(|room| JoinedRoom {
+                        stream_id: leader.stream_id.clone(),
+                        room,
+                        coordinator_ip: leader.speaker_ip.clone(),
+                        coordinator_uuid: group.coordinator_uuid.clone(),
+                        codec: leader.codec,
+                    }),
+            );
+        }
+        joined
+    }
+
+    /// The rooms `groups` has outside the group of the cast room their
+    /// session follows: someone took them out in the Sonos app, or Sonos has
+    /// handed them the cast's stream and their report of it is on its way.
+    pub(crate) fn departed_rooms(&self, groups: &[ZoneGroup]) -> Vec<PlaybackSession> {
+        self.sessions
+            .all_sessions()
+            .into_iter()
+            .filter(|s| s.role == GroupRole::Slave)
+            .filter(|s| {
+                s.coordinator_ip.as_deref().is_some_and(|leader| {
+                    matches!(placed(groups, &s.speaker_ip, leader), Placed::Elsewhere)
+                })
+            })
+            .collect()
+    }
+
+    /// Brings the casts' rooms in line with what someone did in the Sonos
+    /// app. Each room of `joined` (see [`Self::joined_rooms`]) that is still
+    /// in its cast's group becomes a room of the cast, and the clients hear
+    /// that it started playing; nothing is sent to it, as it plays already,
+    /// at the level it has. Each room of `departed` (see
+    /// [`Self::departed_rooms`]) that is still elsewhere, and stopped, leaves
+    /// the cast: its own report may name no track, and a session left behind
+    /// would keep the room from being added again.
+    ///
+    /// The grouping is read again, under the regroup lock, some time after
+    /// the two were: for a moment after the companion takes a room out of a
+    /// group Sonos still lists it there, and that room must not come back.
+    /// A room that still has a session with another stream is left for the
+    /// next refresh, once its own report has ended that session.
+    ///
+    /// The joined rooms keep the group when the cast stops, as the household
+    /// made it; no partners are recorded, so a room is never put back with
+    /// one.
+    pub(crate) async fn follow_household(
+        &self,
+        joined: &[JoinedRoom],
+        departed: &[PlaybackSession],
+    ) {
+        let mut settle: Vec<Regrouped> = Vec::new();
+        {
+            let _regroup = self.lock_regroup().await;
+            let mut ask: Vec<String> = joined.iter().map(|j| j.coordinator_ip.clone()).collect();
+            ask.extend(departed.iter().filter_map(|s| s.coordinator_ip.clone()));
+            ask.dedup();
+            let Ok(groups) = self.read_groups(&ask).await else {
+                return;
+            };
+            for room in self.departed_rooms(&groups) {
+                let ip = &room.speaker_ip;
+                let seen_before = departed
+                    .iter()
+                    .any(|d| d.stream_id == room.stream_id && d.speaker_ip == *ip);
+                let stopped = self
+                    .sonos_state
+                    .transport_states
+                    .get(ip)
+                    .is_some_and(|state| *state == crate::sonos::types::TransportState::Stopped);
+                if seen_before && stopped && !self.sessions.is_releasing(ip) {
+                    self.drop_regrouped_room(
+                        &room.stream_id,
+                        ip,
+                        SpeakerRemovalReason::SpeakerStopped,
+                    )
+                    .await;
+                    self.cleanup_stream_if_no_sessions(&room.stream_id);
+                    settle.push(Regrouped {
+                        stream_id: room.stream_id,
+                        left: None,
+                    });
+                }
+            }
+            for found in self.joined_rooms(&groups) {
+                let ip = &found.room.ip;
+                let seen_before = joined
+                    .iter()
+                    .any(|j| j.stream_id == found.stream_id && j.room.uuid == found.room.uuid);
+                if !seen_before {
+                    continue;
+                }
+                // An older client's start takes no regroup lock.
+                let _start = self.sessions.lock_speaker_start(&found.stream_id, ip).await;
+                if self.sessions.get_by_speaker_ip(ip).is_some()
+                    || self.sessions.is_releasing(ip)
+                    || !self.sessions.has_sessions_for_stream(&found.stream_id)
+                {
+                    continue;
+                }
+                log::info!(
+                    "[Regroup] {ip} was added to the group of {} in the Sonos app; it is a room \
+                     of the cast now (stream {})",
+                    found.coordinator_ip,
+                    found.stream_id
+                );
+                self.adopt_room(
+                    ip,
+                    &found.coordinator_ip,
+                    &found.coordinator_uuid,
+                    &found.stream_id,
+                    found.codec,
+                    Some(OldGroup {
+                        coordinator_uuid: found.coordinator_uuid.clone(),
+                        partners: Vec::new(),
+                        kept: true,
+                    }),
+                );
+                settle.push(Regrouped {
+                    stream_id: found.stream_id.clone(),
+                    left: None,
+                });
+            }
+        }
+        settle.dedup();
+        for regrouped in settle {
+            self.settle_sync_session(&regrouped).await;
+        }
+    }
+
     /// Ends the session of a room someone regrouped out of the cast, without
-    /// sending it anything: the household has taken it.
-    pub(crate) async fn drop_regrouped_room(&self, stream_id: &str, room_ip: &str) {
+    /// sending it anything: the household has taken it. The clients are given
+    /// `reason`.
+    pub(crate) async fn drop_regrouped_room(
+        &self,
+        stream_id: &str,
+        room_ip: &str,
+        reason: SpeakerRemovalReason,
+    ) {
         log::info!("[Regroup] {room_ip} was regrouped outside the cast; ending its session");
         self.sessions.remove(stream_id, room_ip);
         self.leave_sync_session(room_ip).await;
         self.emit_event(StreamEvent::PlaybackStopped {
             stream_id: stream_id.to_string(),
             speaker_ip: room_ip.to_string(),
-            reason: Some(SpeakerRemovalReason::SourceChanged),
+            reason: Some(reason),
             timestamp: now_millis(),
         });
     }
@@ -681,18 +838,7 @@ impl SyncGroupManager {
 
     /// Where the topology has `ip` against the group `leader_ip` leads.
     fn placed(&self, ip: &str, leader_ip: &str) -> Placed {
-        let groups = self.sonos_state.groups.read();
-        let Some(group) = groups.iter().find(|g| g.members.iter().any(|m| m.ip == ip)) else {
-            return Placed::Unknown;
-        };
-        if group.coordinator_ip == leader_ip {
-            Placed::InGroupOf
-        } else if group.members.iter().any(|m| m.ip == leader_ip) {
-            // Still the grouping from before: not caught up yet.
-            Placed::Unknown
-        } else {
-            Placed::Elsewhere
-        }
+        placed(&self.sonos_state.groups.read(), ip, leader_ip)
     }
 
     /// Records every room of `stream_id` following `from_ip` as following
@@ -956,8 +1102,10 @@ impl SyncGroupManager {
     }
 
     /// Whether the cast coordinator at `ip` is put back when it stops: it
-    /// left a group for the cast (or every room it kept has gone), and it
-    /// still leads a group of cast rooms only, so nobody else regrouped it.
+    /// left a group for the cast (or every room it kept has gone), no room
+    /// stays in its group (`keeps_partners`; one the household added does),
+    /// and it still leads a group of cast rooms only, so nobody else
+    /// regrouped it.
     fn coordinator_goes_back(
         &self,
         seen: &Household,
@@ -965,10 +1113,7 @@ impl SyncGroupManager {
         cast_rooms: &HashSet<String>,
         keeps_partners: bool,
     ) -> bool {
-        let Some(old) = &coordinator.old_group else {
-            return false;
-        };
-        if old.kept && keeps_partners {
+        if coordinator.old_group.is_none() || keeps_partners {
             return false;
         }
         let ours = self
@@ -1945,6 +2090,22 @@ enum Repoint {
     Stranded(PlaybackSession),
 }
 
+/// A room someone added to a cast's group in the Sonos app (see
+/// [`SyncGroupManager::joined_rooms`]).
+#[derive(Debug, Clone)]
+pub(crate) struct JoinedRoom {
+    /// The cast's stream.
+    pub(crate) stream_id: String,
+    /// The room.
+    pub(crate) room: RoomRef,
+    /// The IP of the room leading the group.
+    coordinator_ip: String,
+    /// Its player UUID.
+    coordinator_uuid: String,
+    /// The cast's codec.
+    codec: AudioCodec,
+}
+
 /// A cast whose sessions [`SyncGroupManager::follow_regroup`] rewrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Regrouped {
@@ -1983,10 +2144,28 @@ fn rincon_uuid(uri: &str) -> Option<&str> {
         .filter(|uuid| !uuid.is_empty())
 }
 
+/// Where `groups` has `ip` against the group `leader_ip` leads.
+fn placed(groups: &[ZoneGroup], ip: &str, leader_ip: &str) -> Placed {
+    let Some(group) = groups.iter().find(|g| g.members.iter().any(|m| m.ip == ip)) else {
+        return Placed::Unknown;
+    };
+    if group.coordinator_ip == leader_ip {
+        Placed::InGroupOf
+    } else if group.members.iter().any(|m| m.ip == leader_ip) {
+        // Still the grouping from before: not caught up yet.
+        Placed::Unknown
+    } else {
+        Placed::Elsewhere
+    }
+}
+
 /// `old` with `kept` cleared: the room has moved into a group it was not in.
+/// A room the household put in the cast's group (it has no partners on
+/// record, see [`SyncGroupManager::follow_household`]) keeps the group
+/// whoever leads it.
 fn moved(old: Option<OldGroup>) -> Option<OldGroup> {
     old.map(|group| OldGroup {
-        kept: false,
+        kept: group.kept && group.partners.is_empty(),
         ..group
     })
 }
