@@ -69,7 +69,7 @@ class RoomRoutesTest {
     @Test
     fun `the session selects the cast's rooms and offers the others to move to`() {
         assertEquals(
-            CastRoutes(listOf("Kitchen"), listOf("room:K"), emptyList(), listOf("room:S", "room:O"), 26),
+            CastRoutes(listOf("Kitchen"), listOf("room:K"), listOf("room:S", "room:O"), 26),
             castRoutes(rooms, playingIn(kitchen), levels(CastLevel("10.0.0.2", 26))),
         )
     }
@@ -79,17 +79,16 @@ class RoomRoutesTest {
         val levels = levels(CastLevel("10.0.0.4", 20), CastLevel("10.0.0.2", 40), cast = CastLevel("10.0.0.4", 30))
         val routes = castRoutes(rooms, playingIn(study, kitchen), levels)
         assertEquals(
-            CastRoutes(listOf("Study", "Kitchen"), listOf("room:S", "room:K"), emptyList(), listOf("room:O"), 30),
+            CastRoutes(listOf("Study", "Kitchen"), listOf("room:S", "room:K"), listOf("room:O"), 30),
             routes,
         )
     }
 
     @Test
-    fun `a test build offers the others to add as well`() {
-        assertEquals(
-            CastRoutes(listOf("Kitchen"), listOf("room:K"), listOf("room:S", "room:O"), listOf("room:S", "room:O"), 26),
-            castRoutes(rooms, playingIn(kitchen), levels(CastLevel("10.0.0.2", 26)), offerAdds = true),
-        )
+    fun `with several rooms only the rooms not in the cast are offered, and only to move to`() {
+        val routes = castRoutes(rooms, playingIn(study, kitchen), levels(CastLevel("10.0.0.4", 20)))
+        assertEquals(listOf("room:S", "room:K"), routes?.selected)
+        assertEquals(listOf("room:O"), routes?.transferable)
     }
 
     @Test

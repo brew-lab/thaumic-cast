@@ -66,11 +66,9 @@ data class RoomRoute(
  * The live cast as a routing session.
  *
  * @property names the playing rooms' names, in order: the switcher calls the session by them.
- * @property selected the routes that play the cast, in its order.
- * @property selectable the routes the switcher offers to add to the cast (its ⊕, or a
- *   checkbox): the other rooms in a debuggable build, none in a release. Adding one from the
- *   switcher is refused for now; a test build offers them so a device test can see whether the
- *   switcher asks for it as an addition or as a move.
+ * @property selected the routes that play the cast, in its order. None is offered to add
+ *   (selectable) in any build: rooms are added on the app's screen, and a switcher offered one
+ *   shows an add checkbox whose refused request leaves the room's row spinning.
  * @property transferable the routes the cast can move to: a tap plays it there only.
  * @property volume the session's level, the cast's ([CastLevels.cast]), when it may be changed;
  *   null for fixed.
@@ -78,7 +76,6 @@ data class RoomRoute(
 data class CastRoutes(
     val names: List<String>,
     val selected: List<String>,
-    val selectable: List<String>,
     val transferable: List<String>,
     val volume: Int?,
 )
@@ -111,9 +108,9 @@ fun roomRoutes(
  * The live cast's session, or null when no cast is live or none of its rooms is among [rooms]
  * (the router lists only published routes, so a session naming an unknown one would show
  * nothing; an unknown room is left out). Rooms show once they play. The other rooms are offered
- * to add only with [offerAdds], as adding from the switcher is refused for now.
+ * to move to only, never to add.
  */
-fun castRoutes(rooms: List<Room>, cast: CastState, levels: CastLevels, offerAdds: Boolean = false): CastRoutes? {
+fun castRoutes(rooms: List<Room>, cast: CastState, levels: CastLevels): CastRoutes? {
     if (!cast.live) return null
     val playing = cast.rooms.mapNotNull { c -> rooms.firstOrNull { it.id == c.id } }
     if (playing.isEmpty()) return null
@@ -121,7 +118,6 @@ fun castRoutes(rooms: List<Room>, cast: CastState, levels: CastLevels, offerAdds
     return CastRoutes(
         names = playing.map { it.name },
         selected = playing.map { routeIdOf(it.id) },
-        selectable = if (offerAdds) others else emptyList(),
         transferable = others,
         volume = levels.cast.volume.takeIf { levels.cast.adjustable },
     )
