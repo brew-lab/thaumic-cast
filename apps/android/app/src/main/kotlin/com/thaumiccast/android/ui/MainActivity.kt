@@ -79,8 +79,8 @@ class MainActivity : ComponentActivity() {
                         if (chosen != null) startActivity(ConsentActivity.intent(this))
                     },
                     onStop = { startService(CaptureService.stopIntent(this, "app")) },
-                    onVolume = { CastVolume.set(it) },
-                    onMute = { CastVolume.setMuted(it) },
+                    onVolume = { CastVolume.set(it, "the app") },
+                    onMute = { CastVolume.setMuted(it, "the app") },
                     onAllowNetwork = ::allowNetwork,
                 )
             }
