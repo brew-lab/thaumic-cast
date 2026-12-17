@@ -11,7 +11,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * The live cast's room level, as the system's volume controls see it.
  *
  * @property ip the speaker the cast plays on; empty while no room plays it yet.
- * @property volume that speaker's Sonos level (0 to [CastVolume.MAX]), or null while not known.
+ * @property volume that speaker's own Sonos level (0 to [CastVolume.MAX]), or null while not
+ *   known.
  * @property fixed its output is fixed (line level), so its level cannot be set.
  * @property muted that speaker is muted; false until core says otherwise, as the extension
  *   takes it.
