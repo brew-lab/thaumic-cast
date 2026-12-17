@@ -31,7 +31,8 @@ import kotlinx.coroutines.launch
  * @param volume the speaker's level, or null while not known ("…").
  * @param muted whether the speaker is muted.
  * @param fixed a fixed output: mute and the slider are disabled; the value stays readable.
- * @param onVolume tells the speaker a new level, after the pause.
+ * @param onVolume tells the speaker a new level, after the pause, and unmutes a muted one;
+ *   false when it could not, so the slider goes back to the speaker's level.
  * @param onMute mutes (true) or unmutes.
  * @param disabled inert for now (no room plays the cast yet): mute and the slider keep their
  *   places, drawn disabled.
@@ -42,7 +43,7 @@ fun VolumeLine(
     volume: Int?,
     muted: Boolean,
     fixed: Boolean,
-    onVolume: (Int) -> Unit,
+    onVolume: (Int) -> Boolean,
     onMute: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     disabled: Boolean = false,

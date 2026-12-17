@@ -37,8 +37,9 @@ import com.thaumiccast.android.words
 /**
  * The app's one screen: a Card on the ground holding the room picker, a line saying what the
  * cast is doing or why it ended, and Cast or Stop. While a cast is live, the playing room's
- * volume line follows Stop, as the extension's CastTile puts its GroupVolume after the head row
- * that holds Stop (DESIGN.md C-casttile, M-groupvol one room). Without the Local network
+ * volume line follows Stop, --space-2 below it, as the extension's compact CastTile puts its
+ * GroupVolume after the head row that holds Stop (DESIGN.md C-casttile, M-groupvol one room;
+ * CastTile.module.css `.tile` gap). Without the Local network
  * permission the picker gives way to a note and a button that asks for it.
  *
  * @param rooms the rooms core has found.
@@ -59,7 +60,7 @@ fun CastScreen(
     onPick: (Room) -> Unit,
     onCast: () -> Unit,
     onStop: () -> Unit,
-    onVolume: (Int) -> Unit,
+    onVolume: (Int) -> Boolean,
     onMute: (Boolean) -> Unit,
     onAllowNetwork: () -> Unit,
 ) {
@@ -105,16 +106,20 @@ fun CastScreen(
                 status?.let { Note(it, warning = cast.problem != null || noRoomYet) }
             }
             if (cast.live) {
-                DsButton(words.stopCast, onStop, Modifier.fillMaxWidth())
-                VolumeLine(
-                    name = cast.room?.name.orEmpty(),
-                    volume = level.volume,
-                    muted = level.muted,
-                    fixed = level.fixed,
-                    onVolume = onVolume,
-                    onMute = onMute,
-                    disabled = level.ip.isEmpty(),
-                )
+                // One group, --space-2 apart, as the compact CastTile spaces its head row and
+                // its volume line, inside the card's --space-4 rhythm.
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+                    DsButton(words.stopCast, onStop, Modifier.fillMaxWidth())
+                    VolumeLine(
+                        name = cast.room?.name.orEmpty(),
+                        volume = level.volume,
+                        muted = level.muted,
+                        fixed = level.fixed,
+                        onVolume = onVolume,
+                        onMute = onMute,
+                        disabled = level.ip.isEmpty(),
+                    )
+                }
             } else {
                 DsButton(words.startCasting, onCast, Modifier.fillMaxWidth())
             }

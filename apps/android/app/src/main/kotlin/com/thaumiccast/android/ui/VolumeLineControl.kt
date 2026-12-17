@@ -15,8 +15,10 @@ internal fun interface Scheduler {
 /**
  * The volume line's timing, ported from packages/ui `useVolumeControl`: the slider answers at
  * once, the speaker is told after [VOLUME_DEBOUNCE_MS], a level reported from the speaker waits
- * until the hand has been still for [INTERACTION_COOLDOWN_MS], a change while muted unmutes,
- * and mute ignores rage taps ([MUTE_DEBOUNCE_MS]). Not thread-safe: one thread drives it.
+ * until the hand has been still ([INTERACTION_COOLDOWN_MS]), a level the speaker could not be
+ * told goes back to the last one it reported, and mute ignores rage taps ([MUTE_DEBOUNCE_MS]).
+ * A change while muted unmutes, but in [com.thaumiccast.android.cast.CastVolume], so the volume
+ * keys and the media card follow the same rule. Not thread-safe: one thread drives it.
  *
  * @param initial the speaker's level when the line appears, or null while not known.
  * @param scheduler runs the delays.
@@ -27,8 +29,11 @@ internal class VolumeLineControl(
     private val scheduler: Scheduler,
     private val show: (Int?) -> Unit,
 ) {
-    /** Tells the speaker a new level; read when the pause ends, so the newest one is called. */
-    var onVolume: (Int) -> Unit = {}
+    /**
+     * Tells the speaker a new level; read when the pause ends, so the newest one is called.
+     * Returns false when it could not be told: the slider goes back once the hand is still.
+     */
+    var onVolume: (Int) -> Boolean = { true }
 
     /** Mutes or unmutes; null where there is no mute. */
     var onMuteToggle: (() -> Unit)? = null
@@ -46,6 +51,7 @@ internal class VolumeLineControl(
             show(value)
         }
 
+    private var reported: Int? = initial
     private var interacting = false
     private var hasPending = false
     private var pending: Int? = null
@@ -56,6 +62,7 @@ internal class VolumeLineControl(
 
     /** The speaker reported [volume] (null: not known): drawn now, or once the hand is still. */
     fun external(volume: Int?) {
+        reported = volume
         if (!interacting) {
             if (volume != level) level = volume
             hasPending = false
@@ -69,9 +76,15 @@ internal class VolumeLineControl(
     fun change(next: Int) {
         level = next
         interacting = true
-        if (muted) onMuteToggle?.invoke()
         volumeTimer?.cancel()
-        volumeTimer = scheduler.after(VOLUME_DEBOUNCE_MS) { onVolume(next) }
+        volumeTimer = scheduler.after(VOLUME_DEBOUNCE_MS) {
+            // Refused: show the speaker's own level again once the hand is still. One that was
+            // sent comes back through [external], which replaces this.
+            if (!onVolume(next)) {
+                pending = reported
+                hasPending = true
+            }
+        }
         cooldown?.cancel()
         cooldown = scheduler.after(VOLUME_DEBOUNCE_MS + INTERACTION_COOLDOWN_MS, ::endInteraction)
     }
@@ -122,8 +135,9 @@ internal class VolumeLineControl(
         const val MUTE_DEBOUNCE_MS = 200L
 
         /**
-         * How long after the last change a reported level waits, in ms, so a stale report never
-         * makes the slider jump (`INTERACTION_COOLDOWN_MS`).
+         * How long a reported level waits once the hand is still, in ms, so a stale report never
+         * makes the slider jump (`INTERACTION_COOLDOWN_MS`): [VOLUME_DEBOUNCE_MS] + this after
+         * the last change, or this after a release with no change.
          */
         const val INTERACTION_COOLDOWN_MS = 500L
     }

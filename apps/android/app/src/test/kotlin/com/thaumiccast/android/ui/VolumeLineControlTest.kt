@@ -37,9 +37,10 @@ class VolumeLineControlTest {
     private val shown = mutableListOf<Int?>()
     private val sent = mutableListOf<Int>()
     private var toggles = 0
+    private var accepts = true
 
     private fun control(initial: Int? = 20) = VolumeLineControl(initial, clock) { shown += it }.apply {
-        onVolume = { sent += it }
+        onVolume = { sent += it; accepts }
         onMuteToggle = { toggles++ }
     }
 
@@ -103,11 +104,38 @@ class VolumeLineControlTest {
     }
 
     @Test
-    fun `a change while muted unmutes`() {
+    fun `a change while muted leaves the unmute to the level's store`() {
         val c = control()
         c.muted = true
         c.change(30)
-        assertEquals(1, toggles)
+        clock.advance(VOLUME_DEBOUNCE_MS)
+        assertEquals(0, toggles)
+        assertEquals(listOf(30), sent)
+    }
+
+    @Test
+    fun `a level the speaker could not be told goes back once the hand is still`() {
+        val c = control(initial = 30)
+        accepts = false
+        c.change(70)
+        clock.advance(VOLUME_DEBOUNCE_MS)
+        assertEquals(70, c.level)
+        clock.advance(INTERACTION_COOLDOWN_MS)
+        assertEquals(30, c.level)
+    }
+
+    @Test
+    fun `after a refusal, a level that was sent and reported stays`() {
+        val c = control(initial = 30)
+        accepts = false
+        c.change(70)
+        clock.advance(VOLUME_DEBOUNCE_MS)
+        accepts = true
+        c.change(50)
+        clock.advance(VOLUME_DEBOUNCE_MS)
+        c.external(50)
+        clock.advance(INTERACTION_COOLDOWN_MS)
+        assertEquals(50, c.level)
     }
 
     @Test
