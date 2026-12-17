@@ -67,12 +67,16 @@ data class RoomRoute(
  * @property name what the switcher calls it: the room's name.
  * @property selected the routes that play the cast. One room for now; a list so a cast to
  *   several rooms fits.
+ * @property selectable the routes the switcher offers to add to the cast (its ⊕, or a
+ *   checkbox): the other rooms. Adding one is refused for now; they are offered so a device
+ *   test can see whether the switcher asks for it as an addition or as a move.
  * @property transferable the routes the cast can move to.
  * @property volume the session's level, when it may be changed; null for fixed.
  */
 data class CastRoutes(
     val name: String,
     val selected: List<String>,
+    val selectable: List<String>,
     val transferable: List<String>,
     val volume: Int?,
 )
@@ -106,10 +110,12 @@ fun roomRoutes(
 fun castRoutes(rooms: List<Room>, cast: CastState, level: CastLevel): CastRoutes? {
     if (!cast.live) return null
     val room = rooms.firstOrNull { it.id == cast.room?.id } ?: return null
+    val others = rooms.filter { it.id != room.id }.map { routeIdOf(it.id) }
     return CastRoutes(
         name = room.name,
         selected = listOf(routeIdOf(room.id)),
-        transferable = rooms.filter { it.id != room.id }.map { routeIdOf(it.id) },
+        selectable = others,
+        transferable = others,
         volume = level.volume.takeIf { level.adjustable && level.ip == room.ip },
     )
 }

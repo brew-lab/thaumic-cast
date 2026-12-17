@@ -61,9 +61,9 @@ class RoomRoutesTest {
     }
 
     @Test
-    fun `the session selects the cast's room and offers the others`() {
+    fun `the session selects the cast's room and offers the others to add or move to`() {
         assertEquals(
-            CastRoutes("Kitchen", listOf("room:K"), listOf("room:S"), 26),
+            CastRoutes("Kitchen", listOf("room:K"), listOf("room:S"), listOf("room:S"), 26),
             castRoutes(rooms, playingIn(kitchen), CastLevel("10.0.0.2", 26)),
         )
     }
