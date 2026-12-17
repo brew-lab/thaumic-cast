@@ -76,7 +76,7 @@ impl GenaEventProcessor {
                 let stream_coordinator = Arc::clone(&self.deps.stream_coordinator);
                 let get_expected = move |ip: &str| stream_coordinator.get_expected_stream(ip);
                 let events = gena_parser::parse_av_transport_events(&ip, body, Some(get_expected));
-                self.screen_superseded_echoes(&ip, events)
+                self.screen_source_changes(&ip, events)
             }
             SonosService::GroupRenderingControl => {
                 gena_parser::parse_group_rendering_events(&ip, body)
@@ -100,18 +100,27 @@ impl GenaEventProcessor {
         events
     }
 
-    /// Drops a source change that is only `ip` reporting, late, the stream the
-    /// companion itself switched it away from: acting on it would end the
-    /// stream the speaker was just given. Everything else in the NOTIFY is
-    /// kept, and a track report tells the coordinator when the speaker has
-    /// caught up with a switch.
-    fn screen_superseded_echoes(&self, ip: &str, events: Vec<SonosEvent>) -> Vec<SonosEvent> {
+    /// Drops a source change that is no source change:
+    /// - `ip` reporting, late, the stream the companion itself switched it
+    ///   away from: acting on it would end the stream the speaker was just
+    ///   given;
+    /// - the household regrouping the cast's rooms while they keep playing
+    ///   it (the room leads its group with the cast's stream now, or follows
+    ///   another room of the cast): the sessions follow the new grouping and
+    ///   the cast plays on (see [`StreamCoordinator::follow_regroup`]).
+    ///
+    /// This runs before any event of the NOTIFY is acted on, so the
+    /// transport state it carries is handled with the sessions rewritten.
+    /// Everything else in the NOTIFY is kept, and a track report tells the
+    /// coordinator when the speaker has caught up with a switch.
+    fn screen_source_changes(&self, ip: &str, events: Vec<SonosEvent>) -> Vec<SonosEvent> {
         let coordinator = &self.deps.stream_coordinator;
         let mut kept = Vec::with_capacity(events.len());
         for event in events {
             match &event {
                 SonosEvent::SourceChanged { current_uri, .. }
-                    if coordinator.is_superseded_echo(ip, current_uri) =>
+                    if coordinator.is_superseded_echo(ip, current_uri)
+                        || coordinator.follow_regroup(ip, current_uri) =>
                 {
                     continue;
                 }

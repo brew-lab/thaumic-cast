@@ -1,0 +1,8 @@
+---
+'@thaumic-cast/core': patch
+'@thaumic-cast/desktop': patch
+---
+
+fix(core): a cast plays on when its rooms are regrouped in the Sonos app
+
+Taking the room that leads a cast's group out of the group in the Sonos app used to end the whole cast, even though Sonos handed the cast to the room left behind and it kept playing. The same happened when two rooms of a cast swapped which one leads. Now a room that takes over the cast's own stream, or that follows another room of the same cast, is a regroup within the cast: the cast carries on in its rooms with the new grouping. A room that switches to anything else, such as another app or a group outside the cast, still leaves the cast as before.

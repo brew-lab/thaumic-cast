@@ -20,7 +20,9 @@ use crate::utils::now_millis;
 /// that is not [`same_stream`] as the expected one is a `SourceChanged`. That
 /// is decided by stream id, so a speaker moving on to the next segment of a
 /// PCM cast (`live.wav` to `live/1.wav`) is still on our stream, while the TV
-/// input or another app taking the speaker over is not.
+/// input or another app taking the speaker over is not. The event processor
+/// then drops the source changes that are not one (a late echo of a switch,
+/// or the household regrouping a cast's rooms within the cast).
 ///
 /// # Arguments
 /// * `ip` - The speaker IP address

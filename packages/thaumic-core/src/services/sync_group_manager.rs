@@ -22,7 +22,7 @@ use crate::sonos::traits::{SonosTopology, SonosVolumeControl};
 use crate::sonos::types::ZoneGroup;
 use crate::sonos::SonosPlayback;
 use crate::state::SonosState;
-use crate::stream::{AudioCodec, CleanupOrder, StreamRegistry};
+use crate::stream::{same_stream, AudioCodec, CleanupOrder, StreamRegistry};
 use crate::utils::now_millis;
 
 use super::playback_session_store::{
@@ -482,6 +482,166 @@ impl SyncGroupManager {
         }
         self.cleanup_stream_if_no_sessions(&stream_id);
         Some(stream_id)
+    }
+
+    /// Follows a regroup the household made within a cast: `speaker_ip`
+    /// reports `current_uri` where its session expects another URI, and
+    /// that URI still plays the cast. Either it is the cast's own stream
+    /// (the room leads its group now: the leader left the group, or the
+    /// two swapped), or it is `x-rincon:` naming another room of the same
+    /// cast (the room follows that one now). Sonos keeps a group together
+    /// when its leader changes, so the rooms that followed the old leader
+    /// follow the new one, and so do the rooms that followed `speaker_ip`.
+    ///
+    /// Only the sessions are rewritten: nothing is sent to any speaker and
+    /// no event is emitted, since every room still plays the cast. A room
+    /// that left (an old leader that stopped) keeps its session, for its
+    /// client or its own events to end. Anything else (another stream, a
+    /// room outside the cast, another app) is a source change, and `None`
+    /// is returned, as it is for a speaker the companion is moving off the
+    /// stream itself (see [`PlaybackSessionStore::release`]).
+    ///
+    /// Returns the cast's stream when its sessions were rewritten; then
+    /// [`Self::settle_sync_session`] should follow.
+    pub(crate) fn follow_regroup(&self, speaker_ip: &str, current_uri: &str) -> Option<String> {
+        if self.sessions.is_releasing(speaker_ip) {
+            return None;
+        }
+        let session = self.sessions.get_by_speaker_ip(speaker_ip)?;
+        let stream_id = session.stream_id.clone();
+        let cast = self.stream_sessions(&stream_id);
+        // The cast's own stream, as a room leading one of its groups has it.
+        let lead = cast
+            .iter()
+            .find(|s| s.role == GroupRole::Coordinator && !is_rincon(&s.stream_url))?
+            .clone();
+
+        let leader_ip = if same_stream(current_uri, &lead.sonos_uri()) {
+            speaker_ip.to_string()
+        } else {
+            let uuid = rincon_uuid(current_uri)?;
+            cast.iter()
+                .filter(|s| s.speaker_ip != speaker_ip)
+                .find(|s| {
+                    self.cast_room_uuid(s)
+                        .is_some_and(|room| room.eq_ignore_ascii_case(uuid))
+                })?
+                .speaker_ip
+                .clone()
+        };
+
+        let leader_uuid = self.take_lead(&stream_id, &leader_ip, &lead)?;
+        if leader_ip != speaker_ip {
+            log::info!(
+                "[Regroup] {speaker_ip} follows {leader_ip} now: the household regrouped the \
+                 cast's rooms; the cast plays on (stream {stream_id})"
+            );
+            self.sessions.insert(PlaybackSession {
+                role: GroupRole::Slave,
+                stream_url: format!("x-rincon:{leader_uuid}"),
+                coordinator_ip: Some(leader_ip.clone()),
+                coordinator_uuid: Some(leader_uuid.clone()),
+                old_group: moved(session.old_group),
+                ..session
+            });
+            self.repoint_followers(&stream_id, speaker_ip, &leader_ip, &leader_uuid);
+        }
+        Some(stream_id)
+    }
+
+    /// Makes `leader_ip` lead the cast's group in its session, playing the
+    /// cast's own stream as `lead` has it, and moves the rooms that followed
+    /// its old leader onto it. Returns its UUID, for its followers' URI; a
+    /// room whose UUID is unknown cannot be followed, and gives `None`.
+    fn take_lead(
+        &self,
+        stream_id: &str,
+        leader_ip: &str,
+        lead: &PlaybackSession,
+    ) -> Option<String> {
+        let leader = self.sessions.get(stream_id, leader_ip)?;
+        if leader.role == GroupRole::Coordinator {
+            return self.cast_room_uuid(&leader);
+        }
+        let uuid = self.sonos_state.get_member_uuid_by_ip(leader_ip)?;
+        log::info!(
+            "[Regroup] {leader_ip} leads the cast's group now: the household regrouped the \
+             cast's rooms; the cast plays on (stream {stream_id})"
+        );
+        self.sessions.insert(PlaybackSession {
+            stream_id: stream_id.to_string(),
+            speaker_ip: leader_ip.to_string(),
+            stream_url: lead.stream_url.clone(),
+            codec: lead.codec,
+            role: GroupRole::Coordinator,
+            coordinator_ip: None,
+            coordinator_uuid: Some(uuid.clone()),
+            old_group: moved(leader.old_group),
+        });
+        if let Some(old_leader) = &leader.coordinator_ip {
+            self.repoint_followers(stream_id, old_leader, leader_ip, &uuid);
+        }
+        Some(uuid)
+    }
+
+    /// Records every room of `stream_id` following `from_ip` as following
+    /// `to_ip` instead (`to_ip` itself aside).
+    fn repoint_followers(&self, stream_id: &str, from_ip: &str, to_ip: &str, to_uuid: &str) {
+        for (key, follower) in self.sessions.get_slaves_for_coordinator(stream_id, from_ip) {
+            if key.speaker_ip == to_ip {
+                continue;
+            }
+            log::info!(
+                "[Regroup] {} follows {to_ip} now, with its group",
+                key.speaker_ip
+            );
+            self.sessions.insert(PlaybackSession {
+                stream_url: format!("x-rincon:{to_uuid}"),
+                coordinator_ip: Some(to_ip.to_string()),
+                coordinator_uuid: Some(to_uuid.to_string()),
+                old_group: moved(follower.old_group),
+                ..follower
+            });
+        }
+    }
+
+    /// The room UUID of a cast session's speaker: a leader records its own,
+    /// a follower's is read from the topology.
+    fn cast_room_uuid(&self, session: &PlaybackSession) -> Option<String> {
+        match session.role {
+            GroupRole::Coordinator => session
+                .coordinator_uuid
+                .clone()
+                .or_else(|| self.sonos_state.get_member_uuid_by_ip(&session.speaker_ip)),
+            GroupRole::Slave => self.sonos_state.get_member_uuid_by_ip(&session.speaker_ip),
+        }
+    }
+
+    /// Brings the sync sessions of `stream_id`'s rooms in line with its
+    /// groups after [`Self::follow_regroup`], as a start or a stop would:
+    /// while any room follows another, each room's own level is followed;
+    /// once none does, each room's group level is followed again.
+    pub(crate) async fn settle_sync_session(&self, stream_id: &str) {
+        let ips = self.sessions.get_ips_for_stream(stream_id);
+        if self.sessions.has_slaves_for_stream(stream_id) {
+            let entering: Vec<String> = ips
+                .into_iter()
+                .filter(|ip| !self.arbiter.is_in_sync_session(ip))
+                .collect();
+            if !entering.is_empty() {
+                let callback_url = self.network.gena_callback_url();
+                self.arbiter
+                    .enter_sync_session(&entering, &callback_url)
+                    .await;
+                self.announce_own_levels(entering).await;
+            }
+        } else {
+            for ip in ips {
+                if self.arbiter.is_in_sync_session(&ip) {
+                    self.leave_sync_session(&ip).await;
+                }
+            }
+        }
     }
 
     /// Enters the sync session for every speaker of `stream_id`.
@@ -1661,6 +1821,24 @@ enum Repoint {
     Stranded(PlaybackSession),
 }
 
+/// The scheme of the URI a room following another plays.
+const RINCON_SCHEME: &str = "x-rincon:";
+
+/// Whether `uri` is the `x-rincon:` URI of a room following another.
+fn is_rincon(uri: &str) -> bool {
+    rincon_uuid(uri).is_some()
+}
+
+/// The UUID of the room an `x-rincon:` URI follows (not `x-rincon-queue:`
+/// or any other `x-rincon-` scheme).
+fn rincon_uuid(uri: &str) -> Option<&str> {
+    let scheme = uri.get(..RINCON_SCHEME.len())?;
+    scheme
+        .eq_ignore_ascii_case(RINCON_SCHEME)
+        .then(|| &uri[RINCON_SCHEME.len()..])
+        .filter(|uuid| !uuid.is_empty())
+}
+
 /// `old` with `kept` cleared: the room has moved into a group it was not in.
 fn moved(old: Option<OldGroup>) -> Option<OldGroup> {
     old.map(|group| OldGroup {
@@ -1714,5 +1892,28 @@ impl Household {
         super::start_volume::rooms(std::slice::from_ref(group))
             .iter()
             .all(|room| rooms.contains(&room.uuid))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rincon_uuid_names_the_room_followed_and_nothing_else() {
+        assert_eq!(
+            rincon_uuid("x-rincon:RINCON_ABC01400"),
+            Some("RINCON_ABC01400")
+        );
+        assert_eq!(
+            rincon_uuid("X-RINCON:RINCON_ABC01400"),
+            Some("RINCON_ABC01400")
+        );
+        assert_eq!(rincon_uuid("x-rincon:"), None);
+        assert_eq!(rincon_uuid("x-rincon-queue:RINCON_ABC01400#0"), None);
+        assert_eq!(rincon_uuid("x-rincon-mp3radio://host/stream"), None);
+        assert_eq!(rincon_uuid("http://host:49400/stream/abc/live.wav"), None);
+        assert!(is_rincon("x-rincon:RINCON_ABC01400"));
+        assert!(!is_rincon("http://host:49400/stream/abc/live"));
     }
 }

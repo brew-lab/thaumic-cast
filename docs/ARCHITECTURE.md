@@ -290,6 +290,12 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   coordinator with `rejoin_group` (`SetAVTransportURI` without Play, which the hardware plays on its
   own). Two whole groups merged for a cast are rebuilt from a fixed anchor. Nothing is put back after
   a source change or a takeover, and restores at shutdown get 3 s in all.
+- **Regroups in the Sonos app**: a room reporting a track other than the one its session expects
+  is a source change, and its session (with its followers') ends, unless the track still plays the
+  cast: the cast's own stream (it leads its group now, as when the leader leaves or two rooms swap)
+  or `x-rincon:` naming another room of the cast (it follows that one now). Then
+  `SyncGroupManager::follow_regroup` rewrites the sessions to the new grouping, moving the old
+  leader's followers with it, and the cast plays on with no event to clients.
 - **The extension**: the plan names the chosen rooms that leave their groups (`leaving`) and the
   unchosen rooms whose playing group's coordinator is chosen, whose music Sonos restarts from the
   top (`restarting`); the CastBar says both before Cast. `ADD_ROOMS` sends the new rooms the same
