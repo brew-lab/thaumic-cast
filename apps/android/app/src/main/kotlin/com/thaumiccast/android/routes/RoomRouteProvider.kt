@@ -41,7 +41,9 @@ import kotlinx.coroutines.launch
  * (it opens from the cast's card), so a request to start one is failed at once.
  *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
- * for. One room at a time for now: adding a room to the session is refused.
+ * for. One room at a time for now: the other rooms are offered as selectable too, so the
+ * switcher shows its add control, but adding (or removing) a room is logged and refused, and
+ * the session published again so the switcher does not wait on it.
  *
  * Android binds it while the app asks for rooms ([RoomScan]) or has a session. Every callback
  * runs on the main thread.
@@ -156,6 +158,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             .setName(routes.name)
             .apply {
                 routes.selected.forEach(::addSelectedRoute)
+                routes.selectable.forEach(::addSelectableRoute)
                 routes.transferable.forEach(::addTransferableRoute)
             }
             .setVolumeHandling(handling(routes.volume))
@@ -214,10 +217,22 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     override fun onSelectRoute(requestId: Long, sessionId: String, routeId: String) =
-        fail(requestId, REASON_INVALID_COMMAND, "one room at a time")
+        refuse(requestId, "select", routeId)
 
     override fun onDeselectRoute(requestId: Long, sessionId: String, routeId: String) =
+        refuse(requestId, "deselect", routeId)
+
+    /**
+     * Logs the switcher's request [requestId] to [what] (select or deselect) the room behind
+     * [routeId], and refuses it: one room at a time for now. The session is published again
+     * even though nothing changed, as the switcher keeps a room it asked to add or remove
+     * spinning until the session's next update, whatever the answer.
+     */
+    private fun refuse(requestId: Long, what: String, routeId: String) {
+        Log.i(TAG, "routes: request $requestId: $what ${roomOf(routeId)?.name ?: routeId}")
         fail(requestId, REASON_INVALID_COMMAND, "one room at a time")
+        republish()
+    }
 
     override fun onSetRouteVolume(requestId: Long, routeId: String, volume: Int) {
         // Only the cast's room has a slider.
