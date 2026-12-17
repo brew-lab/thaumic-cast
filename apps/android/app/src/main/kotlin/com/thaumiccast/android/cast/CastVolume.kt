@@ -76,21 +76,27 @@ internal class LevelTracker(private val clock: () -> Long) {
      * Core reported [ip]'s level, and, with [fixed] not null, whether its output is fixed. Only
      * the tracked speaker's counts. A level that lands within [CastVolume.ECHO_MS] of a local
      * change answers an older set, so it is ignored, and a held key's slider does not jump back.
+     *
+     * @return false when the level was not taken: another speaker's, out of range, or an echo.
      */
-    fun heard(ip: String, volume: Int, fixed: Boolean?) {
-        if (ip.isEmpty() || ip != level.ip || volume !in 0..CastVolume.MAX) return
+    fun heard(ip: String, volume: Int, fixed: Boolean?): Boolean {
+        if (ip.isEmpty() || ip != level.ip || volume !in 0..CastVolume.MAX) return false
         val echo = level.volume != null && localSetAt?.let { clock() - it < CastVolume.ECHO_MS } == true
         level = level.copy(volume = if (echo) level.volume else volume, fixed = fixed ?: level.fixed)
+        return !echo
     }
 
     /**
      * Core reported whether [ip] is muted. Only the tracked speaker's counts, and, as for a
      * level, one within [CastVolume.ECHO_MS] of a local mute or unmute is ignored as its echo.
+     *
+     * @return false when it was not taken: another speaker's, or an echo.
      */
-    fun heardMute(ip: String, muted: Boolean) {
-        if (ip.isEmpty() || ip != level.ip) return
-        if (muteSetAt?.let { clock() - it < CastVolume.ECHO_MS } == true) return
+    fun heardMute(ip: String, muted: Boolean): Boolean {
+        if (ip.isEmpty() || ip != level.ip) return false
+        if (muteSetAt?.let { clock() - it < CastVolume.ECHO_MS } == true) return false
         level = level.copy(muted = muted)
+        return true
     }
 
     /**
@@ -213,14 +219,14 @@ object CastVolume {
 
     /** Core reported [ip]'s level ([fixed] null when it did not say). */
     internal fun heard(ip: String, volume: Int, fixed: Boolean?) = publish {
-        Log.i(TAG, "volume: $ip reports $volume")
-        tracker.heard(ip, volume, fixed)
+        val taken = tracker.heard(ip, volume, fixed)
+        Log.i(TAG, "volume: $ip reports $volume${if (taken) "" else ", not taken"}")
     }
 
     /** Core reported whether [ip] is muted. */
     internal fun heardMute(ip: String, muted: Boolean) = publish {
-        Log.i(TAG, "mute: $ip reports ${if (muted) "on" else "off"}")
-        tracker.heardMute(ip, muted)
+        val taken = tracker.heardMute(ip, muted)
+        Log.i(TAG, "mute: $ip reports ${if (muted) "on" else "off"}${if (taken) "" else ", not taken"}")
     }
 
     /** The cast ended. */
