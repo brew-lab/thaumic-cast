@@ -11,7 +11,7 @@ class VolumeReportTest {
     private fun answer(type: String, payload: JSONObject): JSONObject =
         JSONObject().put("type", type).put("payload", payload)
 
-    private fun sonos(type: String, own: Boolean = false): JSONObject =
+    private fun sonos(type: String, own: Boolean = true): JSONObject =
         JSONObject().put("category", "sonos").put("type", type).put("speakerIp", ip).put("own", own)
 
     @Test
@@ -34,22 +34,46 @@ class VolumeReportTest {
     }
 
     @Test
-    fun `groupVolume reads volume and fixed and answers nothing`() {
+    fun `an own groupVolume reads volume and fixed and answers nothing`() {
         val report = volumeReportOf(sonos("groupVolume").put("volume", 17).put("fixed", true))
         assertEquals(VolumeReport(ip, volume = 17, fixed = true), report)
         assertEquals(VolumeReport(ip, volume = 17), volumeReportOf(sonos("groupVolume").put("volume", 17)))
     }
 
     @Test
-    fun `groupMute reads muted, not mute, and answers nothing`() {
+    fun `an own groupMute reads muted, not mute, and answers nothing`() {
         assertEquals(VolumeReport(ip, muted = false), volumeReportOf(sonos("groupMute").put("muted", false)))
         assertEquals(VolumeReport(ip, muted = null), volumeReportOf(sonos("groupMute").put("mute", true)))
     }
 
     @Test
-    fun `a room's own level or mute is ignored`() {
-        assertNull(volumeReportOf(sonos("groupVolume", own = true).put("volume", 5)))
-        assertNull(volumeReportOf(sonos("groupMute", own = true).put("muted", true)))
+    fun `a Sonos group's level or mute, not a room's own, is ignored`() {
+        assertNull(volumeReportOf(sonos("groupVolume", own = false).put("volume", 5)))
+        assertNull(volumeReportOf(sonos("groupMute", own = false).put("muted", true)))
+        // Core leaves `own` out, rather than false, for a group's level.
+        assertNull(volumeReportOf(sonos("groupVolume").apply { remove("own") }.put("volume", 5)))
+    }
+
+    @Test
+    fun `the answer to a group set is not the leading room's own level or mute`() {
+        val level = VolumeReport(ip, volume = 40, answers = true)
+        assertEquals(VolumeReport(answers = true), ownOf(level, VolumeCommand(ip, 40, group = true)))
+        val mute = VolumeReport(ip, muted = true, answers = true)
+        assertEquals(VolumeReport(answers = true), ownOf(mute, VolumeCommand.mute(ip, true, group = true)))
+    }
+
+    @Test
+    fun `the answer to a room's own set or ask is its own level`() {
+        val level = VolumeReport(ip, volume = 40, answers = true)
+        assertEquals(level, ownOf(level, VolumeCommand(ip, 40)))
+        assertEquals(level, ownOf(level, VolumeCommand(ip, null)))
+        assertEquals(level, ownOf(level, null))
+    }
+
+    @Test
+    fun `an own event is kept whatever is in flight`() {
+        val event = VolumeReport(ip, volume = 33)
+        assertEquals(event, ownOf(event, VolumeCommand(ip, 40, group = true)))
     }
 
     @Test
