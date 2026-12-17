@@ -44,9 +44,11 @@ const val START_LIMIT = 30
  * merged by a [VolumeQueue]. [events] hears the rooms that play and join, the rooms that did not
  * join or that left a cast that carries on, a room core could not stop, each own level and mute
  * core reports, and when the cast cannot go on, which includes core saying its last room stopped
- * playing the stream or the stream ended ([castEndOf]). It is called on OkHttp's threads and the
- * caller's, and for the rooms under the sender's lock, so each snapshot it hears is newer than
- * the one before.
+ * playing the stream or the stream ended ([castEndOf]). A room of the cast whose Sonos transport
+ * stays `Stopped` leaves it the same way, or ends it as its last room, as in the extension
+ * ([transportStopOf]): core ends no room's session for that. It is called on OkHttp's threads,
+ * the heartbeat's and the caller's, and for the rooms under the sender's lock, so each snapshot
+ * it hears is newer than the one before.
  */
 internal class StreamSender(
     private val core: CoreAddress,
@@ -97,6 +99,8 @@ internal class StreamSender(
     private var calls = 0
     private val volumes = VolumeQueue()
     private val resyncs = mutableMapOf<VolumeCommand, ScheduledFuture<*>>()
+    private val transports = mutableMapOf<String, Settling>()
+    private var transportsHeard = 0L
 
     /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
     fun start() {
@@ -386,6 +390,64 @@ internal class StreamSender(
         }
     }
 
+    /**
+     * Core reported a room's Sonos transport state ([message]). As the extension does, it counts
+     * only once it has held for [TRANSPORT_SETTLE_MS], so a room passing through `Stopped` on its
+     * way to playing is not taken for one that stopped; then [transportSettled] decides.
+     */
+    private fun transportHeard(message: JSONObject) {
+        val (ip, state) = transportOf(message) ?: return
+        synchronized(lock) {
+            if (stopped) return
+            transports.remove(ip)?.future?.cancel(false)
+            val heard = ++transportsHeard
+            val room = set.playing.firstOrNull { it.ip == ip }
+            if (room != null && state == TRANSPORT_STOPPED) {
+                Log.i(TAG, "cast: ${room.name} ($ip) reports $state; it leaves unless that changes in $TRANSPORT_SETTLE_MS ms")
+            }
+            runCatching {
+                heartbeat.schedule({ transportSettled(ip, state, heard) }, TRANSPORT_SETTLE_MS, TimeUnit.MILLISECONDS)
+            }.getOrNull()?.let { transports[ip] = Settling(heard, it) } // Rejected only once stopped.
+        }
+    }
+
+    /**
+     * The room at [ip] has held transport state [state], heard as report [heard], for
+     * [TRANSPORT_SETTLE_MS]: a room of the cast that stays `Stopped` leaves it, or ends it if it
+     * was the last ([transportStopOf]). A room of the cast that is paused stays in it: the
+     * extension pauses its tab then, but the phone's audio belongs to other apps and cannot be
+     * paused from here, so the cast goes on as it is and the room plays again when Sonos resumes.
+     */
+    private fun transportSettled(ip: String, state: String, heard: Long) {
+        val (problem, room) = synchronized(lock) {
+            // A newer report for the room is waiting its turn, or the cast is over.
+            if (stopped || transports[ip]?.heard != heard) return
+            transports.remove(ip)
+            val playing = set.playing
+            val room = playing.firstOrNull { it.ip == ip } ?: return
+            if (state == TRANSPORT_PAUSED) {
+                Log.i(TAG, "cast: ${room.name} ($ip) is paused on the Sonos side; the cast goes on")
+            }
+            when (val stop = transportStopOf(ip, state, playing.map { it.ip }.toSet())) {
+                null -> return
+                is StreamStop.Left -> {
+                    Log.w(TAG, "cast: ${room.name} ($ip) stayed $state: the cast carries on without it")
+                    set.left(ip)
+                    stop.reason?.let { events.roomLeft(room, it) }
+                    events.rooms(set.now(), emptyList())
+                    return
+                }
+                is StreamStop.Ended -> {
+                    Log.w(TAG, "cast: ${room.name} ($ip), its last room, stayed $state: the cast cannot go on")
+                    stopped = true
+                    stop.problem to room
+                }
+            }
+        }
+        ready = false
+        events.failed(problem, listOf(room))
+    }
+
     /** The connection went: unless the cast was stopped, it cannot go on. */
     private fun lost(why: String) {
         ready = false
@@ -394,6 +456,9 @@ internal class StreamSender(
         Log.w(TAG, "cast: the connection to core went: $why")
         events.failed(CastProblem.CAST_FAILED, emptyList())
     }
+
+    /** A room's transport state waiting out [TRANSPORT_SETTLE_MS]: report [heard], and its timer. */
+    private class Settling(val heard: Long, val future: ScheduledFuture<*>)
 
     /** What an answer to a `START_PLAYBACK` means for the cast. */
     private sealed interface Outcome {
@@ -453,6 +518,9 @@ internal class StreamSender(
                     streamStopped(message)
                 }
                 "playbackStopFailed" -> if (message.optString("category") == "stream") stopFailed(message)
+                // Core tells every connection each room's Sonos transport state; it ends no
+                // session on a stop, as the clients act on it (the extension's handleTransportState).
+                "transportState" -> transportHeard(message)
                 // ERROR names no command; if a volume command is in flight, it is its answer.
                 // Core sends ERROR for this sender's other commands only when its 32-command
                 // queue is full or its worker has gone; with one volume command in flight and
@@ -523,21 +591,63 @@ internal fun castEndOf(message: JSONObject, streamId: String, playing: Set<Strin
     val ip = message.optString("speakerIp")
     return when (message.optString("type")) {
         "ended" -> StreamStop.Ended(CastProblem.ROOM_STOPPED, ip.takeIf { it in playing })
-        "playbackStopped" -> when {
-            ip !in playing -> null
-            playing.size > 1 -> StreamStop.Left(ip, leftReasonOf(message.optString("reason")))
-            else -> StreamStop.Ended(
-                when (message.optString("reason")) {
-                    "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
-                    "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
-                    else -> CastProblem.ROOM_STOPPED
-                },
-                ip,
-            )
-        }
+        "playbackStopped" -> roomStopOf(ip, message.optString("reason"), playing)
         else -> null
     }
 }
+
+/**
+ * What the room at [ip] stopping the cast for core's `playbackStopped` [reason] means while it
+ * plays in the rooms at [playing]: null for a room it does not play in; for its last room the
+ * cast cannot go on, with a problem by [reason]; for one of several, that room leaves.
+ */
+private fun roomStopOf(ip: String, reason: String, playing: Set<String>): StreamStop? = when {
+    ip !in playing -> null
+    playing.size > 1 -> StreamStop.Left(ip, leftReasonOf(reason))
+    else -> StreamStop.Ended(
+        when (reason) {
+            "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
+            "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
+            else -> CastProblem.ROOM_STOPPED
+        },
+        ip,
+    )
+}
+
+/** Sonos's transport state for a room that has stopped (core's `TransportState::Stopped`). */
+internal const val TRANSPORT_STOPPED = "Stopped"
+
+/** Sonos's transport state for a room that is paused (core's `TransportState::Paused`). */
+internal const val TRANSPORT_PAUSED = "PAUSED_PLAYBACK"
+
+/**
+ * How long a room's transport state must hold before it counts, in ms: the extension's
+ * `TRANSPORT_DEBOUNCE_MS`. Each new state for the room starts the wait again.
+ */
+internal const val TRANSPORT_SETTLE_MS = 500L
+
+/**
+ * The room and transport state that core's broadcast [message] reports (`sonos` `transportState`
+ * `{speakerIp, state}`), or null when it is not one or names no room or state.
+ */
+internal fun transportOf(message: JSONObject): Pair<String, String>? {
+    if (message.optString("category") != "sonos" || message.optString("type") != "transportState") return null
+    val ip = message.optString("speakerIp").takeIf { it.isNotEmpty() } ?: return null
+    val state = message.optString("state").takeIf { it.isNotEmpty() } ?: return null
+    return ip to state
+}
+
+/**
+ * What the room at [ip] holding transport state [state] for [TRANSPORT_SETTLE_MS] means for a
+ * cast playing in the rooms at [playing], by the extension's rule (its `handleTransportState`):
+ * a room of the cast that stays `Stopped` stopped playing it, as core's `playbackStopped` with
+ * `speaker_stopped` would say. So it leaves and the cast carries on
+ * ([LeftReason.SPEAKER_STOPPED]), or it was the last room and the cast cannot go on
+ * ([CastProblem.ROOM_STOPPED]). Any other state, or a room the cast does not play in (one
+ * joining, or one the sender is stopping), means nothing here: null.
+ */
+internal fun transportStopOf(ip: String, state: String, playing: Set<String>): StreamStop? =
+    if (state == TRANSPORT_STOPPED) roomStopOf(ip, "speaker_stopped", playing) else null
 
 /** The [LeftReason] for core's `playbackStopped` [reason]; null for `user_removed`, said by none. */
 internal fun leftReasonOf(reason: String): LeftReason? = when (reason) {

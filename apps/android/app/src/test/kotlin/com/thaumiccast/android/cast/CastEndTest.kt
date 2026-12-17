@@ -114,6 +114,83 @@ class CastEndTest {
     }
 }
 
+class TransportStopTest {
+    private val office = "192.168.150.23"
+    private val kitchen = "192.168.150.22"
+    private val one = setOf(office)
+    private val two = setOf(office, kitchen)
+
+    private fun transport(ip: String?, state: String?, category: String = "sonos"): JSONObject =
+        JSONObject()
+            .put("category", category)
+            .put("type", "transportState")
+            .apply { ip?.let { put("speakerIp", it) } }
+            .apply { state?.let { put("state", it) } }
+            .put("timestamp", 1L)
+
+    @Test
+    fun `core's transport broadcast gives the room and its state`() {
+        assertEquals(office to "Stopped", transportOf(transport(office, "Stopped")))
+        assertEquals(kitchen to "PAUSED_PLAYBACK", transportOf(transport(kitchen, "PAUSED_PLAYBACK")))
+    }
+
+    @Test
+    fun `anything else, or a report missing its room or state, is no transport report`() {
+        assertNull(transportOf(transport(office, "Stopped", category = "stream")))
+        assertNull(transportOf(transport(null, "Stopped")))
+        assertNull(transportOf(transport(office, null)))
+        assertNull(transportOf(transport(office, "Stopped").put("type", "groupVolume")))
+    }
+
+    @Test
+    fun `one of several rooms that stays stopped leaves, and the cast carries on`() {
+        assertEquals(
+            StreamStop.Left(office, LeftReason.SPEAKER_STOPPED),
+            transportStopOf(office, TRANSPORT_STOPPED, two),
+        )
+    }
+
+    @Test
+    fun `the last room staying stopped ends the cast as the room stopping`() {
+        assertEquals(
+            StreamStop.Ended(CastProblem.ROOM_STOPPED, office),
+            transportStopOf(office, TRANSPORT_STOPPED, one),
+        )
+    }
+
+    @Test
+    fun `it means what core's playbackStopped with speaker_stopped means`() {
+        for (playing in listOf(one, two, setOf(kitchen))) {
+            val core = JSONObject()
+                .put("category", "stream")
+                .put("type", "playbackStopped")
+                .put("streamId", "s")
+                .put("speakerIp", office)
+                .put("reason", "speaker_stopped")
+            assertEquals(castEndOf(core, "s", playing), transportStopOf(office, TRANSPORT_STOPPED, playing))
+        }
+    }
+
+    @Test
+    fun `a paused room stays in the cast, as do playing and loading ones`() {
+        for (state in listOf(TRANSPORT_PAUSED, "Playing", "Transitioning", "something_new")) {
+            assertNull(state, transportStopOf(office, state, one))
+            assertNull(state, transportStopOf(office, state, two))
+        }
+    }
+
+    @Test
+    fun `a room the cast does not play in, such as one joining or one being stopped, does not count`() {
+        assertNull(transportStopOf(kitchen, TRANSPORT_STOPPED, one))
+        assertNull(transportStopOf(office, TRANSPORT_STOPPED, emptySet()))
+    }
+
+    @Test
+    fun `the wait is the extension's`() {
+        assertEquals(500L, TRANSPORT_SETTLE_MS)
+    }
+}
+
 class StreamGoneTest {
     private val ours = "69f501c2-0000-4000-8000-000000000000"
 
