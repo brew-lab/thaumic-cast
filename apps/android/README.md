@@ -14,7 +14,8 @@ itself, over JNI, and the speakers fetch the stream from the phone.
   One room at a time for now.
 - **System controls:** the cast's one notification is its media card (`cast/CastMediaSession.kt`),
   with Stop. The volume keys and the volume panel move the room's Sonos level, 2 a press, once
-  core has reported it (`cast/CastVolume.kt`, which the screen's volume line and its mute share). The rooms are media routes
+  core has reported it, and a level change from any of them unmutes a muted room, as the screen's
+  line does (`cast/CastVolume.kt`, which the line and its mute share). The rooms are media routes
   (`routes/RoomRouteProvider.kt`) in Thaumic's own output switcher, opened from the card during a
   cast: choosing a room moves the cast there. A cast starts from the screen or the tile (a long
   press on the tile opens the screen to choose a room). Android lists the rooms in no other
