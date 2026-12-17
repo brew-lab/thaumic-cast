@@ -9,6 +9,7 @@ pub(crate) mod harness;
 
 mod failure_tests;
 mod gena_tests;
+mod handover_tests;
 mod household_regroup_tests;
 mod household_tests;
 mod listen_tests;

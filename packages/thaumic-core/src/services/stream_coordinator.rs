@@ -1929,6 +1929,17 @@ impl StreamCoordinator {
         }
     }
 
+    /// The room `speaker_ip` follows in stream `stream_id`, by its session.
+    /// A room that fetches the stream while it still follows another is
+    /// taking that one's place: Sonos hands it the stream about a second
+    /// before any event says so (see [`Self::follow_regroup`]).
+    pub fn leader_followed_by(&self, stream_id: &str, speaker_ip: &str) -> Option<String> {
+        self.sessions
+            .get(stream_id, speaker_ip)
+            .filter(|session| session.role == GroupRole::Slave)
+            .and_then(|session| session.coordinator_ip)
+    }
+
     /// Whether `speaker_ip` reporting `current_uri`, which is not the URI
     /// its session expects, is the household regrouping the cast's rooms
     /// while they keep playing it: the room, not `stopped`, leads its group

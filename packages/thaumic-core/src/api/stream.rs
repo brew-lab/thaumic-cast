@@ -394,7 +394,17 @@ async fn serve_stream(
     // actual transport latency, not intentional startup buffering.
     let connected_at = Instant::now();
 
-    // Subscribe AFTER delay to get fresh prefill snapshot and avoid rx backlog
+    // Subscribe AFTER delay to get fresh prefill snapshot and avoid rx backlog.
+    // How far behind its old leader a room taking over is, is read beside it,
+    // so both describe the same moment.
+    let catch_up_ms = handover_catch_up_ms(
+        access,
+        &state,
+        &stream_state,
+        &new_segment,
+        remote_ip,
+        connect_burst_ms,
+    );
     let (prefill_frames, rx) = stream_state.subscribe();
 
     log::debug!(
@@ -444,6 +454,7 @@ async fn serve_stream(
     let combined_stream = body_pipeline(
         &stream_state,
         connect_burst_ms,
+        catch_up_ms,
         prefill_frames,
         rx,
         &stats,
@@ -589,6 +600,7 @@ pub(super) async fn listen_audio(
     let body = body_pipeline(
         &stream_state,
         connect_burst_ms,
+        0,
         prefill_frames,
         rx,
         &stats,
@@ -1239,6 +1251,7 @@ fn playback_hooks(
 fn body_pipeline(
     stream_state: &Arc<StreamState>,
     connect_burst_ms: u64,
+    catch_up_ms: u64,
     prefill_frames: Vec<TimestampedFrame>,
     rx: tokio::sync::broadcast::Receiver<Bytes>,
     stats: &Arc<ChainStats>,
@@ -1273,6 +1286,7 @@ fn body_pipeline(
         pcm_cadence_stream(
             stream_state,
             connect_burst_ms,
+            catch_up_ms,
             prefill_frames,
             rx,
             Arc::clone(stats),
@@ -1675,14 +1689,88 @@ fn pcm_prefill_delay(
         .max(jitter)
 }
 
+/// How much audio a connection needs at once to take over its group's
+/// stream, in ms; `0` for any other connection.
+///
+/// When the room leading a group leaves it in the Sonos app, Sonos hands the
+/// stream to a room that followed it. That room keeps playing to the group's
+/// clock and asks for the stream from the byte after the audio it holds, so
+/// it needs everything its old leader had been sent beyond that byte. Given
+/// only the connect burst from there, it stayed up to a second short for good
+/// and its sound broke up or stopped.
+///
+/// It still follows the old leader in its session, as the event that says
+/// otherwise comes about a second later, and the old leader's playout goes
+/// on, so the two positions say how much (see [`catch_up_for`]). It is never
+/// less than the connect burst of `burst_ms`.
+fn handover_catch_up_ms(
+    access: StreamAccess,
+    state: &AppState,
+    stream_state: &StreamState,
+    new_segment: &Option<(SegmentLayout, SegmentStart)>,
+    remote_ip: IpAddr,
+    burst_ms: u64,
+) -> u64 {
+    let Some((_, start)) = new_segment else {
+        return 0;
+    };
+    if !access.tracks_playback() || !start.is_mid_audio() {
+        return 0;
+    }
+    let Some(leader) = state
+        .stream_coordinator
+        .leader_followed_by(&stream_state.id, &remote_ip.to_string())
+    else {
+        return 0;
+    };
+    let behind = leader
+        .parse()
+        .ok()
+        .and_then(|ip| stream_state.playout.get(ip))
+        .and_then(|chain| chain.ms_past(start));
+    let catch_up_ms = catch_up_for(behind, burst_ms, stream_state.jitter_buffer_ms);
+    log::info!(
+        "[Stream] Taking over from {leader}: client={remote_ip}, stream={}, {}; sending {} ms \
+         at once",
+        stream_state.id,
+        behind.map_or_else(
+            || "how far behind it is not known".to_string(),
+            |ms| format!("{ms} ms behind it")
+        ),
+        catch_up_ms
+    );
+    catch_up_ms
+}
+
+/// The audio to send at once to a room `behind` ms behind the room it takes
+/// over from: that much, and at least the connect burst of `burst_ms`. More
+/// than the ring can hold beyond `jitter_buffer_ms` means the two positions
+/// are not on one clock (a pause leaves a room's clock and its byte count
+/// apart); then, as when `behind` is not known, it is taken to be
+/// [`HANDOVER_LAG_MS`] beyond the burst.
+///
+/// [`HANDOVER_LAG_MS`]: crate::protocol_constants::HANDOVER_LAG_MS
+fn catch_up_for(behind: Option<u64>, burst_ms: u64, jitter_buffer_ms: u64) -> u64 {
+    use crate::protocol_constants::{max_catch_up_ms, HANDOVER_LAG_MS};
+    let most = max_catch_up_ms(jitter_buffer_ms);
+    behind
+        .filter(|ms| *ms <= most)
+        .unwrap_or((burst_ms + HANDOVER_LAG_MS).min(most))
+        .max(burst_ms)
+}
+
 /// Builds a PCM connection's cadence body from its `subscribe()` snapshot,
 /// with a connect burst of `burst_ms` (already resolved, see
-/// [`pcm_connect_burst_ms`]), records on `tap` the head start the ring
-/// allowed, and logs how the prefill was split.
+/// [`pcm_connect_burst_ms`]) or of `catch_up_ms` where that is more (see
+/// [`handover_catch_up_ms`]), records on `tap` the head start the ring
+/// allowed, and logs how the prefill was split. The catch-up is audio the
+/// speaker is already due to play, not reserve, so it never counts as a head
+/// start beyond `burst_ms`.
 #[allow(clippy::too_many_arguments)]
 fn pcm_cadence_stream(
     stream_state: &Arc<StreamState>,
     burst_ms: u64,
+    catch_up_ms: u64,
     prefill_frames: Vec<TimestampedFrame>,
     rx: tokio::sync::broadcast::Receiver<Bytes>,
     stats: Arc<ChainStats>,
@@ -1697,7 +1785,7 @@ fn pcm_cadence_stream(
     let config = CadenceConfig::new(
         stream_state.audio_format.silence_frame(frame_duration_ms),
         stream_state.jitter_buffer_ms,
-        burst_ms,
+        burst_ms.max(catch_up_ms),
         frame_duration_ms,
         stream_state.audio_format,
         prefill_frames,
@@ -1707,7 +1795,7 @@ fn pcm_cadence_stream(
         None => config,
     };
     if let Some(tap) = tap {
-        tap.set_head_start(HeadStart::new(config.burst_ms(), burst_ms));
+        tap.set_head_start(HeadStart::new(config.burst_ms().min(burst_ms), burst_ms));
     }
     log_connect_burst(
         &stream_state.id,
@@ -2550,6 +2638,7 @@ mod tests {
         let cadence = pcm_cadence_stream(
             state,
             burst_ms,
+            0,
             prefill,
             rx,
             stats,
@@ -2707,6 +2796,24 @@ mod tests {
 
         let (_body, tap) = pcm_connection(&state, ip("192.168.1.52"), 0);
         assert_eq!(tap.head_start(), Some(HeadStart::new(0, 0)));
+    }
+
+    /// A room taking over from its group's leader is sent all it is behind by,
+    /// when that is known and the ring can hold it, and what a room is usually
+    /// behind by otherwise; never less than the head start.
+    #[test]
+    fn a_takeover_catches_up_by_what_the_room_is_behind() {
+        assert_eq!(catch_up_for(Some(1220), 500, 200), 1220);
+        assert_eq!(catch_up_for(Some(120), 500, 200), 500);
+        // A pause left the two rooms' positions on different clocks.
+        assert_eq!(catch_up_for(Some(47_840), 500, 200), 1500);
+        assert_eq!(catch_up_for(None, 500, 200), 1500);
+        // Larger head starts leave a room further behind: all of it is sent,
+        // up to what the ring holds beyond the jitter buffer.
+        assert_eq!(catch_up_for(Some(2500), 1500, 200), 2500);
+        assert_eq!(catch_up_for(None, 1500, 200), 2500);
+        assert_eq!(catch_up_for(None, 2000, 200), 2800);
+        assert_eq!(catch_up_for(Some(2500), 2000, 1000), 2000);
     }
 
     /// Only a PCM connection made with drift correction on, in a format the

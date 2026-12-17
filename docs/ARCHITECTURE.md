@@ -300,6 +300,9 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   quietly (its own Stopped report reaches clients). A leader that joins a group outside the cast
   (`x-rincon:` naming another room) ends alone: Sonos hands the stream to a room it led, which
   reports it once the topology refresh subscribes it as a coordinator.
+  The room given the stream plays on at the group's pace and asks for it from the byte after the
+  audio it holds, so its connect burst is as long as it is behind the old leader
+  (`handover_catch_up_ms` in `api/stream.rs`); the usual head start would leave it short for good.
 - **The extension**: the plan names the chosen rooms that leave their groups (`leaving`) and the
   unchosen rooms whose playing group's coordinator is chosen, whose music Sonos restarts from the
   top (`restarting`); the CastBar says both before Cast. `ADD_ROOMS` sends the new rooms the same

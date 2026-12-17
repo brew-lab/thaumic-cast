@@ -567,9 +567,10 @@ impl CadenceConfig {
     /// epoch candidate is the capture time of the first frame kept, since
     /// that is the first frame served.
     ///
-    /// `connect_burst_ms` is rounded up to whole frames and clamped to
-    /// [`crate::protocol_constants::MAX_PCM_CONNECT_BURST_MS`]; `0` gives
-    /// exactly the unburst behaviour.
+    /// `connect_burst_ms` is rounded up to whole frames and clamped to what
+    /// the ring can hold (see [`crate::protocol_constants::max_catch_up_ms`]);
+    /// the caller holds the head start setting to its own, lower maximum. `0`
+    /// gives exactly the unburst behaviour.
     pub fn new(
         silence_frame: Bytes,
         jitter_buffer_ms: u64,
@@ -579,7 +580,7 @@ impl CadenceConfig {
         prefill_frames: Vec<TimestampedFrame>,
     ) -> Self {
         use crate::protocol_constants::{
-            JITTER_OVERFLOW_MULTIPLIER, MAX_CADENCE_QUEUE_SIZE, MAX_PCM_CONNECT_BURST_MS,
+            max_catch_up_ms, JITTER_OVERFLOW_MULTIPLIER, MAX_CADENCE_QUEUE_SIZE,
             MIN_OVERFLOW_CAP_MS,
         };
 
@@ -590,7 +591,7 @@ impl CadenceConfig {
             .max(MIN_OVERFLOW_CAP_MS.div_ceil(frame_ms) as usize)
             .min(MAX_CADENCE_QUEUE_SIZE);
         let burst_wanted = connect_burst_ms
-            .min(MAX_PCM_CONNECT_BURST_MS)
+            .min(max_catch_up_ms(jitter_buffer_ms))
             .div_ceil(frame_ms) as usize;
 
         let mut kept = trim_prefill(prefill_frames, buffer_depth + burst_wanted);
@@ -2432,11 +2433,11 @@ mod tests {
         assert!(cfg.epoch_candidate.is_some());
     }
 
-    /// Asking for more than the maximum bursts the maximum.
+    /// Asking for more than the ring can hold bursts what it can.
     #[test]
     fn connect_burst_is_capped_at_the_maximum() {
-        use crate::protocol_constants::MAX_PCM_CONNECT_BURST_MS;
-        let frames = (MAX_PCM_CONNECT_BURST_MS / 10) as usize + 3 + 50;
+        let most = crate::protocol_constants::max_catch_up_ms(30);
+        let frames = (most / 10) as usize + 3 + 50;
         let prefill = timestamped(vec![test_audio_frame(); frames], 10);
         let cfg = CadenceConfig::new(
             test_silence_frame(),
@@ -2446,7 +2447,7 @@ mod tests {
             test_audio_format(),
             prefill,
         );
-        assert_eq!(cfg.burst_ms(), MAX_PCM_CONNECT_BURST_MS);
+        assert_eq!(cfg.burst_ms(), most);
         assert_eq!(cfg.prefill_frames.len(), 3);
     }
 
