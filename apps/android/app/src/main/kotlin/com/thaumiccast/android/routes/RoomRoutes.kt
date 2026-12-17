@@ -68,8 +68,9 @@ data class RoomRoute(
  * @property selected the routes that play the cast. One room for now; a list so a cast to
  *   several rooms fits.
  * @property selectable the routes the switcher offers to add to the cast (its ⊕, or a
- *   checkbox): the other rooms. Adding one is refused for now; they are offered so a device
- *   test can see whether the switcher asks for it as an addition or as a move.
+ *   checkbox): the other rooms in a debuggable build, none in a release. Adding one is refused
+ *   for now; a test build offers them so a device test can see whether the switcher asks for
+ *   it as an addition or as a move, and whether a tap on the row still moves the cast.
  * @property transferable the routes the cast can move to.
  * @property volume the session's level, when it may be changed; null for fixed.
  */
@@ -105,16 +106,17 @@ fun roomRoutes(
 /**
  * The live cast's session, or null when no cast is live or its room is not among [rooms] (the
  * router lists only published routes, so a session naming an unknown one would show nothing).
- * A move shows once the new room plays.
+ * A move shows once the new room plays. The other rooms are offered to add only with
+ * [offerAdds], as adding is refused until casts to several rooms come.
  */
-fun castRoutes(rooms: List<Room>, cast: CastState, level: CastLevel): CastRoutes? {
+fun castRoutes(rooms: List<Room>, cast: CastState, level: CastLevel, offerAdds: Boolean = false): CastRoutes? {
     if (!cast.live) return null
     val room = rooms.firstOrNull { it.id == cast.room?.id } ?: return null
     val others = rooms.filter { it.id != room.id }.map { routeIdOf(it.id) }
     return CastRoutes(
         name = room.name,
         selected = listOf(routeIdOf(room.id)),
-        selectable = others,
+        selectable = if (offerAdds) others else emptyList(),
         transferable = others,
         volume = level.volume.takeIf { level.adjustable && level.ip == room.ip },
     )
