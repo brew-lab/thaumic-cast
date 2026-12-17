@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastLevels
-import com.thaumiccast.android.cast.START_LIMIT
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -125,6 +124,7 @@ interface GroupActions {
  * @param playing the rooms that play the cast, in order.
  * @param joining the rooms joining it, each shown "Joining…" at the level it joins at.
  * @param joinLevels the level each joining room was asked to start at, by player UUID.
+ * @param limit the level a room starts no louder than, or null.
  * @param rooms the rooms core has found, for a joining room's level.
  * @param levels the cast's levels.
  * @param expanded the rooms fold is open.
@@ -135,6 +135,7 @@ fun GroupVolume(
     playing: List<ChosenRoom>,
     joining: List<ChosenRoom>,
     joinLevels: Map<String, Int>,
+    limit: Int?,
     rooms: List<Room>,
     levels: CastLevels,
     expanded: Boolean,
@@ -154,7 +155,7 @@ fun GroupVolume(
             }
             for (room in joining) {
                 key(room.id) {
-                    val level = joinLevelOf(room, joinLevels, rooms)
+                    val level = joinLevelOf(room, joinLevels, limit, rooms)
                     CastRow(room.name, CastLevel(volume = level), aligned = count > 1, joining = true, actions, remove = null)
                 }
             }
@@ -172,7 +173,7 @@ fun GroupVolume(
     // Over the group, so it takes no room of its own.
     Box(Modifier.fillMaxWidth()) {
         Announcer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
-        Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addFocus, foldFocus)
+        Parts(playing, joining, levels, limit, several, count, expanded, add, actions, rows, addFocus, foldFocus)
     }
 }
 
@@ -182,6 +183,7 @@ private fun Parts(
     playing: List<ChosenRoom>,
     joining: List<ChosenRoom>,
     levels: CastLevels,
+    limit: Int?,
     several: Boolean,
     count: Int,
     expanded: Boolean,
@@ -195,7 +197,7 @@ private fun Parts(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         if (!several) {
             rows()
-            add?.let { AddPart(it, actions, addFocus) }
+            add?.let { AddPart(it, limit, actions, addFocus) }
             return@Column
         }
         val cast = levels.cast
@@ -218,7 +220,7 @@ private fun Parts(
             rows()
             if (add != null) {
                 Divider()
-                AddPart(add, actions, addFocus)
+                AddPart(add, limit, actions, addFocus)
             }
         }
     }
@@ -226,10 +228,11 @@ private fun Parts(
 
 /**
  * The level a joining [room] shows (the extension's `joinLevel`): the level it was asked to start
- * at ([joinLevels], after Undo), else its level now no louder than [START_LIMIT], else the limit.
+ * at ([joinLevels], after Undo), else its level now no louder than [limit], else the limit; null
+ * when neither is known.
  */
-internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, rooms: List<Room>): Int =
-    joinLevels[room.id] ?: rooms.firstOrNull { it.id == room.id }?.volume?.coerceAtMost(START_LIMIT) ?: START_LIMIT
+internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, limit: Int?, rooms: List<Room>): Int? =
+    joinLevels[room.id] ?: listOfNotNull(rooms.firstOrNull { it.id == room.id }?.volume, limit).minOrNull()
 
 /**
  * Says [text] when it changes, without showing it: a polite live region the size of a hairline,
@@ -328,7 +331,7 @@ private fun CastRow(
  * until a room is chosen.
  */
 @Composable
-private fun AddPart(add: AddRooms, actions: GroupActions, focus: FocusRequester) {
+private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: FocusRequester) {
     val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
         DsButton(
@@ -342,7 +345,7 @@ private fun AddPart(add: AddRooms, actions: GroupActions, focus: FocusRequester)
         )
         if (add.open) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-                RoomPicker(add.rooms, add.chosen, actions::toggleAdd, legend = words.addToCast)
+                RoomPicker(add.rooms, add.chosen, limit, actions::toggleAdd, legend = words.addToCast)
                 add.leaving?.let { Note(it, warning = false) }
                 val n = add.chosen.size
                 DsButton(

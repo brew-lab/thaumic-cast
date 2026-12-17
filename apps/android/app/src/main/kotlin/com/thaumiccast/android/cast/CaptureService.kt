@@ -34,6 +34,7 @@ import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
+import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.decode
 import com.thaumiccast.android.rooms.encode
@@ -167,7 +168,7 @@ class CaptureService : Service() {
                     return@post
                 }
                 if (!live) return@post
-                val next = StreamSender(core, chosen, ::roomAt, senderEvents(gen)).also { it.start() }
+                val next = StreamSender(core, chosen, ::roomAt, { Settings.flow(this).value.limit }, senderEvents(gen)).also { it.start() }
                 sender = next
                 CastVolume.attach(next)
             }

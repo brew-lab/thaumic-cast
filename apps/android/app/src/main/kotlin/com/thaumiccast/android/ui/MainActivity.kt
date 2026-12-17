@@ -3,8 +3,9 @@ package com.thaumiccast.android.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
+import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.thaumiccast.android.cast.CaptureService
@@ -28,13 +30,15 @@ import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.rooms.chosenOf
+import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsTheme
 import kotlinx.coroutines.delay
 
 /**
- * The app's screen ([CastScreen]): choose rooms, then cast the phone's audio to them; during the
- * cast, change each room's level and the cast's, add rooms, remove them (with Undo), or stop.
+ * The app's main screen ([CastScreen]), and the settings ([SettingsScreen]) in its place once
+ * opened. On the main one, choose rooms, then cast the phone's audio to them; during the cast,
+ * change each room's level and the cast's, add rooms, remove them (with Undo), or stop.
  *
  * While it shows, it holds the embedded core ([CoreHost]), so rooms are found before a cast.
  * That needs the Local network permission, which it asks for on its first start; once refused
@@ -45,7 +49,9 @@ class MainActivity : ComponentActivity() {
     private var networkAllowed by mutableStateOf(false)
     private var askedForNetwork = false
     private var refusedForGood = false
+    private var settingsOpen by mutableStateOf(false)
 
+    private val version: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
     private val askForNetwork = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -61,6 +67,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         askedForNetwork = savedInstanceState?.getBoolean(ASKED_FOR_NETWORK) ?: false
+        settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
         setContent {
             DsTheme {
                 val rooms by Rooms.list.collectAsState()
@@ -73,6 +80,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val cast by CastState.flow.collectAsState()
                 val levels by CastVolume.flow.collectAsState()
+                val settings by remember { Settings.flow(this) }.collectAsState()
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this).map { it.id }) }
                 var noRoomYet by rememberSaveable { mutableStateOf(false) }
                 var expanded by rememberSaveable { mutableStateOf(false) }
@@ -122,6 +130,10 @@ class MainActivity : ComponentActivity() {
 
                     override fun allowNetwork() = this@MainActivity.allowNetwork()
 
+                    override fun openSettings() {
+                        settingsOpen = true
+                    }
+
                     override fun dismiss() = CastState.dismissRemoved()
 
                     override fun volume(ip: String?, volume: Int): Boolean {
@@ -167,6 +179,20 @@ class MainActivity : ComponentActivity() {
                     /** The app's control at [ip], for the log: the cast's line, or a room's. */
                     private fun from(ip: String?): String = if (ip == null) "the app" else "the app's room line"
                 }
+                if (settingsOpen) {
+                    BackHandler { settingsOpen = false }
+                    SettingsScreen(
+                        settings,
+                        version,
+                        onChange = { change ->
+                            val before = settings.headStartMs
+                            val next = Settings.update(this, change)
+                            if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
+                        },
+                        onBack = { settingsOpen = false },
+                    )
+                    return@DsTheme
+                }
                 CastScreen(
                     rooms = rooms,
                     chosen = chosen,
@@ -174,6 +200,7 @@ class MainActivity : ComponentActivity() {
                     levels = levels,
                     networkAllowed = networkAllowed,
                     problem = problem,
+                    limit = settings.limit,
                     noRoomYet = noRoomYet,
                     expanded = expanded,
                     add = add,
@@ -181,6 +208,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** The tile, the notification and the media controls open the rooms or the cast, not the settings. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action != Intent.ACTION_MAIN) settingsOpen = false
     }
 
     override fun onStart() {
@@ -205,6 +238,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKED_FOR_NETWORK, askedForNetwork)
+        outState.putBoolean(SETTINGS_OPEN, settingsOpen)
     }
 
     /** Holds core for this screen, once: a second hold would outlive [onStop]. */
@@ -217,7 +251,7 @@ class MainActivity : ComponentActivity() {
         val permission = LocalNetwork.permission ?: return
         if (refusedForGood) {
             startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+                Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
             )
         } else {
             askForNetwork.launch(permission)
@@ -231,5 +265,6 @@ class MainActivity : ComponentActivity() {
         /** How long a connection problem has to last before the screen says so. */
         const val PROBLEM_DELAY_MS = 1_500L
         const val ASKED_FOR_NETWORK = "askedForNetwork"
+        const val SETTINGS_OPEN = "settingsOpen"
     }
 }

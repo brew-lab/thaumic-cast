@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.thaumiccast.android.cast.START_LIMIT
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -79,8 +78,9 @@ private const val STAGGER_CAP = 5
 /**
  * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Cast to", or "Add to this
  * cast" for the add list) and a RoomRow `pick` per room, each a checkbox, as the extension
- * chooses rooms. [chosen] holds the chosen rooms' ids; [onToggle] is called with the room a row
- * chooses or lets go. With no rooms yet, it says it is looking.
+ * chooses rooms. [chosen] holds the chosen rooms' ids, and no room starts louder than [limit].
+ * [onToggle] is called with the room a row chooses or lets go. With no rooms yet, it says it is
+ * looking.
  *
  * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
  * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
@@ -89,6 +89,7 @@ private const val STAGGER_CAP = 5
 fun RoomPicker(
     rooms: List<Room>,
     chosen: Collection<String>,
+    limit: Int?,
     onToggle: (Room) -> Unit,
     modifier: Modifier = Modifier,
     legend: String = words().targetSpeaker,
@@ -130,6 +131,7 @@ fun RoomPicker(
                     PickRow(
                         room,
                         room.id in chosen,
+                        limit,
                         Modifier.graphicsLayer {
                             alpha = entrance.value
                             translationY = (1 - entrance.value) * DsSpace.s2.toPx()
@@ -147,10 +149,10 @@ fun RoomPicker(
  * The row is the target, a checkbox; it takes the layer, and the bevel on focus and press.
  */
 @Composable
-private fun PickRow(room: Room, selected: Boolean, modifier: Modifier, onToggle: () -> Unit) {
+private fun PickRow(room: Room, selected: Boolean, limit: Int?, modifier: Modifier, onToggle: () -> Unit) {
     val c = LocalDsColors.current
     val words = words()
-    val start = startWords(room)
+    val start = startWords(room, limit)
     val grouped = room.groupedWith.takeIf { it.isNotEmpty() }
         ?.let { words.roomGroupedWith(names = ListFormatter.getInstance().format(it)) }
     val badge = if (room.playing) words.speakerAvailabilityInUse else null
@@ -294,16 +296,19 @@ internal fun RowBadge(label: String, warning: Boolean) {
 private class StartWords(val text: String, val spoken: String, val sub: String?)
 
 @Composable
-private fun startWords(room: Room): StartWords {
+private fun startWords(room: Room, limit: Int?): StartWords {
     val now = room.volume
     val words = words()
-    val limit = START_LIMIT.toString()
     return when {
         room.fixed -> StartWords(words.volumeFixed, ", " + words.volumeFixedHint, null)
-        now == null -> StartWords("…", ", " + words.startLevelUnknown(limit = limit), null)
-        now > START_LIMIT -> StartWords(
-            limit,
-            ", " + words.startLevelStartsAt(start = limit),
+        now == null -> StartWords(
+            "…",
+            ", " + (limit?.let { words.startLevelUnknown(limit = it.toString()) } ?: words.volumeNotKnown),
+            null,
+        )
+        limit != null && now > limit -> StartWords(
+            limit.toString(),
+            ", " + words.startLevelStartsAt(start = limit.toString()),
             words.roomLevelNow(level = now.toString()),
         )
         else -> StartWords(now.toString(), ", " + words.startLevelStartsAt(start = now.toString()), null)

@@ -1,0 +1,65 @@
+package com.thaumiccast.android.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * The app's settings. The defaults are the other apps' (`START_CEILING_DEFAULT` in the
+ * extension, `DEFAULT_PCM_CONNECT_BURST_MS` in core).
+ *
+ * @property startLimitOn whether a room starts a cast no louder than [startLimit].
+ * @property startLimit that level, kept while [startLimitOn] is off.
+ * @property headStartMs the audio each speaker is handed in advance, in ms; 0 is off.
+ */
+data class AppSettings(
+    val startLimitOn: Boolean = true,
+    val startLimit: Int = 30,
+    val headStartMs: Int = 500,
+) {
+    /** The level a room starts no louder than, or null for no limit. */
+    val limit: Int? get() = startLimit.takeIf { startLimitOn }
+}
+
+/** Keeps the [AppSettings] across launches. Thread-safe. */
+object Settings {
+    private const val FILE = "settings"
+    private const val START_LIMIT_ON = "start_limit_on"
+    private const val START_LIMIT = "start_limit"
+    private const val HEAD_START_MS = "head_start_ms"
+
+    private var current: MutableStateFlow<AppSettings>? = null
+
+    /** The settings now, and each change. */
+    fun flow(context: Context): StateFlow<AppSettings> = state(context)
+
+    /** Makes [change] to the settings, keeps the result and returns it. */
+    @Synchronized
+    fun update(context: Context, change: (AppSettings) -> AppSettings): AppSettings {
+        val next = change(state(context).value)
+        state(context).value = next
+        prefs(context).edit {
+            putBoolean(START_LIMIT_ON, next.startLimitOn)
+            putInt(START_LIMIT, next.startLimit)
+            putInt(HEAD_START_MS, next.headStartMs)
+        }
+        return next
+    }
+
+    @Synchronized
+    private fun state(context: Context): MutableStateFlow<AppSettings> =
+        current ?: MutableStateFlow(read(prefs(context))).also { current = it }
+
+    private fun read(prefs: SharedPreferences): AppSettings {
+        val default = AppSettings()
+        return AppSettings(
+            startLimitOn = prefs.getBoolean(START_LIMIT_ON, default.startLimitOn),
+            startLimit = prefs.getInt(START_LIMIT, default.startLimit),
+            headStartMs = prefs.getInt(HEAD_START_MS, default.headStartMs),
+        )
+    }
+
+    private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+}

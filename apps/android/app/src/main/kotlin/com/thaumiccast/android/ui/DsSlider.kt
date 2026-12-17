@@ -64,7 +64,7 @@ import com.thaumiccast.android.ui.theme.mixOklch
 import kotlin.math.roundToInt
 
 /**
- * A-slider, drawn natively: the range control for a volume (0-100).
+ * A-slider, drawn natively: the range control for a volume or a setting.
  *
  * The hit box is `--control-md` tall across the whole track. The track is `--size-track` of
  * `--track` with the filled part in `--primary` and a `--space-1` dot near its end; the handle
@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
  * extension's range, which jumps on pointer-down, a tap sets the value when the finger lifts:
  * on a touch screen in a scrolling card a down may still become a scroll, and a scroll that
  * starts on the track must not change the room's level. The arrow
- * keys move a [step], Page Up and Page Down ten, Home and End to the ends. TalkBack hears
+ * keys move a [step], Page Up and Page Down ten steps, Home and End to the ends. TalkBack hears
  * [label], the value through [valueText] (or [unknownText] while it is not known) and can set it.
  *
  * @param label the name, e.g. "Kitchen volume".

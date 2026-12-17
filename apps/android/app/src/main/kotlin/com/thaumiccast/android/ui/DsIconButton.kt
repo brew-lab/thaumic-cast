@@ -77,6 +77,7 @@ fun DsToggleIconButton(
  * [glyph] at `--icon-md` in `--on-surface-variant` and no fill; [filled] draws a glyph packages/ui
  * fills. The state layer mixes the ink into the box; focus and press take the bevel. Its hit
  * area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label] as a button.
+ * [ringGap] is what it sits on, which the gap of its focus ring shows.
  */
 @Composable
 fun DsIconButton(
@@ -85,6 +86,7 @@ fun DsIconButton(
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
     filled: Boolean = false,
+    ringGap: Color = LocalDsColors.current.surface,
 ) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
@@ -94,7 +96,7 @@ fun DsIconButton(
     Box(
         modifier
             .size(DsSize.controlSm)
-            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
+            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, ringGap, c.focus)
             .clickable(source, indication = null, role = Role.Button, onClick = onPress)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

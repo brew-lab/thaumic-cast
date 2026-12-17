@@ -345,6 +345,8 @@ object DsMotion {
     const val DUR_FAST = 183
     /** `--dur-effects`: colour and layer changes, in ms. */
     const val DUR_EFFECTS = 268
+    /** `--dur-spatial`: the Switch thumb's slide, in ms. */
+    const val DUR_SPATIAL = 480
     /** `--dur-shape`: the bevel morph, in ms. */
     const val DUR_SHAPE = 268
     /** `--dur-change`: a change of state that fades (a check), in ms. */
@@ -353,6 +355,8 @@ object DsMotion {
     const val DUR_STAGGER = 40
     /** `--ease-effects`. */
     val easeEffects = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
+    /** `--ease-spatial`, which overshoots: the Switch thumb's slide. */
+    val easeSpatial = CubicBezierEasing(0.34f, 1.36f, 0.64f, 1f)
     /** `--layer-hover`. */
     const val LAYER_HOVER = 0.08f
     /** `--layer-focus`. */
@@ -383,6 +387,10 @@ object DsGlyphs {
     val plus = listOf("M5 12h14", "M12 5v14")
     /** Lucide `chevron-down` (ISC), as packages/ui draws it. */
     val chevronDown = listOf("m6 9 6 6 6-6")
+    /** Lucide `chevron-start` (ISC), as packages/ui draws it. */
+    val chevronStart = listOf("m15 18-6-6 6-6")
+    /** Lucide `settings` (ISC), as packages/ui draws it. */
+    val settings = listOf("M10 5H3", "M12 19H3", "M14 3v4", "M16 17v4", "M21 12h-9", "M21 19h-5", "M21 5h-7", "M8 10v4", "M8 12H3")
     /** Lucide `x` (ISC), as packages/ui draws it. */
     val x = listOf("M18 6 6 18", "m6 6 12 12")
 }

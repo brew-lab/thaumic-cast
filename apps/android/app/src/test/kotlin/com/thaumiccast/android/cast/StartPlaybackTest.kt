@@ -31,10 +31,10 @@ class StartPlaybackTest {
               "rooms": ["RINCON_K01400"],
               "syncSpeakers": false,
               "callId": "3",
-              "startVolume": {"limit": $START_LIMIT}
+              "startVolume": {"limit": 30}
             }
             """,
-            startPlaybackPayload(listOf(kitchen), "3"),
+            startPlaybackPayload(listOf(kitchen), "3", limit = 30),
         )
     }
 
@@ -47,10 +47,10 @@ class StartPlaybackTest {
               "rooms": ["RINCON_S01400", "RINCON_K01400"],
               "syncSpeakers": false,
               "callId": "4",
-              "startVolume": {"limit": $START_LIMIT, "rooms": {"RINCON_K01400": 44}}
+              "startVolume": {"limit": 30, "rooms": {"RINCON_K01400": 44}}
             }
             """,
-            startPlaybackPayload(listOf(study, kitchen), "4", mapOf(kitchen.id to 44)),
+            startPlaybackPayload(listOf(study, kitchen), "4", limit = 30, mapOf(kitchen.id to 44)),
         )
     }
 
@@ -104,5 +104,12 @@ class StartPlaybackTest {
         val (ask, payload) = volumeMessageOf(VolumeCommand("10.0.0.2", null, group = true))
         assertEquals("GET_VOLUME", ask)
         assertJson("""{"ip": "10.0.0.2"}""", payload)
+    }
+
+    @Test
+    fun `with the limit off a level set for a room still goes, and nothing goes without one`() {
+        assertEquals(false, startPlaybackPayload(listOf(kitchen), "5", limit = null).has("startVolume"))
+        val set = startPlaybackPayload(listOf(kitchen), "6", limit = null, mapOf(kitchen.id to 44)).getJSONObject("startVolume")
+        assertJson("""{"rooms": {"RINCON_K01400": 44}}""", set)
     }
 }

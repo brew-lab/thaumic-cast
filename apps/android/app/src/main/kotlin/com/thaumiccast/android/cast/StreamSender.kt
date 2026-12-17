@@ -20,19 +20,13 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The level a room starts no louder than: the extension's default (`START_CEILING_DEFAULT`).
- * A room already quieter starts at its own level.
- */
-const val START_LIMIT = 30
-
-/**
  * Sends captured PCM to core over `/ws`, as the extension's PCM worker does: a `HANDSHAKE` with
  * the encoder config, then one binary message per 20 ms frame of interleaved little-endian
  * 16-bit samples, and a `HEARTBEAT` every [HEARTBEAT_MS].
  *
  * Once core has the first frame (`STREAM_READY`) it plays the stream in [rooms] with one
  * `START_PLAYBACK` naming them as the extension does ([startPlaybackPayload]), each no louder
- * than [START_LIMIT]. Core plays the rooms as one Sonos group of their own, out of any group
+ * than [startLimit]. Core plays the rooms as one Sonos group of their own, out of any group
  * they were in, and puts each back when it leaves the cast. [add] asks for more rooms the same
  * way, as the extension's ADD_ROOMS does, and [remove] stops one, as its Remove does; [only]
  * adds a room and, once it plays, stops every other (the switcher's move). Which rooms play,
@@ -54,6 +48,7 @@ internal class StreamSender(
     private val core: CoreAddress,
     rooms: List<ChosenRoom>,
     private val roomAt: (ip: String) -> ChosenRoom?,
+    private val startLimit: () -> Int?,
     private val events: Events,
 ) : LevelSender {
     /** What the capture service hears from the sender. */
@@ -133,7 +128,7 @@ internal class StreamSender(
 
     /**
      * Adds [rooms] to the cast, each at its level in [startLevels] (by player UUID) if it has one
-     * and else no louder than [START_LIMIT]: at once if the stream is ready, else when it is.
+     * and else no louder than [startLimit]: at once if the stream is ready, else when it is.
      */
     fun add(rooms: List<ChosenRoom>, startLevels: Map<String, Int> = emptyMap()) {
         change {
@@ -237,7 +232,7 @@ internal class StreamSender(
         if (rooms.isEmpty()) return
         val callId = (++calls).toString()
         set.call(callId, rooms)
-        send("START_PLAYBACK", startPlaybackPayload(rooms, callId, levels))
+        send("START_PLAYBACK", startPlaybackPayload(rooms, callId, startLimit(), levels))
         Log.i(TAG, "cast: START_PLAYBACK #$callId in ${rooms.joinToString { it.name }}")
     }
 
@@ -697,17 +692,19 @@ internal fun leftReasonOf(reason: String): LeftReason? = when (reason) {
  * in a group with other rooms leaves it for the cast, and goes back when it leaves the cast.
  * Sent while a cast plays, the rooms join it. `startVolume` starts each room at its level in
  * [levels] (by player UUID), as a hand-set start or Undo does, and else no louder than
- * [START_LIMIT].
+ * [limit], the setting. With neither, every room starts at its own level and `startVolume` is left
+ * out, as the extension leaves it out.
  */
-internal fun startPlaybackPayload(rooms: List<ChosenRoom>, callId: String, levels: Map<String, Int> = emptyMap()): JSONObject {
-    val start = JSONObject().put("limit", START_LIMIT)
+internal fun startPlaybackPayload(rooms: List<ChosenRoom>, callId: String, limit: Int?, levels: Map<String, Int> = emptyMap()): JSONObject {
+    val start = JSONObject()
+    limit?.let { start.put("limit", it) }
     if (levels.isNotEmpty()) start.put("rooms", JSONObject(levels.toMap()))
     return JSONObject()
         .put("speakerIps", JSONArray(rooms.map { it.ip }))
         .put("rooms", JSONArray(rooms.map { it.id }))
         .put("syncSpeakers", false)
         .put("callId", callId)
-        .put("startVolume", start)
+        .apply { if (start.length() > 0) put("startVolume", start) }
 }
 
 /**

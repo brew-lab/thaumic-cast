@@ -1,26 +1,21 @@
 package com.thaumiccast.android.ui
 
 import android.icu.text.ListFormatter
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastNote
@@ -32,7 +27,6 @@ import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.leavingRooms
 import com.thaumiccast.android.ui.theme.DsGlyphs
-import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
@@ -59,12 +53,15 @@ interface CastActions : GroupActions {
 
     /** Asks for the Local network permission. */
     fun allowNetwork()
+
+    /** Opens the settings. */
+    fun openSettings()
 }
 
 /**
- * The app's one screen: a Card on the ground. Before a cast it holds the room picker, a line
- * saying why the last cast ended (or that no room is chosen), the line saying which chosen rooms
- * leave their Sonos groups, and Cast, which reads "Cast to {{count}} rooms" once rooms are
+ * The app's main screen: a Card under the app's name and Settings. Before a cast it holds the
+ * room picker, a line saying why the last cast ended (or that no room is chosen), the line saying
+ * which chosen rooms leave their Sonos groups, and Cast, which reads "Cast to {{count}} rooms" once rooms are
  * chosen, as the extension's cast bar does. During a cast it holds "Starting…" until a room
  * plays, Stop, and the cast's [GroupVolume], --space-2 below Stop, as the extension's open
  * CastTile puts its GroupVolume after the head row that holds Stop (DESIGN.md C-casttile,
@@ -79,6 +76,7 @@ interface CastActions : GroupActions {
  * @param levels the cast's levels and mutes ([com.thaumiccast.android.cast.CastVolume]).
  * @param networkAllowed whether the app may reach the LAN.
  * @param problem why the speakers cannot be used, or null.
+ * @param limit the level a room starts no louder than, or null.
  * @param noRoomYet Cast was pressed with no room chosen.
  * @param expanded the cast's rooms fold is open.
  * @param add "Add a room" and its list, or null when no room is left to add.
@@ -91,32 +89,16 @@ fun CastScreen(
     levels: CastLevels,
     networkAllowed: Boolean,
     problem: ConnectionProblem?,
+    limit: Int?,
     noRoomYet: Boolean,
     expanded: Boolean,
     add: AddRooms?,
     actions: CastActions,
 ) {
-    val c = LocalDsColors.current
     val words = words()
-    val card = RoundedCornerShape(DsShape.radiusCard)
     val present = rooms.filter { it.id in chosen }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(c.ground)
-            .verticalScroll(rememberScrollState())
-            .safeDrawingPadding()
-            .padding(DsSpace.s5),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(c.surface, card)
-                .border(DsShape.lineHair, c.cardEdge, card)
-                // The Card's popup padding: --space-4, and --space-1 + --space-3 inline.
-                .padding(horizontal = DsSpace.s1 + DsSpace.s3, vertical = DsSpace.s4),
-            verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
-        ) {
+    Page(stringResource(R.string.app_name), onSettings = actions::openSettings) {
+        DsCard {
             if (!networkAllowed) {
                 Note(words.localNetworkNeeded, warning = false)
                 DsButton(words.localNetworkAllow, actions::allowNetwork, kind = ButtonKind.QUIET)
@@ -126,7 +108,7 @@ fun CastScreen(
                     Note(problemText(it, words), warning = true, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 // With no rooms the picker only says it is looking, and the problem says more.
-                if (!cast.live && (rooms.isNotEmpty() || problem == null)) RoomPicker(rooms, chosen, actions::toggle)
+                if (!cast.live && (rooms.isNotEmpty() || problem == null)) RoomPicker(rooms, chosen, limit, actions::toggle)
             }
             val named = ListFormatter.getInstance().format(cast.rooms.map { it.name })
             val note = cast.note.takeIf { cast.phase == CastPhase.PLAYING }
@@ -148,7 +130,7 @@ fun CastScreen(
                 // GroupVolume, inside the card's --space-4 rhythm.
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
                     DsButton(words.stopCast, actions::stop, Modifier.fillMaxWidth())
-                    GroupVolume(cast.rooms, cast.joining, cast.joinLevels, rooms, levels, expanded, add, actions)
+                    GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
                 }
                 // A failed join or a room still playing is a warning; a room that left is news.
                 val warning = note is CastNote.JoinFailed || note is CastNote.StillPlaying

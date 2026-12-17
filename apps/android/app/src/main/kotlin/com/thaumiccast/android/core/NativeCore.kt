@@ -25,4 +25,7 @@ internal object NativeCore {
 
     /** Has a running core check the phone's address and read the rooms now. Does nothing without one. */
     @JvmStatic external fun nativeRefresh()
+
+    /** Sets a running core's speaker head start, from each speaker's next connection. */
+    @JvmStatic external fun nativeSetHeadStart(ms: Int)
 }

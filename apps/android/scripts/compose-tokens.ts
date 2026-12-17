@@ -60,6 +60,8 @@ export const APP_GLYPHS = [
   'stop',
   'plus',
   'chevron-down',
+  'chevron-start',
+  'settings',
   'x',
 ] as const;
 
@@ -331,6 +333,8 @@ object DsMotion {
     const val DUR_FAST = ${ms('dur-fast')}
     /** \`--dur-effects\`: colour and layer changes, in ms. */
     const val DUR_EFFECTS = ${ms('dur-effects')}
+    /** \`--dur-spatial\`: the Switch thumb's slide, in ms. */
+    const val DUR_SPATIAL = ${ms('dur-spatial')}
     /** \`--dur-shape\`: the bevel morph, in ms. */
     const val DUR_SHAPE = ${ms('dur-shape')}
     /** \`--dur-change\`: a change of state that fades (a check), in ms. */
@@ -339,6 +343,8 @@ object DsMotion {
     const val DUR_STAGGER = ${ms('dur-stagger')}
     /** \`--ease-effects\`. */
     val easeEffects = ${bezier('ease-effects')}
+    /** \`--ease-spatial\`, which overshoots: the Switch thumb's slide. */
+    val easeSpatial = ${bezier('ease-spatial')}
     /** \`--layer-hover\`. */
     const val LAYER_HOVER = ${pct('layer-hover')}
     /** \`--layer-focus\`. */

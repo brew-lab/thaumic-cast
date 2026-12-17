@@ -69,6 +69,8 @@ pub fn init() {
 struct Engine {
     rt: tokio::runtime::Runtime,
     services: BootstrappedServices,
+    /// What the stream routes read once per speaker connection.
+    config: Arc<RwLock<Config>>,
     server: JoinHandle<Result<(), ServerError>>,
 }
 
@@ -103,6 +105,7 @@ impl Engine {
             rt,
             services,
             server,
+            ..
         } = self;
         rt.block_on(async {
             services.clear_all_streams().await;
@@ -140,7 +143,7 @@ pub fn start(token: &str, data_dir: &Path) -> anyhow::Result<u16> {
         .enable_all()
         .build()
         .context("could not build the tokio runtime")?;
-    let (services, server) = {
+    let (services, config, server) = {
         let _entered = rt.enter();
         // The default preferred port is 0: start_server takes the first free
         // port in 49400-49410.
@@ -152,9 +155,10 @@ pub fn start(token: &str, data_dir: &Path) -> anyhow::Result<u16> {
             .context("the services did not start")?;
         services.discovery_service.set_app_data_dir(data_dir);
         services.start_background_tasks();
+        let config = Arc::new(RwLock::new(config));
         let mut state = AppState::new(
             &services,
-            Arc::new(RwLock::new(config)),
+            Arc::clone(&config),
             ArtworkConfig::default(),
             // Deliberately `Server`: the phone's core is a headless companion that only this
             // app's token can drive, and it never advertises over mDNS. The type reaches only
@@ -165,12 +169,13 @@ pub fn start(token: &str, data_dir: &Path) -> anyhow::Result<u16> {
         );
         state.access_token = Some(token.into());
         let server = services.streaming_runtime.spawn(start_server(state));
-        (services, server)
+        (services, config, server)
     };
 
     let mut engine = Engine {
         rt,
         services,
+        config,
         server,
     };
     match engine.wait_for_port() {
@@ -198,6 +203,15 @@ pub fn stop() {
 pub fn refresh() {
     if let Some(engine) = ENGINE.lock().as_ref() {
         engine.services.discovery_service.trigger_refresh();
+    }
+}
+
+/// Sets a running core's speaker head start. Each speaker takes it from its
+/// next connection, and core holds it to its own maximum.
+pub fn set_head_start(ms: u64) {
+    if let Some(engine) = ENGINE.lock().as_ref() {
+        engine.config.write().pcm_connect_burst_ms = ms;
+        log::info!("[Android] Speaker head start {ms} ms");
     }
 }
 
@@ -245,6 +259,21 @@ pub extern "system" fn nativeStop<'l>(mut env: EnvUnowned<'l>, _class: JClass<'l
 pub extern "system" fn nativeRefresh<'l>(mut env: EnvUnowned<'l>, _class: JClass<'l>) {
     env.with_env(|_| -> jni::errors::Result<()> {
         refresh();
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeCore.nativeSetHeadStart(ms)`: see [`set_head_start`]. Does nothing
+/// without a core.
+#[jni_mangle("com.thaumiccast.android.core.NativeCore")]
+pub extern "system" fn nativeSetHeadStart<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    ms: jint,
+) {
+    env.with_env(|_| -> jni::errors::Result<()> {
+        set_head_start(u64::try_from(ms).unwrap_or(0));
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
