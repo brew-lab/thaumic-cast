@@ -55,10 +55,10 @@ class LevelTrackerTest {
         val t = tracker(level = 20)
         t.set(30, send)
         now += CastVolume.ECHO_MS - 1
-        t.heard("10.0.0.2", 22, null)
+        assertFalse(t.heard("10.0.0.2", 22, null))
         assertEquals(30, t.level.volume)
         now += 1
-        t.heard("10.0.0.2", 28, null)
+        assertTrue(t.heard("10.0.0.2", 28, null))
         assertEquals(28, t.level.volume)
     }
 
@@ -73,7 +73,7 @@ class LevelTrackerTest {
     @Test
     fun `another speaker's level is ignored`() {
         val t = tracker(level = 20)
-        t.heard("10.0.0.9", 80, true)
+        assertFalse(t.heard("10.0.0.9", 80, true))
         assertEquals(CastLevel("10.0.0.2", 20, false), t.level)
     }
 
@@ -153,10 +153,10 @@ class LevelTrackerTest {
         val t = tracker()
         t.setMute(true, mute)
         now += CastVolume.ECHO_MS - 1
-        t.heardMute("10.0.0.2", false)
+        assertFalse(t.heardMute("10.0.0.2", false))
         assertTrue(t.level.muted)
         now += 1
-        t.heardMute("10.0.0.2", false)
+        assertTrue(t.heardMute("10.0.0.2", false))
         assertFalse(t.level.muted)
     }
 
