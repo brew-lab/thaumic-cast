@@ -23,6 +23,8 @@ class Words(private val res: Resources) {
     val starting: String get() = res.getString(R.string.starting)
     /** `stop_cast`: "Stop". */
     val stopCast: String get() = res.getString(R.string.stop_cast)
+    /** `dismiss`: "Dismiss". */
+    val dismiss: String get() = res.getString(R.string.dismiss)
     /** `undo`: "Undo". */
     val undo: String get() = res.getString(R.string.undo)
     /** `error_cast_failed`: "The cast did not start. Trying again costs nothing and sometimes works.". */
@@ -79,6 +81,8 @@ class Words(private val res: Resources) {
     fun startLevelStartsAt(start: String): String = res.getString(R.string.start_level_starts_at, start)
     /** `room_left_cast`: "{{name}} left this cast". */
     fun roomLeftCast(name: String): String = res.getString(R.string.room_left_cast, name)
+    /** `room_still_playing`: "{{name}} is still playing". */
+    fun roomStillPlaying(name: String): String = res.getString(R.string.room_still_playing, name)
     /** `room_join_failed`: "{{name}} did not join". */
     fun roomJoinFailed(name: String): String = res.getString(R.string.room_join_failed, name)
     /** `remove_speaker`: "Remove {{name}}". */

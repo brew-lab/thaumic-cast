@@ -20,18 +20,30 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collapse
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevel
@@ -106,8 +118,13 @@ interface GroupActions {
  * their levels, set as one Sonos group), a Divider, then the "{{count}} rooms" fold, whose
  * summary lists the levels, holding the rows, each with Remove, and "Add a room" last.
  *
+ * A room that starts joining is said once, by a polite live region (the extension's Announcer).
+ * When the add list shuts after "Add {{count}} rooms", focus goes back to "Add a room", or to
+ * the fold when "Add a room" has gone, as the extension's GroupVolume gives it back.
+ *
  * @param playing the rooms that play the cast, in order.
  * @param joining the rooms joining it, each shown "Joining…" at the level it joins at.
+ * @param joinLevels the level each joining room was asked to start at, by player UUID.
  * @param rooms the rooms core has found, for a joining room's level.
  * @param levels the cast's levels.
  * @param expanded the rooms fold is open.
@@ -117,6 +134,7 @@ interface GroupActions {
 fun GroupVolume(
     playing: List<ChosenRoom>,
     joining: List<ChosenRoom>,
+    joinLevels: Map<String, Int>,
     rooms: List<Room>,
     levels: CastLevels,
     expanded: Boolean,
@@ -136,16 +154,48 @@ fun GroupVolume(
             }
             for (room in joining) {
                 key(room.id) {
-                    val level = rooms.firstOrNull { it.id == room.id }?.volume?.coerceAtMost(START_LIMIT)
+                    val level = joinLevelOf(room, joinLevels, rooms)
                     CastRow(room.name, CastLevel(volume = level), aligned = count > 1, joining = true, actions, remove = null)
                 }
             }
         }
     }
+    val addFocus = remember { FocusRequester() }
+    val foldFocus = remember { FocusRequester() }
+    var wasOpen by remember { mutableStateOf(false) }
+    val open = add?.open == true
+    LaunchedEffect(open) {
+        // The add list shut: give focus back to what opened it, or to the fold if it has gone.
+        if (wasOpen && !open) runCatching { (if (add != null) addFocus else foldFocus).requestFocus() }
+        wasOpen = open
+    }
+    // Over the group, so it takes no room of its own.
+    Box(Modifier.fillMaxWidth()) {
+        Announcer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
+        Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addFocus, foldFocus)
+    }
+}
+
+/** GroupVolume's parts: the rows alone, or the master line, a Divider and the fold of rows. */
+@Composable
+private fun Parts(
+    playing: List<ChosenRoom>,
+    joining: List<ChosenRoom>,
+    levels: CastLevels,
+    several: Boolean,
+    count: Int,
+    expanded: Boolean,
+    add: AddRooms?,
+    actions: GroupActions,
+    rows: @Composable () -> Unit,
+    addFocus: FocusRequester,
+    foldFocus: FocusRequester,
+) {
+    val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         if (!several) {
             rows()
-            add?.let { AddPart(it, actions) }
+            add?.let { AddPart(it, actions, addFocus) }
             return@Column
         }
         val cast = levels.cast
@@ -158,13 +208,51 @@ fun GroupVolume(
             onMute = { actions.mute(null, it) },
         )
         Divider()
-        Fold(words.roomsCount(count = count), summaryOf(playing, joining, levels, words), expanded, actions::fold) {
+        Fold(
+            words.roomsCount(count = count),
+            summaryOf(playing, joining, levels, words),
+            expanded,
+            actions::fold,
+            Modifier.focusRequester(foldFocus),
+        ) {
             rows()
             if (add != null) {
                 Divider()
-                AddPart(add, actions)
+                AddPart(add, actions, addFocus)
             }
         }
+    }
+}
+
+/**
+ * The level a joining [room] shows (the extension's `joinLevel`): the level it was asked to start
+ * at ([joinLevels], after Undo), else its level now no louder than [START_LIMIT], else the limit.
+ */
+internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, rooms: List<Room>): Int =
+    joinLevels[room.id] ?: rooms.firstOrNull { it.id == room.id }?.volume?.coerceAtMost(START_LIMIT) ?: START_LIMIT
+
+/**
+ * Says [text] when it changes, without showing it: a polite live region the size of a hairline,
+ * clipped, in no ink (the extension's Announcer, which is visually hidden). Empty says nothing.
+ */
+@Composable
+private fun Announcer(text: String) {
+    BasicText(
+        text,
+        Modifier
+            .size(DsShape.lineHair)
+            .clipToBounds()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        style = TextStyle(color = Color.Transparent),
+    )
+}
+
+/** Expand or collapse, as the state of a disclosure trigger that is [open]: TalkBack says which. */
+internal fun SemanticsPropertyReceiver.disclosure(open: Boolean, onOpen: (Boolean) -> Unit) {
+    if (open) {
+        collapse { onOpen(false).let { true } }
+    } else {
+        expand { onOpen(true).let { true } }
     }
 }
 
@@ -197,14 +285,12 @@ private fun CastRow(
 ) {
     val c = LocalDsColors.current
     val words = words()
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .semantics { if (joining) contentDescription = words.roomJoining(name = name) },
-        verticalArrangement = Arrangement.spacedBy(DsSpace.s1),
-    ) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
+        // The row's name, read with its state: "Kitchen, Joining…" while it joins (aria-busy).
         Row(
-            Modifier.heightIn(min = DsSize.iconMd),
+            Modifier
+                .heightIn(min = DsSize.iconMd)
+                .semantics(mergeDescendants = true) { if (joining) stateDescription = words.badgeJoining },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
         ) {
@@ -215,7 +301,7 @@ private fun CastRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (joining) RowBadge(words.badgeJoining, warning = false)
+            if (joining) Box(Modifier.clearAndSetSemantics {}) { RowBadge(words.badgeJoining, warning = false) }
         }
         VolumeLine(
             name = name,
@@ -242,12 +328,15 @@ private fun CastRow(
  * until a room is chosen.
  */
 @Composable
-private fun AddPart(add: AddRooms, actions: GroupActions) {
+private fun AddPart(add: AddRooms, actions: GroupActions, focus: FocusRequester) {
     val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
         DsButton(
             words.addRoom,
             { actions.openAdd(!add.open) },
+            Modifier
+                .focusRequester(focus)
+                .semantics { disclosure(add.open, actions::openAdd) },
             kind = ButtonKind.QUIET,
             glyph = DsGlyphs.plus,
         )
@@ -284,7 +373,14 @@ private fun Divider() {
  * `--space-3` below it, fading and growing over `--dur-change`.
  */
 @Composable
-private fun Fold(label: String, summary: String, open: Boolean, onOpen: (Boolean) -> Unit, content: @Composable () -> Unit) {
+private fun Fold(
+    label: String,
+    summary: String,
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
@@ -297,18 +393,12 @@ private fun Fold(label: String, summary: String, open: Boolean, onOpen: (Boolean
     )
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .heightIn(min = DsSize.controlMd)
                 .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
                 .clickable(source, indication = null, role = Role.Button) { onOpen(!open) }
-                .semantics {
-                    if (open) {
-                        collapse { onOpen(false).let { true } }
-                    } else {
-                        expand { onOpen(true).let { true } }
-                    }
-                }
+                .semantics { disclosure(open, onOpen) }
                 .padding(horizontal = DsSpace.s3),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),

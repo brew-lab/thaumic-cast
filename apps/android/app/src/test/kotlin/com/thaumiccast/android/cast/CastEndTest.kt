@@ -69,6 +69,8 @@ class CastEndTest {
         assertEquals(LeftReason.CONTINUATION_FAILED, leftReasonOf("continuation_failed"))
         assertEquals(LeftReason.OTHER, leftReasonOf("playback_stopped"))
         assertEquals(LeftReason.OTHER, leftReasonOf(""))
+        // Stopped with a room this phone removed: said by no line, as in the extension.
+        assertNull(leftReasonOf("user_removed"))
     }
 
     @Test
@@ -141,7 +143,7 @@ class CastStateEndedTest {
     @Test
     fun `a cast that ended with a problem keeps its room to name`() {
         CastState.starting(listOf(office))
-        CastState.ended(CastProblem.ROOM_SOURCE_CHANGED, office)
+        CastState.ended(CastProblem.ROOM_SOURCE_CHANGED, listOf(office))
         val state = CastState.flow.value
         assertEquals(CastPhase.IDLE, state.phase)
         assertEquals(listOf(office), state.rooms)
@@ -151,13 +153,13 @@ class CastStateEndedTest {
     @Test
     fun `a cast that was stopped keeps no room`() {
         CastState.starting(listOf(office))
-        CastState.ended(null, office)
+        CastState.ended(null, listOf(office))
         assertEquals(CastState(), CastState.flow.value)
     }
 
     @Test
     fun `the next cast clears the problem, and its rooms join`() {
-        CastState.ended(CastProblem.ROOM_STOPPED, office)
+        CastState.ended(CastProblem.ROOM_STOPPED, listOf(office))
         CastState.starting(listOf(office, kitchen))
         assertEquals(CastState(CastPhase.STARTING, joining = listOf(office, kitchen)), CastState.flow.value)
     }
@@ -172,7 +174,7 @@ class CastStateEndedTest {
         assertTrue(CastState.flow.value.has(kitchen.id))
         CastState.rooms(listOf(office), emptyList())
         assertFalse(CastState.flow.value.has(kitchen.id))
-        CastState.ended(null, null)
+        CastState.ended(null, emptyList())
     }
 
     @Test
@@ -182,8 +184,37 @@ class CastStateEndedTest {
         val note = CastNote.Left(kitchen, LeftReason.SOURCE_CHANGED)
         CastState.note(note)
         assertEquals(note, CastState.flow.value.note)
-        CastState.ended(null, null)
+        CastState.ended(null, emptyList())
         CastState.note(note)
         assertNull(CastState.flow.value.note)
+    }
+
+    @Test
+    fun `a cast that ended in every room keeps them all to name`() {
+        CastState.starting(listOf(office, kitchen))
+        CastState.ended(CastProblem.ROOM_STOPPED, listOf(office, kitchen))
+        assertEquals(listOf(office, kitchen), CastState.flow.value.rooms)
+    }
+
+    @Test
+    fun `the next action clears a removal's line, and no other`() {
+        CastState.starting(listOf(office))
+        CastState.rooms(listOf(office, kitchen), emptyList())
+        CastState.note(CastNote.Removed(kitchen, 20))
+        CastState.dismissRemoved()
+        assertNull(CastState.flow.value.note)
+        val still = CastNote.StillPlaying(kitchen)
+        CastState.note(still)
+        CastState.dismissRemoved()
+        assertEquals(still, CastState.flow.value.note)
+        CastState.ended(null, emptyList())
+    }
+
+    @Test
+    fun `a joining room keeps the level it was asked to start at`() {
+        CastState.starting(listOf(office))
+        CastState.rooms(listOf(office), listOf(kitchen), mapOf(kitchen.id to 12))
+        assertEquals(mapOf(kitchen.id to 12), CastState.flow.value.joinLevels)
+        CastState.ended(null, emptyList())
     }
 }

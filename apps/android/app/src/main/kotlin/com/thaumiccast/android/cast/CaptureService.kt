@@ -175,27 +175,24 @@ class CaptureService : Service() {
 
     /** The sender's events, for the cast numbered [gen], brought to the main thread. */
     private fun senderEvents(gen: Int) = object : StreamSender.Events {
-        override fun rooms(playing: List<ChosenRoom>, joining: List<ChosenRoom>) {
+        override fun rooms(now: RoomSet.Rooms, failed: List<ChosenRoom>) {
             main.post {
                 if (gen != generation) return@post
-                CastState.rooms(playing, joining)
+                CastState.rooms(now.playing, now.joining, now.joinLevels)
+                if (failed.isNotEmpty()) CastState.note(CastNote.JoinFailed(failed))
+                // The tile casts to what the user asked for, less the rooms that did not join.
+                RoomChoice.set(this@CaptureService, now.choice)
                 trackLevels()
                 updateNotification()
             }
         }
 
-        override fun joinFailed(rooms: List<ChosenRoom>) {
-            main.post {
-                if (gen != generation) return@post
-                CastState.note(CastNote.JoinFailed(rooms))
-                // The tile casts to the rooms that play, not to one that did not join.
-                val cast = CastState.flow.value
-                RoomChoice.set(this@CaptureService, cast.rooms + cast.joining)
-            }
-        }
-
         override fun roomLeft(room: ChosenRoom, reason: LeftReason) {
             main.post { if (gen == generation) CastState.note(CastNote.Left(room, reason)) }
+        }
+
+        override fun stopFailed(room: ChosenRoom) {
+            main.post { if (gen == generation) CastState.note(CastNote.StillPlaying(room)) }
         }
 
         override fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
@@ -206,49 +203,67 @@ class CaptureService : Service() {
             main.post { if (gen == generation) CastVolume.heardMute(ip, muted) }
         }
 
-        override fun failed(problem: CastProblem, room: ChosenRoom?) {
-            main.post { if (gen == generation) stop("sender failed", problem, room) }
+        override fun failed(problem: CastProblem, rooms: List<ChosenRoom>) {
+            main.post { if (gen == generation) stop("sender failed", problem, rooms) }
         }
     }
 
-    /** Adds the rooms in [intent] to the live cast, each at its level in the intent if any. */
+    /**
+     * Adds the rooms in [intent] to the live cast, each at its level in the intent if any. As
+     * the next action, it clears the line that a room was removed (DESIGN.md M-toast).
+     */
     private fun add(intent: Intent) {
-        val rooms = intent.rooms().filter { !CastState.flow.value.has(it.id) }
-        if (!live || rooms.isEmpty()) return
-        Log.i(TAG, "cast: add ${rooms.joinToString { it.name }} from the ${intent.from()}")
-        val levels = intent.levels()
-        val cast = CastState.flow.value
-        RoomChoice.set(this, cast.rooms + cast.joining + rooms)
-        // Undo, or adding the room back by hand, answers the line that it left.
-        val removed = cast.note as? CastNote.Removed
-        if (removed != null && rooms.any { it.id == removed.room.id }) CastState.note(null)
+        val asked = intent.rooms()
+        if (!live || asked.isEmpty()) return
+        CastState.dismissRemoved()
         // Before core is ready there is no sender: connect() starts it with these rooms.
         val now = sender
-        if (now == null) choose(chosen + rooms) else now.add(rooms, levels)
+        if (now == null) {
+            val rooms = asked.filter { a -> chosen.none { it.id == a.id } }
+            if (rooms.isEmpty()) return
+            Log.i(TAG, "cast: add ${rooms.joinToString { it.name }} from the ${intent.from()}")
+            RoomChoice.set(this, chosen + rooms)
+            choose(chosen + rooms)
+            return
+        }
+        Log.i(TAG, "cast: add ${asked.joinToString { it.name }} from the ${intent.from()}")
+        // The sender's answer brings the rooms, and the rooms chosen, to the screen and tile.
+        now.add(asked, intent.levels())
     }
 
     /**
-     * Takes the room in [intent] out of the live cast, if it plays and is not the last room
+     * Takes the room in [intent] out of the live cast, if it is in it and is not the last room
      * playing (Stop ends the cast). The screen shows it left, with Undo, at its level now.
      */
     private fun remove(intent: Intent) {
         val room = intent.rooms().firstOrNull() ?: return
-        val cast = CastState.flow.value
-        if (!live || cast.rooms.size < 2 || cast.rooms.none { it.id == room.id }) return
-        Log.i(TAG, "cast: remove ${room.name} from the ${intent.from()}")
-        RoomChoice.set(this, (cast.rooms + cast.joining).filter { it.id != room.id })
-        CastState.note(CastNote.Removed(room, CastVolume.flow.value.of(room.ip)?.volume))
-        sender?.remove(room)
+        val now = sender
+        if (!live || now == null) return
+        val level = CastVolume.flow.value.of(room.ip)?.volume
+        if (!now.remove(room)) {
+            Log.i(TAG, "cast: ${room.name} is not removed, from the ${intent.from()}: the last room, or not in the cast")
+            return
+        }
+        Log.i(TAG, "cast: removed ${room.name} from the ${intent.from()}")
+        CastState.note(CastNote.Removed(room, level))
     }
 
-    /** Plays the live cast in the room in [intent] only: it joins, then the others stop. */
+    /**
+     * Plays the live cast in the room in [intent] only: it joins, then the others stop. As the
+     * next action, it clears the line that a room was removed.
+     */
     private fun move(intent: Intent) {
         val room = intent.rooms().firstOrNull() ?: return
         if (!live) return
         Log.i(TAG, "cast: play in ${room.name} only, from the ${intent.from()}")
-        RoomChoice.set(this, listOf(room))
+        CastState.dismissRemoved()
         val now = sender
-        if (now == null) choose(listOf(room)) else now.only(room)
+        if (now == null) {
+            RoomChoice.set(this, listOf(room))
+            choose(listOf(room))
+        } else {
+            now.only(room)
+        }
     }
 
     /** Before core is ready: the cast will start in [rooms]. */
@@ -349,10 +364,10 @@ class CaptureService : Service() {
 
     /**
      * Ends the cast, because of [problem] or (null) because it was asked to, and the service.
-     * [why] goes to the log only. [named] is the room the screen names with the problem: the one
+     * [why] goes to the log only. [named] are the rooms the screen names with the problem: those
      * that stopped playing the cast.
      */
-    private fun stop(why: String, problem: CastProblem?, named: ChosenRoom? = null) {
+    private fun stop(why: String, problem: CastProblem?, named: List<ChosenRoom> = emptyList()) {
         val wasLive = live
         if (wasLive || problem != null) {
             Log.i(TAG, "cast: stopping ($why)" + (problem?.let { ", $it" } ?: ""))

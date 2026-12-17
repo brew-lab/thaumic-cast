@@ -111,10 +111,15 @@ class MainActivity : ComponentActivity() {
 
                     override fun allowNetwork() = this@MainActivity.allowNetwork()
 
-                    override fun volume(ip: String?, volume: Int): Boolean =
-                        CastVolume.set(volume, from(ip), ip)
+                    override fun dismiss() = CastState.dismissRemoved()
+
+                    override fun volume(ip: String?, volume: Int): Boolean {
+                        CastState.dismissRemoved()
+                        return CastVolume.set(volume, from(ip), ip)
+                    }
 
                     override fun mute(ip: String?, muted: Boolean) {
+                        CastState.dismissRemoved()
                         CastVolume.setMuted(muted, from(ip), ip)
                     }
 
@@ -123,15 +128,18 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun fold(open: Boolean) {
+                        CastState.dismissRemoved()
                         expanded = open
                     }
 
                     override fun openAdd(open: Boolean) {
+                        CastState.dismissRemoved()
                         addOpen = open
                         toAdd = emptyList()
                     }
 
                     override fun toggleAdd(room: Room) {
+                        CastState.dismissRemoved()
                         toAdd = if (room.id in toAdd) toAdd - room.id else toAdd + room.id
                     }
 

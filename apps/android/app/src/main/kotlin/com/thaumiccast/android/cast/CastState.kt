@@ -55,7 +55,10 @@ enum class LeftReason {
     /** It did not take up the next stretch of the cast (`continuation_failed`). */
     CONTINUATION_FAILED,
 
-    /** Any other reason: the extension's words for it name the extension, so none are shown. */
+    /**
+     * Any other reason (`playback_stopped` among them): the extension's words for it name the
+     * extension, so the screen says only that the room left.
+     */
     OTHER,
 }
 
@@ -72,6 +75,9 @@ sealed interface CastNote {
      * when not known): Undo adds it back at that level.
      */
     data class Removed(val room: ChosenRoom, val level: Int?) : CastNote
+
+    /** Core could not stop [room], which was taken out of the cast: it still plays it. */
+    data class StillPlaying(val room: ChosenRoom) : CastNote
 }
 
 /**
@@ -79,9 +85,11 @@ sealed interface CastNote {
  *
  * @property phase where the cast is.
  * @property rooms the rooms that play it, in the order they joined; when [phase] is
- *   [CastPhase.IDLE], the room that stopped playing the last cast if it ended with a [problem]
- *   that names one, else empty.
+ *   [CastPhase.IDLE], the rooms that stopped playing the last cast if it ended with a [problem]
+ *   that names them, else empty.
  * @property joining the rooms asked to play it that have not answered yet.
+ * @property joinLevels the level each joining room was asked to start at, by player UUID, when
+ *   one was given (Undo); a room not in it starts at its own level, no louder than the limit.
  * @property problem why the last cast ended early, until the next one starts.
  * @property note the latest line about the live cast's rooms, or null.
  */
@@ -89,6 +97,7 @@ data class CastState(
     val phase: CastPhase = CastPhase.IDLE,
     val rooms: List<ChosenRoom> = emptyList(),
     val joining: List<ChosenRoom> = emptyList(),
+    val joinLevels: Map<String, Int> = emptyMap(),
     val problem: CastProblem? = null,
     val note: CastNote? = null,
 ) {
@@ -101,7 +110,10 @@ data class CastState(
     companion object {
         private val current = MutableStateFlow(CastState())
 
-        /** The cast now, and each change. Only the capture service writes it. */
+        /**
+         * The cast now, and each change. Only the capture service writes it, but for the screen
+         * clearing a [CastNote.Removed] ([dismissRemoved]).
+         */
         val flow: StateFlow<CastState> = current.asStateFlow()
 
         private val failedJoins = MutableSharedFlow<List<ChosenRoom>>(extraBufferCapacity = 8)
@@ -118,14 +130,24 @@ data class CastState(
         }
 
         /**
-         * The live cast plays in [rooms] and waits for [joining]; it is playing from the first
-         * room that plays. Ignored once the cast has ended.
+         * The live cast plays in [rooms] and waits for [joining], each at its level in
+         * [joinLevels] if it has one; it is playing from the first room that plays. Ignored once
+         * the cast has ended.
          */
-        internal fun rooms(rooms: List<ChosenRoom>, joining: List<ChosenRoom>) {
+        internal fun rooms(
+            rooms: List<ChosenRoom>,
+            joining: List<ChosenRoom>,
+            joinLevels: Map<String, Int> = emptyMap(),
+        ) {
             current.update {
                 if (!it.live) return@update it
                 val playing = rooms.isNotEmpty() || it.phase == CastPhase.PLAYING
-                it.copy(phase = if (playing) CastPhase.PLAYING else it.phase, rooms = rooms, joining = joining)
+                it.copy(
+                    phase = if (playing) CastPhase.PLAYING else it.phase,
+                    rooms = rooms,
+                    joining = joining,
+                    joinLevels = joinLevels,
+                )
             }
         }
 
@@ -136,11 +158,19 @@ data class CastState(
         }
 
         /**
-         * The cast ended, because of [problem] or (null) because it was stopped. [room], the
-         * room that stopped playing it, is kept only with a problem, for the screen to name.
+         * Clears the line that a room was removed, with its Undo, as the next action or its
+         * Dismiss does (DESIGN.md M-toast); any other line stays.
          */
-        internal fun ended(problem: CastProblem?, room: ChosenRoom?) {
-            current.value = CastState(rooms = listOfNotNull(room.takeIf { problem != null }), problem = problem)
+        fun dismissRemoved() {
+            current.update { if (it.note is CastNote.Removed) it.copy(note = null) else it }
+        }
+
+        /**
+         * The cast ended, because of [problem] or (null) because it was stopped. [rooms], the
+         * rooms that stopped playing it, are kept only with a problem, for the screen to name.
+         */
+        internal fun ended(problem: CastProblem?, rooms: List<ChosenRoom>) {
+            current.value = CastState(rooms = if (problem != null) rooms else emptyList(), problem = problem)
         }
     }
 }

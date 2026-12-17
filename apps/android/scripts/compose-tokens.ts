@@ -60,6 +60,7 @@ export const APP_GLYPHS = [
   'stop',
   'plus',
   'chevron-down',
+  'x',
 ] as const;
 
 /** A colour scheme. */
