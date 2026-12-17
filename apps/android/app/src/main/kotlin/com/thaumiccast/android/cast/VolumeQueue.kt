@@ -17,21 +17,11 @@ internal enum class Setting {
  * @property value the level (0-100) for [Setting.LEVEL], 1 (muted) or 0 for [Setting.MUTE], or
  *   null to ask.
  * @property setting what it sets or asks for.
- * @property group it sets the level or mute of the whole cast that [ip] plays in (`group:
- *   true`: core finds the cast's leading room and sets its Sonos group), not [ip]'s own. Only
- *   a set is sent so; core has no group ask, and its answer to a group set (`VOLUME_STATE` or
- *   `MUTE_STATE` naming the leading room) is not any room's own level or mute.
  */
-internal data class VolumeCommand(
-    val ip: String,
-    val value: Int?,
-    val setting: Setting = Setting.LEVEL,
-    val group: Boolean = false,
-) {
+internal data class VolumeCommand(val ip: String, val value: Int?, val setting: Setting = Setting.LEVEL) {
     companion object {
         /** Mutes [ip] ([muted]) or unmutes it, or with null asks whether it is muted. */
-        fun mute(ip: String, muted: Boolean?, group: Boolean = false) =
-            VolumeCommand(ip, muted?.let { if (it) 1 else 0 }, Setting.MUTE, group)
+        fun mute(ip: String, muted: Boolean?) = VolumeCommand(ip, muted?.let { if (it) 1 else 0 }, Setting.MUTE)
     }
 }
 
@@ -42,41 +32,34 @@ internal data class VolumeCommand(
  * `START_PLAYBACK`; past that it answers `ERROR` and drops the command. So one volume command
  * is in flight at a time, and while it is, a newer value for a speaker's setting replaces the
  * waiting one: a held key sends its latest level, not every step. An ask never replaces a
- * waiting set, which answers with the value anyway. A group set and a room's own set on the same
- * IP are different commands, so they never merge. Not thread-safe: the caller locks.
+ * waiting set, which answers with the value anyway. Not thread-safe: the caller locks.
  */
 internal class VolumeQueue {
-    /** What a waiting command is merged by: its speaker, its setting, and whether it is a group set. */
-    private data class Key(val ip: String, val setting: Setting, val group: Boolean)
-
-    private val waiting = LinkedHashMap<Key, Int?>()
-
-    /** The command core has not answered yet, or null when none is in flight. */
-    var inFlight: VolumeCommand? = null
-        private set
+    private var busy = false
+    private val waiting = LinkedHashMap<Pair<String, Setting>, Int?>()
 
     /**
      * Takes [command]. @return the command to send now, or null when one is in flight (this one
-     * then waits, merged with any other for its speaker, setting and kind).
+     * then waits, merged with any other for its speaker and setting).
      */
     fun offer(command: VolumeCommand): VolumeCommand? {
-        val key = Key(command.ip, command.setting, command.group)
+        val key = command.ip to command.setting
         if (command.value != null || key !in waiting) waiting[key] = command.value
-        return if (inFlight != null) null else next()
+        return if (busy) null else next()
     }
 
     /** Core answered the command in flight. @return the next command to send, if any. */
-    fun answered(): VolumeCommand? = if (inFlight != null) next() else null
+    fun answered(): VolumeCommand? = if (busy) next() else null
 
     /** Forgets every command, as when the connection has gone. */
     fun clear() {
-        inFlight = null
+        busy = false
         waiting.clear()
     }
 
     private fun next(): VolumeCommand? {
         val key = waiting.keys.firstOrNull()
-        inFlight = key?.let { VolumeCommand(it.ip, waiting.remove(it), it.setting, it.group) }
-        return inFlight
+        busy = key != null
+        return key?.let { VolumeCommand(it.first, waiting.remove(it), it.second) }
     }
 }
