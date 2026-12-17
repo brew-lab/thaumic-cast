@@ -33,6 +33,7 @@ import {
   removeRemoteSessionsForStream,
 } from './sonos-state';
 import {
+  addToSession,
   getSession,
   getSessionBySpeakerIp,
   getSessionByStreamId,
@@ -51,6 +52,7 @@ import {
 import { offscreenBroker } from './offscreen-broker';
 import { noop } from '../lib/noop';
 import {
+  roomsOf,
   SpeakerRemovalReasonSchema,
   StreamEventSchema,
   type SpeakerRemovalReason,
@@ -265,14 +267,22 @@ function recordTransportState(speakerIp: string, state: TransportState): void {
 }
 
 /**
- * Determines if all speakers in a session are in the Playing state.
+ * Determines if all speakers in a session are in the Playing state. A room
+ * that follows another is left out: it plays what its leader does, and the
+ * companion hears transport states from leaders only.
  * @param session - The session to check
  * @param session.speakerIps - Array of speaker IP addresses in the session
  * @returns True if all speakers are playing
  */
 function areAllSessionSpeakersPlaying(session: { speakerIps: string[] }): boolean {
   const sonosState = getSonosState();
-  return session.speakerIps.every((ip) => sonosState.transportStates[ip] === 'Playing');
+  const follows = (ip: string): boolean =>
+    sonosState.groups.some(
+      (group) => group.coordinatorIp !== ip && group.members.some((member) => member.ip === ip),
+    );
+  return session.speakerIps.every(
+    (ip) => sonosState.transportStates[ip] === 'Playing' || follows(ip),
+  );
 }
 
 /**
@@ -623,15 +633,29 @@ async function handleStreamEnded(streamId: string): Promise<void> {
 /**
  * Handles playback started events.
  *
- * Our own starts are acknowledged on the streaming socket, so the only thing
- * to learn here is that another client took a speaker. The companion sends
- * those under an opaque alias; recording it keeps the picker's "in use by
- * another client" state and the slot count current between snapshots.
+ * Our own starts are acknowledged on the streaming socket. A speaker of our
+ * own stream that the session lacks is a room someone added to the cast's
+ * group in the Sonos app, and joins the session. Any other stream is another
+ * client's, sent under an opaque alias; recording it keeps the picker's "in
+ * use by another client" state and the slot count current between snapshots.
  * @param streamId - The stream id, aliased when the stream is another client's
  * @param speakerIp - The speaker that started playing it
  */
 function handlePlaybackStarted(streamId: string, speakerIp: string): void {
-  if (getSessionByStreamId(streamId)) return;
+  const session = getSessionByStreamId(streamId);
+  if (session) {
+    if (session.speakerIps.includes(speakerIp)) return;
+    const room = roomsOf(getSonosState().groups).find(({ ip }) => ip === speakerIp);
+    if (!room) {
+      log.warn(`Speaker ${speakerIp} joined the cast, but no room is known there`);
+      return;
+    }
+    addToSession(session.tabId, [room.ip], [room.name], {
+      ids: [room.id],
+      targets: { [room.id]: room.ip },
+    });
+    return;
+  }
   log.info(`Speaker ${speakerIp} is now held by another client of the companion`);
   notifyPopup({ type: 'WS_STATE_CHANGED', state: addRemoteSession(streamId, speakerIp) });
 }
