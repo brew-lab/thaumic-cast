@@ -75,7 +75,10 @@ import kotlin.math.roundToInt
  * `ch` wide, "…" while unknown, hidden from TalkBack as the value is read already.
  *
  * A tap anywhere on the track sets the value, so no drag is needed (WCAG 2.5.7); a drag starts
- * once the finger moves sideways past the touch slop, so the screen still scrolls. The arrow
+ * once the finger moves sideways past the touch slop, so the screen still scrolls. Unlike the
+ * extension's range, which jumps on pointer-down, a tap sets the value when the finger lifts:
+ * on a touch screen in a scrolling card a down may still become a scroll, and a scroll that
+ * starts on the track must not change the room's level. The arrow
  * keys move a [step], Page Up and Page Down ten, Home and End to the ends. TalkBack hears
  * [label], the value through [valueText] (or [unknownText] while it is not known) and can set it.
  *
@@ -195,26 +198,31 @@ fun DsSlider(
                         val first = awaitFirstDown()
                         pressed = true
                         down()
-                        var x = first.position.x
-                        val drag = awaitHorizontalTouchSlopOrCancellation(first.id) { move, _ ->
-                            move.consume()
-                            x = move.position.x
-                        }
-                        if (drag != null) {
-                            change(at(x))
-                            horizontalDrag(drag.id) { move ->
+                        // Ended however it ends, cancellation included (a key of this block
+                        // changing mid-press restarts it), or the line would wait on it forever.
+                        try {
+                            var x = first.position.x
+                            val drag = awaitHorizontalTouchSlopOrCancellation(first.id) { move, _ ->
                                 move.consume()
-                                change(at(move.position.x))
+                                x = move.position.x
                             }
-                        } else {
-                            // A tap: the finger lifted before it moved, and nothing else took it.
-                            val last = currentEvent.changes.firstOrNull { it.id == first.id }
-                            if (last != null && last.changedToUpIgnoreConsumed() && !last.isConsumed) {
-                                change(at(first.position.x))
+                            if (drag != null) {
+                                change(at(x))
+                                horizontalDrag(drag.id) { move ->
+                                    move.consume()
+                                    change(at(move.position.x))
+                                }
+                            } else {
+                                // A tap: the finger lifted before it moved, and nothing else took it.
+                                val last = currentEvent.changes.firstOrNull { it.id == first.id }
+                                if (last != null && last.changedToUpIgnoreConsumed() && !last.isConsumed) {
+                                    change(at(first.position.x))
+                                }
                             }
+                        } finally {
+                            pressed = false
+                            up()
                         }
-                        pressed = false
-                        up()
                     }
                 }
                 .drawBehind {
