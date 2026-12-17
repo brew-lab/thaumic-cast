@@ -303,6 +303,12 @@ object DsSize {
     val shapeBevelThumb = 5.dp
 }
 
+/** T-size's `.num` boxes, in `ch` (the width of that many zeros). */
+object DsCh {
+    /** `--ch-volume`. */
+    const val CH_VOLUME = 3
+}
+
 /** A type step: size, line height and Geist's tracking at that size (DESIGN.md T-type). */
 @Immutable
 data class DsTextStep(val size: TextUnit, val lineHeight: TextUnit, val tracking: TextUnit)

@@ -257,6 +257,12 @@ function sizesBlock(): string {
     ...sizeNames.map((k): [string, number] => [`--${k}`, px(plainValue(k))]),
     ...density,
   ];
+  const ch = ['ch-volume'].map((k) => {
+    const n = /^(\d+)ch$/.exec(plainValue(k))?.[1];
+    if (n === undefined) throw new Error(`Not a ch length: --${k}`);
+    return `    /** \`--${k}\`. */\n    const val ${k.replace(/-/g, '_').toUpperCase()} = ${n}`;
+  });
+  const chKt = `/** T-size's \`.num\` boxes, in \`ch\` (the width of that many zeros). */\nobject DsCh {\n${ch.join('\n')}\n}`;
   return [
     spaceKt,
     dpObject('DsShape', 'T-shape: radii, bevels (corner cut) and lines, in dp.', shapes),
@@ -265,6 +271,7 @@ function sizesBlock(): string {
       'T-icon, T-size and T-target (popup density with its touch values), in dp.',
       sizes,
     ),
+    chKt,
   ].join('\n\n');
 }
 
