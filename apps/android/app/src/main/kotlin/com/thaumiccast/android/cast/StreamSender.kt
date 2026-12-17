@@ -53,6 +53,7 @@ const val START_LIMIT = 30
 internal class StreamSender(
     private val core: CoreAddress,
     rooms: List<ChosenRoom>,
+    private val roomAt: (ip: String) -> ChosenRoom?,
     private val events: Events,
 ) : LevelSender {
     /** What the capture service hears from the sender. */
@@ -279,14 +280,7 @@ internal class StreamSender(
                 stopped = true
                 return@synchronized Outcome.Over
             }
-            for (room in answer.joined) {
-                // A transport report from before it joined says nothing about the cast.
-                transports.forget(room.ip)
-                // The volume line waits for the room's level, which core may have just lowered
-                // to the start limit: ask for it, and whether the room is muted.
-                volumeCommand(VolumeCommand(room.ip, null))
-                volumeCommand(VolumeCommand.mute(room.ip, null))
-            }
+            answer.joined.forEach(::roomPlays)
             events.rooms(set.now(), answer.failed)
             return
         }
@@ -297,6 +291,16 @@ internal class StreamSender(
             }
             Outcome.Over -> events.failed(CastProblem.PLAYBACK_FAILED, emptyList())
         }
+    }
+
+    /** [room] plays the cast from now on. Under lock. */
+    private fun roomPlays(room: ChosenRoom) {
+        // A transport report from before it joined says nothing about the cast.
+        transports.forget(room.ip)
+        // The volume line waits for the room's level, which core may have just lowered to the
+        // start limit: ask for it, and whether the room is muted.
+        volumeCommand(VolumeCommand(room.ip, null))
+        volumeCommand(VolumeCommand.mute(room.ip, null))
     }
 
     /**
@@ -336,6 +340,29 @@ internal class StreamSender(
         if (own.ip.isEmpty()) return
         own.volume?.let { events.levelHeard(own.ip, it, own.fixed) }
         own.muted?.let { events.muteHeard(own.ip, it) }
+    }
+
+    /**
+     * Core reported that a stream plays in a room ([message], `playbackStarted`). A room of this
+     * cast that this sender did not ask for was added to its group in the Sonos app, and is one
+     * of the cast's rooms from now on.
+     */
+    private fun streamStarted(message: JSONObject) {
+        val ip = message.optString("speakerIp")
+        synchronized(lock) {
+            if (stopped || streamId.isEmpty() || message.optString("streamId") != streamId) return
+            // The rooms asked for may play before core's list has any room.
+            if (set.knows(ip)) return
+            val room = roomAt(ip)
+            if (room == null) {
+                Log.w(TAG, "cast: core says $ip plays the cast, but no room is known there")
+                return
+            }
+            if (!set.joined(room)) return
+            roomPlays(room)
+            Log.i(TAG, "cast: ${room.name} ($ip) was added on the Sonos side; it is in the cast")
+            events.rooms(set.now(), emptyList())
+        }
     }
 
     /**
@@ -514,6 +541,7 @@ internal class StreamSender(
                 }
                 "VOLUME_STATE", "MUTE_STATE", "groupVolume", "groupMute" ->
                     volumeReportOf(message)?.let(::volumeReported)
+                "playbackStarted" -> if (message.optString("category") == "stream") streamStarted(message)
                 // Core tells every connection when a stream stops playing in a room or ends.
                 "playbackStopped", "ended" -> if (message.optString("category") == "stream") {
                     streamStopped(message)

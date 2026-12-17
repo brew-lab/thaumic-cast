@@ -34,6 +34,7 @@ import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
+import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.decode
 import com.thaumiccast.android.rooms.encode
 import com.thaumiccast.android.ui.MainActivity
@@ -166,12 +167,15 @@ class CaptureService : Service() {
                     return@post
                 }
                 if (!live) return@post
-                val next = StreamSender(core, chosen, senderEvents(gen)).also { it.start() }
+                val next = StreamSender(core, chosen, ::roomAt, senderEvents(gen)).also { it.start() }
                 sender = next
                 CastVolume.attach(next)
             }
         }
     }
+
+    /** The room core's list has at [ip]. Called on the sender's threads. */
+    private fun roomAt(ip: String): ChosenRoom? = Rooms.list.value.firstOrNull { it.ip == ip }?.let(::chosenOf)
 
     /** The sender's events, for the cast numbered [gen], brought to the main thread. */
     private fun senderEvents(gen: Int) = object : StreamSender.Events {
