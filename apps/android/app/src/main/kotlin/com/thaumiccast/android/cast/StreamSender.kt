@@ -285,13 +285,17 @@ internal class StreamSender(
     private fun send(type: String, payload: JSONObject): Boolean =
         socket?.send(JSONObject().put("type", type).put("payload", payload).toString()) == true
 
-    /** Passes on the room's own level or mute in [report], then, if it is an answer, sends the next command. */
+    /**
+     * Passes on the room's own level or mute in [report] (not the answer to a group set, see
+     * [ownOf]), then, if it is an answer, sends the next command.
+     */
     private fun volumeReported(report: VolumeReport) {
-        if (report.ip.isNotEmpty()) {
-            report.volume?.let { events.levelHeard(report.ip, it, report.fixed) }
-            report.muted?.let { events.muteHeard(report.ip, it) }
+        val own = synchronized(lock) {
+            ownOf(report, volumes.inFlight).also { if (report.answers) volumeAnswered() }
         }
-        if (report.answers) synchronized(lock) { volumeAnswered() }
+        if (own.ip.isEmpty()) return
+        own.volume?.let { events.levelHeard(own.ip, it, own.fixed) }
+        own.muted?.let { events.muteHeard(own.ip, it) }
     }
 
     /**
@@ -495,15 +499,31 @@ internal fun strayIps(results: JSONArray?, keep: Set<String>): List<String> =
         .filter { it.isNotEmpty() && it !in keep }
         .distinct()
 
-/** The control message that carries [command]: its type and payload. */
+/**
+ * The control message that carries [command]: its type and payload. A set with
+ * [VolumeCommand.group] carries `group: true`; an ask never does, as core has no group ask.
+ */
 internal fun volumeMessageOf(command: VolumeCommand): Pair<String, JSONObject> {
     val payload = JSONObject().put("ip", command.ip)
-    val value = command.value
+    val value = command.value ?: return when (command.setting) {
+        Setting.LEVEL -> "GET_VOLUME" to payload
+        Setting.MUTE -> "GET_MUTE" to payload
+    }
+    if (command.group) payload.put("group", true)
     return when (command.setting) {
-        Setting.LEVEL -> if (value == null) "GET_VOLUME" to payload else "SET_VOLUME" to payload.put("volume", value)
-        Setting.MUTE -> if (value == null) "GET_MUTE" to payload else "SET_MUTE" to payload.put("mute", value == 1)
+        Setting.LEVEL -> "SET_VOLUME" to payload.put("volume", value)
+        Setting.MUTE -> "SET_MUTE" to payload.put("mute", value == 1)
     }
 }
+
+/**
+ * What of [report] is a room's own level or mute, given the command that was in flight when it
+ * came ([inFlight]). Core answers a group set with `VOLUME_STATE` or `MUTE_STATE` naming the IP
+ * it was sent and the value sent to the whole cast, which is not that room's own: the rooms'
+ * own levels follow as `own` events. So that answer keeps only that it answers.
+ */
+internal fun ownOf(report: VolumeReport, inFlight: VolumeCommand?): VolumeReport =
+    if (report.answers && inFlight?.group == true) VolumeReport(answers = true) else report
 
 /**
  * A level or mute core reported, and whether its message answers the volume command in flight.
