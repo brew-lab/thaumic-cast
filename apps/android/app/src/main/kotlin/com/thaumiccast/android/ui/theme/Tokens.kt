@@ -377,4 +377,10 @@ object DsGlyphs {
     val volume = listOf("M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z", "M16 9a5 5 0 0 1 0 6", "M19.364 18.364a9 9 0 0 0 0-12.728")
     /** Lucide `volume-off` (ISC), as packages/ui draws it. */
     val volumeOff = listOf("M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z", "M22 9 16 15", "M16 9 22 15")
+    /** packages/ui's `stop`, filled: draw it with `filled = true`. */
+    val stop = listOf("M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1 -1.5 1.5h-9a1.5 1.5 0 0 1 -1.5 -1.5v-9a1.5 1.5 0 0 1 1.5 -1.5z")
+    /** Lucide `plus` (ISC), as packages/ui draws it. */
+    val plus = listOf("M5 12h14", "M12 5v14")
+    /** Lucide `chevron-down` (ISC), as packages/ui draws it. */
+    val chevronDown = listOf("m6 9 6 6 6-6")
 }

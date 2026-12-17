@@ -88,6 +88,13 @@ describe('glyphs', () => {
     expect(pathData('g', 'line', { x1: '22', x2: '16', y1: '9', y2: '15' })).toBe('M22 9 16 15');
   });
 
+  it('should draw a rect, rounded or not, as a closed path', () => {
+    expect(pathData('g', 'rect', { x: '6', y: '6', width: '12', height: '12', rx: '1.5' })).toBe(
+      'M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1 -1.5 1.5h-9a1.5 1.5 0 0 1 -1.5 -1.5v-9a1.5 1.5 0 0 1 1.5 -1.5z',
+    );
+    expect(pathData('g', 'rect', { x: '1', y: '2', width: '3', height: '4' })).toBe('M1 2h3v4h-3z');
+  });
+
   it('should reject any other node', () => {
     expect(() => pathData('g', 'circle', { cx: '1', cy: '1', r: '1' })).toThrow('g:');
   });
