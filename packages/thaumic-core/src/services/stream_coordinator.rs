@@ -1929,13 +1929,36 @@ impl StreamCoordinator {
         }
     }
 
+    /// Whether `speaker_ip` reporting `current_uri`, which is not the URI
+    /// its session expects, is the household regrouping the cast's rooms
+    /// while they keep playing it: the room leads its group with the cast's
+    /// own stream now, or follows another room of the same cast. The
+    /// sessions are then rewritten to the new grouping (see
+    /// `SyncGroupManager::follow_regroup`) and the cast plays on: this is
+    /// no source change, and nothing is sent to any client. Any other URI
+    /// is left to [`Self::handle_source_changed`].
+    pub fn follow_regroup(self: &Arc<Self>, speaker_ip: &str, current_uri: &str) -> bool {
+        let Some(stream_id) = self.sync_group.follow_regroup(speaker_ip, current_uri) else {
+            return false;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let coordinator = Arc::clone(self);
+            runtime.spawn(async move {
+                coordinator.sync_group.settle_sync_session(&stream_id).await;
+            });
+        }
+        true
+    }
+
     /// Handles a source change event for a speaker.
     ///
     /// When a speaker switches to another source (Spotify, AirPlay, etc.),
     /// this ends its playback session and emits `PlaybackStopped`. When it
     /// led a cast's group, the rooms following it play the new source too,
     /// so their sessions end the same way. If no speaker is left on the
-    /// stream, the stream is also ended.
+    /// stream, the stream is also ended. A room the household only
+    /// regrouped within the cast is not a source change (see
+    /// [`Self::follow_regroup`]).
     ///
     /// Unlike `stop_playback_speaker`, this sends no SOAP command and puts
     /// nothing back: the household has taken the rooms.
