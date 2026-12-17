@@ -1,16 +1,19 @@
 //! Core application state types.
 //!
 //! Provides configuration ([`Config`], [`StreamingConfig`]), Sonos runtime
-//! state ([`SonosState`]), and manual speaker persistence ([`ManualSpeakerConfig`]).
+//! state ([`SonosState`]), and the speakers kept on disk: those added by hand
+//! ([`ManualSpeakerConfig`]) and those of the last run ([`load_remembered_speakers`]).
 
 use std::collections::HashSet;
 use std::hash::Hash;
+use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::DriftMode;
@@ -461,11 +464,7 @@ impl ManualSpeakerConfig {
     ///
     /// Returns default (empty) config if file doesn't exist or is invalid.
     pub fn load(app_data_dir: &std::path::Path) -> Self {
-        let path = app_data_dir.join(MANUAL_SPEAKERS_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(contents) => serde_json::from_str(&contents).unwrap_or_default(),
-            Err(_) => Self::default(),
-        }
+        read_json(app_data_dir, MANUAL_SPEAKERS_FILE)
     }
 
     /// Saves manual speaker configuration to the app data directory.
@@ -473,15 +472,7 @@ impl ManualSpeakerConfig {
     /// Uses atomic write (temp file + rename) to prevent corruption on crash.
     /// Creates the directory if it doesn't exist.
     pub fn save(&self, app_data_dir: &std::path::Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(app_data_dir)?;
-        let path = app_data_dir.join(MANUAL_SPEAKERS_FILE);
-        let temp_path = app_data_dir.join("manual_speakers.json.tmp");
-        let contents = serde_json::to_string_pretty(self)?;
-
-        // Write to temp file first
-        std::fs::write(&temp_path, contents)?;
-        // Atomic rename (on most filesystems)
-        std::fs::rename(&temp_path, &path)
+        write_json(app_data_dir, MANUAL_SPEAKERS_FILE, self)
     }
 
     /// Adds an IP address if not already present.
@@ -530,6 +521,39 @@ impl ManualSpeakerConfig {
         }
         Ok(())
     }
+}
+
+const REMEMBERED_SPEAKERS_FILE: &str = "remembered_speakers.json";
+
+/// The addresses of the speakers in the last groups read, for a start that has
+/// found none yet.
+pub(crate) fn load_remembered_speakers(app_data_dir: &Path) -> Vec<Ipv4Addr> {
+    read_json(app_data_dir, REMEMBERED_SPEAKERS_FILE)
+}
+
+/// Keeps `ips` for [`load_remembered_speakers`].
+pub(crate) fn save_remembered_speakers(
+    app_data_dir: &Path,
+    ips: &[Ipv4Addr],
+) -> std::io::Result<()> {
+    write_json(app_data_dir, REMEMBERED_SPEAKERS_FILE, &ips)
+}
+
+/// Reads `file` in `dir`; the default if there is none, or not a valid one.
+fn read_json<T: DeserializeOwned + Default>(dir: &Path, file: &str) -> T {
+    std::fs::read_to_string(dir.join(file))
+        .ok()
+        .and_then(|contents| serde_json::from_str(&contents).ok())
+        .unwrap_or_default()
+}
+
+/// Writes `value` to `file` in `dir`, making `dir` if need be. A temporary
+/// file is renamed into place, so a crash leaves no half-written one.
+fn write_json(dir: &Path, file: &str, value: &impl Serialize) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let temp_path = dir.join(format!("{file}.tmp"));
+    std::fs::write(&temp_path, serde_json::to_string_pretty(value)?)?;
+    std::fs::rename(&temp_path, dir.join(file))
 }
 
 #[cfg(test)]
