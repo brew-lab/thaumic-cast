@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::future::join_all;
+use futures::future::{join_all, select_ok};
 use parking_lot::{Mutex, RwLock};
 use reqwest::Client;
 use tokio::sync::Notify;
@@ -37,10 +37,12 @@ use crate::sonos::discovery::{probe_speaker_by_ip, Speaker};
 use crate::sonos::gena::{GenaError, GenaResult, GenaSubscriptionManager};
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
-use crate::sonos::types::{HouseholdTopology, ZoneGroup};
+use crate::sonos::types::{HouseholdTopology, ZoneGroup, ZoneGroupSnapshot};
 use crate::sonos::SonosService;
 use crate::sonos::SonosTopologyClient;
-use crate::state::{ManualSpeakerConfig, SonosState};
+use crate::state::{
+    load_remembered_speakers, save_remembered_speakers, ManualSpeakerConfig, SonosState,
+};
 
 /// How long reading a newly subscribed speaker's transport state may take
 /// (see [`TopologyMonitor::correct_stale_transport`]).
@@ -161,6 +163,16 @@ fn speaker_ips_from_groups(groups: &[ZoneGroup]) -> HashSet<String> {
                 .chain(std::iter::once(group.coordinator_ip.clone()))
         })
         .collect()
+}
+
+/// The addresses [`speaker_ips_from_groups`] finds, parsed and in order.
+fn speaker_addrs(groups: &[ZoneGroup]) -> Vec<Ipv4Addr> {
+    let mut addrs: Vec<Ipv4Addr> = speaker_ips_from_groups(groups)
+        .iter()
+        .filter_map(|ip| ip.parse().ok())
+        .collect();
+    addrs.sort_unstable();
+    addrs
 }
 
 /// The device a change is placed by: the primary for a satellite change
@@ -310,7 +322,7 @@ pub struct TopologyMonitor {
     refresh_notify: Arc<Notify>,
     /// Token to signal background tasks to stop.
     cancel_token: CancellationToken,
-    /// App data directory for loading manual speaker configuration.
+    /// App data directory, for the speakers added by hand and those remembered.
     app_data_dir: RwLock<Option<PathBuf>>,
     /// HTTP client for probing manual speaker IPs.
     http_client: Client,
@@ -320,7 +332,8 @@ pub struct TopologyMonitor {
     arbiter: Arc<SubscriptionArbiter>,
     /// Shared mDNS advertisement slot, re-registered when the local address changes.
     mdns_advertiser: MdnsAdvertiserHandle,
-    /// Last non-empty set of known speaker addresses, kept across refreshes.
+    /// The speakers of the last groups read, kept across refreshes and, with an
+    /// app data directory, across runs.
     remembered_speaker_ips: RwLock<Vec<Ipv4Addr>>,
     /// The previous household snapshot, for naming what each refresh changed.
     topology_diff: Mutex<TopologyDiff>,
@@ -379,10 +392,13 @@ impl TopologyMonitor {
         }
     }
 
-    /// Sets the app data directory for loading manual speaker configuration.
+    /// Sets the app data directory, and takes from it the speakers remembered
+    /// from the last run.
     ///
-    /// This should be called after the app is set up and the AppHandle is available.
+    /// Call it before [`Self::start_monitoring`], whose first search asks them
+    /// for the groups.
     pub fn set_app_data_dir(&self, path: impl AsRef<Path>) {
+        *self.remembered_speaker_ips.write() = load_remembered_speakers(path.as_ref());
         *self.app_data_dir.write() = Some(path.as_ref().to_path_buf());
     }
 
@@ -576,31 +592,44 @@ impl TopologyMonitor {
             ip
         );
 
+        let snapshot = self.read_groups(&ip).await?;
+        self.take_groups(snapshot).await;
+        Ok(())
+    }
+
+    /// Reads the household's groups from the speaker at `ip`, for a refresh
+    /// without discovery.
+    ///
+    /// A reachable speaker that reports no groups at all is an error: without
+    /// SSDP "network is empty" cannot be told from "bad response", and
+    /// [`Self::take_groups`] would wipe every speaker's cached state on the
+    /// strength of it. The full refresh decides instead.
+    async fn read_groups(&self, ip: &str) -> ThaumicResult<ZoneGroupSnapshot> {
         let snapshot = self
             .sonos
-            .get_zone_group_state(&ip)
+            .get_zone_group_state(ip)
             .await
             .map_err(|e| ThaumicError::Soap(format!("quick refresh SOAP failed: {}", e)))?;
-        let groups = snapshot.groups;
-
         log::info!(
             "[TopologyMonitor] Quick refresh: {} groups found",
-            groups.len()
+            snapshot.groups.len()
         );
         // A speaker answering means the household's UPnP switch is back on.
         if self.upnp_is_off() {
             self.set_network_health(NetworkHealth::Ok, None);
         }
-
-        // A reachable coordinator that reports no groups at all is anomalous: without
-        // SSDP this path cannot tell "network is empty" from "bad response", and the
-        // reconciliation below would wipe every speaker's cached state on the strength
-        // of it. Let the full refresh decide instead.
-        if groups.is_empty() {
+        if snapshot.groups.is_empty() {
             return Err(ThaumicError::SpeakerNotFound(
                 "quick refresh returned no groups".to_string(),
             ));
         }
+        Ok(snapshot)
+    }
+
+    /// Stores and broadcasts the groups [`Self::read_groups`] returned, and
+    /// reconciles with them.
+    async fn take_groups(&self, snapshot: ZoneGroupSnapshot) {
+        let groups = snapshot.groups;
 
         // Update state and emit event
         {
@@ -623,8 +652,28 @@ impl TopologyMonitor {
         let callback_url = self.network.gena_callback_url();
         self.reconcile_topology(&groups, &current_speaker_ips, &callback_url)
             .await;
+    }
 
-        Ok(())
+    /// Asks the speakers known from the last run, or added by hand, for the
+    /// groups, all at once. Returns the first answer, or `None` if there is none.
+    async fn ask_remembered_speakers(&self) -> Option<ZoneGroupSnapshot> {
+        let ips: Vec<String> = self
+            .known_speaker_ips()
+            .iter()
+            .map(Ipv4Addr::to_string)
+            .collect();
+        if ips.is_empty() {
+            return None;
+        }
+        log::info!("[TopologyMonitor] Asking the remembered speakers for the groups: {ips:?}");
+        let first = select_ok(ips.iter().map(|ip| Box::pin(self.read_groups(ip)))).await;
+        match first {
+            Ok((snapshot, _)) => Some(snapshot),
+            Err(e) => {
+                log::info!("[TopologyMonitor] No remembered speaker has the groups: {e}");
+                None
+            }
+        }
     }
 
     /// Finds the speakers (see [`Self::find_speakers`]), and answers each
@@ -638,6 +687,10 @@ impl TopologyMonitor {
     /// A quick refresh under way when the search ends is finished, not
     /// dropped: it may be in the middle of moving subscriptions. One that
     /// fails is only logged, as the groups are read next anyway.
+    ///
+    /// The first search of a run has no groups to refresh, so the remembered
+    /// speakers are asked for them. Only the first: where discovery finds nothing,
+    /// the groups would otherwise come and go with every search.
     async fn find_speakers_following_regroups(&self) -> Vec<Speaker> {
         let found = Notify::new();
         let search = async {
@@ -645,7 +698,19 @@ impl TopologyMonitor {
             found.notify_one();
             speakers
         };
+        let first = self.topology_diff.lock().current().is_none();
         let follow = async {
+            if first {
+                tokio::select! {
+                    biased;
+                    _ = found.notified() => return,
+                    answer = self.ask_remembered_speakers() => {
+                        if let Some(snapshot) = answer {
+                            self.take_groups(snapshot).await;
+                        }
+                    }
+                }
+            }
             loop {
                 tokio::select! {
                     biased;
@@ -999,8 +1064,8 @@ impl TopologyMonitor {
     /// speaker is exactly the case where SSDP never worked. At first launch both
     /// are empty, which is what the detector's block ranking is for.
     ///
-    /// The last non-empty answer is remembered and returned when this refresh
-    /// has none. [`Self::refresh_topology`] clears the groups on any discovery
+    /// The speakers of the last groups read are remembered, and stand in for the
+    /// topology while there is none. [`Self::refresh_topology`] clears the groups on any discovery
     /// round that finds nothing, and a lost SSDP round is routine on Wi-Fi (or
     /// simply means the speakers are switched off) - so without this a single
     /// missed round would silently demote address selection to first-launch
@@ -1011,10 +1076,12 @@ impl TopologyMonitor {
     /// really has moved networks they simply match no candidate and the ranking
     /// decides as before.
     fn known_speaker_ips(&self) -> Vec<Ipv4Addr> {
-        let mut ips: Vec<Ipv4Addr> = speaker_ips_from_groups(&self.sonos_state.groups.read())
-            .iter()
-            .filter_map(|ip| ip.parse().ok())
-            .collect();
+        let mut ips = speaker_addrs(&self.sonos_state.groups.read());
+        if ips.is_empty() {
+            ips = self.remembered_speaker_ips.read().clone();
+        } else {
+            *self.remembered_speaker_ips.write() = ips.clone();
+        }
 
         if let Some(dir) = self.app_data_dir.read().clone() {
             ips.extend(
@@ -1025,13 +1092,8 @@ impl TopologyMonitor {
             );
         }
 
-        if ips.is_empty() {
-            return self.remembered_speaker_ips.read().clone();
-        }
-
         ips.sort_unstable();
         ips.dedup();
-        *self.remembered_speaker_ips.write() = ips.clone();
         ips
     }
 
@@ -1268,6 +1330,8 @@ impl TopologyMonitor {
         let coordinator_ips: HashSet<String> =
             groups.iter().map(|g| g.coordinator_ip.clone()).collect();
 
+        self.keep_remembered_speakers(groups);
+
         if let Some(on_groups) = &self.on_groups {
             on_groups();
         }
@@ -1288,6 +1352,21 @@ impl TopologyMonitor {
 
         // Cleanup stale subscriptions (coordinators that disappeared or were demoted)
         self.cleanup_stale_subscriptions(&coordinator_ips).await;
+    }
+
+    /// Keeps the addresses of the speakers in `groups` on disk for the next
+    /// run, if they changed. No groups says nothing, so the last ones stay.
+    fn keep_remembered_speakers(&self, groups: &[ZoneGroup]) {
+        let Some(dir) = self.get_app_data_dir() else {
+            return;
+        };
+        let ips = speaker_addrs(groups);
+        if ips.is_empty() || ips == load_remembered_speakers(&dir) {
+            return;
+        }
+        if let Err(e) = save_remembered_speakers(&dir, &ips) {
+            log::warn!("[TopologyMonitor] Could not keep the speakers for the next run: {e}");
+        }
     }
 
     /// Drops subscriptions whose callback address is not the one we advertise now.
@@ -1566,6 +1645,9 @@ mod tests {
         search_ends: Option<Arc<Notify>>,
     }
 
+    /// An address where nothing ever answers [`StubTopologyClient`].
+    const DEAD_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 99);
+
     impl StubTopologyClient {
         fn new(groups: Vec<ZoneGroup>, household: Arc<Mutex<HouseholdTopology>>) -> Self {
             Self {
@@ -1582,7 +1664,10 @@ mod tests {
 
     #[async_trait]
     impl crate::sonos::traits::SonosTopology for StubTopologyClient {
-        async fn get_zone_group_state(&self, _ip: &str) -> SoapResult<ZoneGroupSnapshot> {
+        async fn get_zone_group_state(&self, ip: &str) -> SoapResult<ZoneGroupSnapshot> {
+            if ip == DEAD_IP.to_string() {
+                std::future::pending::<()>().await;
+            }
             if let Some(network) = &self.network {
                 *self.ip_at_soap.lock().unwrap() = Some(network.get_local_ip());
             }
@@ -1908,6 +1993,68 @@ mod tests {
 
         refreshed.unwrap();
         assert_eq!(sonos_state.groups.read().len(), 1);
+    }
+
+    /// A [`create_searching_monitor`] for the one room at 192.168.1.10, whose
+    /// last run kept `remembered` in the directory returned.
+    fn create_returning_monitor(
+        remembered: &[Ipv4Addr],
+        sonos_state: &Arc<SonosState>,
+    ) -> (TopologyMonitor, Arc<Notify>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        save_remembered_speakers(dir.path(), remembered).unwrap();
+        let (monitor, search_ends) = create_searching_monitor(
+            vec![group("192.168.1.10", "RINCON_A")],
+            Arc::clone(sonos_state),
+            Arc::new(CollectingEmitter::new()),
+        );
+        monitor.set_app_data_dir(dir.path());
+        (monitor, search_ends, dir)
+    }
+
+    /// Proves: the first search of a run asks the speakers remembered from the
+    /// last one and has the groups before it ends, even when a speaker added
+    /// by hand does not answer.
+    #[tokio::test]
+    async fn the_first_search_asks_the_remembered_speakers() {
+        let sonos_state = Arc::new(SonosState::default());
+        let (monitor, search_ends, dir) =
+            create_returning_monitor(&[Ipv4Addr::new(192, 168, 1, 10)], &sonos_state);
+        ManualSpeakerConfig::add_ip_atomic(dir.path(), DEAD_IP.to_string()).unwrap();
+        // The monitoring loop picks our own address before each refresh.
+        monitor.sync_local_ip(&monitor.known_speaker_ips());
+
+        let groups_first = async {
+            while sonos_state.groups.read().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            search_ends.notify_one();
+        };
+        let (refreshed, ()) = within("the groups before the search ends", async {
+            tokio::join!(monitor.refresh_topology(), groups_first)
+        })
+        .await;
+
+        refreshed.unwrap();
+    }
+
+    /// Proves: a remembered speaker that never answers does not hold up the
+    /// refresh once the search has ended, and is forgotten for the next run.
+    #[tokio::test]
+    async fn a_silent_remembered_speaker_does_not_hold_up_the_refresh() {
+        let sonos_state = Arc::new(SonosState::default());
+        let (monitor, search_ends, dir) = create_returning_monitor(&[DEAD_IP], &sonos_state);
+
+        search_ends.notify_one();
+        within("the refresh", monitor.refresh_topology())
+            .await
+            .unwrap();
+
+        assert_eq!(sonos_state.groups.read().len(), 1);
+        assert_eq!(
+            load_remembered_speakers(dir.path()),
+            vec![Ipv4Addr::new(192, 168, 1, 10)]
+        );
     }
 
     #[tokio::test]
