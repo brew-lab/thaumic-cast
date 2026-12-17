@@ -1,5 +1,6 @@
 package com.thaumiccast.android.routes
 
+import android.content.pm.ApplicationInfo
 import android.icu.text.ListFormatter
 import android.media.MediaRoute2Info
 import android.media.MediaRoute2ProviderService
@@ -41,9 +42,10 @@ import kotlinx.coroutines.launch
  * (it opens from the cast's card), so a request to start one is failed at once.
  *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
- * for. One room at a time for now: the other rooms are offered as selectable too, so the
- * switcher shows its add control, but adding (or removing) a room is logged and refused, and
- * the session published again so the switcher does not wait on it.
+ * for. One room at a time for now: in a debuggable build only, for a device test, the other
+ * rooms are offered as selectable too, so the switcher shows its add control; adding (or
+ * removing) a room is logged and refused, and the session published again so the switcher does
+ * not wait on it.
  *
  * Android binds it while the app asks for rooms ([RoomScan]) or has a session. Every callback
  * runs on the main thread.
@@ -53,6 +55,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val moves = MoveRequest()
+    private val debuggable by lazy { applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
     private var connecting: Connecting? = null
     private var alive = false
     private val moveExpire = Runnable { moves.drop()?.let { fail(it.id, REASON_REJECTED, "the move did not play in time") } }
@@ -87,7 +90,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
      */
     private fun publish(rooms: List<Room>, cast: CastState, level: CastLevel) {
         notifyRoutes(roomRoutes(rooms, cast, level, connecting?.room).map(::info))
-        val routes = castRoutes(rooms, cast, level)
+        val routes = castRoutes(rooms, cast, level, offerAdds = debuggable)
         val session = routes?.let(::info)
         val id = SessionId.flow.value
         val had = getSessionInfo(id) != null
