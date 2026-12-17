@@ -30,9 +30,16 @@ import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * The cast: a foreground service that captures the whole phone's playback and sends it to the
@@ -50,6 +57,8 @@ import com.thaumiccast.android.ui.MainActivity
  */
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var roomWatch: Job? = null
     private var projection: MediaProjection? = null
     private var record: AudioRecord? = null
     private var reader: Thread? = null
@@ -121,6 +130,7 @@ class CaptureService : Service() {
             .apply { acquire(WAKE_LOCK_MAX_MS) }
         CastState.starting(chosen)
         watchScreen()
+        watchRooms()
         connect()
         capturing = true
         rec.startRecording()
@@ -157,7 +167,7 @@ class CaptureService : Service() {
             main.post {
                 if (gen != generation) return@post
                 CastState.playing(room)
-                CastVolume.track(room.ip, fixed = Rooms.list.value.firstOrNull { it.id == room.id }?.fixed == true)
+                CastVolume.track(room.ip, fixed = fixedIn(Rooms.list.value, room))
             }
         }
 
@@ -252,6 +262,26 @@ class CaptureService : Service() {
         }
     }
 
+    /**
+     * While the cast lives, takes each new room list's word on whether the playing room's output
+     * is fixed ([CastVolume.track]): for a room that led a Sonos group, the list knows only once
+     * the room has left the group for the cast, after it began playing.
+     */
+    private fun watchRooms() {
+        roomWatch?.cancel()
+        roomWatch = scope.launch {
+            Rooms.list.collect { rooms ->
+                val cast = CastState.flow.value
+                val playing = cast.room?.takeIf { cast.phase == CastPhase.PLAYING } ?: return@collect
+                if (CastVolume.flow.value.ip == playing.ip) CastVolume.track(playing.ip, fixedIn(rooms, playing))
+            }
+        }
+    }
+
+    /** Whether [rooms] say [room]'s output is fixed; false when they do not know it. */
+    private fun fixedIn(rooms: List<Room>, room: ChosenRoom): Boolean =
+        rooms.firstOrNull { it.id == room.id }?.fixed == true
+
     private fun watchScreen() {
         val watch = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -276,6 +306,8 @@ class CaptureService : Service() {
         }
         screenWatch?.let { unregisterReceiver(it) }
         screenWatch = null
+        roomWatch?.cancel()
+        roomWatch = null
         generation++
         capturing = false
         // Stop first so a blocked read() returns, then wait for the reader before releasing.
@@ -310,6 +342,7 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         if (room != null) stop("service destroyed", null)
+        scope.cancel()
         super.onDestroy()
     }
 
