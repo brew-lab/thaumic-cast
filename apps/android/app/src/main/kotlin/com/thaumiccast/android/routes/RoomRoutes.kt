@@ -81,16 +81,28 @@ data class CastRoutes(
 )
 
 /**
- * Every room [rooms] holds as a route, with the cast's rooms ([cast]) at their own [levels], and
- * the rooms joining it, or that a switcher request waits for ([connecting], player UUIDs), shown
- * as connecting.
+ * [rooms], and after them the live cast's own rooms that it lacks. The room list is empty until
+ * core has found the speakers, and Sonos leaves a room out of it for a second or so while the
+ * household regroups; a room the cast plays in, or is joining, is known all the same, and the
+ * cast's session must neither wait for it nor end over it.
+ */
+private fun withCastRooms(rooms: List<Room>, cast: CastState): List<Room> {
+    if (!cast.live) return rooms
+    val listed = rooms.mapTo(HashSet()) { it.id }
+    return rooms + (cast.rooms + cast.joining).filter { listed.add(it.id) }.map { Room(it.id, it.name, it.ip) }
+}
+
+/**
+ * Every room [rooms] holds as a route, and any of the cast's it lacks, with the cast's rooms
+ * ([cast]) at their own [levels], and the rooms joining it, or that a switcher request waits for
+ * ([connecting], player UUIDs), shown as connecting.
  */
 fun roomRoutes(
     rooms: List<Room>,
     cast: CastState,
     levels: CastLevels,
     connecting: Set<String> = emptySet(),
-): List<RoomRoute> = rooms.map { room ->
+): List<RoomRoute> = withCastRooms(rooms, cast).map { room ->
     val playing = cast.live && cast.rooms.any { it.id == room.id }
     val joining = cast.live && cast.joining.any { it.id == room.id }
     val level = levels.of(room.ip)
@@ -105,16 +117,15 @@ fun roomRoutes(
 }
 
 /**
- * The live cast's session, or null when no cast is live or none of its rooms is among [rooms]
- * (the router lists only published routes, so a session naming an unknown one would show
- * nothing; an unknown room is left out). Rooms show once they play. The other rooms are offered
- * to move to only, never to add.
+ * The live cast's session, or null when no cast is live or no room plays it yet. It selects the
+ * rooms that play, each of which [roomRoutes] publishes whether or not [rooms] holds it. The
+ * other rooms are offered to move to only, never to add.
  */
 fun castRoutes(rooms: List<Room>, cast: CastState, levels: CastLevels): CastRoutes? {
     if (!cast.live) return null
-    val playing = cast.rooms.mapNotNull { c -> rooms.firstOrNull { it.id == c.id } }
+    val playing = cast.rooms
     if (playing.isEmpty()) return null
-    val others = rooms.filter { r -> playing.none { it.id == r.id } }.map { routeIdOf(it.id) }
+    val others = withCastRooms(rooms, cast).filter { r -> playing.none { it.id == r.id } }.map { routeIdOf(it.id) }
     return CastRoutes(
         names = playing.map { it.name },
         selected = playing.map { routeIdOf(it.id) },
