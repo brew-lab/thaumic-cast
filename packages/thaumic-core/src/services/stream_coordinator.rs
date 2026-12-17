@@ -1931,20 +1931,28 @@ impl StreamCoordinator {
 
     /// Whether `speaker_ip` reporting `current_uri`, which is not the URI
     /// its session expects, is the household regrouping the cast's rooms
-    /// while they keep playing it: the room leads its group with the cast's
-    /// own stream now, or follows another room of the same cast. The
-    /// sessions are then rewritten to the new grouping (see
+    /// while they keep playing it: the room, not `stopped`, leads its group
+    /// with the cast's own stream now, or it follows another room of the
+    /// same cast. The sessions are then rewritten to the new grouping (see
     /// `SyncGroupManager::follow_regroup`) and the cast plays on: this is
     /// no source change, and nothing is sent to any client. Any other URI
     /// is left to [`Self::handle_source_changed`].
-    pub fn follow_regroup(self: &Arc<Self>, speaker_ip: &str, current_uri: &str) -> bool {
-        let Some(stream_id) = self.sync_group.follow_regroup(speaker_ip, current_uri) else {
+    pub fn follow_regroup(
+        self: &Arc<Self>,
+        speaker_ip: &str,
+        current_uri: &str,
+        stopped: bool,
+    ) -> bool {
+        let Some(regrouped) = self
+            .sync_group
+            .follow_regroup(speaker_ip, current_uri, stopped)
+        else {
             return false;
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let coordinator = Arc::clone(self);
             runtime.spawn(async move {
-                coordinator.sync_group.settle_sync_session(&stream_id).await;
+                coordinator.sync_group.settle_sync_session(&regrouped).await;
             });
         }
         true
@@ -1965,11 +1973,16 @@ impl StreamCoordinator {
     ///
     /// # Arguments
     /// * `speaker_ip` - IP address of the speaker that changed source
+    /// * `current_uri` - The URI it reports now: a leader that joined
+    ///   another group (`x-rincon:`) leaves the rooms it led the cast
     ///
     /// # Returns
     /// `true` if a session was found and removed, `false` otherwise.
-    pub fn handle_source_changed(&self, speaker_ip: &str) -> bool {
-        match self.sync_group.end_after_source_change(speaker_ip) {
+    pub fn handle_source_changed(&self, speaker_ip: &str, current_uri: &str) -> bool {
+        match self
+            .sync_group
+            .end_after_source_change(speaker_ip, current_uri)
+        {
             Some(stream_id) => {
                 self.forget_legacy_if_ended(&stream_id);
                 true

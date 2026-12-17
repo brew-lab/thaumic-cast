@@ -20,6 +20,7 @@ use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::{SonosTopology, SonosVolumeControl};
 use crate::sonos::types::ZoneGroup;
+use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::SonosPlayback;
 use crate::state::SonosState;
 use crate::stream::{same_stream, AudioCodec, CleanupOrder, StreamRegistry};
@@ -71,6 +72,8 @@ pub(crate) struct SyncGroupManager {
     volume: Option<Arc<dyn SonosVolumeControl>>,
     /// One regroup at a time (see [`Self::lock_regroup`]).
     regroup_lock: AsyncMutex<()>,
+    /// One sync-session settle at a time (see [`Self::settle_sync_session`]).
+    settle_lock: AsyncMutex<()>,
 }
 
 /// How long one fresh read of the household's grouping may take.
@@ -157,6 +160,7 @@ impl SyncGroupManager {
             topology: None,
             volume: None,
             regroup_lock: AsyncMutex::new(()),
+            settle_lock: AsyncMutex::new(()),
         }
     }
 
@@ -425,17 +429,28 @@ impl SyncGroupManager {
         });
     }
 
-    /// Ends the session of a speaker that switched to another source, and,
-    /// when it led the cast's group, the sessions of the rooms that follow
-    /// it: they play the new source with it now. Nothing is sent to any
-    /// speaker and nothing is put back: the household took the rooms.
+    /// Ends the session of a speaker that switched to another source
+    /// (`current_uri`), and, when it led the cast's group, the sessions of
+    /// the rooms that follow it: they play the new source with it now.
+    /// Nothing is sent to any speaker and nothing is put back: the
+    /// household took the rooms.
+    ///
+    /// A leader that joined another group (`x-rincon:` naming a room outside
+    /// the cast) left its followers behind instead: Sonos hands the cast's
+    /// stream to one of them, which reports it once the topology names it a
+    /// coordinator (see [`Self::follow_regroup`]), so their sessions are
+    /// kept for that report to settle.
     ///
     /// A speaker the companion is moving off the stream itself (see
     /// [`PlaybackSessionStore::release`]) is left alone: that stop or
     /// promotion owns its session.
     ///
     /// Returns the stream the speaker played, if it had a session.
-    pub(crate) fn end_after_source_change(&self, speaker_ip: &str) -> Option<String> {
+    pub(crate) fn end_after_source_change(
+        &self,
+        speaker_ip: &str,
+        current_uri: &str,
+    ) -> Option<String> {
         if self.sessions.is_releasing(speaker_ip) {
             log::debug!(
                 "Source change on {speaker_ip} ignored: the companion is moving it off the stream"
@@ -445,7 +460,8 @@ impl SyncGroupManager {
         let key = self.sessions.get_key_by_speaker_ip(speaker_ip)?;
         let stream_id = key.stream_id;
         let session = self.sessions.remove(&stream_id, speaker_ip)?;
-        let followers: Vec<String> = if session.role == GroupRole::Coordinator {
+        let left_its_group = is_rincon(current_uri);
+        let followers: Vec<String> = if session.role == GroupRole::Coordinator && !left_its_group {
             self.sessions
                 .get_slaves_for_coordinator(&stream_id, speaker_ip)
                 .into_iter()
@@ -455,10 +471,15 @@ impl SyncGroupManager {
             Vec::new()
         };
         log::info!(
-            "Removed playback session for {} due to source change (stream: {}, {} following)",
+            "Removed playback session for {} due to source change (stream: {}, {} following){}",
             speaker_ip,
             stream_id,
-            followers.len()
+            followers.len(),
+            if left_its_group && session.role == GroupRole::Coordinator {
+                "; it joined another group, so the rooms it led keep the cast"
+            } else {
+                ""
+            }
         );
         let mut ended = vec![speaker_ip.to_string()];
         ended.extend(followers);
@@ -487,36 +508,61 @@ impl SyncGroupManager {
     /// Follows a regroup the household made within a cast: `speaker_ip`
     /// reports `current_uri` where its session expects another URI, and
     /// that URI still plays the cast. Either it is the cast's own stream
-    /// (the room leads its group now: the leader left the group, or the
-    /// two swapped), or it is `x-rincon:` naming another room of the same
-    /// cast (the room follows that one now). Sonos keeps a group together
-    /// when its leader changes, so the rooms that followed the old leader
-    /// follow the new one, and so do the rooms that followed `speaker_ip`.
+    /// and the room is not `stopped` (the room leads its group now: the
+    /// leader left the group, or the two swapped), or it is `x-rincon:`
+    /// naming another room of the same cast (the room follows that one
+    /// now). Sonos keeps a group together when its leader changes, so the
+    /// rooms that followed the old leader follow the new one, and so do the
+    /// rooms that followed `speaker_ip`.
     ///
     /// Only the sessions are rewritten: nothing is sent to any speaker and
-    /// no event is emitted, since every room still plays the cast. A room
-    /// that left (an old leader that stopped) keeps its session, for its
-    /// client or its own events to end. Anything else (another stream, a
-    /// room outside the cast, another app) is a source change, and `None`
-    /// is returned, as it is for a speaker the companion is moving off the
-    /// stream itself (see [`PlaybackSessionStore::release`]).
+    /// no event is emitted, since every room still playing the cast keeps
+    /// it. When a room takes the stream from the leader it followed, the
+    /// topology says what became of that old leader: in the new leader's
+    /// group it follows it now (a swap); outside it, it left the group, so
+    /// its session ends here, with no event (Sonos stopped it, and its own
+    /// Stopped report has told the clients); with the topology not caught
+    /// up yet, its own report settles it.
     ///
-    /// Returns the cast's stream when its sessions were rewritten; then
+    /// Anything else (another stream, a room outside the cast, another app,
+    /// or a room left standing, stopped, on the cast's stream after it left
+    /// the group) is a source change, and `None` is returned, as it is for
+    /// a speaker the companion is moving off the stream itself (see
+    /// [`PlaybackSessionStore::release`]).
+    ///
+    /// Returns what changed when the sessions were rewritten; then
     /// [`Self::settle_sync_session`] should follow.
-    pub(crate) fn follow_regroup(&self, speaker_ip: &str, current_uri: &str) -> Option<String> {
+    pub(crate) fn follow_regroup(
+        &self,
+        speaker_ip: &str,
+        current_uri: &str,
+        stopped: bool,
+    ) -> Option<Regrouped> {
         if self.sessions.is_releasing(speaker_ip) {
             return None;
         }
         let session = self.sessions.get_by_speaker_ip(speaker_ip)?;
         let stream_id = session.stream_id.clone();
         let cast = self.stream_sessions(&stream_id);
-        // The cast's own stream, as a room leading one of its groups has it.
-        let lead = cast
+        // The cast's own stream, as a room leading one of its groups has it,
+        // or as the companion serves it when no such room is left (the
+        // leader joined another group, leaving its followers the stream).
+        let stream_url = cast
             .iter()
-            .find(|s| s.role == GroupRole::Coordinator && !is_rincon(&s.stream_url))?
-            .clone();
+            .find(|s| s.role == GroupRole::Coordinator && !is_rincon(&s.stream_url))
+            .map(|s| s.stream_url.clone())
+            .unwrap_or_else(|| self.network.stream_url(&stream_id));
 
-        let leader_ip = if same_stream(current_uri, &lead.sonos_uri()) {
+        let leader_ip = if same_stream(
+            current_uri,
+            &build_sonos_stream_uri(&stream_url, session.codec),
+        ) {
+            if stopped {
+                log::debug!(
+                    "[Regroup] {speaker_ip} reports the cast's stream, stopped: it left the                      cast's group"
+                );
+                return None;
+            }
             speaker_ip.to_string()
         } else {
             let uuid = rincon_uuid(current_uri)?;
@@ -530,7 +576,17 @@ impl SyncGroupManager {
                 .clone()
         };
 
-        let leader_uuid = self.take_lead(&stream_id, &leader_ip, &lead)?;
+        let mut regrouped = Regrouped {
+            stream_id: stream_id.clone(),
+            left: None,
+        };
+        let leader_uuid = self.take_lead(
+            &stream_id,
+            &leader_ip,
+            &stream_url,
+            speaker_ip,
+            &mut regrouped,
+        )?;
         if leader_ip != speaker_ip {
             log::info!(
                 "[Regroup] {speaker_ip} follows {leader_ip} now: the household regrouped the \
@@ -546,18 +602,24 @@ impl SyncGroupManager {
             });
             self.repoint_followers(&stream_id, speaker_ip, &leader_ip, &leader_uuid);
         }
-        Some(stream_id)
+        Some(regrouped)
     }
 
     /// Makes `leader_ip` lead the cast's group in its session, playing the
-    /// cast's own stream as `lead` has it, and moves the rooms that followed
-    /// its old leader onto it. Returns its UUID, for its followers' URI; a
-    /// room whose UUID is unknown cannot be followed, and gives `None`.
+    /// cast's `stream_url`, and moves the rooms that followed its old leader
+    /// onto it. The old leader itself, unless it is `reporter` (whose own
+    /// report places it), follows `leader_ip` when the topology puts it in
+    /// its group, and leaves the cast when the topology has it elsewhere
+    /// (recorded in `regrouped`). Returns the new leader's UUID, for its
+    /// followers' URI; a room whose UUID is unknown cannot be followed, and
+    /// gives `None`.
     fn take_lead(
         &self,
         stream_id: &str,
         leader_ip: &str,
-        lead: &PlaybackSession,
+        stream_url: &str,
+        reporter: &str,
+        regrouped: &mut Regrouped,
     ) -> Option<String> {
         let leader = self.sessions.get(stream_id, leader_ip)?;
         if leader.role == GroupRole::Coordinator {
@@ -571,17 +633,66 @@ impl SyncGroupManager {
         self.sessions.insert(PlaybackSession {
             stream_id: stream_id.to_string(),
             speaker_ip: leader_ip.to_string(),
-            stream_url: lead.stream_url.clone(),
-            codec: lead.codec,
+            stream_url: stream_url.to_string(),
+            codec: leader.codec,
             role: GroupRole::Coordinator,
             coordinator_ip: None,
             coordinator_uuid: Some(uuid.clone()),
             old_group: moved(leader.old_group),
         });
-        if let Some(old_leader) = &leader.coordinator_ip {
-            self.repoint_followers(stream_id, old_leader, leader_ip, &uuid);
+        let Some(old_ip) = leader.coordinator_ip else {
+            return Some(uuid);
+        };
+        self.repoint_followers(stream_id, &old_ip, leader_ip, &uuid);
+        if old_ip == reporter {
+            return Some(uuid);
+        }
+        let Some(old) = self
+            .sessions
+            .get(stream_id, &old_ip)
+            .filter(|old| old.role == GroupRole::Coordinator)
+        else {
+            return Some(uuid);
+        };
+        match self.placed(&old_ip, leader_ip) {
+            Placed::InGroupOf => {
+                log::info!("[Regroup] {old_ip} follows {leader_ip} now: the two swapped");
+                self.sessions.insert(PlaybackSession {
+                    role: GroupRole::Slave,
+                    stream_url: format!("x-rincon:{uuid}"),
+                    coordinator_ip: Some(leader_ip.to_string()),
+                    coordinator_uuid: Some(uuid.clone()),
+                    old_group: moved(old.old_group),
+                    ..old
+                });
+            }
+            Placed::Elsewhere => {
+                log::info!(
+                    "[Regroup] {old_ip} left the cast's group, handing it the stream; its \
+                     session ends (stream {stream_id})"
+                );
+                self.sessions.remove(stream_id, &old_ip);
+                regrouped.left = Some(old_ip);
+            }
+            Placed::Unknown => {}
         }
         Some(uuid)
+    }
+
+    /// Where the topology has `ip` against the group `leader_ip` leads.
+    fn placed(&self, ip: &str, leader_ip: &str) -> Placed {
+        let groups = self.sonos_state.groups.read();
+        let Some(group) = groups.iter().find(|g| g.members.iter().any(|m| m.ip == ip)) else {
+            return Placed::Unknown;
+        };
+        if group.coordinator_ip == leader_ip {
+            Placed::InGroupOf
+        } else if group.members.iter().any(|m| m.ip == leader_ip) {
+            // Still the grouping from before: not caught up yet.
+            Placed::Unknown
+        } else {
+            Placed::Elsewhere
+        }
     }
 
     /// Records every room of `stream_id` following `from_ip` as following
@@ -617,11 +728,24 @@ impl SyncGroupManager {
         }
     }
 
-    /// Brings the sync sessions of `stream_id`'s rooms in line with its
-    /// groups after [`Self::follow_regroup`], as a start or a stop would:
-    /// while any room follows another, each room's own level is followed;
-    /// once none does, each room's group level is followed again.
-    pub(crate) async fn settle_sync_session(&self, stream_id: &str) {
+    /// Brings the sync sessions of a regrouped cast's rooms in line with
+    /// its groups after [`Self::follow_regroup`], as a start or a stop
+    /// would: while any room follows another, each room's own level is
+    /// followed; once none does, each room's group level is followed again,
+    /// and so is that of a room that left the cast.
+    ///
+    /// One settle runs at a time, each reading the sessions as they stand
+    /// when it starts: two run side by side could each undo what the other
+    /// just did.
+    pub(crate) async fn settle_sync_session(&self, regrouped: &Regrouped) {
+        let _settling = self.settle_lock.lock().await;
+        if let Some(ip) = &regrouped.left {
+            if self.sessions.get_by_speaker_ip(ip).is_none() && self.arbiter.is_in_sync_session(ip)
+            {
+                self.leave_sync_session(ip).await;
+            }
+        }
+        let stream_id = &regrouped.stream_id;
         let ips = self.sessions.get_ips_for_stream(stream_id);
         if self.sessions.has_slaves_for_stream(stream_id) {
             let entering: Vec<String> = ips
@@ -1819,6 +1943,26 @@ enum Repoint {
     StillFollows,
     /// It left but could not join the new coordinator: it stands alone.
     Stranded(PlaybackSession),
+}
+
+/// A cast whose sessions [`SyncGroupManager::follow_regroup`] rewrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Regrouped {
+    /// The cast's stream.
+    pub(crate) stream_id: String,
+    /// The old leader that left the cast's group, whose session ended.
+    pub(crate) left: Option<String>,
+}
+
+/// Where the topology has a room against a group (see
+/// [`SyncGroupManager::placed`]).
+enum Placed {
+    /// It is in the group.
+    InGroupOf,
+    /// It is in another group, the group's leader not with it.
+    Elsewhere,
+    /// The topology does not say yet.
+    Unknown,
 }
 
 /// The scheme of the URI a room following another plays.
