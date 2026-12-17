@@ -91,6 +91,26 @@ class Words(private val res: Resources) {
     fun roomJoinFailed(name: String): String = res.getString(R.string.room_join_failed, name)
     /** `remove_speaker`: "Remove {{name}}". */
     fun removeSpeaker(name: String): String = res.getString(R.string.remove_speaker, name)
+    /** `settings_title`: "Settings". */
+    val settingsTitle: String get() = res.getString(R.string.settings_title)
+    /** `audio_option_ms`: "{{value}} ms". */
+    fun audioOptionMs(value: String): String = res.getString(R.string.audio_option_ms, value)
+    /** `audio_head_start`: "Speaker head start". */
+    val audioHeadStart: String get() = res.getString(R.string.audio_head_start)
+    /** `audio_head_start_value_off`: "Off". */
+    val audioHeadStartValueOff: String get() = res.getString(R.string.audio_head_start_value_off)
+    /** `about_section_title`: "About". */
+    val aboutSectionTitle: String get() = res.getString(R.string.about_section_title)
+    /** `about_version`: "Version {{version}}". */
+    fun aboutVersion(version: String): String = res.getString(R.string.about_version, version)
+    /** `onboarding.back`: "Back". */
+    val onboardingBack: String get() = res.getString(R.string.onboarding_back)
+    /** `onboarding.step_speakers`: "Speakers". */
+    val onboardingStepSpeakers: String get() = res.getString(R.string.onboarding_step_speakers)
+    /** `start_ceiling_enable`: "Start no louder than". */
+    val startCeilingEnable: String get() = res.getString(R.string.start_ceiling_enable)
+    /** `start_ceiling_description`: "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.". */
+    val startCeilingDescription: String get() = res.getString(R.string.start_ceiling_description)
     /** `casting_phone_audio`: "Casting phone audio". */
     val castingPhoneAudio: String get() = res.getString(R.string.casting_phone_audio)
     /** `tile_label`: "Cast phone audio". */
@@ -111,6 +131,10 @@ class Words(private val res: Resources) {
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
     /** `cast_room_stopped`: "{{name}} stopped playing the cast. Cast again.". */
     fun castRoomStopped(name: String): String = res.getString(R.string.cast_room_stopped, name)
+    /** `settings_casting`: "Casting". */
+    val settingsCasting: String get() = res.getString(R.string.settings_casting)
+    /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */
+    val headStartDescription: String get() = res.getString(R.string.head_start_description)
 }
 
 /** The words for the current configuration. */

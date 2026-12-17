@@ -1,0 +1,94 @@
+package com.thaumiccast.android.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.thaumiccast.android.settings.AppSettings
+import com.thaumiccast.android.ui.theme.DsCh
+import com.thaumiccast.android.ui.theme.DsSpace
+import com.thaumiccast.android.ui.theme.DsType
+import com.thaumiccast.android.ui.theme.LocalDsColors
+import com.thaumiccast.android.words
+
+/** The longest head start: core's `MAX_PCM_CONNECT_BURST_MS`. */
+private const val HEAD_START_MAX_MS = 2000
+
+/** The step between head starts; the desktop app's choices are all multiples of it. */
+private const val HEAD_START_STEP_MS = 250
+
+/**
+ * The settings, in three Cards: Casting is the phone's own say in any cast, Speakers belongs to
+ * what feeds the speakers, which is the core built into the app, and About closes the page.
+ *
+ * @param settings the settings now.
+ * @param version the app's version.
+ * @param onChange called with a change to make to the settings.
+ * @param onBack leaves the screen.
+ */
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    version: String,
+    onChange: ((AppSettings) -> AppSettings) -> Unit,
+    onBack: () -> Unit,
+) {
+    val words = words()
+    Page(words.settingsTitle, onBack = onBack) {
+        CastingCard(
+            settings,
+            onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },
+            onLimit = { level -> onChange { it.copy(startLimit = level) } },
+        )
+        SpeakersCard(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
+        DsCard(words.aboutSectionTitle) {
+            BasicText(
+                words.aboutVersion(version = version),
+                style = body(DsType.text3, LocalDsColors.current.onSurface),
+            )
+        }
+    }
+}
+
+/** The level a cast starts no louder than: a Switch, and its Slider while it is on. */
+@Composable
+private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onLimit: (Int) -> Unit) {
+    val words = words()
+    DsCard(words.settingsCasting) {
+        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+            DsSwitch(words.startCeilingEnable, words.startCeilingDescription, settings.startLimitOn, onLimitOn)
+            if (settings.startLimitOn) {
+                DsSlider(words.startCeilingEnable, settings.startLimit, onLimit, readout = DsCh.CH_VOLUME)
+            }
+        }
+    }
+}
+
+/** The speaker head start, with its value on the name's line. */
+@Composable
+private fun SpeakersCard(headStartMs: Int, onHeadStart: (Int) -> Unit) {
+    val words = words()
+    val shown = { ms: Int -> if (ms == 0) words.audioHeadStartValueOff else words.audioOptionMs(value = ms.toString()) }
+    DsCard(words.onboardingStepSpeakers) {
+        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+            SettingRow(words.audioHeadStart, words.headStartDescription) {
+                // The slider says the value.
+                BasicText(
+                    shown(headStartMs),
+                    Modifier.clearAndSetSemantics { },
+                    style = body(DsType.text3, LocalDsColors.current.onSurfaceVariant, tabular = true),
+                )
+            }
+            DsSlider(
+                label = words.audioHeadStart,
+                value = headStartMs,
+                onChange = onHeadStart,
+                max = HEAD_START_MAX_MS,
+                step = HEAD_START_STEP_MS,
+                valueText = shown,
+            )
+        }
+    }
+}
