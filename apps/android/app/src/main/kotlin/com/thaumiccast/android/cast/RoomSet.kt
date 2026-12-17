@@ -22,7 +22,7 @@ import com.thaumiccast.android.rooms.ChosenRoom
  *
  * [choice] is what the user asked for, which the tile casts to next: the rooms added, less those
  * removed, those that did not join and those a move left. A room that stops playing by itself
- * stays in it.
+ * stays in it. A room added to the cast's group in the Sonos app plays the cast too ([joined]).
  */
 internal class RoomSet {
     private val playingRooms = mutableListOf<ChosenRoom>()
@@ -33,6 +33,9 @@ internal class RoomSet {
     private val stopping = LinkedHashMap<String, ChosenRoom>()
     private val chosen = mutableListOf<ChosenRoom>()
     private var onlyId: String? = null
+
+    /** The player UUIDs of the rooms added in the Sonos app, not asked for here ([joined]). */
+    private val unasked = mutableSetOf<String>()
 
     /** The player UUIDs of the rooms the pending move stops once its room plays. */
     private var onlyOthers: Set<String> = emptySet()
@@ -94,6 +97,7 @@ internal class RoomSet {
             drop.remove(room.id)
             onlyOthers = onlyOthers - room.id
             if (chosen.none { it.id == room.id }) chosen += room
+            unasked.remove(room.id)
             if (plays(room.id) || room.id in asked()) continue
             waiting += room
             startLevels[room.id]?.let { levels[room.id] = it }
@@ -206,6 +210,23 @@ internal class RoomSet {
         return Answer(joined, failed, stops, over = playingRooms.isEmpty() && waiting.isEmpty() && calls.isEmpty())
     }
 
+    /** Whether the room at [ip] plays, was asked for and has not answered, or is being stopped. */
+    fun knows(ip: String): Boolean =
+        ip in stopping || (playingRooms + waiting + calls.values.flatten()).any { it.ip == ip }
+
+    /**
+     * Core says [room] plays the cast. @return whether that is news: a room that plays already,
+     * was asked for (its answer says so too) or is being stopped is not. One nobody asked for
+     * was added to the cast's group in the Sonos app. It plays from now on, but is not part of
+     * the [choice].
+     */
+    fun joined(room: ChosenRoom): Boolean {
+        if (knows(room.ip)) return false
+        playingRooms += room
+        unasked += room.id
+        return true
+    }
+
     /**
      * Core says the room at [ip] stopped playing the cast. @return that room, now out of the
      * cast, or null when it does not play it (a stop this set sent is only confirmed).
@@ -221,13 +242,13 @@ internal class RoomSet {
     /**
      * Core says it could not stop the room at [ip]; [sessionGone] that it had no session there,
      * so the room does not play the cast. @return the room, back among those that play it and
-     * in the [choice], or null when this set did not stop it or it does not play.
+     * in the [choice] if it was asked for, or null when this set did not stop it or it does not play.
      */
     fun stopFailed(ip: String, sessionGone: Boolean): ChosenRoom? {
         val room = stopping.remove(ip) ?: return null
         if (sessionGone || plays(room.id)) return null
         playingRooms += room
-        if (chosen.none { it.id == room.id }) chosen += room
+        if (room.id !in unasked && chosen.none { it.id == room.id }) chosen += room
         return room
     }
 

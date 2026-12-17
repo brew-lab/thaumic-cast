@@ -326,4 +326,29 @@ class RoomSetTest {
         assertNull(set.left(study.ip))
         assertEquals(listOf(kitchen), set.playing)
     }
+
+    @Test
+    fun `a room added on the Sonos side plays, is not chosen, and can be removed`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        assertTrue(set.joined(office))
+        assertFalse(set.joined(office))
+        assertEquals(listOf(kitchen, office), set.playing)
+        assertEquals(listOf(kitchen), set.choice)
+        assertEquals(listOf(office.ip), set.remove(office))
+        assertFalse(set.joined(office)) // Being stopped.
+        assertEquals(listOf(kitchen), set.playing)
+        assertEquals(office, set.stopFailed(office.ip, sessionGone = false))
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
+    fun `a room asked for joins with its answer, not before`() {
+        val set = asked(kitchen, study)
+        assertTrue(set.knows(study.ip))
+        assertFalse(set.knows(office.ip))
+        assertFalse(set.joined(study))
+        assertEquals(listOf(kitchen, study), set.joining)
+        assertEquals(listOf(study), set.answer("1", study)!!.joined)
+    }
 }
