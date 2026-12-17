@@ -24,7 +24,7 @@ enum class AddProblem {
     /** The app may not reach the LAN ([LocalNetwork]). */
     NOT_ALLOWED,
 
-    /** Core is not running, as it finds no Wi-Fi to run on. */
+    /** The phone is not using Wi-Fi: nothing answered without it, or core found none to run on. */
     NO_WIFI,
 
     /** Anything else. */
@@ -32,10 +32,13 @@ enum class AddProblem {
     ;
 
     companion object {
-        /** The problem for core's error [code] (`ErrorCode` in thaumic-core, or the native library's). */
-        fun of(code: String?): AddProblem = when (code) {
+        /**
+         * The problem for core's error [code] (`ErrorCode` in thaumic-core, or the native library's),
+         * given what is wrong with the [connection], if anything.
+         */
+        fun of(code: String?, connection: ConnectionProblem?): AddProblem = when (code) {
             "invalid_ip" -> INVALID
-            "ip_unreachable" -> UNREACHABLE
+            "ip_unreachable" -> if (connection == ConnectionProblem.NO_WIFI) NO_WIFI else UNREACHABLE
             "not_sonos_device" -> NOT_SONOS
             "core_not_running" -> NO_WIFI
             else -> OTHER
@@ -100,12 +103,14 @@ object AddedSpeakers {
         change(context, "removed") { dir -> NativeCore.nativeRemoveSpeaker(ip, dir) }
 
     private fun tryAt(context: Context, typed: String): AddProblem? = try {
+        Log.i(TAG, "speakers: knocking")
         NativeCore.nativeAddSpeaker(typed, dirOf(context))
+        Log.i(TAG, "speakers: added")
         change(context, "read") { }
         null
     } catch (e: Throwable) { // Core's code, a Rust panic as core stops meanwhile, or a missing library.
         Log.i(TAG, "speakers: not added: ${e.message}")
-        AddProblem.of(e.message)
+        AddProblem.of(e.message, Connection.problem.value)
     }
 
     /** Makes [change] to the list and reads it, one at a time, so an older list never shows last. */

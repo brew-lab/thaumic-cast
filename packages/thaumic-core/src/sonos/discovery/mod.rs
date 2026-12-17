@@ -510,6 +510,44 @@ fn error_to_kind(error: &DiscoveryError, timeout_ms: u64) -> DiscoveryErrorKind 
     }
 }
 
+/// Result of probing a URL, distinguishing connection failure from parse failure.
+enum ProbeResult {
+    Success(DeviceInfo),
+    /// Responded but not a valid Sonos device (wrong content, parse failure, non-2xx status)
+    NotSonos,
+    /// No whole answer (connection refused, timeout, or an answer that broke off)
+    Unreachable,
+}
+
+/// Probes a URL for device description, tracking failure reason.
+async fn probe_url(client: &Client, url: &str) -> ProbeResult {
+    let response = match client.get(url).send().await {
+        Ok(r) => r,
+        Err(_) => return ProbeResult::Unreachable,
+    };
+
+    // Check for successful HTTP status before attempting to parse
+    if !response.status().is_success() {
+        log::info!("[Discovery] {} answered {}", url, response.status());
+        return ProbeResult::NotSonos;
+    }
+
+    // Part of an answer does not say what sent it: a speaker's breaks off too,
+    // while the network settles.
+    let body = match response.text().await {
+        Ok(b) => b,
+        Err(e) => {
+            log::info!("[Discovery] The answer from {} broke off: {}", url, e);
+            return ProbeResult::Unreachable;
+        }
+    };
+
+    match parse_device_description(&body) {
+        Some(info) => ProbeResult::Success(info),
+        None => ProbeResult::NotSonos,
+    }
+}
+
 /// Probes a single IP address to verify it's a Sonos speaker.
 ///
 /// Tries port 1400 first (standard Sonos UPnP port used by most devices), then
@@ -523,41 +561,9 @@ fn error_to_kind(error: &DiscoveryError, timeout_ms: u64) -> DiscoveryErrorKind 
 /// * `ip` - IP address to probe (e.g., "192.168.1.100")
 ///
 /// # Errors
-/// * `IpUnreachable` - Cannot connect to the IP address on either port
+/// * `IpUnreachable` - No whole answer from the IP address on either port
 /// * `NotSonosDevice` - IP responds but is not a valid Sonos device description
 pub async fn probe_speaker_by_ip(client: &Client, ip: &str) -> Result<Speaker, DiscoveryError> {
-    /// Result of probing a URL, distinguishing connection failure from parse failure.
-    enum ProbeResult {
-        Success(DeviceInfo),
-        /// Responded but not a valid Sonos device (wrong content, parse failure, non-2xx status)
-        NotSonos,
-        /// Could not connect (connection refused, timeout, DNS failure)
-        Unreachable,
-    }
-
-    /// Probes a URL for device description, tracking failure reason.
-    async fn probe_url(client: &Client, url: &str) -> ProbeResult {
-        let response = match client.get(url).send().await {
-            Ok(r) => r,
-            Err(_) => return ProbeResult::Unreachable,
-        };
-
-        // Check for successful HTTP status before attempting to parse
-        if !response.status().is_success() {
-            return ProbeResult::NotSonos;
-        }
-
-        let body = match response.text().await {
-            Ok(b) => b,
-            Err(_) => return ProbeResult::NotSonos,
-        };
-
-        match parse_device_description(&body) {
-            Some(info) => ProbeResult::Success(info),
-            None => ProbeResult::NotSonos,
-        }
-    }
-
     // Track if any port was reachable (even if not Sonos)
     let mut any_reachable = false;
 
@@ -605,6 +611,30 @@ pub async fn probe_speaker_by_ip(client: &Client, ip: &str) -> Result<Speaker, D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Probes a server that sends `answer` and hangs up.
+    async fn probe_answer(answer: &'static str) -> ProbeResult {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = async {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let _ = conn.read(&mut [0; 1024]).await.unwrap();
+            conn.write_all(answer.as_bytes()).await.unwrap();
+        };
+        let client = Client::builder().no_proxy().build().unwrap();
+        tokio::join!(probe_url(&client, &url), server).0
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_breaks_off_does_not_say_it_is_no_speaker() {
+        let cut = probe_answer("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n<root>").await;
+        assert!(matches!(cut, ProbeResult::Unreachable));
+
+        let whole = probe_answer("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<root>").await;
+        assert!(matches!(whole, ProbeResult::NotSonos));
+    }
 
     #[test]
     fn test_drop_shuts_down_mdns_daemon() {
