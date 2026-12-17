@@ -99,8 +99,11 @@ internal class StreamSender(
     private var calls = 0
     private val volumes = VolumeQueue()
     private val resyncs = mutableMapOf<VolumeCommand, ScheduledFuture<*>>()
-    private val transports = mutableMapOf<String, Settling>()
-    private var transportsHeard = 0L
+    private val transports = TransportWaits { task ->
+        runCatching { heartbeat.schedule(task, TRANSPORT_SETTLE_MS, TimeUnit.MILLISECONDS) }
+            .getOrNull()
+            ?.let { future -> { future.cancel(false) } } // Refused only once stopped.
+    }
 
     /** Opens the connection and sends the handshake. Returns at once; frames before the ack are dropped. */
     fun start() {
@@ -219,6 +222,7 @@ internal class StreamSender(
         synchronized(lock) {
             stopped = true
             volumes.clear()
+            transports.clear()
         }
         ready = false
         heartbeat.shutdownNow()
@@ -247,6 +251,7 @@ internal class StreamSender(
             Log.i(TAG, "cast: stopping $ip")
             send("STOP_PLAYBACK_SPEAKER", JSONObject().put("streamId", streamId).put("ip", ip).put("reason", "user_removed"))
         }
+        ips.forEach(transports::forget)
         val gone = ips.toSet()
         volumes.forget(gone, set.playing.firstOrNull()?.ip)
         resyncs.keys.filter { it.ip in gone }.forEach { resyncs.remove(it)?.cancel(false) }
@@ -275,6 +280,8 @@ internal class StreamSender(
                 return@synchronized Outcome.Over
             }
             for (room in answer.joined) {
+                // A transport report from before it joined says nothing about the cast.
+                transports.forget(room.ip)
                 // The volume line waits for the room's level, which core may have just lowered
                 // to the start limit: ask for it, and whether the room is muted.
                 volumeCommand(VolumeCommand(room.ip, null))
@@ -393,36 +400,33 @@ internal class StreamSender(
     /**
      * Core reported a room's Sonos transport state ([message]). As the extension does, it counts
      * only once it has held for [TRANSPORT_SETTLE_MS], so a room passing through `Stopped` on its
-     * way to playing is not taken for one that stopped; then [transportSettled] decides.
+     * way to playing is not taken for one that stopped; then [transportSettled] decides. A report
+     * from a room not yet playing the cast never counts ([TransportWaits]).
      */
     private fun transportHeard(message: JSONObject) {
         val (ip, state) = transportOf(message) ?: return
         synchronized(lock) {
             if (stopped) return
-            transports.remove(ip)?.future?.cancel(false)
-            val heard = ++transportsHeard
             val room = set.playing.firstOrNull { it.ip == ip }
             if (room != null && state == TRANSPORT_STOPPED) {
                 Log.i(TAG, "cast: ${room.name} ($ip) reports $state; it leaves unless that changes in $TRANSPORT_SETTLE_MS ms")
             }
-            runCatching {
-                heartbeat.schedule({ transportSettled(ip, state, heard) }, TRANSPORT_SETTLE_MS, TimeUnit.MILLISECONDS)
-            }.getOrNull()?.let { transports[ip] = Settling(heard, it) } // Rejected only once stopped.
+            transports.heard(ip, state, inCast = room != null) { heard -> transportSettled(ip, heard) }
         }
     }
 
     /**
-     * The room at [ip] has held transport state [state], heard as report [heard], for
-     * [TRANSPORT_SETTLE_MS]: a room of the cast that stays `Stopped` leaves it, or ends it if it
-     * was the last ([transportStopOf]). A room of the cast that is paused stays in it: the
-     * extension pauses its tab then, but the phone's audio belongs to other apps and cannot be
-     * paused from here, so the cast goes on as it is and the room plays again when Sonos resumes.
+     * The room at [ip] has held the transport state of report [heard] for [TRANSPORT_SETTLE_MS]:
+     * a room of the cast that stays `Stopped` leaves it, or ends it if it was the last
+     * ([transportStopOf]). A room of the cast that is paused stays in it: the extension pauses
+     * its tab then, but the phone's audio belongs to other apps and cannot be paused from here,
+     * so the cast goes on as it is and the room plays again when Sonos resumes.
      */
-    private fun transportSettled(ip: String, state: String, heard: Long) {
+    private fun transportSettled(ip: String, heard: Long) {
         val (problem, room) = synchronized(lock) {
-            // A newer report for the room is waiting its turn, or the cast is over.
-            if (stopped || transports[ip]?.heard != heard) return
-            transports.remove(ip)
+            if (stopped) return
+            // A newer report for the room is waiting its turn, or this one does not count.
+            val state = transports.settled(ip, heard) ?: return
             val playing = set.playing
             val room = playing.firstOrNull { it.ip == ip } ?: return
             if (state == TRANSPORT_PAUSED) {
@@ -456,9 +460,6 @@ internal class StreamSender(
         Log.w(TAG, "cast: the connection to core went: $why")
         events.failed(CastProblem.CAST_FAILED, emptyList())
     }
-
-    /** A room's transport state waiting out [TRANSPORT_SETTLE_MS]: report [heard], and its timer. */
-    private class Settling(val heard: Long, val future: ScheduledFuture<*>)
 
     /** What an answer to a `START_PLAYBACK` means for the cast. */
     private sealed interface Outcome {
