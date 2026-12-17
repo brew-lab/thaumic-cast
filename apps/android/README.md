@@ -9,17 +9,26 @@ itself, over JNI, and the speakers fetch the stream from the phone.
   while a screen shows or a cast runs, and stops it 10 s after the last one goes.
 - **Cast:** the app sends 20 ms PCM frames to core's `/ws` on loopback (`cast/StreamSender.kt`),
   locked to the app by a per-launch token.
-- **UI:** one Compose screen (`ui/`), with the room picker, Cast or Stop, and during a cast the
-  room's volume line (mute, slider and level, as the extension's), and a Quick Settings tile.
-  One room at a time for now.
+- **UI:** one Compose screen (`ui/`) and a Quick Settings tile. Before a cast, the room picker
+  chooses any number of rooms (as the extension's checkbox rows do), says which leave a Sonos
+  group, and Cast reads "Cast to 2 rooms". During a cast, the cast's rooms as the extension's
+  open cast tile shows them (`ui/GroupVolume.kt`): one room is its volume line (mute, slider and
+  level); two or more are a master line for the whole cast, then a fold of the rooms, each with
+  its own line and Remove (with Undo). "Add a room" adds the other rooms, which show "Joining…"
+  until they play. The tile casts to the last set of rooms.
+- **Several rooms:** one cast, one stream: core plays the rooms as one Sonos group of their own.
+  A room joins with another `START_PLAYBACK` naming it and leaves with `STOP_PLAYBACK_SPEAKER`;
+  each call's own answer says which rooms joined (`cast/RoomSet.kt`). A room that stops playing
+  leaves the cast, which carries on until its last room stops.
 - **System controls:** the cast's one notification is its media card (`cast/CastMediaSession.kt`),
-  with Stop. The volume keys and the volume panel move the room's Sonos level, 2 a press, once
-  core has reported it, and a level change from any of them unmutes a muted room, as the screen's
-  line does (`cast/CastVolume.kt`, which the line and its mute share). The rooms are media routes
+  naming the rooms, with Stop. The volume keys and the volume panel move the cast's level, 2 a
+  press, once core has reported it: the room's own Sonos level, or with several rooms the mean of
+  theirs, set as one Sonos group. A level change from any of them unmutes, as the screen's line
+  does (`cast/CastVolume.kt`, which the lines and their mutes share). The rooms are media routes
   (`routes/RoomRouteProvider.kt`) in Thaumic's own output switcher, opened from the card during a
-  cast: choosing a room moves the cast there. A cast starts from the screen or the tile (a long
-  press on the tile opens the screen to choose a room). Android lists the rooms in no other
-  app's switcher.
+  cast: each of the cast's rooms has its own volume, and tapping another room plays the cast
+  there only. A cast starts from the screen or the tile (a long press on the tile opens the
+  screen to choose rooms). Android lists the rooms in no other app's switcher.
 
 The package and application id are `com.thaumiccast.android`. Requires Android 10 (API 29) or
 later.
@@ -73,5 +82,5 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb logcat -s Thaumic thaumic   # the app's log, and core's
 ```
 
-Open Thaumic Cast, allow Local network (Android 17), choose a room and press Cast. The phone and
+Open Thaumic Cast, allow Local network (Android 17), choose one or more rooms and press Cast. The phone and
 the speakers must be on the same Wi-Fi, with no VPN routing the speakers' subnet.
