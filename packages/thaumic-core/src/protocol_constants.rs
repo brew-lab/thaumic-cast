@@ -79,6 +79,13 @@ pub const ICY_METAINT: usize = 8192;
 /// 10 seconds is reasonable for LAN operations.
 pub const SOAP_TIMEOUT_SECS: u64 = 10;
 
+/// Timeout for a speaker to accept a connection (seconds).
+///
+/// A speaker that is there accepts in milliseconds; one that is switched off
+/// never does. A lost attempt is sent again after about 1 s and 3 s, so this
+/// leaves both time to be answered.
+pub const SPEAKER_CONNECT_TIMEOUT_SECS: u64 = 4;
+
 /// Timeout for a background position poll (milliseconds).
 ///
 /// A healthy speaker answers `GetPositionInfo` in tens of milliseconds. A

@@ -1,7 +1,7 @@
 //! Retry logic for transient SOAP errors.
 //!
 //! Provides exponential backoff for SOAP requests that fail with
-//! transient faults (701, 714, 716) or timeouts, and the scope that lets a
+//! transient faults (701, 714, 716) or go unanswered, and the scope that lets a
 //! client's speaker work stop retrying once that client has gone.
 
 use std::future::Future;
@@ -45,8 +45,9 @@ const RETRY_DELAYS_MS: [u64; 3] = [200, 500, 1000];
 
 /// Executes a SOAP request with retry logic for transient errors.
 ///
-/// Retries on transient SOAP faults (701, 714, 716) and timeouts with
-/// exponential backoff (200ms, 500ms, 1000ms).
+/// Retries on transient SOAP faults (701, 714, 716) and requests left
+/// unanswered, with exponential backoff (200ms, 500ms, 1000ms). A speaker that
+/// never takes the connection is not asked again.
 ///
 /// Inside an abandoned [`run_abandonable`] scope a failed attempt is not
 /// retried: the last error is returned as if the retries had run out. The
@@ -172,5 +173,46 @@ mod tests {
     #[test]
     fn nothing_is_abandoned_outside_a_scope() {
         assert!(!abandoned());
+    }
+
+    /// Linux drops the attempts to connect to a listener whose queue is full,
+    /// which is how a speaker that is switched off looks from here.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_speaker_that_never_takes_the_connection_is_asked_once() {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = socket.listen(1).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut queued = Vec::new();
+        while let Ok(conn) = tokio::time::timeout(
+            Duration::from_millis(200),
+            tokio::net::TcpStream::connect(addr),
+        )
+        .await
+        {
+            queued.push(conn.unwrap());
+        }
+
+        let client = crate::bootstrap::create_http_client(Duration::from_secs(30));
+        let asked = AtomicUsize::new(0);
+        let result = with_retry("Play", || {
+            asked.fetch_add(1, Ordering::SeqCst);
+            crate::sonos::soap::soap_request(
+                &client,
+                "127.0.0.1",
+                addr.port(),
+                crate::sonos::services::SonosService::AVTransport,
+                "Play",
+                &[],
+            )
+        })
+        .await;
+
+        assert!(
+            matches!(&result, Err(SoapError::Http(e)) if e.is_timeout() && e.is_connect()),
+            "{result:?}"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 }

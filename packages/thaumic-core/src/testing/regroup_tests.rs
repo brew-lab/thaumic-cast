@@ -82,6 +82,32 @@ async fn an_exact_group_plays_on_its_coordinator_and_moves_nothing() {
     .await;
 }
 
+/// Proves: a room that does not report the grouping holds up a start only
+/// until the next speaker is asked, not for the whole timeout.
+#[tokio::test]
+async fn a_room_silent_about_the_grouping_does_not_hold_up_the_start() {
+    within("silent room", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        sys.fake
+            .fail(&sys.ip("Kitchen"), "GetZoneGroupState", Failure::Hang);
+        let stream = sys.new_stream();
+
+        let started = std::time::Instant::now();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+
+        assert_eq!(sys.outcome(&results), [("Kitchen".to_string(), true)]);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+    })
+    .await;
+}
+
 /// Proves: a whole group plus a standalone room keeps the group's
 /// coordinator and joins only the standalone room, without a leave.
 #[tokio::test]
