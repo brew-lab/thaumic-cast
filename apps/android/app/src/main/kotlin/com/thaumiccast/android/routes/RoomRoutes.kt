@@ -1,6 +1,6 @@
 package com.thaumiccast.android.routes
 
-import com.thaumiccast.android.cast.CastLevel
+import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.rooms.Room
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,9 +48,10 @@ fun roomIdOf(routeId: String): String? = routeId.takeIf { it.startsWith(ROUTE_PR
  * @property name the room's name.
  * @property groupedWith the other rooms in its Sonos group, for the route's description.
  * @property playing the cast plays there.
- * @property connecting a switcher request to move the cast here waits for the room to play.
- * @property volume its level, when the switcher may change it (the cast's room, with its level
- *   known and not fixed); null for no slider.
+ * @property connecting the room is joining the cast, or a switcher request to play the cast
+ *   there waits for it.
+ * @property volume its own level, when the switcher may change it (a room of the cast, with its
+ *   level known and not fixed); null for no slider.
  */
 data class RoomRoute(
     val id: String,
@@ -64,18 +65,18 @@ data class RoomRoute(
 /**
  * The live cast as a routing session.
  *
- * @property name what the switcher calls it: the room's name.
- * @property selected the routes that play the cast. One room for now; a list so a cast to
- *   several rooms fits.
+ * @property names the playing rooms' names, in order: the switcher calls the session by them.
+ * @property selected the routes that play the cast, in its order.
  * @property selectable the routes the switcher offers to add to the cast (its ⊕, or a
- *   checkbox): the other rooms in a debuggable build, none in a release. Adding one is refused
- *   for now; a test build offers them so a device test can see whether the switcher asks for
- *   it as an addition or as a move, and whether a tap on the row still moves the cast.
- * @property transferable the routes the cast can move to.
- * @property volume the session's level, when it may be changed; null for fixed.
+ *   checkbox): the other rooms in a debuggable build, none in a release. Adding one from the
+ *   switcher is refused for now; a test build offers them so a device test can see whether the
+ *   switcher asks for it as an addition or as a move.
+ * @property transferable the routes the cast can move to: a tap plays it there only.
+ * @property volume the session's level, the cast's ([CastLevels.cast]), when it may be changed;
+ *   null for fixed.
  */
 data class CastRoutes(
-    val name: String,
+    val names: List<String>,
     val selected: List<String>,
     val selectable: List<String>,
     val transferable: List<String>,
@@ -83,41 +84,45 @@ data class CastRoutes(
 )
 
 /**
- * Every room [rooms] holds as a route, with the cast's room ([cast]) at its [level], and the
- * room a switcher request waits for ([connecting], a player UUID) shown as connecting.
+ * Every room [rooms] holds as a route, with the cast's rooms ([cast]) at their own [levels], and
+ * the rooms joining it, or that a switcher request waits for ([connecting], player UUIDs), shown
+ * as connecting.
  */
 fun roomRoutes(
     rooms: List<Room>,
     cast: CastState,
-    level: CastLevel,
-    connecting: String? = null,
+    levels: CastLevels,
+    connecting: Set<String> = emptySet(),
 ): List<RoomRoute> = rooms.map { room ->
-    val playing = cast.live && cast.room?.id == room.id
+    val playing = cast.live && cast.rooms.any { it.id == room.id }
+    val joining = cast.live && cast.joining.any { it.id == room.id }
+    val level = levels.of(room.ip)
     RoomRoute(
-        connecting = !playing && room.id == connecting,
+        connecting = !playing && (joining || room.id in connecting),
         id = routeIdOf(room.id),
         name = room.name,
         groupedWith = room.groupedWith,
         playing = playing,
-        volume = level.volume.takeIf { playing && level.adjustable && level.ip == room.ip },
+        volume = level?.volume.takeIf { playing && level?.adjustable == true },
     )
 }
 
 /**
- * The live cast's session, or null when no cast is live or its room is not among [rooms] (the
- * router lists only published routes, so a session naming an unknown one would show nothing).
- * A move shows once the new room plays. The other rooms are offered to add only with
- * [offerAdds], as adding is refused until casts to several rooms come.
+ * The live cast's session, or null when no cast is live or none of its rooms is among [rooms]
+ * (the router lists only published routes, so a session naming an unknown one would show
+ * nothing; an unknown room is left out). Rooms show once they play. The other rooms are offered
+ * to add only with [offerAdds], as adding from the switcher is refused for now.
  */
-fun castRoutes(rooms: List<Room>, cast: CastState, level: CastLevel, offerAdds: Boolean = false): CastRoutes? {
+fun castRoutes(rooms: List<Room>, cast: CastState, levels: CastLevels, offerAdds: Boolean = false): CastRoutes? {
     if (!cast.live) return null
-    val room = rooms.firstOrNull { it.id == cast.room?.id } ?: return null
-    val others = rooms.filter { it.id != room.id }.map { routeIdOf(it.id) }
+    val playing = cast.rooms.mapNotNull { c -> rooms.firstOrNull { it.id == c.id } }
+    if (playing.isEmpty()) return null
+    val others = rooms.filter { r -> playing.none { it.id == r.id } }.map { routeIdOf(it.id) }
     return CastRoutes(
-        name = room.name,
-        selected = listOf(routeIdOf(room.id)),
+        names = playing.map { it.name },
+        selected = playing.map { routeIdOf(it.id) },
         selectable = if (offerAdds) others else emptyList(),
         transferable = others,
-        volume = level.volume.takeIf { level.adjustable && level.ip == room.ip },
+        volume = levels.cast.volume.takeIf { levels.cast.adjustable },
     )
 }

@@ -3,23 +3,52 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="target_speaker">Cast to</string>
     <string name="start_casting">Cast</string>
+    <plurals name="cast_to_n_rooms">
+        <item quantity="one">Cast to %1$d room</item>
+        <item quantity="other">Cast to %1$d rooms</item>
+    </plurals>
+    <plurals name="cast_leaves_group">
+        <item quantity="one">%2$s leaves its Sonos group until you stop.</item>
+        <item quantity="other">%3$s leave their Sonos groups until you stop.</item>
+    </plurals>
     <string name="starting">Starting…</string>
     <string name="stop_cast">Stop</string>
+    <string name="undo">Undo</string>
     <string name="error_cast_failed">The cast did not start. Trying again costs nothing and sometimes works.</string>
     <string name="error_no_speakers_selected">Choose a room to cast to.</string>
     <string name="error_playback_failed">The audio was offered and no speaker began playing it. Check they play from the Sonos app, then try again.</string>
     <string name="auto_stop_source_changed">%1$s started playing something else, and it only plays one thing at a time.</string>
     <string name="auto_stop_speaker_taken_over">Another cast was started on %1$s, and the newer one gets it.</string>
+    <string name="speaker_removed_source_changed">%1$s started playing something else, and it only plays one thing at a time. The cast carries on without it.</string>
+    <string name="speaker_removed_speaker_stopped">%1$s reported that it had stopped, and was taken at its word. The cast carries on without it.</string>
+    <string name="speaker_removed_speaker_taken_over">Another cast was started on %1$s, and the newer one gets it. This cast carries on without it.</string>
+    <string name="speaker_removed_continuation_failed">%1$s reached the end of one stretch of the cast and did not take up the next. The cast carries on without it.</string>
+    <plurals name="rooms_count">
+        <item quantity="one">%1$d room</item>
+        <item quantity="other">%1$d rooms</item>
+    </plurals>
     <string name="room_grouped_with">Grouped with %1$s</string>
     <string name="room_level_now">at %1$s now</string>
     <string name="speaker_availability_in_use">In use</string>
     <string name="volume_speaker">%1$s volume</string>
     <string name="mute_speaker">Mute %1$s</string>
+    <string name="volume_summary_muted">muted</string>
+    <string name="add_room">Add a room</string>
+    <string name="add_to_cast">Add to this cast</string>
+    <plurals name="add_n_rooms">
+        <item quantity="one">Add %1$d room</item>
+        <item quantity="other">Add %1$d rooms</item>
+    </plurals>
+    <string name="room_joining">%1$s is joining…</string>
+    <string name="badge_joining">Joining…</string>
     <string name="volume_not_known">Not known yet</string>
     <string name="volume_fixed">Fixed</string>
     <string name="volume_fixed_hint">fixed level; turn the amplifier instead</string>
     <string name="start_level_unknown">not known yet; starts no louder than %1$s</string>
     <string name="start_level_starts_at">starts at %1$s</string>
+    <string name="room_left_cast">%1$s left this cast</string>
+    <string name="room_join_failed">%1$s did not join</string>
+    <string name="remove_speaker">Remove %1$s</string>
     <string name="casting_phone_audio">Casting phone audio</string>
     <string name="tile_label">Cast phone audio</string>
     <string name="notification_channel_cast">Casting</string>

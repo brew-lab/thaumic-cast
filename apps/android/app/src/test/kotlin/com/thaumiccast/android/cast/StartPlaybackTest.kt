@@ -20,6 +20,8 @@ class StartPlaybackTest {
         else -> value
     }
 
+    private val study = ChosenRoom("RINCON_S01400", "Study", "192.168.150.24")
+
     @Test
     fun `START_PLAYBACK names the room by its UUID and its own IP, as the extension does`() {
         assertJson(
@@ -32,8 +34,43 @@ class StartPlaybackTest {
               "startVolume": {"limit": $START_LIMIT}
             }
             """,
-            startPlaybackPayload(kitchen, "3"),
+            startPlaybackPayload(listOf(kitchen), "3"),
         )
+    }
+
+    @Test
+    fun `several rooms go in order, and a level set for a room goes with the limit`() {
+        assertJson(
+            """
+            {
+              "speakerIps": ["192.168.150.24", "192.168.150.22"],
+              "rooms": ["RINCON_S01400", "RINCON_K01400"],
+              "syncSpeakers": false,
+              "callId": "4",
+              "startVolume": {"limit": $START_LIMIT, "rooms": {"RINCON_K01400": 44}}
+            }
+            """,
+            startPlaybackPayload(listOf(study, kitchen), "4", mapOf(kitchen.id to 44)),
+        )
+    }
+
+    @Test
+    fun `each room's result is read by its IP, the first for a room named twice`() {
+        val results = JSONArray(
+            """
+            [
+              {"speakerIp": "10.0.0.3", "success": true},
+              {"speakerIp": "10.0.0.4", "success": false, "error": "Coordinator failed to start"},
+              {"speakerIp": "10.0.0.3", "success": false},
+              {"success": true}
+            ]
+            """,
+        )
+        assertEquals(
+            mapOf("10.0.0.3" to (true to null), "10.0.0.4" to (false to "Coordinator failed to start")),
+            resultsOf(results),
+        )
+        assertEquals(emptyMap<String, Pair<Boolean, String?>>(), resultsOf(null))
     }
 
     @Test
@@ -50,29 +87,6 @@ class StartPlaybackTest {
         val (askMute, askMutePayload) = volumeMessageOf(VolumeCommand.mute("10.0.0.2", null))
         assertEquals("GET_MUTE", askMute)
         assertJson("""{"ip": "10.0.0.2"}""", askMutePayload)
-    }
-
-    @Test
-    fun `a superseded move's rooms that played, other than those kept, are strays`() {
-        val results = JSONArray(
-            """
-            [
-              {"speakerIp": "10.0.0.3", "success": true},
-              {"speakerIp": "10.0.0.4", "success": false, "error": "Coordinator failed to start"},
-              {"speakerIp": "10.0.0.2", "success": true},
-              {"speakerIp": "10.0.0.3", "success": true},
-              {"success": true}
-            ]
-            """,
-        )
-        assertEquals(listOf("10.0.0.3"), strayIps(results, setOf("10.0.0.2", "10.0.0.5")))
-        assertEquals(listOf("10.0.0.3", "10.0.0.2"), strayIps(results, emptySet()))
-    }
-
-    @Test
-    fun `no results means no strays`() {
-        assertEquals(emptyList<String>(), strayIps(null, emptySet()))
-        assertEquals(emptyList<String>(), strayIps(JSONArray(), setOf("10.0.0.2")))
     }
 
     @Test

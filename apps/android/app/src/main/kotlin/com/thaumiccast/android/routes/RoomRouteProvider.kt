@@ -13,12 +13,12 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CaptureService
-import com.thaumiccast.android.cast.CastLevel
+import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.Room
-import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.Rooms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,21 +31,23 @@ import kotlinx.coroutines.launch
  * Publishes the rooms ([Rooms]) to Android's media router, so they show in Thaumic's own output
  * switcher: the one behind the cast's media card and volume panel.
  *
- * While a cast is live, one routing session ([SessionId]) names its room as selected and every
- * other room as transferable. Choosing another room moves the cast there (the new room plays,
- * then the old one stops); the request is held ([MoveRequest]) until the room plays, and failed
- * if it does not. Releasing the session stops the cast; the session's volume is the room's
- * level ([CastVolume]).
+ * While a cast is live, one routing session ([SessionId]) names its rooms as selected and every
+ * other room as transferable. Each selected room's route carries its own level, and the
+ * session's volume is the cast's ([CastVolume]: the only room's, or the master of several).
+ * Tapping another room plays the cast there only, which is what a transfer means on Android:
+ * the room joins the cast, and once it plays every other room stops. The request is held
+ * ([MoveRequest]) until the room plays, and failed if it does not. Releasing the session stops
+ * the cast.
  *
  * A cast starts from the app or the tile, never here: it needs the consent screen, which
  * Android opens only over one of the app's screens. With no cast the switcher cannot be reached
  * (it opens from the cast's card), so a request to start one is failed at once.
  *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
- * for. One room at a time for now: in a debuggable build only, for a device test, the other
- * rooms are offered as selectable too, so the switcher shows its add control; adding (or
- * removing) a room is logged and refused, and the session published again so the switcher does
- * not wait on it.
+ * for. Rooms are added and removed on the app's screen; in a debuggable build only, for a
+ * device test, the other rooms are offered as selectable too, so the switcher shows its add
+ * control, and adding (or removing) a room there is logged and refused, and the session
+ * published again so the switcher does not wait on it.
  *
  * Android binds it while the app asks for rooms ([RoomScan]) or has a session. Every callback
  * runs on the main thread.
@@ -69,8 +71,8 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             }
         }
         scope.launch {
-            CastState.moveFailures.collect { room ->
-                moves.failed(room.id)?.let { fail(it.id, REASON_REJECTED, "the room did not play") }
+            CastState.joinFailures.collect { rooms ->
+                moves.failed(rooms.map { it.id })?.let { fail(it.id, REASON_REJECTED, "the room did not play") }
             }
         }
     }
@@ -88,9 +90,9 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
      * Publishes the rooms as routes, creates, updates or releases the live cast's session, and
      * answers a held request the cast has settled.
      */
-    private fun publish(rooms: List<Room>, cast: CastState, level: CastLevel) {
-        notifyRoutes(roomRoutes(rooms, cast, level, connecting?.room).map(::info))
-        val routes = castRoutes(rooms, cast, level, offerAdds = debuggable)
+    private fun publish(rooms: List<Room>, cast: CastState, levels: CastLevels) {
+        notifyRoutes(roomRoutes(rooms, cast, levels, setOfNotNull(connecting?.room)).map(::info))
+        val routes = castRoutes(rooms, cast, levels, offerAdds = debuggable)
         val session = routes?.let(::info)
         val id = SessionId.flow.value
         val had = getSessionInfo(id) != null
@@ -107,7 +109,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
                 if (had) notifySessionReleased(id)
                 val renewed = SessionId.renew()
                 notifySessionCreated(moved.held.id, info(checkNotNull(routes)))
-                Log.i(TAG, "routes: request ${moved.held.id} answered: session $renewed in ${cast.room?.name}")
+                Log.i(TAG, "routes: request ${moved.held.id} answered: session $renewed in ${names(cast)}")
             }
             had -> notifySessionUpdated(session)
             else -> {
@@ -115,16 +117,16 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
                 // session cannot end this one.
                 val fresh = SessionId.renew()
                 notifySessionCreated(REQUEST_ID_NONE, info(checkNotNull(routes)))
-                Log.i(TAG, "routes: session $fresh created in ${cast.room?.name}")
+                Log.i(TAG, "routes: session $fresh created in ${names(cast)}")
             }
         }
         if (moved is MoveRequest.Outcome.Played && !moved.held.creates) {
-            Log.i(TAG, "routes: request ${moved.held.id} answered: moved to ${cast.room?.name}")
+            Log.i(TAG, "routes: request ${moved.held.id} answered: moved to ${names(cast)}")
         }
         // An answered request's room is no longer connecting: it plays.
         if (answered != null && connecting?.request == answered) {
             connecting = null
-            notifyRoutes(roomRoutes(rooms, cast, level).map(::info))
+            notifyRoutes(roomRoutes(rooms, cast, levels).map(::info))
         }
         when {
             moved is MoveRequest.Outcome.Failed -> fail(moved.held.id, REASON_REJECTED, "the cast has ended")
@@ -158,7 +160,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
 
     private fun info(routes: CastRoutes): RoutingSessionInfo =
         RoutingSessionInfo.Builder(SessionId.flow.value, packageName)
-            .setName(routes.name)
+            .setName(ListFormatter.getInstance().format(routes.names))
             .apply {
                 routes.selected.forEach(::addSelectedRoute)
                 routes.selectable.forEach(::addSelectableRoute)
@@ -172,7 +174,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     override fun onCreateSession(requestId: Long, packageName: String, routeId: String, sessionHints: Bundle?) {
         Log.i(TAG, "routes: request $requestId: create a session in $routeId")
         val room = roomOf(routeId) ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "no such room")
-        // A live cast moves, and the session is answered with once the room plays.
+        // A live cast plays in that room only, and the session is answered with once it plays.
         if (CastState.flow.value.live) return moveFor(MoveRequest.Held(requestId, room.id, creates = true), room)
         // A cast starts from the app or the tile, where Android can show the consent screen.
         fail(requestId, REASON_REJECTED, "no live cast to move")
@@ -187,7 +189,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     /**
-     * Moves the live cast to [room] for the switcher's request [move], held until the room
+     * Plays the live cast in [room] only for the switcher's request [move], held until the room
      * plays. A room that already plays settles it at once.
      */
     private fun moveFor(move: MoveRequest.Held, room: Room) {
@@ -227,20 +229,21 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
 
     /**
      * Logs the switcher's request [requestId] to [what] (select or deselect) the room behind
-     * [routeId], and refuses it: one room at a time for now. The session is published again
-     * even though nothing changed, as the switcher keeps a room it asked to add or remove
-     * spinning until the session's next update, whatever the answer.
+     * [routeId], and refuses it: rooms are added and removed on the app's screen for now. The
+     * session is published again even though nothing changed, as the switcher keeps a room it
+     * asked to add or remove spinning until the session's next update, whatever the answer.
      */
     private fun refuse(requestId: Long, what: String, routeId: String) {
         Log.i(TAG, "routes: request $requestId: $what ${roomOf(routeId)?.name ?: routeId}")
-        fail(requestId, REASON_INVALID_COMMAND, "one room at a time")
+        fail(requestId, REASON_INVALID_COMMAND, "rooms are added in the app for now")
         republish()
     }
 
     override fun onSetRouteVolume(requestId: Long, routeId: String, volume: Int) {
-        // Only the cast's room has a slider.
+        // Only the cast's rooms have a slider; each sets that room's own level.
         val room = roomOf(routeId) ?: return
-        if (room.id != CastState.flow.value.room?.id || !CastVolume.set(volume, "the switcher's room slider")) republish()
+        val plays = CastState.flow.value.rooms.any { it.id == room.id }
+        if (!plays || !CastVolume.set(volume, "the switcher's room slider", ip = room.ip)) republish()
     }
 
     override fun onSetSessionVolume(requestId: Long, sessionId: String, volume: Int) {
@@ -248,15 +251,13 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     /**
-     * Moves the live cast to [room], as the screen's picker does: it becomes the chosen room,
-     * and the capture service plays the cast there.
+     * Has the capture service play the live cast in [room] only.
      *
      * @return false if Android refused to reach the capture service.
      */
     private fun move(room: Room): Boolean {
-        val chosen = RoomChoice.set(this, room)
         return try {
-            startService(CaptureService.moveIntent(this, chosen))
+            startService(CaptureService.moveIntent(this, chosenOf(room), "switcher"))
             true
         } catch (e: IllegalStateException) { // Android refused a start from the background.
             Log.w(TAG, "routes: could not move the cast: ${e.message}")
@@ -287,6 +288,9 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private companion object {
         /** How long a move may take to play before its request fails, under the router's 30 s. */
         const val MOVE_MS = 25_000L
+
+        /** The playing rooms' names, for the log. */
+        fun names(cast: CastState): String = cast.rooms.joinToString { it.name }
 
         fun roomOf(routeId: String): Room? {
             val id = roomIdOf(routeId) ?: return null

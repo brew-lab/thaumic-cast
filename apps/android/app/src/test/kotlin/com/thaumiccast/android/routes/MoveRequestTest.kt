@@ -1,7 +1,6 @@
 package com.thaumiccast.android.routes
 
 import com.thaumiccast.android.cast.CastPhase
-import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.rooms.ChosenRoom
 import org.junit.Assert.assertEquals
@@ -17,41 +16,41 @@ class MoveRequestTest {
     fun `the move is answered once the room plays`() {
         val moves = MoveRequest()
         moves.hold(toKitchen)
-        assertNull(moves.cast(CastState(CastPhase.PLAYING, lounge)))
-        assertEquals(MoveRequest.Outcome.Played(toKitchen), moves.cast(CastState(CastPhase.PLAYING, kitchen)))
-        assertNull(moves.cast(CastState(CastPhase.PLAYING, kitchen)))
+        assertNull(moves.cast(CastState(CastPhase.PLAYING, listOf(lounge))))
+        assertEquals(MoveRequest.Outcome.Played(toKitchen), moves.cast(CastState(CastPhase.PLAYING, listOf(kitchen))))
+        assertNull(moves.cast(CastState(CastPhase.PLAYING, listOf(kitchen))))
     }
 
     @Test
     fun `a room still starting does not answer the move`() {
         val moves = MoveRequest()
         moves.hold(toKitchen)
-        assertNull(moves.cast(CastState(CastPhase.STARTING, kitchen)))
+        assertNull(moves.cast(CastState(CastPhase.STARTING, joining = listOf(kitchen))))
     }
 
     @Test
     fun `a move to the room that plays is answered at once`() {
         val moves = MoveRequest()
         moves.hold(MoveRequest.Held(7, "L", creates = true))
-        val failedBefore = CastState(CastPhase.PLAYING, lounge, CastProblem.PLAYBACK_FAILED)
-        assertEquals(MoveRequest.Outcome.Played(MoveRequest.Held(7, "L", creates = true)), moves.cast(failedBefore))
+        val withAnother = CastState(CastPhase.PLAYING, listOf(lounge, kitchen))
+        assertEquals(MoveRequest.Outcome.Played(MoveRequest.Held(7, "L", creates = true)), moves.cast(withAnother))
     }
 
     @Test
     fun `a move that does not play fails, however often it happens`() {
         val moves = MoveRequest()
         moves.hold(toKitchen)
-        assertEquals(toKitchen, moves.failed("K"))
+        assertEquals(toKitchen, moves.failed(listOf("K")))
         val toOffice = MoveRequest.Held(8, "O", creates = false)
         moves.hold(toOffice)
-        assertEquals(toOffice, moves.failed("O"))
+        assertEquals(toOffice, moves.failed(listOf("O")))
     }
 
     @Test
     fun `a failure for another room leaves the move held`() {
         val moves = MoveRequest()
         moves.hold(toKitchen)
-        assertNull(moves.failed("O"))
+        assertNull(moves.failed(listOf("O")))
         assertEquals(toKitchen, moves.drop())
     }
 
@@ -67,5 +66,12 @@ class MoveRequestTest {
         val moves = MoveRequest()
         moves.hold(toKitchen)
         assertEquals(toKitchen, moves.hold(MoveRequest.Held(8, "L", creates = false)))
+    }
+
+    @Test
+    fun `a join that failed with other rooms fails the move to one of them`() {
+        val moves = MoveRequest()
+        moves.hold(toKitchen)
+        assertEquals(toKitchen, moves.failed(listOf("O", "K")))
     }
 }

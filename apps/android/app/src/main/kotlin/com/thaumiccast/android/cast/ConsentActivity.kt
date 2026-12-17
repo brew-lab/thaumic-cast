@@ -17,7 +17,7 @@ import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.RoomChoice
 
 /**
- * An invisible trampoline, from the screen or the tile, that starts a cast to the chosen room.
+ * An invisible trampoline, from the screen or the tile, that starts a cast to the chosen rooms.
  *
  * It asks for the runtime permissions a cast needs, shows the system's capture consent, and
  * hands the consent to [CaptureService]. The service must start while this activity is in the
@@ -31,13 +31,13 @@ class ConsentActivity : ComponentActivity() {
     private val consent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val room = RoomChoice.get(this)
+        val rooms = RoomChoice.get(this)
         val data = result.data
-        if (result.resultCode == RESULT_OK && data != null && room != null) {
-            Log.i(TAG, "consent: given for ${room.name}")
-            startForegroundService(CaptureService.startIntent(this, room, result.resultCode, data))
+        if (result.resultCode == RESULT_OK && data != null && rooms.isNotEmpty()) {
+            Log.i(TAG, "consent: given for ${rooms.joinToString { it.name }}")
+            startForegroundService(CaptureService.startIntent(this, rooms, result.resultCode, data))
         } else {
-            Log.i(TAG, "consent: not given for ${room?.name}")
+            Log.i(TAG, "consent: not given for ${rooms.joinToString { it.name }}")
         }
         finish()
     }
@@ -46,7 +46,7 @@ class ConsentActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Recreated with a request in flight: its result comes to this instance.
         if (savedInstanceState != null) return
-        if (RoomChoice.get(this) == null) {
+        if (RoomChoice.get(this).isEmpty()) {
             say(Words(resources).errorNoSpeakersSelected)
             finish()
             return
@@ -73,7 +73,7 @@ class ConsentActivity : ComponentActivity() {
     }
 
     private fun askForConsent() {
-        Log.i(TAG, "consent: asking for ${RoomChoice.get(this)?.name}")
+        Log.i(TAG, "consent: asking for ${RoomChoice.get(this).joinToString { it.name }}")
         consent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
     }
 
@@ -87,7 +87,7 @@ class ConsentActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Starts a cast to the chosen room from [context] (an activity, or a new task). */
+        /** Starts a cast to the chosen rooms from [context] (an activity, or a new task). */
         fun intent(context: Context): Intent = Intent(context, ConsentActivity::class.java)
     }
 }

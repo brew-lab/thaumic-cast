@@ -1,6 +1,7 @@
 package com.thaumiccast.android.routes
 
 import com.thaumiccast.android.cast.CastLevel
+import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.rooms.ChosenRoom
@@ -12,8 +13,14 @@ import org.junit.Test
 class RoomRoutesTest {
     private val kitchen = Room("K", "Kitchen", "10.0.0.2", volume = 30)
     private val study = Room("S", "Study", "10.0.0.4", groupedWith = listOf("Living Room"), volume = 12)
-    private val rooms = listOf(kitchen, study)
-    private fun playingIn(room: Room) = CastState(CastPhase.PLAYING, ChosenRoom(room.id, room.name, room.ip))
+    private val office = Room("O", "Office", "10.0.0.5")
+    private val rooms = listOf(kitchen, study, office)
+    private fun chosen(room: Room) = ChosenRoom(room.id, room.name, room.ip)
+    private fun playingIn(vararg rooms: Room, joining: List<Room> = emptyList()) =
+        CastState(CastPhase.PLAYING, rooms.map(::chosen), joining.map(::chosen))
+
+    /** The levels of a cast in [rooms], each at its level; the master as the tracker makes it. */
+    private fun levels(vararg rooms: CastLevel, cast: CastLevel = rooms.single()) = CastLevels(rooms.toList(), cast)
 
     @Test
     fun `route ids carry the room's id`() {
@@ -28,63 +35,74 @@ class RoomRoutesTest {
             listOf(
                 RoomRoute("room:K", "Kitchen", emptyList(), playing = false, volume = null),
                 RoomRoute("room:S", "Study", listOf("Living Room"), playing = false, volume = null),
+                RoomRoute("room:O", "Office", emptyList(), playing = false, volume = null),
             ),
-            roomRoutes(rooms, CastState(), CastLevel()),
+            roomRoutes(rooms, CastState(), CastLevels()),
         )
-        assertNull(castRoutes(rooms, CastState(), CastLevel()))
+        assertNull(castRoutes(rooms, CastState(), CastLevels()))
     }
 
     @Test
-    fun `the cast's room plays, with the cast's level once known`() {
-        val cast = playingIn(kitchen)
-        val unknown = roomRoutes(rooms, cast, CastLevel("10.0.0.2"))
-        assertEquals(listOf(true, false), unknown.map { it.playing })
-        assertNull(unknown[0].volume)
-        val known = roomRoutes(rooms, cast, CastLevel("10.0.0.2", 26))
-        assertEquals(26, known[0].volume)
-        assertNull(known[1].volume)
+    fun `each of the cast's rooms plays, at its own level once known`() {
+        val cast = playingIn(kitchen, study)
+        val routes = roomRoutes(rooms, cast, levels(CastLevel("10.0.0.2", 26), CastLevel("10.0.0.4"), cast = CastLevel("10.0.0.2", 26)))
+        assertEquals(listOf(true, true, false), routes.map { it.playing })
+        assertEquals(listOf(26, null, null), routes.map { it.volume })
     }
 
     @Test
-    fun `a room a request waits for connects until it plays`() {
-        val waiting = roomRoutes(rooms, CastState(), CastLevel(), connecting = "S")
-        assertEquals(listOf(false, true), waiting.map { it.connecting })
-        // The room the cast already plays in shows as playing, not connecting.
-        val playing = roomRoutes(rooms, playingIn(kitchen), CastLevel(), connecting = "K")
-        assertEquals(listOf(false, false), playing.map { it.connecting })
+    fun `a joining room, or one a request waits for, connects until it plays`() {
+        val joining = roomRoutes(rooms, playingIn(kitchen, joining = listOf(study)), CastLevels(), setOf("O"))
+        assertEquals(listOf(false, true, true), joining.map { it.connecting })
+        // A room the cast already plays in shows as playing, not connecting.
+        val playing = roomRoutes(rooms, playingIn(kitchen), CastLevels(), setOf("K"))
+        assertEquals(listOf(false, false, false), playing.map { it.connecting })
     }
 
     @Test
     fun `a fixed output has no slider`() {
-        val routes = castRoutes(rooms, playingIn(kitchen), CastLevel("10.0.0.2", 26, fixed = true))
-        assertNull(routes?.volume)
+        val fixed = CastLevel("10.0.0.2", 26, fixed = true)
+        assertNull(castRoutes(rooms, playingIn(kitchen), levels(fixed))?.volume)
+        assertNull(roomRoutes(rooms, playingIn(kitchen), levels(fixed))[0].volume)
     }
 
     @Test
-    fun `the session selects the cast's room and offers the others to move to`() {
+    fun `the session selects the cast's rooms and offers the others to move to`() {
         assertEquals(
-            CastRoutes("Kitchen", listOf("room:K"), emptyList(), listOf("room:S"), 26),
-            castRoutes(rooms, playingIn(kitchen), CastLevel("10.0.0.2", 26)),
+            CastRoutes(listOf("Kitchen"), listOf("room:K"), emptyList(), listOf("room:S", "room:O"), 26),
+            castRoutes(rooms, playingIn(kitchen), levels(CastLevel("10.0.0.2", 26))),
+        )
+    }
+
+    @Test
+    fun `with several rooms the session's volume is the cast's, and each room's its own`() {
+        val levels = levels(CastLevel("10.0.0.4", 20), CastLevel("10.0.0.2", 40), cast = CastLevel("10.0.0.4", 30))
+        val routes = castRoutes(rooms, playingIn(study, kitchen), levels)
+        assertEquals(
+            CastRoutes(listOf("Study", "Kitchen"), listOf("room:S", "room:K"), emptyList(), listOf("room:O"), 30),
+            routes,
         )
     }
 
     @Test
     fun `a test build offers the others to add as well`() {
         assertEquals(
-            CastRoutes("Kitchen", listOf("room:K"), listOf("room:S"), listOf("room:S"), 26),
-            castRoutes(rooms, playingIn(kitchen), CastLevel("10.0.0.2", 26), offerAdds = true),
+            CastRoutes(listOf("Kitchen"), listOf("room:K"), listOf("room:S", "room:O"), listOf("room:S", "room:O"), 26),
+            castRoutes(rooms, playingIn(kitchen), levels(CastLevel("10.0.0.2", 26)), offerAdds = true),
         )
     }
 
     @Test
-    fun `a starting cast has a session too`() {
-        val starting = CastState(CastPhase.STARTING, ChosenRoom("S", "Study", "10.0.0.4"))
-        assertEquals(listOf("room:S"), castRoutes(rooms, starting, CastLevel())?.selected)
+    fun `a starting cast has no session until a room plays`() {
+        val starting = CastState(CastPhase.STARTING, joining = listOf(chosen(study)))
+        assertNull(castRoutes(rooms, starting, CastLevels()))
     }
 
     @Test
-    fun `a cast to a room not found yet has no session`() {
-        val cast = CastState(CastPhase.PLAYING, ChosenRoom("X", "Attic", "10.0.0.9"))
-        assertNull(castRoutes(rooms, cast, CastLevel()))
+    fun `a room not found yet is left out, and a cast with none found has no session`() {
+        val attic = ChosenRoom("X", "Attic", "10.0.0.9")
+        val both = CastState(CastPhase.PLAYING, listOf(attic, chosen(kitchen)))
+        assertEquals(listOf("room:K"), castRoutes(rooms, both, CastLevels())?.selected)
+        assertNull(castRoutes(rooms, CastState(CastPhase.PLAYING, listOf(attic)), CastLevels()))
     }
 }

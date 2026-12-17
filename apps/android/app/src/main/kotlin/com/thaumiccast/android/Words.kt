@@ -15,10 +15,16 @@ class Words(private val res: Resources) {
     val targetSpeaker: String get() = res.getString(R.string.target_speaker)
     /** `start_casting`: "Cast". */
     val startCasting: String get() = res.getString(R.string.start_casting)
+    /** `cast_to_n_rooms`: "Cast to {{count}} room" / "Cast to {{count}} rooms". */
+    fun castToNRooms(count: Int): String = res.getQuantityString(R.plurals.cast_to_n_rooms, count, count)
+    /** `cast_leaves_group`: "{{name}} leaves its Sonos group until you stop." / "{{names}} leave their Sonos groups until you stop.". */
+    fun castLeavesGroup(count: Int, name: String, names: String): String = res.getQuantityString(R.plurals.cast_leaves_group, count, count, name, names)
     /** `starting`: "Starting…". */
     val starting: String get() = res.getString(R.string.starting)
     /** `stop_cast`: "Stop". */
     val stopCast: String get() = res.getString(R.string.stop_cast)
+    /** `undo`: "Undo". */
+    val undo: String get() = res.getString(R.string.undo)
     /** `error_cast_failed`: "The cast did not start. Trying again costs nothing and sometimes works.". */
     val errorCastFailed: String get() = res.getString(R.string.error_cast_failed)
     /** `error_no_speakers_selected`: "Choose a room to cast to.". */
@@ -29,6 +35,16 @@ class Words(private val res: Resources) {
     fun autoStopSourceChanged(name: String): String = res.getString(R.string.auto_stop_source_changed, name)
     /** `auto_stop_speaker_taken_over`: "Another cast was started on {{name}}, and the newer one gets it.". */
     fun autoStopSpeakerTakenOver(name: String): String = res.getString(R.string.auto_stop_speaker_taken_over, name)
+    /** `speaker_removed_source_changed`: "{{name}} started playing something else, and it only plays one thing at a time. The cast carries on without it.". */
+    fun speakerRemovedSourceChanged(name: String): String = res.getString(R.string.speaker_removed_source_changed, name)
+    /** `speaker_removed_speaker_stopped`: "{{name}} reported that it had stopped, and was taken at its word. The cast carries on without it.". */
+    fun speakerRemovedSpeakerStopped(name: String): String = res.getString(R.string.speaker_removed_speaker_stopped, name)
+    /** `speaker_removed_speaker_taken_over`: "Another cast was started on {{name}}, and the newer one gets it. This cast carries on without it.". */
+    fun speakerRemovedSpeakerTakenOver(name: String): String = res.getString(R.string.speaker_removed_speaker_taken_over, name)
+    /** `speaker_removed_continuation_failed`: "{{name}} reached the end of one stretch of the cast and did not take up the next. The cast carries on without it.". */
+    fun speakerRemovedContinuationFailed(name: String): String = res.getString(R.string.speaker_removed_continuation_failed, name)
+    /** `rooms_count`: "{{count}} room" / "{{count}} rooms". */
+    fun roomsCount(count: Int): String = res.getQuantityString(R.plurals.rooms_count, count, count)
     /** `room_grouped_with`: "Grouped with {{names}}". */
     fun roomGroupedWith(names: String): String = res.getString(R.string.room_grouped_with, names)
     /** `room_level_now`: "at {{level}} now". */
@@ -39,6 +55,18 @@ class Words(private val res: Resources) {
     fun volumeSpeaker(name: String): String = res.getString(R.string.volume_speaker, name)
     /** `mute_speaker`: "Mute {{name}}". */
     fun muteSpeaker(name: String): String = res.getString(R.string.mute_speaker, name)
+    /** `volume_summary_muted`: "muted". */
+    val volumeSummaryMuted: String get() = res.getString(R.string.volume_summary_muted)
+    /** `add_room`: "Add a room". */
+    val addRoom: String get() = res.getString(R.string.add_room)
+    /** `add_to_cast`: "Add to this cast". */
+    val addToCast: String get() = res.getString(R.string.add_to_cast)
+    /** `add_n_rooms`: "Add {{count}} room" / "Add {{count}} rooms". */
+    fun addNRooms(count: Int): String = res.getQuantityString(R.plurals.add_n_rooms, count, count)
+    /** `room_joining`: "{{name}} is joining…". */
+    fun roomJoining(name: String): String = res.getString(R.string.room_joining, name)
+    /** `badge_joining`: "Joining…". */
+    val badgeJoining: String get() = res.getString(R.string.badge_joining)
     /** `volume_not_known`: "Not known yet". */
     val volumeNotKnown: String get() = res.getString(R.string.volume_not_known)
     /** `volume_fixed`: "Fixed". */
@@ -49,6 +77,12 @@ class Words(private val res: Resources) {
     fun startLevelUnknown(limit: String): String = res.getString(R.string.start_level_unknown, limit)
     /** `start_level_starts_at`: "starts at {{start}}". */
     fun startLevelStartsAt(start: String): String = res.getString(R.string.start_level_starts_at, start)
+    /** `room_left_cast`: "{{name}} left this cast". */
+    fun roomLeftCast(name: String): String = res.getString(R.string.room_left_cast, name)
+    /** `room_join_failed`: "{{name}} did not join". */
+    fun roomJoinFailed(name: String): String = res.getString(R.string.room_join_failed, name)
+    /** `remove_speaker`: "Remove {{name}}". */
+    fun removeSpeaker(name: String): String = res.getString(R.string.remove_speaker, name)
     /** `casting_phone_audio`: "Casting phone audio". */
     val castingPhoneAudio: String get() = res.getString(R.string.casting_phone_audio)
     /** `tile_label`: "Cast phone audio". */

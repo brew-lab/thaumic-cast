@@ -2,7 +2,8 @@ package com.thaumiccast.android.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
@@ -16,10 +17,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import com.thaumiccast.android.ui.theme.ControlState
+import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
+import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
@@ -38,9 +42,12 @@ enum class ButtonKind {
 }
 
 /**
- * A-button at md, with a text [label] only: `--control-md` tall, `2 × --space-3` inline padding,
- * the `--text-4-fixed` label at `--weight-strong`. The state layer mixes the ink into the fill;
- * focus and press take the bevel, as every control does ([rememberControlState]).
+ * A-button at md, with a text [label] and an optional leading [glyph]: `--control-md` tall,
+ * `2 × --space-3` inline padding, the `--text-4-fixed` label at `--weight-strong`, the glyph at
+ * `--icon-md` `--space-2` before it. The state layer mixes the ink into the fill; focus and
+ * press take the bevel, as every control does ([rememberControlState]). Disabled ([enabled]
+ * false), the fill is `--on-surface` at `--disabled-fill` (none for quiet), the ink `--on-surface`
+ * at `--disabled-ink`, and nothing reacts.
  */
 @Composable
 fun DsButton(
@@ -48,24 +55,32 @@ fun DsButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     kind: ButtonKind = ButtonKind.FILLED,
+    enabled: Boolean = true,
+    glyph: List<String>? = null,
 ) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
-    val state = rememberControlState(source)
+    val live = rememberControlState(source)
+    val state = if (enabled) live else ControlState(0f, shaped = false, focused = false)
     val t by animateShape(state)
-    val (bg, fg) = when (kind) {
-        ButtonKind.FILLED -> c.primary to c.onPrimary
-        ButtonKind.QUIET -> Color.Transparent to c.primary
+    val disabledInk = mixOklch(c.onSurface, DsMotion.DISABLED_INK, Color.Transparent)
+    val (bg, fg) = when {
+        !enabled && kind == ButtonKind.FILLED -> mixOklch(c.onSurface, DsMotion.DISABLED_FILL, Color.Transparent) to disabledInk
+        !enabled -> Color.Transparent to disabledInk
+        kind == ButtonKind.FILLED -> c.primary to c.onPrimary
+        else -> Color.Transparent to c.primary
     }
     val fill by animateDsColor(mixOklch(fg, state.layer, bg))
-    Box(
+    Row(
         modifier
             .heightIn(min = DsSize.controlMd)
             .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = DsSpace.s3 * 2),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        glyph?.let { Glyph(it, fg, DsSize.iconMd) }
         BasicText(
             label,
             style = TextStyle(

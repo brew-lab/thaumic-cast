@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.icu.text.ListFormatter
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
@@ -33,6 +34,8 @@ import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.Rooms
+import com.thaumiccast.android.rooms.decode
+import com.thaumiccast.android.rooms.encode
 import com.thaumiccast.android.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,20 +43,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * The cast: a foreground service that captures the whole phone's playback and sends it to the
- * embedded core, which plays it in the chosen room.
+ * embedded core, which plays it in the chosen rooms.
  *
  * [ConsentActivity] starts it with the system's capture consent. It holds [CoreHost] for the
  * cast, captures with `AudioPlaybackCapture` (media, game and unknown usages from every app that
  * allows capture, never this app's own), and hands 20 ms frames to a [StreamSender]. A partial
  * wake lock keeps the phone serving the stream with the screen off. Its one notification is the
- * cast's media card ([CastMediaSession]), which also takes the volume keys; the room's level
- * goes to [CastVolume]. The cast moves to another room from the screen or the output switcher
- * ([moveIntent]). It ends from the card, the tile, the screen or the switcher ([stopIntent]),
- * when the system revokes the projection, or when the sender says it cannot go on. Every method
- * runs on the main thread except the capture loop.
+ * cast's media card ([CastMediaSession]), which also takes the volume keys; the rooms' levels
+ * go to [CastVolume]. Rooms join the cast from the screen ([addIntent]) and leave it
+ * ([removeIntent]); the output switcher plays it in one room only ([moveIntent]). Each change of
+ * the rooms asked for is kept as the [RoomChoice], so the tile casts to them next time. It ends
+ * from the card, the tile, the screen or the switcher ([stopIntent]), when the system revokes
+ * the projection, or when the sender says it cannot go on: its last room stopped, or no room
+ * played. Every method runs on the main thread except the capture loop.
  */
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
@@ -63,7 +69,10 @@ class CaptureService : Service() {
     private var record: AudioRecord? = null
     private var reader: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var room: ChosenRoom? = null
+    private var live = false
+
+    /** The rooms asked for before core is ready, which the sender starts with. */
+    private var chosen: List<ChosenRoom> = emptyList()
     private var holdsCore = false
     private var media: CastMediaSession? = null
 
@@ -86,9 +95,11 @@ class CaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> if (room == null) start(intent) else Log.i(TAG, "cast: already running")
+            ACTION_START -> if (!live) start(intent) else Log.i(TAG, "cast: already running")
+            ACTION_ADD -> add(intent)
+            ACTION_REMOVE -> remove(intent)
             ACTION_MOVE -> move(intent)
-            ACTION_STOP -> stop("stopped from the " + (intent.getStringExtra(EXTRA_FROM) ?: "app"), null)
+            ACTION_STOP -> stop("stopped from the " + intent.from(), null)
         }
         // Without its consent a restarted service could not capture: never restart.
         return START_NOT_STICKY
@@ -96,16 +107,16 @@ class CaptureService : Service() {
 
     /** Starts the cast with the consent in [intent]. */
     private fun start(intent: Intent) {
-        val chosen = intent.room()
+        val rooms = intent.rooms()
         media = CastMediaSession(this) { stop("stopped from the media card", null) }
         // Android 14 and up need the foreground service before getMediaProjection.
         startForeground(
             NOTIFICATION_ID,
-            notification(chosen?.name.orEmpty()),
+            notification(rooms),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
         )
         val data = intent.consent()
-        if (chosen == null || data == null) {
+        if (rooms.isEmpty() || data == null) {
             stop("no room or consent", null)
             return
         }
@@ -124,11 +135,12 @@ class CaptureService : Service() {
             return
         }
         record = rec
-        room = chosen
+        live = true
+        chosen = rooms
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thaumic:cast")
             .apply { acquire(WAKE_LOCK_MAX_MS) }
-        CastState.starting(chosen)
+        CastState.starting(rooms)
         watchScreen()
         watchRooms()
         connect()
@@ -139,8 +151,8 @@ class CaptureService : Service() {
     }
 
     /**
-     * Holds core for the cast and, once it listens, starts a [StreamSender] to the room chosen
-     * by then, which a [move] while core starts may have changed.
+     * Holds core for the cast and, once it listens, starts a [StreamSender] to the rooms chosen
+     * by then, which a change while core starts may have changed.
      */
     private fun connect() {
         val gen = generation
@@ -153,8 +165,8 @@ class CaptureService : Service() {
                     stop("core did not start", CastProblem.CAST_FAILED)
                     return@post
                 }
-                val target = room ?: return@post
-                val next = StreamSender(core, target, senderEvents(gen)).also { it.start() }
+                if (!live) return@post
+                val next = StreamSender(core, chosen, senderEvents(gen)).also { it.start() }
                 sender = next
                 CastVolume.attach(next)
             }
@@ -163,12 +175,27 @@ class CaptureService : Service() {
 
     /** The sender's events, for the cast numbered [gen], brought to the main thread. */
     private fun senderEvents(gen: Int) = object : StreamSender.Events {
-        override fun playing(room: ChosenRoom) {
+        override fun rooms(playing: List<ChosenRoom>, joining: List<ChosenRoom>) {
             main.post {
                 if (gen != generation) return@post
-                CastState.playing(room)
-                CastVolume.track(room.ip, fixed = fixedIn(Rooms.list.value, room))
+                CastState.rooms(playing, joining)
+                trackLevels()
+                updateNotification()
             }
+        }
+
+        override fun joinFailed(rooms: List<ChosenRoom>) {
+            main.post {
+                if (gen != generation) return@post
+                CastState.note(CastNote.JoinFailed(rooms))
+                // The tile casts to the rooms that play, not to one that did not join.
+                val cast = CastState.flow.value
+                RoomChoice.set(this@CaptureService, cast.rooms + cast.joining)
+            }
+        }
+
+        override fun roomLeft(room: ChosenRoom, reason: LeftReason) {
+            main.post { if (gen == generation) CastState.note(CastNote.Left(room, reason)) }
         }
 
         override fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
@@ -182,29 +209,54 @@ class CaptureService : Service() {
         override fun failed(problem: CastProblem, room: ChosenRoom?) {
             main.post { if (gen == generation) stop("sender failed", problem, room) }
         }
-
-        override fun moveFailed(room: ChosenRoom, failed: ChosenRoom) {
-            main.post { if (gen == generation) stayIn(room, failed) }
-        }
     }
 
-    /** The move to [failed] did not play, and the cast stays in [playing]: choose that room again. */
-    private fun stayIn(playing: ChosenRoom, failed: ChosenRoom) {
-        room = playing
-        RoomChoice.set(this, playing)
-        updateNotification(playing)
-        CastState.moveFailed(playing, failed)
+    /** Adds the rooms in [intent] to the live cast, each at its level in the intent if any. */
+    private fun add(intent: Intent) {
+        val rooms = intent.rooms().filter { !CastState.flow.value.has(it.id) }
+        if (!live || rooms.isEmpty()) return
+        Log.i(TAG, "cast: add ${rooms.joinToString { it.name }} from the ${intent.from()}")
+        val levels = intent.levels()
+        val cast = CastState.flow.value
+        RoomChoice.set(this, cast.rooms + cast.joining + rooms)
+        // Undo, or adding the room back by hand, answers the line that it left.
+        val removed = cast.note as? CastNote.Removed
+        if (removed != null && rooms.any { it.id == removed.room.id }) CastState.note(null)
+        // Before core is ready there is no sender: connect() starts it with these rooms.
+        val now = sender
+        if (now == null) choose(chosen + rooms) else now.add(rooms, levels)
     }
 
-    /** Plays the live cast in the room in [intent] instead. */
+    /**
+     * Takes the room in [intent] out of the live cast, if it plays and is not the last room
+     * playing (Stop ends the cast). The screen shows it left, with Undo, at its level now.
+     */
+    private fun remove(intent: Intent) {
+        val room = intent.rooms().firstOrNull() ?: return
+        val cast = CastState.flow.value
+        if (!live || cast.rooms.size < 2 || cast.rooms.none { it.id == room.id }) return
+        Log.i(TAG, "cast: remove ${room.name} from the ${intent.from()}")
+        RoomChoice.set(this, (cast.rooms + cast.joining).filter { it.id != room.id })
+        CastState.note(CastNote.Removed(room, CastVolume.flow.value.of(room.ip)?.volume))
+        sender?.remove(room)
+    }
+
+    /** Plays the live cast in the room in [intent] only: it joins, then the others stop. */
     private fun move(intent: Intent) {
-        val next = intent.room() ?: return
-        if (room == null || next.id == room?.id) return
-        room = next
-        updateNotification(next)
-        // Before core is ready there is no sender: connect() starts it with this room.
-        sender?.moveTo(next)
-        if (CastState.flow.value.phase == CastPhase.STARTING) CastState.starting(next)
+        val room = intent.rooms().firstOrNull() ?: return
+        if (!live) return
+        Log.i(TAG, "cast: play in ${room.name} only, from the ${intent.from()}")
+        RoomChoice.set(this, listOf(room))
+        val now = sender
+        if (now == null) choose(listOf(room)) else now.only(room)
+    }
+
+    /** Before core is ready: the cast will start in [rooms]. */
+    private fun choose(rooms: List<ChosenRoom>) {
+        if (rooms.isEmpty()) return
+        chosen = rooms
+        CastState.starting(rooms)
+        updateNotification()
     }
 
     @SuppressLint("MissingPermission") // ConsentActivity has RECORD_AUDIO before this starts.
@@ -263,24 +315,25 @@ class CaptureService : Service() {
     }
 
     /**
-     * While the cast lives, takes each new room list's word on whether the playing room's output
-     * is fixed ([CastVolume.track]): for a room that led a Sonos group, the list knows only once
-     * the room has left the group for the cast, after it began playing.
+     * While the cast lives, takes each new room list's word on whether the playing rooms' outputs
+     * are fixed ([trackLevels]): for a room that led a Sonos group, the list knows only once the
+     * room has left the group for the cast, after it began playing.
      */
     private fun watchRooms() {
         roomWatch?.cancel()
         roomWatch = scope.launch {
-            Rooms.list.collect { rooms ->
-                val cast = CastState.flow.value
-                val playing = cast.room?.takeIf { cast.phase == CastPhase.PLAYING } ?: return@collect
-                if (CastVolume.flow.value.ip == playing.ip) CastVolume.track(playing.ip, fixedIn(rooms, playing))
-            }
+            Rooms.list.collect { if (CastState.flow.value.phase == CastPhase.PLAYING) trackLevels() }
         }
     }
 
-    /** Whether [rooms] say [room]'s output is fixed; false when they do not know it. */
-    private fun fixedIn(rooms: List<Room>, room: ChosenRoom): Boolean =
-        rooms.firstOrNull { it.id == room.id }?.fixed == true
+    /** Tells [CastVolume] the rooms that play the cast now, and whether each output is fixed. */
+    private fun trackLevels() {
+        val list = Rooms.list.value
+        CastVolume.track(CastState.flow.value.rooms.map { it.ip }) { ip -> fixedIn(list, ip) }
+    }
+
+    /** Whether [rooms] say the room at [ip]'s output is fixed; false when they do not know it. */
+    private fun fixedIn(rooms: List<Room>, ip: String): Boolean = rooms.firstOrNull { it.ip == ip }?.fixed == true
 
     private fun watchScreen() {
         val watch = object : BroadcastReceiver() {
@@ -297,10 +350,10 @@ class CaptureService : Service() {
     /**
      * Ends the cast, because of [problem] or (null) because it was asked to, and the service.
      * [why] goes to the log only. [named] is the room the screen names with the problem: the one
-     * that stopped playing the cast, which is not [room] while a move is pending.
+     * that stopped playing the cast.
      */
     private fun stop(why: String, problem: CastProblem?, named: ChosenRoom? = null) {
-        val wasLive = room != null
+        val wasLive = live
         if (wasLive || problem != null) {
             Log.i(TAG, "cast: stopping ($why)" + (problem?.let { ", $it" } ?: ""))
         }
@@ -330,7 +383,8 @@ class CaptureService : Service() {
         projection = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        room = null
+        live = false
+        chosen = emptyList()
         media?.release()
         media = null
         // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
@@ -341,7 +395,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
-        if (room != null) stop("service destroyed", null)
+        if (live) stop("service destroyed", null)
         scope.cancel()
         super.onDestroy()
     }
@@ -349,14 +403,19 @@ class CaptureService : Service() {
     private fun requestTileUpdate() =
         TileService.requestListeningState(this, ComponentName(this, CastTileService::class.java))
 
-    private fun updateNotification(room: ChosenRoom) =
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(room.name))
+    /** Names the cast's rooms now in its notification. */
+    private fun updateNotification() {
+        val cast = CastState.flow.value
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, notification(cast.rooms.ifEmpty { cast.joining }))
+    }
 
     /**
-     * The cast's ongoing notification: what it does, the room, and a Stop action. With the media
-     * session's token it is also the cast's media card, which shows the session's own Stop.
+     * The cast's ongoing notification: what it does, the [rooms] by name, and a Stop action.
+     * With the media session's token it is also the cast's media card, which shows the session's
+     * own Stop.
      */
-    private fun notification(roomName: String): Notification {
+    private fun notification(rooms: List<ChosenRoom>): Notification {
         val words = Words(resources)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, words.notificationChannelCast, NotificationManager.IMPORTANCE_LOW),
@@ -371,7 +430,7 @@ class CaptureService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mark)
             .setContentTitle(words.castingPhoneAudio)
-            .setContentText(roomName)
+            .setContentText(namesOf(rooms))
             .setContentIntent(open)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -386,14 +445,15 @@ class CaptureService : Service() {
 
     companion object {
         private const val ACTION_START = "com.thaumiccast.android.cast.START"
+        private const val ACTION_ADD = "com.thaumiccast.android.cast.ADD"
+        private const val ACTION_REMOVE = "com.thaumiccast.android.cast.REMOVE"
         private const val ACTION_MOVE = "com.thaumiccast.android.cast.MOVE"
         private const val ACTION_STOP = "com.thaumiccast.android.cast.STOP"
         private const val EXTRA_FROM = "com.thaumiccast.android.cast.FROM"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_CONSENT = "consent"
-        private const val EXTRA_ROOM_ID = "roomId"
-        private const val EXTRA_ROOM_NAME = "roomName"
-        private const val EXTRA_ROOM_IP = "roomIp"
+        private const val EXTRA_ROOMS = "rooms"
+        private const val EXTRA_LEVELS = "levels"
         private const val CHANNEL_ID = "cast"
         private const val NOTIFICATION_ID = 1
         private const val FRAME_BYTES = StreamSender.FRAME_SAMPLES * StreamSender.CHANNELS * 2
@@ -405,30 +465,59 @@ class CaptureService : Service() {
         /** The cast's name among [CoreHost]'s holders. */
         private const val CORE_HOLDER = "cast"
 
-        /** Starts a cast to [room] with the consent dialog's [resultCode] and [consent]. */
-        fun startIntent(context: Context, room: ChosenRoom, resultCode: Int, consent: Intent): Intent =
+        /** Starts a cast to [rooms] with the consent dialog's [resultCode] and [consent]. */
+        fun startIntent(context: Context, rooms: List<ChosenRoom>, resultCode: Int, consent: Intent): Intent =
             Intent(context, CaptureService::class.java)
                 .setAction(ACTION_START)
-                .putRoom(room)
+                .putExtra(EXTRA_ROOMS, encode(rooms))
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_CONSENT, consent)
 
-        /** Plays the live cast in [room] instead; nothing if no cast is live. */
-        fun moveIntent(context: Context, room: ChosenRoom): Intent =
-            Intent(context, CaptureService::class.java).setAction(ACTION_MOVE).putRoom(room)
+        /**
+         * Adds [rooms] to the live cast, asked [from] the place named (for the log), each at its
+         * level in [levels] (by player UUID) if it has one, as Undo does; nothing if no cast is
+         * live.
+         */
+        fun addIntent(
+            context: Context,
+            rooms: List<ChosenRoom>,
+            from: String,
+            levels: Map<String, Int> = emptyMap(),
+        ): Intent =
+            Intent(context, CaptureService::class.java)
+                .setAction(ACTION_ADD)
+                .putExtra(EXTRA_ROOMS, encode(rooms))
+                .putExtra(EXTRA_LEVELS, JSONObject(levels.toMap()).toString())
+                .putExtra(EXTRA_FROM, from)
+
+        /** Takes [room] out of the live cast, asked [from] the place named; never its last room. */
+        fun removeIntent(context: Context, room: ChosenRoom, from: String): Intent =
+            Intent(context, CaptureService::class.java)
+                .setAction(ACTION_REMOVE)
+                .putExtra(EXTRA_ROOMS, encode(listOf(room)))
+                .putExtra(EXTRA_FROM, from)
+
+        /** Plays the live cast in [room] only, asked [from] the place named; nothing if no cast is live. */
+        fun moveIntent(context: Context, room: ChosenRoom, from: String): Intent =
+            Intent(context, CaptureService::class.java)
+                .setAction(ACTION_MOVE)
+                .putExtra(EXTRA_ROOMS, encode(listOf(room)))
+                .putExtra(EXTRA_FROM, from)
 
         /** Stops the cast, asked to [from] the place named (for the log): app, tile, switcher. */
         fun stopIntent(context: Context, from: String): Intent =
             Intent(context, CaptureService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_FROM, from)
 
-        private fun Intent.putRoom(room: ChosenRoom): Intent = putExtra(EXTRA_ROOM_ID, room.id)
-            .putExtra(EXTRA_ROOM_NAME, room.name)
-            .putExtra(EXTRA_ROOM_IP, room.ip)
+        /** [rooms]' names as a list in the phone's language: "Kitchen and Study". */
+        fun namesOf(rooms: List<ChosenRoom>): String = ListFormatter.getInstance().format(rooms.map { it.name })
 
-        private fun Intent.room(): ChosenRoom? {
-            val id = getStringExtra(EXTRA_ROOM_ID) ?: return null
-            val ip = getStringExtra(EXTRA_ROOM_IP) ?: return null
-            return ChosenRoom(id, getStringExtra(EXTRA_ROOM_NAME).orEmpty(), ip)
+        private fun Intent.rooms(): List<ChosenRoom> = decode(getStringExtra(EXTRA_ROOMS))
+
+        private fun Intent.from(): String = getStringExtra(EXTRA_FROM) ?: "app"
+
+        private fun Intent.levels(): Map<String, Int> {
+            val o = runCatching { JSONObject(getStringExtra(EXTRA_LEVELS) ?: "{}") }.getOrNull() ?: return emptyMap()
+            return o.keys().asSequence().associateWith { o.optInt(it, -1) }.filterValues { it in 0..CastVolume.MAX }
         }
 
         private fun Intent.consent(): Intent? = if (Build.VERSION.SDK_INT >= 33) {
