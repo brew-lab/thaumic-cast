@@ -88,6 +88,28 @@ pub struct TopologyMonitorConfig {
 /// What to call when the household's groups have been read.
 pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
 
+/// The room to hear about regroups from, or `None` when one of the
+/// `subscribed` speakers is a room on the network already. Chosen from the
+/// groups, not from what discovery found: a Boost or Bridge is in no group and
+/// reports few regroups, if any.
+fn room_to_subscribe<'a>(
+    groups: &'a [ZoneGroup],
+    current_speaker_ips: &HashSet<String>,
+    subscribed: &[String],
+) -> Option<&'a str> {
+    let rooms = speaker_ips_from_groups(groups);
+    if subscribed
+        .iter()
+        .any(|ip| rooms.contains(ip) && current_speaker_ips.contains(ip))
+    {
+        return None;
+    }
+    groups
+        .iter()
+        .map(|group| group.coordinator_ip.as_str())
+        .find(|ip| current_speaker_ips.contains(*ip))
+}
+
 /// Clamps a topology refresh interval to a period `tokio::time::interval` accepts.
 ///
 /// A zero period makes `tokio::time::interval` panic, which under the release
@@ -599,13 +621,8 @@ impl TopologyMonitor {
         // Without SSDP the topology itself is the list of live speakers.
         let current_speaker_ips = speaker_ips_from_groups(&groups);
         let callback_url = self.network.gena_callback_url();
-        self.reconcile_topology(
-            &groups,
-            &current_speaker_ips,
-            Some(ip.as_str()),
-            &callback_url,
-        )
-        .await;
+        self.reconcile_topology(&groups, &current_speaker_ips, &callback_url)
+            .await;
 
         Ok(())
     }
@@ -834,13 +851,8 @@ impl TopologyMonitor {
         });
 
         // Clean up stale state and sync subscriptions with the current topology
-        self.reconcile_topology(
-            &groups,
-            &current_speaker_ips,
-            speakers.first().map(|s| s.ip.as_str()),
-            &callback_url,
-        )
-        .await;
+        self.reconcile_topology(&groups, &current_speaker_ips, &callback_url)
+            .await;
 
         let av_sub_count = self
             .gena_manager
@@ -1246,14 +1258,11 @@ impl TopologyMonitor {
     /// # Arguments
     /// * `groups` - Zone groups just fetched from a speaker
     /// * `current_speaker_ips` - Every speaker IP believed to still be on the network
-    /// * `topology_sub_ip` - Speaker to carry the ZoneGroupTopology subscription if no
-    ///   existing subscription points at a live speaker
     /// * `callback_url` - GENA callback URL for new subscriptions
     async fn reconcile_topology(
         &self,
         groups: &[ZoneGroup],
         current_speaker_ips: &HashSet<String>,
-        topology_sub_ip: Option<&str>,
         callback_url: &str,
     ) {
         let coordinator_ips: HashSet<String> =
@@ -1271,7 +1280,7 @@ impl TopologyMonitor {
         self.rebuild_stale_callback_subscriptions(callback_url)
             .await;
 
-        self.ensure_topology_subscription(topology_sub_ip, current_speaker_ips, callback_url)
+        self.ensure_topology_subscription(groups, current_speaker_ips, callback_url)
             .await;
 
         self.sync_coordinator_subscriptions(&coordinator_ips, callback_url)
@@ -1313,28 +1322,18 @@ impl TopologyMonitor {
         }
     }
 
-    /// Ensures a ZoneGroupTopology subscription exists on a valid speaker.
-    ///
-    /// `candidate_ip` is only used when no existing subscription points at a speaker
-    /// that is still on the network.
+    /// Ensures a ZoneGroupTopology subscription exists on a room (see
+    /// [`room_to_subscribe`]).
     async fn ensure_topology_subscription(
         &self,
-        candidate_ip: Option<&str>,
+        groups: &[ZoneGroup],
         current_speaker_ips: &HashSet<String>,
         callback_url: &str,
     ) {
-        let topology_ips = self
+        let subscribed = self
             .gena_manager
             .get_subscribed_ips(SonosService::ZoneGroupTopology);
-        let has_valid_sub = topology_ips
-            .iter()
-            .any(|ip| current_speaker_ips.contains(ip));
-
-        if has_valid_sub {
-            return;
-        }
-
-        let Some(ip) = candidate_ip else {
+        let Some(ip) = room_to_subscribe(groups, current_speaker_ips, &subscribed) else {
             return;
         };
 
@@ -1806,6 +1805,27 @@ mod tests {
         assert!(ips.contains("192.168.1.10"));
         assert!(ips.contains("192.168.1.11"));
         assert!(ips.contains("192.168.1.20"));
+    }
+
+    #[test]
+    fn regroups_are_heard_from_a_room_not_from_a_boost() {
+        let boost = "192.168.1.5".to_string();
+        let gone = group("192.168.1.10", "RINCON_A");
+        let room = group("192.168.1.20", "RINCON_C");
+        let found = HashSet::from([boost.clone(), room.coordinator_ip.clone()]);
+        let groups = [gone, room];
+
+        // A room that discovery found, even when the Boost is subscribed.
+        for subscribed in [vec![], vec![boost]] {
+            assert_eq!(
+                room_to_subscribe(&groups, &found, &subscribed),
+                Some("192.168.1.20")
+            );
+        }
+        // A room that left the network no longer counts; one still there does.
+        let on = |ip: &str| room_to_subscribe(&groups, &found, &[ip.to_string()]);
+        assert_eq!(on("192.168.1.10"), Some("192.168.1.20"));
+        assert_eq!(on("192.168.1.20"), None);
     }
 
     #[tokio::test]
