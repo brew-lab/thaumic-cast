@@ -52,7 +52,7 @@ const RES = join(ROOT, 'app/src/main/res');
 const SELF = 'apps/android/scripts/compose-tokens.ts';
 
 /** The glyphs the app draws. */
-export const APP_GLYPHS = ['check', 'warning'] as const;
+export const APP_GLYPHS = ['check', 'warning', 'volume', 'volume-off'] as const;
 
 /** A colour scheme. */
 export type Theme = 'light' | 'dark';
@@ -239,7 +239,17 @@ function sizesBlock(): string {
     ]),
     ...Object.entries(plain('T-shape: lines')).map(([k, v]): [string, number] => [`--${k}`, px(v)]),
   ];
-  const sizeNames = ['icon-sm', 'icon-md', 'icon-lg', 'size-badge', 'size-dot-sm', 'size-dot-md'];
+  const sizeNames = [
+    'icon-sm',
+    'icon-md',
+    'icon-lg',
+    'size-badge',
+    'size-dot-sm',
+    'size-dot-md',
+    'size-track',
+    'size-handle-w',
+    'size-handle-h',
+  ];
   const density = Object.entries(DENSITY)
     .filter(([, d]) => /rem$/.test(d.popup))
     .map(([k, d]): [string, number] => [`--${k}`, px(d.coarse ?? d.popup)]);
@@ -301,6 +311,8 @@ function motionBlock(): string {
   const pct = (k: string): string => `${Number(plainValue(k).replace('%', '')) / 100}f`;
   return `/** T-motion and T-state. */
 object DsMotion {
+    /** \`--dur-fast\`: a quick change of size (the Slider's handle narrowing), in ms. */
+    const val DUR_FAST = ${ms('dur-fast')}
     /** \`--dur-effects\`: colour and layer changes, in ms. */
     const val DUR_EFFECTS = ${ms('dur-effects')}
     /** \`--dur-shape\`: the bevel morph, in ms. */
@@ -319,9 +331,31 @@ object DsMotion {
     const val LAYER_PRESS = ${pct('layer-press')}
     /** \`--disabled-ink\`. */
     const val DISABLED_INK = ${pct('disabled-ink')}
+    /** \`--disabled-fill\`. */
+    const val DISABLED_FILL = ${pct('disabled-fill')}
     /** \`--icon-stroke\`, in viewBox units. */
     const val ICON_STROKE = ${plainValue('icon-stroke')}f
 }`;
+}
+
+/**
+ * One glyph node as SVG path data: a `path` as it is, a `line` as the path that draws it.
+ * @param glyph - The glyph's name, for the error
+ * @param tag - The node's element
+ * @param attrs - Its attributes
+ * @returns The path data
+ */
+export function pathData(
+  glyph: string,
+  tag: string,
+  attrs: Readonly<Record<string, string>>,
+): string {
+  if (tag === 'path' && attrs.d !== undefined) return attrs.d;
+  if (tag === 'line') {
+    const { x1, y1, x2, y2 } = attrs;
+    if ([x1, y1, x2, y2].every((v) => v !== undefined)) return `M${x1} ${y1} ${x2} ${y2}`;
+  }
+  throw new Error(`${glyph}: only paths and lines are ported`);
 }
 
 /**
@@ -333,12 +367,8 @@ function glyphBlock(): string {
     const glyph = GLYPHS[name] as {
       nodes: readonly (readonly [string, Readonly<Record<string, string>>])[];
     };
-    const paths = glyph.nodes.map(([tag, attrs]) => {
-      if (tag !== 'path' || attrs.d === undefined)
-        throw new Error(`${name}: only paths are ported`);
-      return `"${attrs.d}"`;
-    });
-    return `    /** Lucide \`${name}\` (ISC), as packages/ui draws it. */\n    val ${name} = listOf(${paths.join(', ')})`;
+    const paths = glyph.nodes.map(([tag, attrs]) => `"${pathData(name, tag, attrs)}"`);
+    return `    /** Lucide \`${name}\` (ISC), as packages/ui draws it. */\n    val ${camel(name)} = listOf(${paths.join(', ')})`;
   });
   return `/** SVG path data of the glyphs the app draws, on a 24-unit grid, stroked (DESIGN.md F-icons). */
 object DsGlyphs {

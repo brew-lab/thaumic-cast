@@ -6,6 +6,7 @@ import {
   argb,
   colorsXml,
   parseOklch,
+  pathData,
   px,
   resolve,
   tokensKotlin,
@@ -74,6 +75,20 @@ describe('outputs', () => {
     expect(kotlin).toContain('package com.thaumiccast.android.ui.theme');
     expect(kotlin).toContain('val LightDsColors = DsColors(');
     expect(kotlin).toContain('val DarkDsColors = DsColors(');
-    for (const glyph of APP_GLYPHS) expect(kotlin).toContain(`val ${glyph} = listOf(`);
+    for (const glyph of APP_GLYPHS) {
+      const name = glyph.replace(/-(\w)/g, (_, ch: string) => ch.toUpperCase());
+      expect(kotlin).toContain(`val ${name} = listOf(`);
+    }
+  });
+});
+
+describe('glyphs', () => {
+  it('should keep a path and draw a line as a path', () => {
+    expect(pathData('g', 'path', { d: 'M1 2' })).toBe('M1 2');
+    expect(pathData('g', 'line', { x1: '22', x2: '16', y1: '9', y2: '15' })).toBe('M22 9 16 15');
+  });
+
+  it('should reject any other node', () => {
+    expect(() => pathData('g', 'circle', { cx: '1', cy: '1', r: '1' })).toThrow('g:');
   });
 });
