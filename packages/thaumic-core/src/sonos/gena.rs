@@ -178,12 +178,12 @@ impl GenaSubscriptionManager {
 
     /// Records a subscription no speaker was asked for.
     #[cfg(test)]
-    pub(crate) fn insert_for_test(&self, ip: &str, service: SonosService) {
+    pub(crate) fn insert_for_test(&self, ip: &str, service: SonosService, callback_url: &str) {
         self.store.insert(
             format!("uuid:{ip}-{service:?}"),
             ip.to_string(),
             service,
-            String::new(),
+            callback_url.to_string(),
             3600,
         );
     }
@@ -355,14 +355,12 @@ impl GenaSubscriptionManager {
         Ok(())
     }
 
-    /// Unsubscribes from all subscriptions for a specific speaker IP.
-    pub async fn unsubscribe_by_ip(&self, ip: &str) {
-        let sids = self.store.get_sids_by_ip(ip);
-
-        for sid in sids {
-            if let Err(e) = self.unsubscribe(&sid).await {
-                log::error!("[GENA] Failed to unsubscribe {}: {}", sid, e);
-            }
+    /// Forgets every subscription on a speaker that has restarted. It is told
+    /// nothing: it has forgotten them too, and numbers new ones afresh, so an
+    /// old SID may be another subscription's by now.
+    pub fn forget_by_ip(&self, ip: &str) {
+        for sid in self.store.get_sids_by_ip(ip) {
+            self.store.remove(&sid);
         }
     }
 

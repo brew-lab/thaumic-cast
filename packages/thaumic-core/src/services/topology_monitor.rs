@@ -98,25 +98,40 @@ pub struct TopologyMonitorConfig {
 pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
 
 /// The room to hear about regroups from, or `None` when one of the
-/// `subscribed` speakers is a room on the network already. Chosen from the
+/// `subscribed` speakers is a room that can be heard already. Chosen from the
 /// groups, not from what discovery found: a Boost or Bridge is in no group and
 /// reports few regroups, if any.
 fn room_to_subscribe<'a>(
     groups: &'a [ZoneGroup],
-    current_speaker_ips: &HashSet<String>,
+    heard: &HashSet<String>,
     subscribed: &[String],
 ) -> Option<&'a str> {
     let rooms = speaker_ips_from_groups(groups);
     if subscribed
         .iter()
-        .any(|ip| rooms.contains(ip) && current_speaker_ips.contains(ip))
+        .any(|ip| rooms.contains(ip) && heard.contains(ip))
     {
         return None;
     }
     groups
         .iter()
         .map(|group| group.coordinator_ip.as_str())
-        .find(|ip| current_speaker_ips.contains(*ip))
+        .find(|ip| heard.contains(*ip))
+}
+
+/// The speakers a search says can be heard: those it `found`, as a room that is
+/// switched off stays in the groups for some minutes, or all the `current` ones
+/// when it found no coordinator.
+fn heard_from(
+    groups: &[ZoneGroup],
+    found: HashSet<String>,
+    current: &HashSet<String>,
+) -> HashSet<String> {
+    if groups.iter().any(|g| found.contains(&g.coordinator_ip)) {
+        found
+    } else {
+        current.clone()
+    }
 }
 
 /// Clamps a topology refresh interval to a period `tokio::time::interval` accepts.
@@ -472,6 +487,12 @@ impl TopologyMonitor {
         self.refresh_notify.notify_one();
     }
 
+    /// Returns once a refresh has been asked for, taking the request.
+    #[cfg(test)]
+    pub(crate) async fn refresh_asked(&self) {
+        self.refresh_notify.notified().await;
+    }
+
     /// Starts the GENA renewal background task.
     pub fn start_renewal_task(&self) {
         self.gena_manager.clone().start_renewal_task(&self.spawner);
@@ -686,8 +707,13 @@ impl TopologyMonitor {
         // Without SSDP the topology itself is the list of live speakers.
         let current_speaker_ips = speaker_ips_from_groups(&groups);
         let callback_url = self.network.gena_callback_url();
-        self.reconcile_topology(&groups, &current_speaker_ips, &callback_url)
-            .await;
+        self.reconcile_topology(
+            &groups,
+            &current_speaker_ips,
+            &current_speaker_ips,
+            &callback_url,
+        )
+        .await;
     }
 
     /// Asks every speaker we know of (see [`Self::known_speaker_ips`]), and any
@@ -874,8 +900,9 @@ impl TopologyMonitor {
 
         // A search can miss speakers that are in the groups, and those must keep
         // their cached state: Sonos only reports it again when it changes.
+        let found: HashSet<String> = speakers.iter().map(|s| s.ip.clone()).collect();
         let mut current_speaker_ips = speaker_ips_from_groups(&snapshot.groups);
-        current_speaker_ips.extend(speakers.iter().map(|s| s.ip.clone()));
+        current_speaker_ips.extend(found.iter().cloned());
 
         let groups: Vec<ZoneGroup> = snapshot.groups;
 
@@ -901,7 +928,8 @@ impl TopologyMonitor {
         });
 
         // Clean up stale state and sync subscriptions with the current topology
-        self.reconcile_topology(&groups, &current_speaker_ips, &callback_url)
+        let heard = heard_from(&groups, found, &current_speaker_ips);
+        self.reconcile_topology(&groups, &current_speaker_ips, &heard, &callback_url)
             .await;
 
         let av_sub_count = self
@@ -1041,6 +1069,10 @@ impl TopologyMonitor {
     /// topology event (`after_event`), saying `unchanged` when nothing was.
     ///
     /// Only SOAP answers come here; GENA topology bodies can be stale.
+    ///
+    /// The subscriptions on a speaker that has rebooted are forgotten, as it
+    /// has forgotten them, so that [`Self::reconcile_topology`] makes them
+    /// again.
     fn observe_household(&self, household: HouseholdTopology, after_event: bool) {
         if household.groups.is_empty() {
             return;
@@ -1109,6 +1141,9 @@ impl TopologyMonitor {
             let speaker_ip = household
                 .device(change.subject_uuid())
                 .map(|d| d.ip.clone());
+            if let (MemberChange::DeviceRebooted { .. }, Some(ip)) = (&change, &speaker_ip) {
+                self.gena_manager.forget_by_ip(ip);
+            }
             self.emitter.emit_topology(TopologyEvent::MemberChanged {
                 change,
                 speaker_ip,
@@ -1380,11 +1415,13 @@ impl TopologyMonitor {
     /// # Arguments
     /// * `groups` - Zone groups just fetched from a speaker
     /// * `current_speaker_ips` - Every speaker IP believed to still be on the network
+    /// * `heard` - Those that regroups can be heard from now (see [`heard_from`])
     /// * `callback_url` - GENA callback URL for new subscriptions
     async fn reconcile_topology(
         &self,
         groups: &[ZoneGroup],
         current_speaker_ips: &HashSet<String>,
+        heard: &HashSet<String>,
         callback_url: &str,
     ) {
         let coordinator_ips: HashSet<String> =
@@ -1404,7 +1441,7 @@ impl TopologyMonitor {
         self.rebuild_stale_callback_subscriptions(callback_url)
             .await;
 
-        self.ensure_topology_subscription(groups, current_speaker_ips, callback_url)
+        self.ensure_topology_subscription(groups, heard, callback_url)
             .await;
 
         self.sync_coordinator_subscriptions(&coordinator_ips, callback_url)
@@ -1412,6 +1449,8 @@ impl TopologyMonitor {
 
         // Cleanup stale subscriptions (coordinators that disappeared or were demoted)
         self.cleanup_stale_subscriptions(&coordinator_ips).await;
+
+        self.arbiter.ensure_sync_sessions(callback_url).await;
     }
 
     /// Keeps the addresses of the speakers in `groups` on disk for the next
@@ -1441,24 +1480,11 @@ impl TopologyMonitor {
     /// current one is proof of exactly that, with no counting, no timing, and
     /// nothing for an idle-but-healthy system to trip.
     ///
-    /// Speakers released from a sync session are handed back to the arbiter: the
-    /// stale subscription there is RenderingControl, and `ensure_group_rendering`
-    /// deliberately refuses to give a sync-active speaker GroupRenderingControl,
-    /// so a plain unsubscribe would leave them with no volume event source that
-    /// anything ever restores.
-    ///
-    /// The caller rebuilds what it owns immediately afterwards.
+    /// The caller rebuilds them immediately afterwards.
     async fn rebuild_stale_callback_subscriptions(&self, callback_url: &str) {
-        let affected_ips = self
-            .gena_manager
+        self.gena_manager
             .unsubscribe_stale_callbacks(callback_url)
             .await;
-
-        for ip in affected_ips {
-            if self.arbiter.is_in_sync_session(&ip) {
-                self.arbiter.leave_sync_session(&ip, callback_url).await;
-            }
-        }
     }
 
     /// Ensures a ZoneGroupTopology subscription exists on a room (see
@@ -1466,13 +1492,13 @@ impl TopologyMonitor {
     async fn ensure_topology_subscription(
         &self,
         groups: &[ZoneGroup],
-        current_speaker_ips: &HashSet<String>,
+        heard: &HashSet<String>,
         callback_url: &str,
     ) {
         let subscribed = self
             .gena_manager
             .get_subscribed_ips(SonosService::ZoneGroupTopology);
-        let Some(ip) = room_to_subscribe(groups, current_speaker_ips, &subscribed) else {
+        let Some(ip) = room_to_subscribe(groups, heard, &subscribed) else {
             return;
         };
 
@@ -1989,6 +2015,27 @@ mod tests {
         assert_eq!(on("192.168.1.20"), None);
     }
 
+    #[test]
+    fn a_room_the_search_misses_is_not_relied_on_for_regroups() {
+        let groups = [
+            group("192.168.1.10", "RINCON_A"),
+            group("192.168.1.20", "RINCON_C"),
+        ];
+        let current = speaker_ips_from_groups(&groups);
+        let on_a = ["192.168.1.10".to_string()];
+        let next = |found: &[&str]| {
+            let found = found.iter().map(ToString::to_string).collect();
+            let heard = heard_from(&groups, found, &current);
+            room_to_subscribe(&groups, &heard, &on_a).map(str::to_string)
+        };
+
+        assert_eq!(next(&["192.168.1.20"]), Some("192.168.1.20".to_string()));
+        assert_eq!(next(&["192.168.1.10", "192.168.1.20"]), None);
+        // A search that found no room says nothing about any of them.
+        assert_eq!(next(&[]), None);
+        assert_eq!(next(&["192.168.1.5"]), None);
+    }
+
     #[tokio::test]
     async fn quick_refresh_replaces_groups_and_emits() {
         let sonos_state = Arc::new(SonosState::default());
@@ -2129,7 +2176,7 @@ mod tests {
             if events_missing {
                 monitor
                     .gena_manager
-                    .insert_for_test("192.168.1.10", SonosService::AVTransport);
+                    .insert_for_test("192.168.1.10", SonosService::AVTransport, "");
             }
             monitor.set_network_health(
                 NetworkHealth::Degraded,
@@ -2572,6 +2619,51 @@ mod tests {
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].kind(), "satellite_missing");
         assert_eq!(changes[0].subject_uuid(), HT_LR_UUID);
+    }
+
+    #[tokio::test]
+    async fn both_refreshes_forget_what_a_rebooted_speaker_was_subscribed_to() {
+        use crate::sonos::test_fixtures::{with_device_attr, HT_HOUSEHOLD, KITCHEN_UUID};
+        use crate::sonos::zone_groups::parse_household_topology;
+
+        const KITCHEN: &str = "192.168.2.210";
+        for full in [false, true] {
+            let sonos_state = Arc::new(SonosState::default());
+            *sonos_state.groups.write() = vec![group(KITCHEN, KITCHEN_UUID)];
+            let household = Arc::new(Mutex::new(parse_household_topology(HT_HOUSEHOLD)));
+            let mut client =
+                StubTopologyClient::new(vec![group(KITCHEN, KITCHEN_UUID)], Arc::clone(&household));
+            client.speakers = vec![speaker(KITCHEN, KITCHEN_UUID)];
+            let network = NetworkContext::for_test();
+            let callback_url = network.gena_callback_url();
+            let monitor = create_monitor_with_client(
+                client,
+                network,
+                sonos_state,
+                Arc::new(CollectingEmitter::new()),
+            );
+            let refresh = || async {
+                if full {
+                    monitor.refresh_topology().await.unwrap();
+                } else {
+                    monitor.quick_refresh_zone_groups().await.unwrap();
+                }
+            };
+            let service = SonosService::ZoneGroupTopology;
+            let held = || monitor.gena_manager.is_subscribed(KITCHEN, service);
+            monitor
+                .gena_manager
+                .insert_for_test(KITCHEN, service, &callback_url);
+            refresh().await;
+            assert!(held(), "full: {full}");
+
+            let rebooted = with_device_attr(HT_HOUSEHOLD, KITCHEN_UUID, "BootSeq", "58");
+            *household.lock().unwrap() = parse_household_topology(&rebooted);
+            refresh().await;
+
+            // Nothing answers here, so it cannot be made again.
+            assert!(!held(), "full: {full}");
+        }
     }
 
     #[test]

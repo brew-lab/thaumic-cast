@@ -137,13 +137,14 @@ pub(super) fn zone_group_state(
                 r#"<{element} UUID="{uuid}" "#,
                 r#"Location="http://{ip}:{port}/xml/device_description.xml" "#,
                 r#"ZoneName="{name}" Icon="x-rincon-roomicon:living" Configuration="1" "#,
-                r#"SoftwareVersion="83.1-61240" SWGen="2" BootSeq="1" WirelessMode="0"{extra}"#
+                r#"SoftwareVersion="83.1-61240" SWGen="2" BootSeq="{boot_seq}" WirelessMode="0"{extra}"#
             ),
             element = element,
             uuid = speaker.uuid,
             ip = speaker.ip,
             port = port,
             name = escape_xml(zone),
+            boot_seq = speaker.boot_seq(),
             extra = extra
         )
     };

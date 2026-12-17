@@ -132,7 +132,7 @@ impl GenaSubscriptionStore {
     ) {
         let key = SubscriptionKey::new(&ip, service);
 
-        self.subscriptions.write().insert(
+        let displaced = self.subscriptions.write().insert(
             sid.clone(),
             Subscription {
                 ip,
@@ -141,7 +141,14 @@ impl GenaSubscriptionStore {
                 expires_at: Instant::now() + Duration::from_secs(timeout_secs),
             },
         );
-        self.subscription_keys.write().insert(key.clone(), sid);
+        let mut keys = self.subscription_keys.write();
+        // A speaker numbers its SIDs afresh after a restart, so one can come
+        // round again for another service. What held it before is gone.
+        if let Some(old) = displaced {
+            keys.remove(&SubscriptionKey::new(&old.ip, old.service));
+        }
+        keys.insert(key.clone(), sid);
+        drop(keys);
         self.pending_subscriptions.write().remove(&key);
     }
 
@@ -483,5 +490,22 @@ mod tests {
         assert_eq!(sids.len(), 2);
         assert!(sids.contains(&"uuid:1".to_string()));
         assert!(sids.contains(&"uuid:2".to_string()));
+    }
+
+    #[test]
+    fn a_sid_that_comes_round_again_frees_what_held_it() {
+        let store = GenaSubscriptionStore::new();
+        for service in [SonosService::ZoneGroupTopology, SonosService::AVTransport] {
+            store.insert(
+                "uuid:1".to_string(),
+                "192.168.1.100".to_string(),
+                service,
+                "http://callback".to_string(),
+                300,
+            );
+        }
+
+        assert!(!store.is_subscribed("192.168.1.100", SonosService::ZoneGroupTopology));
+        assert!(store.is_subscribed("192.168.1.100", SonosService::AVTransport));
     }
 }
