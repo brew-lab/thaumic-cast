@@ -4,10 +4,10 @@
  *   bun apps/android/scripts/android-strings.ts           # write
  *   bun apps/android/scripts/android-strings.ts --check   # fail when the output is stale
  *
- * It reads two sources in i18next's JSON format (`{{var}}` slots, `_one`/`_other` plural
- * suffixes): the extension's `src/locales/<lang>.json`, of which only the keys in
- * {@link SHARED_KEYS} are taken (a shared word stays single-sourced there, as the web picker
- * already imports it), and `apps/android/locales/<lang>.json`, the phone's own words, all taken.
+ * It reads three sources in i18next's JSON format (`{{var}}` slots, `_one`/`_other` plural
+ * suffixes): the extension's and the desktop app's `src/locales/<lang>.json`, of which only the
+ * keys in {@link SHARED_KEYS} and {@link DESKTOP_KEYS} are taken, so a shared word stays
+ * single-sourced there, and `apps/android/locales/<lang>.json`, the phone's own words, all taken.
  * It writes `res/values/words.xml` for English, `res/values-<qualifier>/words.xml` for each other
  * language, and `Words.kt`, a Kotlin accessor per word with a named parameter per slot.
  *
@@ -84,12 +84,28 @@ export const SHARED_KEYS = [
   'starting',
   'stop_cast',
   'target_speaker',
+  'try_again',
   'undo',
   'volume_fixed',
   'volume_fixed_hint',
   'volume_not_known',
   'volume_speaker',
   'volume_summary_muted',
+] as const;
+
+/** The desktop app's words the phone shows too, taken as {@link SHARED_KEYS} are. */
+export const DESKTOP_KEYS = [
+  'onboarding.speakers.manual_add',
+  'onboarding.speakers.manual_error_generic',
+  'onboarding.speakers.manual_error_invalid',
+  'onboarding.speakers.manual_error_not_sonos',
+  'onboarding.speakers.manual_error_unreachable',
+  'onboarding.speakers.manual_ip_placeholder',
+  'onboarding.speakers.manual_testing',
+  'settings.add_speaker',
+  'settings.manual_added',
+  'settings.manual_speakers',
+  'settings.remove_speaker_address',
 ] as const;
 
 /** One source of words: a directory of `<lang>.json` files and which of their keys to take. */
@@ -103,6 +119,7 @@ export interface Source {
 /** The sources, the extension's shared words first. */
 export const SOURCES: Source[] = [
   { dir: 'apps/extension/src/locales', keys: SHARED_KEYS },
+  { dir: 'apps/desktop/src/locales', keys: DESKTOP_KEYS },
   { dir: 'apps/android/locales', keys: 'all' },
 ];
 
@@ -288,7 +305,7 @@ export function collect(sources: { source: Source; locales: Map<string, Locale> 
       const missing = [...wanted].filter((k) => !mine.has(k));
       if (missing.length > 0) {
         throw new Error(
-          `${source.dir}/en.json has no ${missing.join(', ')} (listed in SHARED_KEYS)`,
+          `${source.dir}/en.json has no ${missing.join(', ')}, which the phone shares`,
         );
       }
     }

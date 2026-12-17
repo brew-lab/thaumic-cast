@@ -28,6 +28,8 @@ use crate::error::ErrorCode;
 /// Error returned when an IP address is not valid for a Sonos speaker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IpValidationError {
+    /// Not an IP address at all.
+    NotAnAddress,
     /// IPv6 addresses are not supported (Sonos uses IPv4).
     Ipv6NotSupported,
     /// Loopback address (127.x.x.x).
@@ -56,6 +58,7 @@ impl IpValidationError {
     #[must_use]
     pub fn message(&self) -> &'static str {
         match self {
+            Self::NotAnAddress => "Invalid IP address format",
             Self::Ipv6NotSupported => "IPv6 addresses are not supported; Sonos speakers use IPv4",
             Self::Loopback => "Loopback addresses cannot be Sonos speakers",
             Self::Unspecified => "Unspecified address (0.0.0.0) is not valid",
@@ -74,30 +77,9 @@ impl std::fmt::Display for IpValidationError {
 
 impl std::error::Error for IpValidationError {}
 
-/// Validates that an IP address is suitable for a Sonos speaker.
-///
-/// Rejects IPv6 (Sonos uses IPv4) and special addresses (loopback, multicast, etc.).
-/// Returns the validated IPv4 address for canonical storage.
-///
-/// # Examples
-///
-/// ```
-/// use std::net::IpAddr;
-/// use thaumic_core::validate_speaker_ip;
-///
-/// // Valid speaker IP
-/// let ip: IpAddr = "192.168.1.100".parse().unwrap();
-/// assert!(validate_speaker_ip(&ip).is_ok());
-///
-/// // IPv6 rejected
-/// let ip: IpAddr = "::1".parse().unwrap();
-/// assert!(validate_speaker_ip(&ip).is_err());
-///
-/// // Loopback rejected
-/// let ip: IpAddr = "127.0.0.1".parse().unwrap();
-/// assert!(validate_speaker_ip(&ip).is_err());
-/// ```
-pub fn validate_speaker_ip(ip: &IpAddr) -> Result<Ipv4Addr, IpValidationError> {
+/// Holds an address to what a Sonos speaker can have: an IPv4 one that is not
+/// special (loopback, multicast, link-local and the like).
+fn validate_speaker_ip(ip: &IpAddr) -> Result<Ipv4Addr, IpValidationError> {
     let ipv4 = match ip {
         IpAddr::V4(v4) => *v4,
         IpAddr::V6(_) => return Err(IpValidationError::Ipv6NotSupported),
@@ -122,6 +104,47 @@ pub fn validate_speaker_ip(ip: &IpAddr) -> Result<Ipv4Addr, IpValidationError> {
     Ok(ipv4)
 }
 
+/// Reads a Sonos speaker's address out of what someone typed or pasted.
+///
+/// It takes the bare address, or a URL or `host:port` that holds it
+/// (`http://192.168.1.100:1400/xml/device_description.xml`), and holds the
+/// address to what a speaker can have: IPv4, and not special (loopback,
+/// multicast, link-local and the like).
+///
+/// # Examples
+///
+/// ```
+/// use thaumic_core::parse_speaker_ip;
+///
+/// let ip = parse_speaker_ip("http://192.168.1.100:1400/").unwrap();
+/// assert_eq!(ip.to_string(), "192.168.1.100");
+/// assert!(parse_speaker_ip("127.0.0.1").is_err());
+/// ```
+pub fn parse_speaker_ip(input: &str) -> Result<Ipv4Addr, IpValidationError> {
+    let ip: IpAddr = host_of(input)
+        .parse()
+        .map_err(|_| IpValidationError::NotAnAddress)?;
+    validate_speaker_ip(&ip)
+}
+
+/// The host in `input`, without any scheme, port, path or IPv6 brackets.
+fn host_of(input: &str) -> &str {
+    let s = input.trim();
+    let s = s
+        .strip_prefix("http://")
+        .or_else(|| s.strip_prefix("https://"))
+        .unwrap_or(s);
+    let s = s.split('/').next().unwrap_or(s);
+    if let Some((host, _)) = s.strip_prefix('[').and_then(|s| s.split_once(']')) {
+        return host;
+    }
+    // One colon parts a port from its host; more make a bare IPv6 address.
+    match s.split_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => s,
+    }
+}
+
 /// Environment variable that, when set, stops the process and its audio
 /// threads from raising their own scheduling priority.
 pub const NO_PRIORITY_BOOST_ENV: &str = "THAUMIC_NO_PRIORITY_BOOST";
@@ -139,6 +162,58 @@ pub fn priority_boost_disabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_speaker_ip_is_read_out_of_what_was_typed_or_pasted() {
+        for typed in [
+            "192.168.1.100",
+            "  192.168.1.100  ",
+            "192.168.1.100:1400",
+            "http://192.168.1.100",
+            "https://192.168.1.100/",
+            "http://192.168.1.100:1400/xml/device_description.xml",
+        ] {
+            assert_eq!(
+                parse_speaker_ip(typed),
+                Ok(Ipv4Addr::new(192, 168, 1, 100)),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ipv6_address_is_known_for_one() {
+        for typed in [
+            "::1",
+            "fe80::1",
+            "[::1]",
+            "[::1]:8080",
+            "http://[::1]:8080/",
+        ] {
+            assert_eq!(
+                parse_speaker_ip(typed),
+                Err(IpValidationError::Ipv6NotSupported),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_holds_no_address_is_refused() {
+        for typed in [
+            "",
+            "kitchen",
+            "192.168.1",
+            "192.168.001.100",
+            "192.168.1.100:",
+        ] {
+            assert_eq!(
+                parse_speaker_ip(typed),
+                Err(IpValidationError::NotAnAddress),
+                "{typed}"
+            );
+        }
+    }
 
     #[test]
     fn test_validate_speaker_ip_valid_private() {

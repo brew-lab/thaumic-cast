@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::{Manager, WebviewWindow};
 use thaumic_core::api::ws_connection::RemotePeers;
 use thaumic_core::{
-    now_millis, probe_speaker_by_ip, validate_speaker_ip, CompanionAudio, ErrorCode, EventEmitter,
+    now_millis, parse_speaker_ip, probe_speaker_by_ip, CompanionAudio, ErrorCode, EventEmitter,
     ManualSpeakerConfig, NetworkHealth, PlaybackSession, SettingOrigin, Speaker, StopAllOutcome,
     StreamEvent, ZoneGroup,
 };
@@ -607,19 +607,7 @@ pub async fn probe_speaker_ip(
     ip: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Speaker, CommandError> {
-    use std::net::IpAddr;
-
-    // Extract IP from URL-like input (e.g., "http://192.168.1.100:1400/")
-    let cleaned_ip = extract_ip_from_input(&ip);
-
-    // Parse IP address format
-    let parsed_ip: IpAddr = cleaned_ip.parse().map_err(|_| CommandError {
-        code: "invalid_ip",
-        message: "Invalid IP address format".to_string(),
-    })?;
-
-    // Validate using shared validation (rejects IPv6, loopback, multicast, etc.)
-    let ipv4 = validate_speaker_ip(&parsed_ip).map_err(|e| CommandError {
+    let ipv4 = parse_speaker_ip(&ip).map_err(|e| CommandError {
         code: e.code(),
         message: e.message().to_string(),
     })?;
@@ -628,53 +616,6 @@ pub async fn probe_speaker_ip(
     probe_speaker_by_ip(state.services.http_client(), &ipv4.to_string())
         .await
         .map_err(Into::into)
-}
-
-/// Extracts an IP address from user input.
-///
-/// Handles common formats users might enter:
-/// - Bare IP: `192.168.1.100`
-/// - With protocol: `http://192.168.1.100`
-/// - With port: `192.168.1.100:1400`
-/// - Full URL: `http://192.168.1.100:1400/xml/device_description.xml`
-///
-/// Returns the extracted IP or the original input if no pattern matches.
-fn extract_ip_from_input(input: &str) -> String {
-    let mut s = input.trim();
-
-    // Strip protocol prefix
-    if let Some(rest) = s.strip_prefix("http://") {
-        s = rest;
-    } else if let Some(rest) = s.strip_prefix("https://") {
-        s = rest;
-    }
-
-    // Take everything before the first '/' (path)
-    if let Some(idx) = s.find('/') {
-        s = &s[..idx];
-    }
-
-    // Handle IPv6 bracketed notation: [::1]:8080
-    if s.starts_with('[') {
-        if let Some(end_bracket) = s.find(']') {
-            // Return just the IP without brackets
-            return s[1..end_bracket].to_string();
-        }
-    }
-
-    // For IPv4 with port: only strip if it looks like host:port (single colon, digits after)
-    // IPv6 addresses have multiple colons, so we check for exactly one colon
-    let colon_count = s.chars().filter(|&c| c == ':').count();
-    if colon_count == 1 {
-        if let Some(idx) = s.find(':') {
-            let after_colon = &s[idx + 1..];
-            if !after_colon.is_empty() && after_colon.chars().all(|c| c.is_ascii_digit()) {
-                s = &s[..idx];
-            }
-        }
-    }
-
-    s.to_string()
 }
 
 /// Adds a manually configured speaker IP address.
@@ -761,66 +702,6 @@ pub fn show_main_window(window: WebviewWindow, state: tauri::State<'_, AppState>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn extract_ip_bare_ipv4() {
-        assert_eq!(extract_ip_from_input("192.168.1.100"), "192.168.1.100");
-    }
-
-    #[test]
-    fn extract_ip_with_whitespace() {
-        assert_eq!(extract_ip_from_input("  192.168.1.100  "), "192.168.1.100");
-    }
-
-    #[test]
-    fn extract_ip_with_http_prefix() {
-        assert_eq!(
-            extract_ip_from_input("http://192.168.1.100"),
-            "192.168.1.100"
-        );
-    }
-
-    #[test]
-    fn extract_ip_with_https_prefix() {
-        assert_eq!(
-            extract_ip_from_input("https://192.168.1.100"),
-            "192.168.1.100"
-        );
-    }
-
-    #[test]
-    fn extract_ip_with_trailing_slash() {
-        assert_eq!(
-            extract_ip_from_input("http://192.168.1.100/"),
-            "192.168.1.100"
-        );
-    }
-
-    #[test]
-    fn extract_ip_with_port() {
-        assert_eq!(extract_ip_from_input("192.168.1.100:1400"), "192.168.1.100");
-    }
-
-    #[test]
-    fn extract_ip_full_url() {
-        assert_eq!(
-            extract_ip_from_input("http://192.168.1.100:1400/xml/device_description.xml"),
-            "192.168.1.100"
-        );
-    }
-
-    #[test]
-    fn extract_ip_ipv6_bare() {
-        assert_eq!(extract_ip_from_input("::1"), "::1");
-        assert_eq!(extract_ip_from_input("fe80::1"), "fe80::1");
-    }
-
-    #[test]
-    fn extract_ip_ipv6_bracketed() {
-        assert_eq!(extract_ip_from_input("[::1]"), "::1");
-        assert_eq!(extract_ip_from_input("[::1]:8080"), "::1");
-        assert_eq!(extract_ip_from_input("http://[::1]:8080/"), "::1");
-    }
 
     /// The remote-peer summary a manager would report for `machines` other
     /// machines holding `connections` sockets and `streams` casts.

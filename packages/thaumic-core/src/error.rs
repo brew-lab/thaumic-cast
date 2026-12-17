@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::sonos::discovery::DiscoveryError;
 use crate::sonos::gena::GenaError;
 use crate::sonos::soap::SoapError;
+use crate::utils::IpValidationError;
 
 /// Trait for error types that provide machine-readable error codes.
 ///
@@ -77,6 +78,12 @@ pub enum ThaumicError {
     /// Returns `"data_dir_not_configured"` for API compatibility.
     #[error("Data directory not configured: {0}")]
     DataDirNotConfigured(String),
+}
+
+impl From<IpValidationError> for ThaumicError {
+    fn from(e: IpValidationError) -> Self {
+        Self::InvalidIp(e.message().into())
+    }
 }
 
 impl ThaumicError {

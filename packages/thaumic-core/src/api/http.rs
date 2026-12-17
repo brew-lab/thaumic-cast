@@ -25,9 +25,10 @@ use crate::api::{AppState, AppType};
 use crate::capture::CaptureSourceFactory;
 use crate::error::{ErrorCode, ThaumicError, ThaumicResult};
 use crate::protocol_constants::{MAX_GENA_BODY_SIZE, SERVICE_ID};
+use crate::services::manual_speakers::{self, AddSpeakerError};
 use crate::sonos::discovery::probe_speaker_by_ip;
 use crate::state::ManualSpeakerConfig;
-use crate::utils::validate_speaker_ip;
+use crate::utils::parse_speaker_ip;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GENA Helpers
@@ -371,20 +372,6 @@ fn require_data_dir(state: &AppState) -> ThaumicResult<PathBuf> {
     })
 }
 
-/// Parses and validates an IP address for use as a Sonos speaker.
-///
-/// Returns the canonical IPv4 string representation on success.
-fn parse_and_validate_ip(ip: &str) -> ThaumicResult<String> {
-    let parsed: IpAddr = ip
-        .parse()
-        .map_err(|_| ThaumicError::InvalidIp("Invalid IP address format".into()))?;
-
-    let ipv4 =
-        validate_speaker_ip(&parsed).map_err(|e| ThaumicError::InvalidIp(e.message().into()))?;
-
-    Ok(ipv4.to_string())
-}
-
 /// POST /api/speakers/manual/probe
 ///
 /// Validates an IP address and probes it to confirm it's a Sonos speaker.
@@ -393,9 +380,9 @@ async fn probe_manual_speaker(
     State(state): State<AppState>,
     Json(payload): Json<ManualSpeakerRequest>,
 ) -> Response {
-    let canonical_ip = match parse_and_validate_ip(&payload.ip) {
-        Ok(ip) => ip,
-        Err(e) => return e.into_response(),
+    let canonical_ip = match parse_speaker_ip(&payload.ip) {
+        Ok(ip) => ip.to_string(),
+        Err(e) => return ThaumicError::from(e).into_response(),
     };
 
     match probe_speaker_by_ip(state.discovery_service.http_client(), &canonical_ip).await {
@@ -422,19 +409,17 @@ async fn add_manual_speaker(
         Err(e) => return e.into_response(),
     };
 
-    let canonical_ip = match parse_and_validate_ip(&payload.ip) {
-        Ok(ip) => ip,
-        Err(e) => return e.into_response(),
-    };
-
-    // Probe to verify it's actually a Sonos speaker before persisting
-    if let Err(e) = probe_speaker_by_ip(state.discovery_service.http_client(), &canonical_ip).await
-    {
-        return api_error(StatusCode::BAD_REQUEST, e.code(), e).into_response();
-    }
-
-    if let Err(e) = ManualSpeakerConfig::add_ip_atomic(&data_dir, canonical_ip) {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "save_failed", e).into_response();
+    let client = state.discovery_service.http_client();
+    match manual_speakers::add_manual_speaker(client, &data_dir, &payload.ip).await {
+        Ok(()) => {}
+        Err(AddSpeakerError::Address(e)) => return ThaumicError::from(e).into_response(),
+        Err(e) => {
+            let status = match e {
+                AddSpeakerError::Save(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            return api_error(status, e.code(), e).into_response();
+        }
     }
 
     state.discovery_service.trigger_refresh();
@@ -446,19 +431,15 @@ async fn add_manual_speaker(
 /// Removes a manually configured speaker IP address.
 /// Triggers a topology refresh after removing.
 ///
-/// If the IP can be parsed and validated, uses canonical form for storage matching.
-/// If parsing fails (e.g., IPv6, malformed input), falls back to exact string
-/// matching to allow removal of legacy/invalid entries from the config file.
+/// Matches the entry exactly, so one an older version or a person wrote into the
+/// file can be removed too.
 async fn remove_manual_speaker(Path(ip): Path<String>, State(state): State<AppState>) -> Response {
     let data_dir = match require_data_dir(&state) {
         Ok(dir) => dir,
         Err(e) => return e.into_response(),
     };
 
-    // Try canonical matching first, fall back to exact string for invalid/legacy entries
-    let ip_to_remove = parse_and_validate_ip(&ip).unwrap_or_else(|_| ip.clone());
-
-    if let Err(e) = ManualSpeakerConfig::remove_ip_atomic(&data_dir, &ip_to_remove) {
+    if let Err(e) = ManualSpeakerConfig::remove_ip_atomic(&data_dir, &ip) {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "save_failed", e).into_response();
     }
 
@@ -816,75 +797,6 @@ mod tests {
             ] {
                 assert_eq!(fetch(addr, path).await.0, 404, "{path}");
             }
-        }
-    }
-
-    mod manual_speaker_handlers {
-        use super::*;
-
-        #[test]
-        fn parse_and_validate_ip_valid_ipv4() {
-            let result = parse_and_validate_ip("192.168.1.100");
-            assert!(result.is_ok());
-            assert_eq!(result.unwrap(), "192.168.1.100");
-        }
-
-        #[test]
-        fn parse_and_validate_ip_leading_zeros_rejected() {
-            // Rust's IpAddr parser rejects leading zeros (ambiguous - could be octal)
-            let result = parse_and_validate_ip("192.168.001.100");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_invalid_format() {
-            let result = parse_and_validate_ip("not-an-ip");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_empty_string() {
-            let result = parse_and_validate_ip("");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_ipv6_rejected() {
-            let result = parse_and_validate_ip("::1");
-            assert!(result.is_err());
-
-            let result = parse_and_validate_ip("2001:db8::1");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_loopback_rejected() {
-            let result = parse_and_validate_ip("127.0.0.1");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_broadcast_rejected() {
-            let result = parse_and_validate_ip("255.255.255.255");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_multicast_rejected() {
-            let result = parse_and_validate_ip("224.0.0.1");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_link_local_rejected() {
-            let result = parse_and_validate_ip("169.254.1.1");
-            assert!(result.is_err());
-        }
-
-        #[test]
-        fn parse_and_validate_ip_unspecified_rejected() {
-            let result = parse_and_validate_ip("0.0.0.0");
-            assert!(result.is_err());
         }
     }
 

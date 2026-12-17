@@ -232,8 +232,10 @@ internal class StreamSender(
         if (rooms.isEmpty()) return
         val callId = (++calls).toString()
         set.call(callId, rooms)
-        send("START_PLAYBACK", startPlaybackPayload(rooms, callId, startLimit(), levels))
-        Log.i(TAG, "cast: START_PLAYBACK #$callId in ${rooms.joinToString { it.name }}")
+        val limit = startLimit()
+        send("START_PLAYBACK", startPlaybackPayload(rooms, callId, limit, levels))
+        val louder = limit?.let { "no louder than $it" } ?: "with no limit"
+        Log.i(TAG, "cast: START_PLAYBACK #$callId in ${rooms.joinToString { it.name }}, $louder")
     }
 
     /**

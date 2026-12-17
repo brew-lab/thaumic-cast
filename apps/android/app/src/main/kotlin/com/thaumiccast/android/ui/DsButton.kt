@@ -37,6 +37,9 @@ enum class ButtonKind {
     /** `--primary` with `--on-primary`: the screen's one main action. */
     FILLED,
 
+    /** `--secondary-container` with its ink: an action that is not the screen's main one. */
+    TONAL,
+
     /** No fill, `--primary` ink: a lesser action. */
     QUIET,
 }
@@ -67,9 +70,10 @@ fun DsButton(
     val t by animateShape(state)
     val disabledInk = mixOklch(c.onSurface, DsMotion.DISABLED_INK, Color.Transparent)
     val (bg, fg) = when {
-        !enabled && kind == ButtonKind.FILLED -> mixOklch(c.onSurface, DsMotion.DISABLED_FILL, Color.Transparent) to disabledInk
+        !enabled && kind != ButtonKind.QUIET -> mixOklch(c.onSurface, DsMotion.DISABLED_FILL, Color.Transparent) to disabledInk
         !enabled -> Color.Transparent to disabledInk
         kind == ButtonKind.FILLED -> c.primary to c.onPrimary
+        kind == ButtonKind.TONAL -> c.secondaryContainer to c.onSecondaryContainer
         else -> Color.Transparent to c.primary
     }
     val fill by animateDsColor(mixOklch(fg, state.layer, bg))

@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.thaumiccast.android.core.AddTry
 import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -25,14 +26,22 @@ private const val HEAD_START_STEP_MS = 250
  *
  * @param settings the settings now.
  * @param version the app's version.
+ * @param added the addresses of the speakers added by hand.
+ * @param lastTry the last try at adding one, if any.
  * @param onChange called with a change to make to the settings.
+ * @param onAdd tries a typed address.
+ * @param onRemove takes an added address off the list.
  * @param onBack leaves the screen.
  */
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     version: String,
+    added: List<String>,
+    lastTry: AddTry?,
     onChange: ((AppSettings) -> AppSettings) -> Unit,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val words = words()
@@ -42,7 +51,11 @@ fun SettingsScreen(
             onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },
             onLimit = { level -> onChange { it.copy(startLimit = level) } },
         )
-        SpeakersCard(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
+        DsCard(words.onboardingStepSpeakers) {
+            HeadStart(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
+            Divider()
+            AddressField(added, lastTry, onAdd, onRemove)
+        }
         DsCard(words.aboutSectionTitle) {
             BasicText(
                 words.aboutVersion(version = version),
@@ -68,27 +81,25 @@ private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onL
 
 /** The speaker head start, with its value on the name's line. */
 @Composable
-private fun SpeakersCard(headStartMs: Int, onHeadStart: (Int) -> Unit) {
+private fun HeadStart(headStartMs: Int, onHeadStart: (Int) -> Unit) {
     val words = words()
     val shown = { ms: Int -> if (ms == 0) words.audioHeadStartValueOff else words.audioOptionMs(value = ms.toString()) }
-    DsCard(words.onboardingStepSpeakers) {
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-            SettingRow(words.audioHeadStart, words.headStartDescription) {
-                // The slider says the value.
-                BasicText(
-                    shown(headStartMs),
-                    Modifier.clearAndSetSemantics { },
-                    style = body(DsType.text3, LocalDsColors.current.onSurfaceVariant, tabular = true),
-                )
-            }
-            DsSlider(
-                label = words.audioHeadStart,
-                value = headStartMs,
-                onChange = onHeadStart,
-                max = HEAD_START_MAX_MS,
-                step = HEAD_START_STEP_MS,
-                valueText = shown,
+    Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+        SettingRow(words.audioHeadStart, words.headStartDescription) {
+            // The slider says the value.
+            BasicText(
+                shown(headStartMs),
+                Modifier.clearAndSetSemantics { },
+                style = body(DsType.text3, LocalDsColors.current.onSurfaceVariant, tabular = true),
             )
         }
+        DsSlider(
+            label = words.audioHeadStart,
+            value = headStartMs,
+            onChange = onHeadStart,
+            max = HEAD_START_MAX_MS,
+            step = HEAD_START_STEP_MS,
+            valueText = shown,
+        )
     }
 }
