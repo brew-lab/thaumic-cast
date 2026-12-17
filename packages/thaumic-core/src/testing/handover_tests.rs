@@ -137,3 +137,37 @@ async fn a_room_taking_over_gets_the_audio_at_the_byte_it_asks_for() {
     })
     .await;
 }
+
+/// Proves: a room taking over the stream has the grouping read again, so
+/// core learns which room leads now even if no event says so.
+#[tokio::test]
+async fn a_room_taking_over_has_the_grouping_read_again() {
+    within("handover refresh", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .codec(AudioCodec::Pcm)
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let feeder = feed(sys.coordinator().get_stream(&stream).expect("the stream"));
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        // The start asks for one of its own.
+        let monitor = sys.services.discovery_service.topology_monitor();
+        monitor.refresh_asked().await;
+        let follower = sys
+            .sessions()
+            .into_iter()
+            .find(|s| s.stream_id == stream && s.role == GroupRole::Slave)
+            .expect("a room that follows")
+            .speaker_ip;
+
+        let url = sys.speaker_uri(&stream);
+        let url = url.replace("x-rincon-mp3radio://", "http://");
+        let _taking_over = fetch(&url, &follower, Some(40 * SECOND)).await;
+
+        monitor.refresh_asked().await;
+        feeder.abort();
+    })
+    .await;
+}

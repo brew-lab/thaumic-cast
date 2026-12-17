@@ -756,3 +756,47 @@ async fn a_late_notify_of_the_handed_on_stream_from_a_taken_coordinator_is_ignor
     })
     .await;
 }
+
+/// Proves: a speaker that lost power, and with it every subscription, is
+/// subscribed to again at the next refresh: for regroups, for what it plays,
+/// and, in a cast, for its own level.
+#[tokio::test]
+async fn a_rebooted_speaker_is_subscribed_to_again() {
+    within("reboot", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let kitchen = sys.ip("Kitchen");
+        let held = || {
+            [
+                SonosService::ZoneGroupTopology,
+                SonosService::AVTransport,
+                SonosService::GroupRenderingControl,
+                SonosService::RenderingControl,
+            ]
+            .map(|service| sys.fake.subscription(&kitchen, service).is_some())
+        };
+        assert_eq!(held(), [true, true, true, false]);
+
+        sys.fake.reboot("Kitchen");
+        assert_eq!(held(), [false; 4]);
+        sys.refresh_topology().await;
+        assert_eq!(held(), [true, true, true, false]);
+
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert_eq!(held(), [true, true, false, true]);
+
+        sys.fake.reboot("Kitchen");
+        sys.refresh_topology().await;
+        assert_eq!(held(), [true, true, false, true]);
+
+        // A new address of our own costs the cast's room nothing either.
+        sys.services.network.set_local_ip("127.0.0.9".to_string());
+        sys.refresh_topology().await;
+        assert_eq!(held(), [true, true, false, true]);
+    })
+    .await;
+}

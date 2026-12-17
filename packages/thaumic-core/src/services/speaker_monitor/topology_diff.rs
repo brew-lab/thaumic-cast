@@ -73,9 +73,8 @@ fn devices_by_uuid(household: &HouseholdTopology) -> HashMap<&str, &HouseholdDev
 ///   know.
 /// - It is reported returned when `prev` had it missing and `next` lists it
 ///   under the same primary.
-/// - Reboots and radio changes are reported for devices in both snapshots.
-///   A `BootSeq` that went down is not a reboot (the device was replaced or
-///   reset), and a field that one snapshot omits is not a change.
+/// - Radio changes are reported for devices in both snapshots. A field that
+///   one snapshot omits is not a change.
 /// - A device is reported vanished when it is listed under `VanishedDevices`
 ///   in `next` and was not in `prev`.
 /// - Joins and leaves are reported only for groups whose coordinator also
@@ -126,15 +125,6 @@ pub fn diff(prev: &HouseholdTopology, next: &HouseholdTopology) -> Vec<MemberCha
         let Some(before) = prev_devices.get(device.uuid.as_str()) else {
             continue;
         };
-        if let (Some(from), Some(to)) = (before.boot_seq, device.boot_seq) {
-            if to > from {
-                changes.push(MemberChange::DeviceRebooted {
-                    uuid: device.uuid.clone(),
-                    from,
-                    to,
-                });
-            }
-        }
         for field in RadioField::ALL {
             let (from, to) = (field.read(&before.radio), field.read(&device.radio));
             if from.is_some() && to.is_some() && from != to {
@@ -231,10 +221,15 @@ pub fn summarize(changes: &[MemberChange]) -> String {
 ///
 /// Holds the previous snapshot and when each missing satellite was first
 /// seen missing, so a return can say how long the satellite was gone.
+///
+/// Reboots are told from each device's highest `BootSeq` so far, not from the
+/// previous snapshot: a device can be out of the household while it restarts,
+/// and a speaker behind the others can still answer with the old number.
 #[derive(Debug, Default)]
 pub struct TopologyDiff {
     prev: Option<HouseholdTopology>,
     missing_since: HashMap<String, Instant>,
+    boot_seqs: HashMap<String, u32>,
 }
 
 impl TopologyDiff {
@@ -259,6 +254,17 @@ impl TopologyDiff {
         }
         let empty = HouseholdTopology::default();
         let mut changes = diff(self.prev.as_ref().unwrap_or(&empty), &next);
+        for device in next.devices() {
+            let Some(to) = device.boot_seq else { continue };
+            let highest = self.boot_seqs.entry(device.uuid.clone()).or_insert(to);
+            if to > *highest {
+                changes.push(MemberChange::DeviceRebooted {
+                    uuid: device.uuid.clone(),
+                    from: std::mem::replace(highest, to),
+                    to,
+                });
+            }
+        }
         for change in &mut changes {
             match change {
                 MemberChange::SatelliteMissing { uuid, .. } => {
@@ -349,25 +355,22 @@ mod tests {
     }
 
     #[test]
-    fn a_bootseq_bump_is_reported_as_a_reboot() {
+    fn a_reboot_is_reported_once_though_an_old_answer_follows() {
         let rebooted = with_device_attr(HT_HOUSEHOLD, HT_SUB_UUID, "BootSeq", "32");
-
-        let changes = diff(&household(HT_HOUSEHOLD), &household(&rebooted));
+        let mut topology = TopologyDiff::new();
+        topology.observe(household(HT_HOUSEHOLD), Instant::now());
 
         assert_eq!(
-            changes,
+            topology.observe(household(&rebooted), Instant::now()),
             vec![MemberChange::DeviceRebooted {
                 uuid: HT_SUB_UUID.to_string(),
                 from: 31,
                 to: 32,
             }]
         );
-    }
-
-    #[test]
-    fn a_bootseq_that_goes_down_is_not_a_reboot() {
-        let reset = with_device_attr(HT_HOUSEHOLD, HT_SUB_UUID, "BootSeq", "1");
-        assert!(diff(&household(HT_HOUSEHOLD), &household(&reset)).is_empty());
+        for xml in [HT_HOUSEHOLD, &rebooted] {
+            assert!(topology.observe(household(xml), Instant::now()).is_empty());
+        }
     }
 
     #[test]
@@ -495,16 +498,31 @@ mod tests {
     }
 
     #[test]
-    fn a_summary_counts_each_kind() {
-        let changes = diff(
-            &household(HT_HOUSEHOLD),
-            &household(&with_device_attr(
-                HT_HOUSEHOLD_LR_MISSING,
-                HT_SUB_UUID,
-                "BootSeq",
-                "32",
-            )),
+    fn a_reboot_is_seen_after_the_device_was_out_of_the_household() {
+        let mut topology = TopologyDiff::new();
+        let mut gone = household(HT_HOUSEHOLD);
+        gone.groups
+            .retain(|g| g.members.iter().all(|m| m.device.uuid != KITCHEN_UUID));
+        let back = with_device_attr(HT_HOUSEHOLD, KITCHEN_UUID, "BootSeq", "58");
+        topology.observe(household(HT_HOUSEHOLD), Instant::now());
+        topology.observe(gone, Instant::now());
+
+        let changes = topology.observe(household(&back), Instant::now());
+
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.kind() == "rebooted" && c.subject_uuid() == KITCHEN_UUID),
+            "{changes:?}"
         );
+    }
+
+    #[test]
+    fn a_summary_counts_each_kind() {
+        let next = with_device_attr(HT_HOUSEHOLD_LR_MISSING, HT_SUB_UUID, "BootSeq", "32");
+        let mut topology = TopologyDiff::new();
+        topology.observe(household(HT_HOUSEHOLD), Instant::now());
+        let changes = topology.observe(household(&next), Instant::now());
 
         assert_eq!(
             summarize(&changes),

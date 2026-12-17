@@ -405,6 +405,10 @@ async fn serve_stream(
         remote_ip,
         connect_burst_ms,
     );
+    if catch_up_ms > 0 {
+        // The room leads the cast's group now; the event saying so can be lost.
+        state.stream_coordinator.refresh_after_handover();
+    }
     let (prefill_frames, rx) = stream_state.subscribe();
 
     log::debug!(

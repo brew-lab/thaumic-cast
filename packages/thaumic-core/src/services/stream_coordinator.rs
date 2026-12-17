@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use bytes::Bytes;
 use parking_lot::Mutex;
@@ -22,7 +23,7 @@ use crate::capture::{AudioSink, AudioSource, BufferFlags, CaptureHandle};
 use crate::context::NetworkContext;
 use crate::error::ThaumicResult;
 use crate::events::{EventEmitter, SpeakerRemovalReason, StreamEvent};
-use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
+use crate::protocol_constants::{HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED};
 use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
@@ -1949,6 +1950,13 @@ impl StreamCoordinator {
         if let Some(stream) = self.get_stream(&session.stream_id) {
             stream.playout.note_stopped(ip);
         }
+    }
+
+    /// Has the household's grouping read again once Sonos has settled the
+    /// handing of a cast's stream from one room to another.
+    pub(crate) fn refresh_after_handover(&self) {
+        self.sync_group
+            .schedule_topology_refresh_in(Duration::from_millis(HANDOVER_SETTLE_MS));
     }
 
     /// The room `speaker_ip` follows in stream `stream_id`, by its session.

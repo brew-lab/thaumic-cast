@@ -952,10 +952,15 @@ impl SyncGroupManager {
     /// accepting a join/unjoin command. A direct SOAP query immediately after
     /// would return stale data.
     pub(crate) fn schedule_topology_refresh(&self) {
+        self.schedule_topology_refresh_in(Duration::from_millis(500));
+    }
+
+    /// Schedules a topology refresh `delay` from now.
+    pub(crate) fn schedule_topology_refresh_in(&self, delay: Duration) {
         if let Some(ref notify) = self.topology_refresh {
             let notify = Arc::clone(notify);
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                tokio::time::sleep(delay).await;
                 notify.notify_one();
             });
         }

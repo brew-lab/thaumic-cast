@@ -232,6 +232,11 @@ pub const MAX_PCM_CONNECT_BURST_MS: u64 = 2000;
 /// asked from 1.0 to 1.5 s behind a leader with a full reserve (2026-12-17).
 pub const HANDOVER_LAG_MS: u64 = 1000;
 
+/// How long after a room takes over its group's stream the grouping is read
+/// again (ms), in case no event tells of it. Sonos hands the stream over
+/// first: its topology events came 0.7 to 1.9 s later (2026-12-18).
+pub const HANDOVER_SETTLE_MS: u64 = 3000;
+
 /// The furthest behind its old leader a room taking over is believed to be
 /// (ms). A group whose reserve has grown, as it does over a pause, hands over
 /// further back than the ring holds (2.9 s seen at a 500 ms head start,

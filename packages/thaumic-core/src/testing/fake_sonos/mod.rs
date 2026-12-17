@@ -216,6 +216,8 @@ struct SpeakerState {
     mute: bool,
     /// Whether the output is fixed (line level): `SetVolume` is refused.
     output_fixed: bool,
+    /// How many times it has started.
+    boot_seq: u32,
     group_volume: u8,
     group_mute: bool,
     /// Task draining the body of the current stream fetch, if one is open.
@@ -262,6 +264,7 @@ impl FakeSpeaker {
                 volume: 25,
                 mute: false,
                 output_fixed: false,
+                boot_seq: 1,
                 group_volume: 25,
                 group_mute: false,
                 fetch: None,
@@ -274,6 +277,10 @@ impl FakeSpeaker {
     /// The address as the crate addresses it: a plain IP string.
     pub fn ip_string(&self) -> String {
         self.ip.to_string()
+    }
+
+    pub fn boot_seq(&self) -> u32 {
+        self.state.lock().boot_seq
     }
 
     pub fn transport_state(&self) -> TransportState {
@@ -1040,6 +1047,17 @@ impl FakeSonosSystem {
         self.vanished
             .lock()
             .insert(self.speaker_named(name).uuid.clone());
+    }
+
+    /// Restarts `name`, as a speaker that lost power: it has forgotten every
+    /// subscription, and its `BootSeq` says so. The rest is left as it was.
+    pub fn reboot(&self, name: &str) {
+        let speaker = self.speaker_named(name);
+        speaker.state.lock().boot_seq += 1;
+        let ip = speaker.ip_string();
+        self.subscriptions
+            .lock()
+            .retain(|_, sub| sub.speaker_ip != ip);
     }
 
     /// Bonds `satellite` to `primary` as a home-theatre satellite: it is

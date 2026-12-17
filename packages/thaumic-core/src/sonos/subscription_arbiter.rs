@@ -68,7 +68,12 @@ impl SubscriptionArbiter {
         for ip in ips {
             self.sync_ips.insert(ip.clone());
         }
+        self.subscribe_rendering(ips, callback_url).await;
+    }
 
+    /// Moves each of `ips`, already marked as in a sync session, from
+    /// GroupRenderingControl to RenderingControl.
+    async fn subscribe_rendering(&self, ips: &[String], callback_url: &str) {
         // Parallelize per-IP GENA operations (per-IP sequence is preserved within each future)
         let futures: Vec<_> = ips
             .iter()
@@ -100,6 +105,14 @@ impl SubscriptionArbiter {
                         ip
                     );
 
+                    // It left the session while this was on its way.
+                    if !self.sync_ips.contains(ip) {
+                        self.gena
+                            .unsubscribe_by_ip_and_service(ip, SonosService::RenderingControl)
+                            .await;
+                        return;
+                    }
+
                     // Unsubscribe from GRC again to close race window.
                     // TopologyMonitor may have re-subscribed between our initial
                     // unsubscribe and the RC subscribe completing.
@@ -111,6 +124,22 @@ impl SubscriptionArbiter {
             .collect();
 
         futures::future::join_all(futures).await;
+    }
+
+    /// Subscribes RenderingControl again for each speaker in a sync session
+    /// that has lost it, or that it could not be made for.
+    ///
+    /// Called by TopologyMonitor during subscription sync.
+    pub async fn ensure_sync_sessions(&self, callback_url: &str) {
+        let lacking: Vec<String> = self
+            .sync_ips
+            .iter()
+            .map(|ip| ip.clone())
+            .filter(|ip| !self.gena.is_subscribed(ip, SonosService::RenderingControl))
+            .collect();
+        if !lacking.is_empty() {
+            self.subscribe_rendering(&lacking, callback_url).await;
+        }
     }
 
     /// Leaves a sync session for a single speaker IP.
