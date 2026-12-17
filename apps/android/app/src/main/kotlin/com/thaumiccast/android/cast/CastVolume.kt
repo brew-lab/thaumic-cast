@@ -84,38 +84,42 @@ internal class LevelTracker(private val clock: () -> Long) {
     }
 
     /**
-     * Mutes ([muted]) or unmutes the room through [send] (the speaker's IP and the state).
+     * Mutes ([muted]) or unmutes the room through [to].
      *
-     * @return false, with nothing sent, when it is not [CastLevel.mutable] or [send] could not
+     * @return false, with nothing sent, when it is not [CastLevel.mutable] or [to] could not
      *   send it.
      */
-    fun setMute(muted: Boolean, send: (String, Boolean) -> Boolean): Boolean {
+    fun setMute(muted: Boolean, to: LevelSender): Boolean {
         if (!level.mutable) return false
-        if (!send(level.ip, muted)) return false
+        if (!to.setMute(level.ip, muted)) return false
         muteSetAt = clock()
         level = level.copy(muted = muted)
         return true
     }
 
     /**
-     * Sets the level to [volume], clamped, through [send] (the speaker's IP and the level).
+     * Sets the level to [volume], clamped, through [to]. A change while muted also unmutes, as
+     * the extension's volume line does, whichever control made it: the app's line, a volume
+     * key, the card's slider or the output switcher.
      *
-     * @return false, with nothing sent, when the level is not [CastLevel.adjustable] or [send]
+     * @return false, with nothing sent, when the level is not [CastLevel.adjustable] or [to]
      *   could not send it.
      */
-    fun set(volume: Int, send: (String, Int) -> Boolean): Boolean {
+    fun set(volume: Int, to: LevelSender): Boolean {
         if (!level.adjustable) return false
         val next = volume.coerceIn(0, CastVolume.MAX)
-        if (!send(level.ip, next)) return false
+        if (!to.setVolume(level.ip, next)) return false
         localSetAt = clock()
         level = level.copy(volume = next)
+        // The level goes first, so the room does not come back at the old one.
+        if (level.muted) setMute(false, to)
         return true
     }
 
     /** Moves the level one [CastVolume.STEP] up ([raise]) or down, as a volume key does. */
-    fun step(raise: Boolean, send: (String, Int) -> Boolean): Boolean {
+    fun step(raise: Boolean, to: LevelSender): Boolean {
         val now = level.volume ?: return false
-        return set(now + if (raise) CastVolume.STEP else -CastVolume.STEP, send)
+        return set(now + if (raise) CastVolume.STEP else -CastVolume.STEP, to)
     }
 
     /** No cast plays any more. */
@@ -159,15 +163,18 @@ object CastVolume {
     val flow: StateFlow<CastLevel> = current.asStateFlow()
 
     /**
-     * Sets the level to [volume] (clamped to 0-[MAX]).
+     * Sets the level to [volume] (clamped to 0-[MAX]), and unmutes a muted room.
      *
      * @return false, with nothing sent, when no room plays, its output is fixed, its level is
      *   not known yet, or there is no connection to send it on.
      */
-    fun set(volume: Int): Boolean = change { tracker.set(volume, it::setVolume) }
+    fun set(volume: Int): Boolean = change { tracker.set(volume, it) }
 
-    /** Moves the level one [STEP] up ([raise]) or down. @return false as for [set]. */
-    fun step(raise: Boolean): Boolean = change { tracker.step(raise, it::setVolume) }
+    /**
+     * Moves the level one [STEP] up ([raise]) or down, and unmutes a muted room.
+     * @return false as for [set].
+     */
+    fun step(raise: Boolean): Boolean = change { tracker.step(raise, it) }
 
     /**
      * Mutes ([muted]) or unmutes the room.
@@ -175,7 +182,10 @@ object CastVolume {
      * @return false, with nothing sent, when no room plays, its output is fixed, or there is no
      *   connection to send it on.
      */
-    fun setMuted(muted: Boolean): Boolean = change { tracker.setMute(muted, it::setMute) }
+    fun setMuted(muted: Boolean): Boolean = change { tracker.setMute(muted, it) }
+
+    /** Mutes the room if it plays unmuted, else unmutes it. @return false as for [setMuted]. */
+    fun toggleMuted(): Boolean = change { tracker.setMute(!tracker.level.muted, it) }
 
     /** Carries changes to core through [next]; null for none. */
     internal fun attach(next: LevelSender?) = synchronized(lock) { sender = next }

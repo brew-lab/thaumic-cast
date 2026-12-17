@@ -33,7 +33,8 @@ import kotlinx.coroutines.launch
  * cast's media card, showing the room, with a Stop button. Its volume is the room's Sonos level
  * ([CastVolume]), so the volume keys (a [CastVolume.STEP] a press) and the volume panel's slider
  * move the room whenever Android gives them to the session: home and lock screen, screen off,
- * and apps that do not claim the keys. Until the level is known, or when the output is fixed,
+ * and apps that do not claim the keys. A key or the panel's mute mutes the room, and a level
+ * change while muted unmutes it, as in the app. Until the level is known, or the output is fixed,
  * the volume is fixed and the keys fall to the phone, as a step from a guess could make the room
  * jump. On Android 11 and up its volume control id is the [SessionId], which pairs the card with the
  * route provider's session, so the card's output chip names the room and opens a switcher
@@ -169,7 +170,10 @@ internal class CastMediaSession(private val context: Context, private val stop: 
             when (direction) {
                 AudioManager.ADJUST_RAISE -> CastVolume.step(raise = true)
                 AudioManager.ADJUST_LOWER -> CastVolume.step(raise = false)
-                // ADJUST_SAME opens the panel; mute is not offered yet.
+                AudioManager.ADJUST_MUTE -> CastVolume.setMuted(true)
+                AudioManager.ADJUST_UNMUTE -> CastVolume.setMuted(false)
+                AudioManager.ADJUST_TOGGLE_MUTE -> CastVolume.toggleMuted()
+                // ADJUST_SAME opens the panel.
             }
         }
     }

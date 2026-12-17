@@ -9,9 +9,17 @@ import org.junit.Test
 class LevelTrackerTest {
     private var now = 0L
     private val sent = mutableListOf<Pair<String, Int>>()
-    private val send: (String, Int) -> Boolean = { ip, level -> sent += ip to level; true }
     private val mutes = mutableListOf<Pair<String, Boolean>>()
-    private val mute: (String, Boolean) -> Boolean = { ip, muted -> mutes += ip to muted; true }
+
+    /** Records what it sends; [works] false refuses everything. */
+    private inner class Sender(private val works: Boolean = true) : LevelSender {
+        override fun setVolume(ip: String, volume: Int): Boolean = works.also { if (it) sent += ip to volume }
+        override fun setMute(ip: String, muted: Boolean): Boolean = works.also { if (it) mutes += ip to muted }
+    }
+
+    private val send = Sender()
+    private val mute = send
+    private val refuse = Sender(works = false)
 
     private fun tracker(ip: String = "10.0.0.2", level: Int? = 20) = LevelTracker { now }.apply {
         track(ip, fixed = false)
@@ -91,7 +99,7 @@ class LevelTrackerTest {
     @Test
     fun `a set that cannot be sent changes nothing`() {
         val t = tracker(level = 20)
-        assertFalse(t.set(40) { _, _ -> false })
+        assertFalse(t.set(40, refuse))
         assertEquals(20, t.level.volume)
     }
 
@@ -152,7 +160,7 @@ class LevelTrackerTest {
     @Test
     fun `a mute that cannot be sent changes nothing`() {
         val t = tracker()
-        assertFalse(t.setMute(true) { _, _ -> false })
+        assertFalse(t.setMute(true, refuse))
         assertFalse(t.level.muted)
     }
 
@@ -162,5 +170,41 @@ class LevelTrackerTest {
         t.heardMute("10.0.0.2", true)
         t.track("10.0.0.3", fixed = false)
         assertFalse(t.level.muted)
+    }
+
+    @Test
+    fun `a level change while muted unmutes, after the level`() {
+        val t = tracker(level = 30)
+        t.heardMute("10.0.0.2", true)
+        assertTrue(t.set(40, send))
+        assertFalse(t.level.muted)
+        assertEquals(listOf("10.0.0.2" to 40), sent)
+        assertEquals(listOf("10.0.0.2" to false), mutes)
+    }
+
+    @Test
+    fun `a volume key while muted unmutes too`() {
+        val t = tracker(level = 30)
+        t.heardMute("10.0.0.2", true)
+        assertTrue(t.step(raise = true, send))
+        assertTrue(t.step(raise = false, send))
+        assertFalse(t.level.muted)
+        assertEquals(listOf("10.0.0.2" to 32, "10.0.0.2" to 30), sent)
+        assertEquals(listOf("10.0.0.2" to false), mutes)
+    }
+
+    @Test
+    fun `a level change while unmuted sends no mute`() {
+        val t = tracker(level = 30)
+        t.set(40, send)
+        assertTrue(mutes.isEmpty())
+    }
+
+    @Test
+    fun `a refused level change leaves the room muted`() {
+        val t = tracker(level = 30)
+        t.heardMute("10.0.0.2", true)
+        assertFalse(t.set(40, refuse))
+        assertTrue(t.level.muted)
     }
 }
