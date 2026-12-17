@@ -82,4 +82,25 @@ class VolumeQueueTest {
         assertNull(queue.answered())
         assertEquals(VolumeCommand("a", 3), queue.offer(VolumeCommand("a", 3)))
     }
+
+    @Test
+    fun `a speaker's mute waits beside its level, and each keeps only its newest value`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 10))
+        queue.offer(VolumeCommand.mute("a", true))
+        queue.offer(VolumeCommand("a", 20))
+        queue.offer(VolumeCommand.mute("a", false))
+        assertEquals(VolumeCommand("a", 0, Setting.MUTE), queue.answered())
+        assertEquals(VolumeCommand("a", 20), queue.answered())
+        assertNull(queue.answered())
+    }
+
+    @Test
+    fun `an ask for mute never replaces a waiting mute`() {
+        val queue = VolumeQueue()
+        queue.offer(VolumeCommand("a", 10))
+        queue.offer(VolumeCommand.mute("a", true))
+        queue.offer(VolumeCommand.mute("a", null))
+        assertEquals(VolumeCommand("a", 1, Setting.MUTE), queue.answered())
+    }
 }

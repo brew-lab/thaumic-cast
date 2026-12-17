@@ -10,6 +10,8 @@ class LevelTrackerTest {
     private var now = 0L
     private val sent = mutableListOf<Pair<String, Int>>()
     private val send: (String, Int) -> Boolean = { ip, level -> sent += ip to level; true }
+    private val mutes = mutableListOf<Pair<String, Boolean>>()
+    private val mute: (String, Boolean) -> Boolean = { ip, muted -> mutes += ip to muted; true }
 
     private fun tracker(ip: String = "10.0.0.2", level: Int? = 20) = LevelTracker { now }.apply {
         track(ip, fixed = false)
@@ -106,5 +108,59 @@ class LevelTrackerTest {
         val t = tracker(level = 20)
         t.clear()
         assertEquals(CastLevel(), t.level)
+    }
+
+    @Test
+    fun `mute is off until heard, and follows the Sonos side`() {
+        val t = tracker()
+        assertFalse(t.level.muted)
+        t.heardMute("10.0.0.2", true)
+        assertTrue(t.level.muted)
+        t.heardMute("10.0.0.9", false)
+        assertTrue(t.level.muted)
+    }
+
+    @Test
+    fun `muting sends and shows at once, before the level is known`() {
+        val t = tracker(level = null)
+        assertTrue(t.setMute(true, mute))
+        assertTrue(t.level.muted)
+        assertEquals(listOf("10.0.0.2" to true), mutes)
+    }
+
+    @Test
+    fun `a mute heard just after a local mute is an echo`() {
+        val t = tracker()
+        t.setMute(true, mute)
+        now += CastVolume.ECHO_MS - 1
+        t.heardMute("10.0.0.2", false)
+        assertTrue(t.level.muted)
+        now += 1
+        t.heardMute("10.0.0.2", false)
+        assertFalse(t.level.muted)
+    }
+
+    @Test
+    fun `a fixed output, or no room, cannot be muted`() {
+        val fixed = tracker()
+        fixed.heard("10.0.0.2", 20, fixed = true)
+        assertFalse(fixed.setMute(true, mute))
+        assertFalse(LevelTracker { now }.setMute(true, mute))
+        assertTrue(mutes.isEmpty())
+    }
+
+    @Test
+    fun `a mute that cannot be sent changes nothing`() {
+        val t = tracker()
+        assertFalse(t.setMute(true) { _, _ -> false })
+        assertFalse(t.level.muted)
+    }
+
+    @Test
+    fun `a new room starts unmuted until heard`() {
+        val t = tracker()
+        t.heardMute("10.0.0.2", true)
+        t.track("10.0.0.3", fixed = false)
+        assertFalse(t.level.muted)
     }
 }

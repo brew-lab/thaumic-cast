@@ -146,7 +146,7 @@ class CaptureService : Service() {
                 val target = room ?: return@post
                 val next = StreamSender(core, target, senderEvents(gen)).also { it.start() }
                 sender = next
-                CastVolume.attach(next::setVolume)
+                CastVolume.attach(next)
             }
         }
     }
@@ -163,6 +163,10 @@ class CaptureService : Service() {
 
         override fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
             main.post { if (gen == generation) CastVolume.heard(ip, volume, fixed) }
+        }
+
+        override fun muteHeard(ip: String, muted: Boolean) {
+            main.post { if (gen == generation) CastVolume.heardMute(ip, muted) }
         }
 
         override fun failed(problem: CastProblem, room: ChosenRoom?) {
