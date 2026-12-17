@@ -1743,19 +1743,21 @@ fn handover_catch_up_ms(
 }
 
 /// The audio to send at once to a room `behind` ms behind the room it takes
-/// over from: that much, and at least the connect burst of `burst_ms`. More
-/// than the ring can hold beyond `jitter_buffer_ms` means the two positions
-/// are not on one clock (a pause leaves a room's clock and its byte count
-/// apart); then, as when `behind` is not known, it is taken to be
-/// [`HANDOVER_LAG_MS`] beyond the burst.
+/// over from: that much, up to what the ring holds beyond `jitter_buffer_ms`,
+/// and at least the connect burst of `burst_ms`. More than
+/// [`MAX_HANDOVER_LAG_MS`] means the two positions are not on one clock (a
+/// pause leaves a room's clock and its byte count apart); then, as when
+/// `behind` is not known, it is taken to be [`HANDOVER_LAG_MS`] beyond the
+/// burst.
 ///
 /// [`HANDOVER_LAG_MS`]: crate::protocol_constants::HANDOVER_LAG_MS
+/// [`MAX_HANDOVER_LAG_MS`]: crate::protocol_constants::MAX_HANDOVER_LAG_MS
 fn catch_up_for(behind: Option<u64>, burst_ms: u64, jitter_buffer_ms: u64) -> u64 {
-    use crate::protocol_constants::{max_catch_up_ms, HANDOVER_LAG_MS};
-    let most = max_catch_up_ms(jitter_buffer_ms);
+    use crate::protocol_constants::{max_catch_up_ms, HANDOVER_LAG_MS, MAX_HANDOVER_LAG_MS};
     behind
-        .filter(|ms| *ms <= most)
-        .unwrap_or((burst_ms + HANDOVER_LAG_MS).min(most))
+        .filter(|ms| *ms <= MAX_HANDOVER_LAG_MS)
+        .unwrap_or(burst_ms + HANDOVER_LAG_MS)
+        .min(max_catch_up_ms(jitter_buffer_ms))
         .max(burst_ms)
 }
 
@@ -2805,6 +2807,8 @@ mod tests {
     fn a_takeover_catches_up_by_what_the_room_is_behind() {
         assert_eq!(catch_up_for(Some(1220), 500, 200), 1220);
         assert_eq!(catch_up_for(Some(120), 500, 200), 500);
+        // More than the ring holds: all it can give.
+        assert_eq!(catch_up_for(Some(2885), 500, 200), 2800);
         // A pause left the two rooms' positions on different clocks.
         assert_eq!(catch_up_for(Some(47_840), 500, 200), 1500);
         assert_eq!(catch_up_for(None, 500, 200), 1500);
