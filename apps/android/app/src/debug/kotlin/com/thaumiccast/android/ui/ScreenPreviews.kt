@@ -34,6 +34,7 @@ private object None : CastActions {
     override fun stop() = Unit
     override fun undo(removed: CastNote.Removed) = Unit
     override fun dismiss() = Unit
+    override fun dismissNote(note: CastNote) = Unit
     override fun dismissEnded() = Unit
     override fun dismissNoReply() = Unit
     override fun allowNetwork() = Unit
@@ -86,6 +87,7 @@ private fun Show(
 )
 @Screen @Composable fun LiveLeft() = Show(cast = live2.copy(note = CastNote.Left(l, LeftReason.SOURCE_CHANGED)), levels = two)
 @Screen @Composable fun LiveJoinFailed() = Show(cast = live2.copy(note = CastNote.JoinFailed(listOf(l))), levels = two)
+@Screen @Composable fun LiveStillPlaying() = Show(cast = live2.copy(note = CastNote.StillPlaying(l)), levels = two)
 @Screen @Composable fun UndoToast() = Show(cast = live2.copy(note = CastNote.Removed(l, 20)), levels = two, add = AddRooms(false, listOf(three[2]), emptyList(), null))
 @Screen @Composable fun ConnNoWifi() = Show(problem = ConnectionProblem.NO_WIFI)
 @Screen @Composable fun ConnUnreachable() = Show(problem = ConnectionProblem.UNREACHABLE)

@@ -12,5 +12,6 @@ feat(android): tidy the main screen to match the extension
 - The room list says when it is still looking, when no speaker answered, and when the phone cannot reach the speakers at all.
 - A cast that did not start says so above Cast. A cast that ended by itself says why in a message at the bottom, as the extension does, and the message goes when you choose a room or close it.
 - "Kitchen left this cast" with Undo is now that same bottom message.
+- The lines under Stop about a room ("Kitchen left this cast", "Kitchen did not join", "Kitchen is still playing") are short and have an X to close them.
 - Settings is a filled button. "Add a room" shows whether its list is open, and its Cancel and Add buttons are in the bottom bar.
 - When adding a speaker by address fails, "Try again" is shown in red.

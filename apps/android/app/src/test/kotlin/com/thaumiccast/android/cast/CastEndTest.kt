@@ -74,7 +74,7 @@ class CastEndTest {
     }
 
     @Test
-    fun `a leaving room's reason is the extension's speaker_removed reason, or other`() {
+    fun `a leaving room's reason is core's playbackStopped reason, or other`() {
         assertEquals(LeftReason.SPEAKER_STOPPED, leftReasonOf("speaker_stopped"))
         assertEquals(LeftReason.CONTINUATION_FAILED, leftReasonOf("continuation_failed"))
         assertEquals(LeftReason.LOST, leftReasonOf("speaker_lost"))
@@ -275,6 +275,22 @@ class CastStateEndedTest {
         CastState.ended(null, emptyList())
         CastState.note(note)
         assertNull(CastState.flow.value.note)
+    }
+
+    @Test
+    fun `a note's X clears that note, and not one that took its place`() {
+        CastState.starting(listOf(office))
+        CastState.rooms(listOf(office, kitchen), emptyList())
+        val left = CastNote.Left(kitchen, LeftReason.LOST)
+        CastState.note(left)
+        CastState.dismissNote(left)
+        assertNull(CastState.flow.value.note)
+        val still = CastNote.StillPlaying(office)
+        CastState.note(left)
+        CastState.note(still)
+        CastState.dismissNote(left)
+        assertEquals(still, CastState.flow.value.note)
+        CastState.ended(null, emptyList())
     }
 
     @Test
