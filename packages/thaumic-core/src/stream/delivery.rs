@@ -618,6 +618,11 @@ impl LoggingStreamGuard {
         }
     }
 
+    /// When the connection's record was made, as its request was served.
+    pub(crate) fn opened_at(&self) -> Instant {
+        self.reference_time
+    }
+
     /// Closes the connection this body is sent on, for `why`, whether or not
     /// its writes are getting through (see [`super::cut`]). Does nothing once
     /// the body has been dropped: the connection may be carrying another
@@ -626,7 +631,8 @@ impl LoggingStreamGuard {
         if self.body_closed() {
             return;
         }
-        if self.link_probe.as_ref().is_some_and(|probe| probe.cut()) {
+        if let Some(probe) = &self.link_probe {
+            probe.cut();
             log::info!(
                 "[Stream] Closing the connection: stream={}, client={} ({})",
                 self.stream_id,

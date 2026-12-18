@@ -292,9 +292,8 @@ impl TestSystemBuilder {
             self.app_info,
         );
         let router = create_router(app_state.clone());
-        let link_registry = Arc::clone(&app_state.link_registry);
         let server = tokio::spawn(async move {
-            crate::api::serve(listener, router, link_registry)
+            crate::api::serve(listener, router)
                 .await
                 .expect("test server");
         });

@@ -1568,12 +1568,24 @@ impl SyncGroupManager {
             self.teardown_speaker(stream_id, speaker_ip, reason).await;
             return;
         }
+        let found_lost = std::time::Instant::now();
         self.arbiter.forget(speaker_ip);
         if let (Some(stream), Ok(ip)) = (
             self.stream_registry.get_stream(stream_id),
             speaker_ip.parse(),
         ) {
-            stream.end_deliveries_to(ip);
+            // Under its start lock, so a start of this stream on it that is
+            // under way (the speaker back, started again by an older client,
+            // which takes no regroup lock) finishes first, and its fetch is
+            // then left alone as newer than the loss. Every holder of a start
+            // lock takes the regroup lock either before it or not at all, and
+            // no caller of this holds this speaker's, so taking it here, under
+            // the regroup lock, cannot deadlock.
+            let _start = self
+                .sessions
+                .lock_speaker_start(stream_id, speaker_ip)
+                .await;
+            stream.end_deliveries_to(ip, found_lost);
         }
         if let Some(session) = self.sessions.get(stream_id, speaker_ip) {
             self.stop_if_it_comes_back(stream_id, speaker_ip, session.stream_url);

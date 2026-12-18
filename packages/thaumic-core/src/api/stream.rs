@@ -19,6 +19,7 @@ use axum::{
     extract::{connect_info::ConnectInfo, Path, RawQuery, State},
     http::{header, HeaderMap, Version},
     response::Response,
+    Extension,
 };
 use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
@@ -32,6 +33,7 @@ use crate::protocol_constants::{APP_NAME, ICY_METAINT};
 use crate::services::speaker_monitor::control::{
     drift_compensation_mode, drift_force_ppm, DriftMode, DRIFT_FORCE_PPM_ENV,
 };
+use crate::stream::link::AcceptedSocket;
 use crate::stream::manager::TimestampedFrame;
 use crate::stream::tap::pcm_header;
 use crate::stream::{
@@ -220,11 +222,23 @@ pub(super) async fn stream_audio(
     Path(id): Path<String>,
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    socket: Option<Extension<AcceptedSocket>>,
     RawQuery(query): RawQuery,
     version: Version,
     headers: HeaderMap,
 ) -> ThaumicResult<Response> {
-    serve_stream(id, None, state, remote_addr, query, version, headers).await
+    let socket = socket.map(|Extension(socket)| socket);
+    serve_stream(
+        id,
+        None,
+        state,
+        remote_addr,
+        socket,
+        query,
+        version,
+        headers,
+    )
+    .await
 }
 
 /// Serves `/stream/{id}/live/{n}.wav`, segment `n` (n ≥ 1) of a PCM cast.
@@ -240,6 +254,7 @@ pub(super) async fn stream_audio_segment(
     Path((id, file)): Path<(String, String)>,
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    socket: Option<Extension<AcceptedSocket>>,
     RawQuery(query): RawQuery,
     version: Version,
     headers: HeaderMap,
@@ -252,6 +267,7 @@ pub(super) async fn stream_audio_segment(
         Some(segment),
         state,
         remote_addr,
+        socket.map(|Extension(socket)| socket),
         query,
         version,
         headers,
@@ -260,12 +276,15 @@ pub(super) async fn stream_audio_segment(
 }
 
 /// Serves one fetch of stream `id`; `segment` is the PCM segment a
-/// `live/{n}.wav` URL asked for, `None` for the stream's own URL.
+/// `live/{n}.wav` URL asked for, `None` for the stream's own URL. `socket` is
+/// the connection it came on, where it was accepted by [`crate::api::serve`].
+#[allow(clippy::too_many_arguments)]
 async fn serve_stream(
     id: String,
     segment: Option<u32>,
     state: AppState,
     remote_addr: SocketAddr,
+    socket: Option<AcceptedSocket>,
     query: Option<String>,
     version: Version,
     headers: HeaderMap,
@@ -296,8 +315,7 @@ async fn serve_stream(
         access,
         remote_ip,
         &id,
-        &state,
-        remote_addr,
+        socket.as_ref(),
         framing,
         response_framing,
         &mut reader_slot,
@@ -420,8 +438,7 @@ async fn serve_stream(
 
     let guard = connection_guard(
         access,
-        &state,
-        remote_addr,
+        socket.as_ref(),
         &stream_state,
         &new_segment,
         pcm_http,
@@ -583,8 +600,7 @@ pub(super) async fn listen_audio(
     let no_segment = None;
     let guard = connection_guard(
         access,
-        &state,
-        remote_addr,
+        None,
         &stream_state,
         &no_segment,
         None,
@@ -933,8 +949,7 @@ fn route_segment(
     access: StreamAccess,
     remote_ip: IpAddr,
     id: &str,
-    state: &AppState,
-    remote_addr: SocketAddr,
+    socket: Option<&AcceptedSocket>,
     framing: BodyFraming,
     response_framing: ResponseFraming,
     reader_slot: &mut Option<StreamReaderSlot>,
@@ -959,7 +974,7 @@ fn route_segment(
                 .route(remote_ip, url_segment, range_start, &layout, |body_bytes| {
                     Arc::new(
                         LoggingStreamGuard::new(id.to_string(), remote_ip)
-                            .with_link_probe(state.link_registry.claim(remote_addr))
+                            .with_link_probe(socket.map(AcceptedSocket::probe))
                             .with_framing(framing)
                             .with_declared_end(Some(DeclaredEnd::new(
                                 body_bytes,
@@ -1057,14 +1072,13 @@ fn route_segment(
 }
 
 /// Guard construction, a phase of [`serve_stream`] that follows
-/// `subscribe()`: claims the connection's link probe, works out where the
+/// `subscribe()`: makes the connection's link probe, works out where the
 /// body's declared end is, and builds the connection's delivery guard with
 /// the first-connection wait it sat through, if any.
 #[allow(clippy::too_many_arguments)]
 fn connection_guard(
     access: StreamAccess,
-    state: &AppState,
-    remote_addr: SocketAddr,
+    socket: Option<&AcceptedSocket>,
     stream_state: &StreamState,
     new_segment: &Option<(SegmentLayout, SegmentStart)>,
     pcm_http: Option<PcmHttpSettings>,
@@ -1080,7 +1094,7 @@ fn connection_guard(
     // unlisted reader would name an address that is not a speaker.
     let link_probe = access
         .tracks_playback()
-        .then(|| state.link_registry.claim(remote_addr))
+        .then(|| socket.map(AcceptedSocket::probe))
         .flatten();
     // A PCM body has an end the speaker reads to, whatever hyper does: the
     // WAV header's length. Near it the speaker going quiet is the end of the
@@ -3092,8 +3106,15 @@ mod tests {
     /// Sends `request` and reads the response head, returning the connection,
     /// the head and whatever body bytes arrived with it.
     async fn request(addr: SocketAddr, request: &str) -> (tokio::net::TcpStream, String, Vec<u8>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut conn = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let (head, body) = send_on(&mut conn, request).await;
+        (conn, head, body)
+    }
+
+    /// Sends `request` on `conn` and reads the response head, returning the
+    /// head and whatever body bytes arrived with it.
+    async fn send_on(conn: &mut tokio::net::TcpStream, request: &str) -> (String, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         conn.write_all(request.as_bytes()).await.expect("send");
         let mut received = Vec::new();
         let mut buf = [0u8; 8192];
@@ -3101,7 +3122,7 @@ mod tests {
             if let Some(end) = received.windows(4).position(|w| w == b"\r\n\r\n") {
                 let body = received.split_off(end + 4);
                 let head = String::from_utf8(received).expect("ascii head");
-                return (conn, head.to_ascii_lowercase(), body);
+                return (head.to_ascii_lowercase(), body);
             }
             let n = conn.read(&mut buf).await.expect("read head");
             assert!(n > 0, "connection closed before the head");
@@ -3147,14 +3168,12 @@ mod tests {
     async fn serve_speaker(stream: std::sync::Weak<StreamState>) -> (SocketAddr, GuardSlot) {
         let slot: GuardSlot = Arc::default();
         let handler_slot = Arc::clone(&slot);
-        let registry = crate::stream::link::TcpLinkRegistry::new();
-        let handler_registry = Arc::clone(&registry);
         let app = axum::Router::new().route(
             "/",
-            axum::routing::get(move |ConnectInfo(peer): ConnectInfo<SocketAddr>| {
+            axum::routing::get(move |socket: Option<Extension<AcceptedSocket>>| {
                 let guard = Arc::new(
                     LoggingStreamGuard::new("s".into(), test_ip())
-                        .with_link_probe(handler_registry.claim(peer)),
+                        .with_link_probe(socket.map(|Extension(s)| s.probe())),
                 );
                 if let Some(stream) = stream.upgrade() {
                     stream.track_delivery(&guard);
@@ -3168,18 +3187,25 @@ mod tests {
             .await
             .expect("bind loopback");
         let addr = listener.local_addr().expect("address");
-        tokio::spawn(crate::api::serve(listener, app, registry));
+        tokio::spawn(crate::api::serve(listener, app));
         (addr, slot)
     }
 
-    /// Opens a fetch of `addr` that is never read again once its head has
-    /// arrived, as a speaker that has vanished, and returns it, with its
-    /// guard once the server's writes to it are stuck.
+    /// Opens a connection to `addr`, sends each of `earlier` on it (requests
+    /// without a body in reply, such as `HEAD`), then a fetch that is never
+    /// read again once its head has arrived, as a speaker that has vanished.
+    /// Returns the connection, with the fetch's guard once the server's
+    /// writes to it are stuck.
     async fn dead_fetch(
         addr: SocketAddr,
         slot: &GuardSlot,
+        earlier: &[&str],
     ) -> (tokio::net::TcpStream, Arc<LoggingStreamGuard>) {
-        let (conn, _, _) = request(addr, "GET / HTTP/1.1\r\nHost: s\r\n\r\n").await;
+        let mut conn = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        for request in earlier {
+            send_on(&mut conn, request).await;
+        }
+        send_on(&mut conn, "GET / HTTP/1.1\r\nHost: s\r\n\r\n").await;
         let guard = Arc::clone(slot.lock().as_ref().expect("the guard"));
         tokio::time::timeout(
             Duration::from_secs(5),
@@ -3208,25 +3234,58 @@ mod tests {
     async fn a_lost_speakers_stuck_connection_is_closed() {
         let state = test_stream_state();
         let (addr, slot) = serve_speaker(Arc::downgrade(&state)).await;
-        let (_conn, guard) = dead_fetch(addr, &slot).await;
+        let (_conn, guard) = dead_fetch(addr, &slot, &[]).await;
         assert_eq!(state.open_deliveries_to(test_ip()).len(), 1);
 
-        state.end_deliveries_to(test_ip());
+        state.end_deliveries_to(test_ip(), Instant::now());
 
         closed_promptly(&guard).await;
         assert!(state.open_deliveries_to(test_ip()).is_empty());
     }
 
+    /// A fetch made after its speaker was found lost is the speaker back
+    /// and started again; it is not closed with the lost one's.
+    #[tokio::test]
+    async fn a_fetch_newer_than_the_loss_is_left_open() {
+        let state = test_stream_state();
+        let (addr, slot) = serve_speaker(Arc::downgrade(&state)).await;
+        let found_lost = Instant::now();
+        let (_conn, guard) = dead_fetch(addr, &slot, &[]).await;
+
+        state.end_deliveries_to(test_ip(), found_lost);
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!guard.body_closed());
+    }
+
+    /// A fetch that is not the first request on its kept-alive connection
+    /// (here after a `HEAD`, which the stream routes answer too) can be
+    /// closed as well: every request gets its connection's socket.
+    #[tokio::test]
+    async fn a_later_fetch_on_a_kept_alive_connection_is_closed_too() {
+        let state = test_stream_state();
+        let (addr, slot) = serve_speaker(Arc::downgrade(&state)).await;
+        let head = "HEAD / HTTP/1.1\r\nHost: s\r\n\r\n";
+        let (_conn, guard) = dead_fetch(addr, &slot, &[head]).await;
+        assert_eq!(state.open_deliveries_to(test_ip()).len(), 1);
+
+        state.end_deliveries_to(test_ip(), Instant::now());
+
+        closed_promptly(&guard).await;
+    }
+
     /// A stream that ends while its write to a speaker is stuck closes that
     /// connection once the grace for a body to finish has passed, and not
-    /// before.
+    /// before, even when the stream is dropped on a thread with no runtime.
     #[tokio::test]
     async fn a_stream_that_ends_closes_a_connection_left_stuck() {
         let state = test_stream_state();
         let (addr, slot) = serve_speaker(Arc::downgrade(&state)).await;
-        let (_conn, guard) = dead_fetch(addr, &slot).await;
+        let (_conn, guard) = dead_fetch(addr, &slot, &[]).await;
 
-        drop(state);
+        std::thread::spawn(move || drop(state))
+            .join()
+            .expect("dropped");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!guard.body_closed(), "closed before the grace was up");
         tokio::time::pause();
@@ -3791,15 +3850,13 @@ mod tests {
         let mut peer =
             std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("connect");
         let (mut accepted, _) = listener.accept().expect("accept");
-        let registry = crate::stream::link::TcpLinkRegistry::new();
-        let peer_addr = accepted.peer_addr().unwrap();
-        registry.register(peer_addr, accepted.as_raw_fd() as u64, None);
+        let socket = AcceptedSocket::new(accepted.as_raw_fd() as u64, Arc::default());
         // Framed as a PCM connection is with no switch set.
         let framing =
             ResponseFraming::new(Version::HTTP_11, Some(&PcmHttpSettings::default())).framing;
         assert_eq!(framing, BodyFraming::Chunked);
         let guard = LoggingStreamGuard::new("s".into(), test_ip())
-            .with_link_probe(registry.claim(peer_addr))
+            .with_link_probe(Some(socket.probe()))
             .with_framing(framing);
 
         // 1000 frames handed over, framed and written as hyper would, and read.
