@@ -11,7 +11,7 @@
 //! are driven explicitly through [`TestSystem::refresh_topology`], which runs
 //! the same quick-refresh path the monitor uses for manual refreshes.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -292,13 +292,11 @@ impl TestSystemBuilder {
             self.app_info,
         );
         let router = create_router(app_state.clone());
+        let link_registry = Arc::clone(&app_state.link_registry);
         let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-            .expect("test server");
+            crate::api::serve(listener, router, link_registry)
+                .await
+                .expect("test server");
         });
 
         let (events, collector) = EventLog::start(services.broadcast_tx.subscribe());

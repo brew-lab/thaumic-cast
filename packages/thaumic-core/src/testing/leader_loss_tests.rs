@@ -8,6 +8,8 @@
 //! monitor running, so a leader is noticed after its real poll cadence: a
 //! few seconds per test.
 
+use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -17,6 +19,7 @@ use crate::events::SpeakerRemovalReason;
 use crate::services::GroupRole;
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
+use crate::stream::{AudioCodec, AudioFormat, LoggingStreamGuard};
 
 use super::fake_sonos::Failure;
 use super::harness::{within, TestSystem};
@@ -35,22 +38,24 @@ const LEFT_ALONE_FOR: Duration = Duration::from_secs(8);
 const UNPOLLED_FOR: Duration = Duration::from_secs(6);
 
 /// A household of Kitchen and Office with the speaker monitor running, and
-/// a stream fed with audio, so the speaker fetching it is polled.
-async fn monitored_stream() -> (TestSystem, String) {
+/// a stream of `codec` fed with audio, so the speaker fetching it is polled.
+async fn monitored_stream(codec: AudioCodec) -> (TestSystem, String) {
     let sys = TestSystem::builder()
         .speakers(["Kitchen", "Office"])
         .soap_timeout(Duration::from_secs(1))
+        .codec(codec)
         .build()
         .await;
     sys.services.speaker_monitor.start();
     let stream = sys.new_stream();
     let state = sys.coordinator().get_stream(&stream).expect("the stream");
+    let frame = Bytes::from(vec![0; AudioFormat::default().frame_bytes(20)]);
     // Ends with the test's runtime.
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(20));
         loop {
             tick.tick().await;
-            state.push_frame(Bytes::from_static(&[0; 256]));
+            state.push_frame(frame.clone());
         }
     });
     (sys, stream)
@@ -59,7 +64,12 @@ async fn monitored_stream() -> (TestSystem, String) {
 /// Kitchen leading Office in a cast to both, started the way a current
 /// client starts one, with the speaker monitor polling Kitchen.
 async fn cast_to_kitchen_and_office() -> (TestSystem, String) {
-    let (sys, stream) = monitored_stream().await;
+    cast_of_kitchen_and_office(AudioCodec::Aac).await
+}
+
+/// [`cast_to_kitchen_and_office`], of `codec`.
+async fn cast_of_kitchen_and_office(codec: AudioCodec) -> (TestSystem, String) {
+    let (sys, stream) = monitored_stream(codec).await;
     let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
     assert!(results.iter().all(|r| r.success), "{results:?}");
     assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
@@ -149,8 +159,67 @@ async fn a_cast_whose_leader_is_unplugged_plays_on_in_the_other_room() {
     assert_eq!(leader(&sys, &stream).as_deref(), Some("Office"));
 }
 
+/// How soon after its speaker is found lost a stream's connection to it is
+/// closed: at once, give or take the hand-on's own steps.
+const CLOSED_WITHIN: Duration = Duration::from_secs(1);
+
+/// Longest the server's writes to a fetch no longer read take to get stuck:
+/// the speaker's receive window, the kernel's send buffer and hyper's own
+/// buffer filling at the stream's rate.
+const STUCK_WITHIN: Duration = Duration::from_secs(60);
+
+/// Makes `name` stop reading its fetch of `stream`, as a speaker unplugged
+/// does, and waits until the server's writes to it are stuck, so only
+/// closing the connection can end it. Returns the fetch's record.
+async fn stuck_fetch(sys: &TestSystem, stream: &str, name: &str) -> Arc<LoggingStreamGuard> {
+    let ip: IpAddr = sys.ip(name).parse().expect("an address");
+    let state = sys.coordinator().get_stream(stream).expect("the stream");
+    let mut open = state.open_deliveries_to(ip);
+    assert_eq!(open.len(), 1, "one open fetch");
+    let fetch = open.remove(0);
+    sys.fake.stop_reading(name);
+    tokio::time::timeout(STUCK_WITHIN, fetch.stuck_for(Duration::from_millis(500)))
+        .await
+        .expect("the writes to a fetch no longer read get stuck");
+    fetch
+}
+
+/// Waits up to [`CLOSED_WITHIN`] for the server to drop the body of `fetch`.
+async fn closed_promptly(fetch: &LoggingStreamGuard) {
+    eventually(
+        CLOSED_WITHIN,
+        "the lost speaker's connection closed",
+        || fetch.body_closed(),
+    )
+    .await;
+}
+
+/// Proves: a leader unplugged mid-cast, whose stream fetch the server can no
+/// longer write to, has that connection closed and its PCM playout dropped
+/// once it is found lost, rather than left open, the playout taking audio
+/// for nobody, until TCP gives up on the connection many minutes later.
+#[tokio::test]
+async fn a_lost_leaders_stuck_stream_connection_is_closed() {
+    let (sys, stream) = cast_of_kitchen_and_office(AudioCodec::Pcm).await;
+    let kitchen: IpAddr = sys.ip("Kitchen").parse().expect("an address");
+    let state = sys.coordinator().get_stream(&stream).expect("the stream");
+    assert!(state.playout.get(kitchen).is_some());
+    let fetch = stuck_fetch(&sys, &stream, "Kitchen").await;
+
+    sys.fake.unplug("Kitchen");
+    eventually(NOTICED_WITHIN, "the hand-on", || {
+        leader(&sys, &stream).as_deref() == Some("Office")
+    })
+    .await;
+
+    closed_promptly(&fetch).await;
+    assert!(state.playout.get(kitchen).is_none());
+    let office = sys.ip("Office").parse().expect("an address");
+    assert_eq!(state.open_deliveries_to(office).len(), 1);
+}
+
 /// Proves: a leader lost from its cast is no longer polled by the speaker
-/// monitor, though its stream fetch is still open, as a room a client
+/// monitor, though it never closed its stream fetch, as a room a client
 /// removes is not. Once back, it is asked nothing about its position: its
 /// come-back check never gets past its first question, which it is made
 /// never to answer, so any position asked of it is a poll.
@@ -211,7 +280,7 @@ async fn a_phone_off_its_network_does_nothing() {
 
 /// A cast to Kitchen alone, with the speaker monitor polling it.
 async fn cast_to_kitchen() -> (TestSystem, String) {
-    let (sys, stream) = monitored_stream().await;
+    let (sys, stream) = monitored_stream(AudioCodec::Aac).await;
     let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
     assert!(results.iter().all(|r| r.success), "{results:?}");
     let kitchen = sys.ip("Kitchen");
@@ -223,11 +292,13 @@ async fn cast_to_kitchen() -> (TestSystem, String) {
 
 /// Proves: a cast to one room whose speaker is unplugged, while another
 /// speaker of the household answers, ends: clients hear the room stopped
-/// with `speaker_lost`, the stream ends, and Kitchen is sent nothing.
+/// with `speaker_lost`, the stream ends, Kitchen is sent nothing, and its
+/// stream connection, no longer read, is closed.
 #[tokio::test]
 async fn a_one_room_cast_whose_speaker_is_unplugged_ends() {
     let (sys, stream) = cast_to_kitchen().await;
     let kitchen = sys.ip("Kitchen");
+    let fetch = stuck_fetch(&sys, &stream, "Kitchen").await;
     let from = sys.fake.next_seq();
 
     sys.fake.unplug("Kitchen");
@@ -236,6 +307,8 @@ async fn a_one_room_cast_whose_speaker_is_unplugged_ends() {
         sys.coordinator().get_stream(&stream).is_none()
     })
     .await;
+    // Closed with the speaker, not left to the stream's end.
+    closed_promptly(&fetch).await;
     assert_eq!(
         stopped_for(&sys, "Kitchen"),
         [Some(SpeakerRemovalReason::SpeakerLost)]

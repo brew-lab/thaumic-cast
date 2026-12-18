@@ -599,9 +599,41 @@ impl LoggingStreamGuard {
     }
 
     /// Whether the response body has been dropped.
-    #[cfg(test)]
     pub(crate) fn body_closed(&self) -> bool {
         self.body_closed.load(Ordering::Acquire)
+    }
+
+    /// Waits until nothing more has been handed to the connection for
+    /// `quiet`, as once writes to a peer that reads nothing are stuck.
+    #[cfg(test)]
+    pub(crate) async fn stuck_for(&self, quiet: std::time::Duration) {
+        let mut sent = self.wire_bytes();
+        loop {
+            tokio::time::sleep(quiet).await;
+            let now = self.wire_bytes();
+            if now == sent {
+                return;
+            }
+            sent = now;
+        }
+    }
+
+    /// Closes the connection this body is sent on, for `why`, whether or not
+    /// its writes are getting through (see [`super::cut`]). Does nothing once
+    /// the body has been dropped: the connection may be carrying another
+    /// response by then.
+    pub(crate) fn close_connection(&self, why: &str) {
+        if self.body_closed() {
+            return;
+        }
+        if self.link_probe.as_ref().is_some_and(|probe| probe.cut()) {
+            log::info!(
+                "[Stream] Closing the connection: stream={}, client={} ({})",
+                self.stream_id,
+                self.client_ip,
+                why
+            );
+        }
     }
 
     /// Attaches the TCP statistics probe for the client's connection, whose

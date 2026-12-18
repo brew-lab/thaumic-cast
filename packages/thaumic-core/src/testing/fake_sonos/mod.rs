@@ -249,6 +249,10 @@ pub(crate) struct FakeSpeaker {
     /// Cancelled to unplug it (see [`FakeSonosSystem::unplug`]); replaced
     /// when it is plugged in again.
     plug: Mutex<CancellationToken>,
+    /// Cancelled once its stream fetch is read no more (see
+    /// [`FakeSonosSystem::stop_reading`]); replaced when it is plugged in
+    /// again.
+    deaf: Mutex<CancellationToken>,
 }
 
 impl FakeSpeaker {
@@ -284,6 +288,7 @@ impl FakeSpeaker {
             }),
             fetcher,
             plug: Mutex::new(CancellationToken::new()),
+            deaf: Mutex::new(CancellationToken::new()),
         }
     }
 
@@ -426,9 +431,16 @@ impl FakeSpeaker {
         system: SystemHandle,
         mut response: reqwest::Response,
     ) {
+        let deaf = self.deaf.lock().clone();
         loop {
             loop {
-                match response.chunk().await {
+                let chunk = tokio::select! {
+                    chunk = response.chunk() => chunk,
+                    // Nothing reads the connection again, and nothing
+                    // closes it.
+                    () = deaf.cancelled() => std::future::pending().await,
+                };
+                match chunk {
                     Ok(Some(_)) => {}
                     Ok(None) => break,
                     // The connection broke: not the end of the track.
@@ -1115,10 +1127,18 @@ impl FakeSonosSystem {
     /// refused at once (a connect error, as a speaker switched off gives
     /// after the client's connect timeout), its idle connections are closed,
     /// and a request on one still open is never answered. Nothing it was
-    /// sent is recorded. Its own stream fetch is left open, as an unplugged
-    /// speaker's connection is never closed from its end.
+    /// sent is recorded. Its own stream fetch is left open but read no more,
+    /// as an unplugged speaker's connection is never closed from its end.
     pub fn unplug(&self, name: &str) {
+        self.stop_reading(name);
         self.speaker_named(name).plug.lock().cancel();
+    }
+
+    /// Makes `name` stop reading its stream fetch, as a speaker does the
+    /// moment it is unplugged, though it still answers: so a test can see
+    /// the server's writes to it stuck before it is found lost.
+    pub fn stop_reading(&self, name: &str) {
+        self.speaker_named(name).deaf.lock().cancel();
     }
 
     /// Plugs `name` back in after [`Self::unplug`]: it listens and answers
@@ -1134,6 +1154,7 @@ impl FakeSonosSystem {
             }
         };
         *speaker.plug.lock() = CancellationToken::new();
+        *speaker.deaf.lock() = CancellationToken::new();
         self.serve(speaker, listener);
     }
 

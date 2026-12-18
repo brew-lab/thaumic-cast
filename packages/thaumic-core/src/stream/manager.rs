@@ -5,12 +5,12 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::state::StreamingConfig;
-use crate::stream::{AudioFormat, ConnectionTap};
+use crate::stream::{AudioFormat, ConnectionTap, LoggingStreamGuard};
 
 pub use super::codec::{AudioCodec, CleanupOrder};
 
@@ -299,7 +299,17 @@ pub struct StreamState {
     /// Each speaker's PCM playout, carried across its segment connections
     /// (see [`crate::stream::playout`]).
     pub playout: Arc<super::playout::PlayoutRegistry>,
+    /// The connections speakers fetch this stream on, to be closed from this
+    /// end (see [`crate::stream::cut`]), held weakly: each is its body's.
+    deliveries: parking_lot::Mutex<Vec<Weak<LoggingStreamGuard>>>,
 }
+
+/// How long after a stream ends the bodies still sending it are left to
+/// finish before their connections are closed. A body that is polled ends
+/// once it has played out its smoothing queue, at most a second; one still
+/// open after this is blocked on a speaker that is not reading, which the
+/// stream ending can never reach (see [`crate::stream::cut`]).
+pub const STREAM_END_GRACE: Duration = Duration::from_secs(5);
 
 impl StreamState {
     /// Creates a new StreamState instance.
@@ -350,7 +360,51 @@ impl StreamState {
             unlisted_reported: parking_lot::Mutex::new(std::collections::HashSet::new()),
             ingest_gap_notices: super::ingest_gaps::IngestGapLimiter::default(),
             playout: Arc::default(),
+            deliveries: parking_lot::Mutex::default(),
         }
+    }
+
+    /// Records the speaker connection `guard` is the record of, so it is
+    /// closed if core gives up on its speaker (see
+    /// [`Self::end_deliveries_to`]) or the stream ends under it (see
+    /// [`STREAM_END_GRACE`]).
+    pub fn track_delivery(&self, guard: &Arc<LoggingStreamGuard>) {
+        let mut deliveries = self.deliveries.lock();
+        deliveries.retain(|delivery| delivery.strong_count() > 0);
+        deliveries.push(Arc::downgrade(guard));
+    }
+
+    /// Ends what this stream still sends to the speaker at `ip`, which core
+    /// has given up on: closes its connections, which a speaker that has
+    /// vanished never closes itself, and drops its playout, which would
+    /// otherwise keep taking audio for it.
+    pub fn end_deliveries_to(&self, ip: IpAddr) {
+        for guard in self.deliveries_to(ip) {
+            guard.close_connection("its speaker is lost");
+        }
+        if let Some(chain) = self.playout.get(ip) {
+            chain.retire("speaker_lost");
+        }
+    }
+
+    /// The records of the tracked connections to `ip` still alive.
+    fn deliveries_to(&self, ip: IpAddr) -> Vec<Arc<LoggingStreamGuard>> {
+        let ip = ip.to_canonical();
+        self.deliveries
+            .lock()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|guard| guard.client_ip.to_canonical() == ip)
+            .collect()
+    }
+
+    /// The records of the connections to `ip` this stream's bodies are
+    /// still open on.
+    #[cfg(test)]
+    pub(crate) fn open_deliveries_to(&self, ip: IpAddr) -> Vec<Arc<LoggingStreamGuard>> {
+        let mut open = self.deliveries_to(ip);
+        open.retain(|guard| !guard.body_closed());
+        open
     }
 
     /// Claims one of this stream's unlisted-reader slots.
@@ -528,6 +582,24 @@ impl Drop for StreamState {
             "[Stream] {} broadcast sender dropped (channel closing)",
             self.id
         );
+        let deliveries = std::mem::take(self.deliveries.get_mut());
+        if deliveries.is_empty() {
+            return;
+        }
+        let close_stuck = move || {
+            for guard in deliveries.iter().filter_map(Weak::upgrade) {
+                guard.close_connection("its stream ended and it did not finish");
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    tokio::time::sleep(STREAM_END_GRACE).await;
+                    close_stuck();
+                });
+            }
+            Err(_) => close_stuck(),
+        }
     }
 }
 

@@ -142,8 +142,9 @@ const JOIN_RETRY_SETTLE: Duration = Duration::from_secs(1);
 /// How often the leader's transport state is looked at while waiting.
 const JOIN_RETRY_POLL: Duration = Duration::from_millis(100);
 
-/// How often a lost speaker is asked whether it is back (see
-/// [`SyncGroupManager::stop_if_it_comes_back`]).
+/// How long after asking a lost speaker whether it is back it is asked again
+/// (see [`SyncGroupManager::stop_if_it_comes_back`]). One still away takes
+/// its connect timeout to fail each time, so it is asked about every 9 s.
 const COME_BACK_CHECK: Duration = Duration::from_secs(5);
 
 /// A room joining a cast's Sonos group (see
@@ -1552,8 +1553,10 @@ impl SyncGroupManager {
     /// Ends the session of a cast's old coordinator, as
     /// [`Self::teardown_speaker`] does. One that is `lost` (it does not
     /// answer) is sent nothing: its subscriptions are dropped here only (see
-    /// [`SubscriptionArbiter::forget`]), and it is watched in case it comes
-    /// back (see [`Self::stop_if_it_comes_back`]).
+    /// [`SubscriptionArbiter::forget`]), what the stream still sends it is
+    /// ended from this end (see [`crate::stream::StreamState::end_deliveries_to`]),
+    /// and it is watched in case it comes back (see
+    /// [`Self::stop_if_it_comes_back`]).
     async fn end_speaker(
         &self,
         stream_id: &str,
@@ -1566,6 +1569,12 @@ impl SyncGroupManager {
             return;
         }
         self.arbiter.forget(speaker_ip);
+        if let (Some(stream), Ok(ip)) = (
+            self.stream_registry.get_stream(stream_id),
+            speaker_ip.parse(),
+        ) {
+            stream.end_deliveries_to(ip);
+        }
         if let Some(session) = self.sessions.get(stream_id, speaker_ip) {
             self.stop_if_it_comes_back(stream_id, speaker_ip, session.stream_url);
         }
@@ -1628,13 +1637,16 @@ impl SyncGroupManager {
 
     /// Stops a lost speaker that comes back still playing `stream_id`.
     ///
-    /// One cut off from the network rather than unplugged may keep its
-    /// connection to the stream and play it again once it is back, alone
-    /// and out of step with the rooms that carried on, with no session for
-    /// anything to stop it by. So it is asked every [`COME_BACK_CHECK`]
-    /// while the stream lasts and it is in no cast, and once it answers it
-    /// is stopped if it is playing this stream. Under its start lock, so a
-    /// start of this stream on it meanwhile is not undone.
+    /// One cut off from the network rather than unplugged still has the
+    /// stream as its current item, and may play it again once it is back,
+    /// alone and out of step with the rooms that carried on, with no session
+    /// for anything to stop it by. So while the stream lasts and it is in
+    /// no cast it is asked whether it is back, [`COME_BACK_CHECK`] after
+    /// each time it did not answer (each takes up to
+    /// [`crate::protocol_constants::SPEAKER_CONNECT_TIMEOUT_SECS`] to fail,
+    /// so about every 9 s), and once it answers it is stopped if it is
+    /// playing this stream. Under its start lock, so a start of this stream
+    /// on it meanwhile is not undone.
     fn stop_if_it_comes_back(&self, stream_id: &str, speaker_ip: &str, stream_url: String) {
         let sonos = Arc::clone(&self.sonos);
         let sessions = Arc::clone(&self.sessions);
