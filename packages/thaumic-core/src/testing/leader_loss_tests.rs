@@ -218,6 +218,29 @@ async fn a_lost_leaders_stuck_stream_connection_is_closed() {
     assert_eq!(state.open_deliveries_to(office).len(), 1);
 }
 
+/// Proves: the hand-on does not wait for the lost leader's start lock, which
+/// a SOAP call to it running to its timeout can hold: Office takes the cast
+/// while the lock is held, and Kitchen's stuck connection is closed once it
+/// is free.
+#[tokio::test]
+async fn a_held_start_lock_on_the_lost_leader_does_not_delay_the_hand_on() {
+    let (sys, stream) = cast_of_kitchen_and_office(AudioCodec::Pcm).await;
+    let fetch = stuck_fetch(&sys, &stream, "Kitchen").await;
+    let store = Arc::clone(sys.coordinator().session_store());
+    let kitchen = sys.ip("Kitchen");
+    let start = store.lock_speaker_start(&stream, &kitchen).await;
+
+    sys.fake.unplug("Kitchen");
+    eventually(NOTICED_WITHIN, "the hand-on", || {
+        leader(&sys, &stream).as_deref() == Some("Office")
+    })
+    .await;
+    assert!(!fetch.body_closed(), "closed without the start lock");
+
+    drop(start);
+    closed_promptly(&fetch).await;
+}
+
 /// Proves: a leader lost from its cast is no longer polled by the speaker
 /// monitor, though it never closed its stream fetch, as a room a client
 /// removes is not. Once back, it is asked nothing about its position: its

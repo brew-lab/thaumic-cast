@@ -732,6 +732,12 @@ impl StreamCoordinator {
         self.sessions.remove(stream_id, speaker_ip);
     }
 
+    /// The playback session store, for a test to hold a speaker's start lock.
+    #[cfg(test)]
+    pub(crate) fn session_store(&self) -> &Arc<PlaybackSessionStore> {
+        &self.sessions
+    }
+
     /// Creates a new audio stream with the specified output codec.
     ///
     /// # Arguments
