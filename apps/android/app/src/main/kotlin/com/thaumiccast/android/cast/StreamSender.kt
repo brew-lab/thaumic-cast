@@ -681,6 +681,7 @@ internal fun leftReasonOf(reason: String): LeftReason? = when (reason) {
     "speaker_stopped" -> LeftReason.SPEAKER_STOPPED
     "speaker_taken_over" -> LeftReason.TAKEN_OVER
     "continuation_failed" -> LeftReason.CONTINUATION_FAILED
+    "speaker_lost" -> LeftReason.LOST
     "user_removed" -> null
     else -> LeftReason.OTHER
 }

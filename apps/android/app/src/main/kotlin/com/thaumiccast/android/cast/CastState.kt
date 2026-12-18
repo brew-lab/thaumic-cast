@@ -55,6 +55,9 @@ enum class LeftReason {
     /** It did not take up the next stretch of the cast (`continuation_failed`). */
     CONTINUATION_FAILED,
 
+    /** It stopped answering, and another room took the cast on (`speaker_lost`). */
+    LOST,
+
     /**
      * Any other reason (`playback_stopped` among them): the extension's words for it name the
      * extension, so the screen says only that the room left.

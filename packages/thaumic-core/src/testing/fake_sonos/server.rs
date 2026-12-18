@@ -38,6 +38,10 @@ pub(super) fn router(system: SystemHandle, speaker: Arc<FakeSpeaker>) -> Router 
 }
 
 async fn handle(State(ctx): State<Ctx>, request: Request) -> Response {
+    // Unplugged: a request on a connection made before then goes unanswered.
+    if ctx.speaker.is_unplugged() {
+        std::future::pending::<()>().await;
+    }
     let Some(system) = ctx.system.upgrade() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };

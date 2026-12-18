@@ -12,6 +12,8 @@ import { TransportStateSchema, ZoneGroupSchema } from './sonos.js';
  * - `user_removed`: User explicitly removed the speaker via UI
  * - `continuation_failed`: A long PCM cast could not be moved on to its next segment
  *   (the speaker would not start it), so it ended there
+ * - `speaker_lost`: The cast's leading speaker stopped answering, so another room of the cast
+ *   took it on
  */
 export const SpeakerRemovalReasonSchema = z.enum([
   'source_changed',
@@ -20,6 +22,7 @@ export const SpeakerRemovalReasonSchema = z.enum([
   'speaker_taken_over',
   'user_removed',
   'continuation_failed',
+  'speaker_lost',
 ]);
 export type SpeakerRemovalReason = z.infer<typeof SpeakerRemovalReasonSchema>;
 

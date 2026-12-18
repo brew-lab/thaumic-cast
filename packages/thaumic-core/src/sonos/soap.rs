@@ -88,6 +88,14 @@ impl SoapError {
             _ => false,
         }
     }
+
+    /// Whether the speaker never took the connection: nothing was sent to
+    /// it, and nothing it did can be told from the error. A speaker that is
+    /// switched off or unplugged answers this way; a slow one does not.
+    #[must_use]
+    pub fn never_connected(&self) -> bool {
+        matches!(self, SoapError::Http(e) if e.is_connect())
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

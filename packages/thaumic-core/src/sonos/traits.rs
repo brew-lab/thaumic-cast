@@ -113,6 +113,15 @@ pub trait SonosPlayback: Send + Sync {
     /// * `ip` - IP address of the Sonos speaker (coordinator for grouped speakers)
     async fn get_transport_info(&self, ip: &str) -> SoapResult<TransportState>;
 
+    /// Sends a speaker one request only to see whether it answers, with the
+    /// HTTP client's own timeouts: a speaker that cannot be reached fails
+    /// with an error for which [`crate::sonos::soap::SoapError::never_connected`]
+    /// holds.
+    ///
+    /// # Arguments
+    /// * `ip` - IP address of the Sonos speaker
+    async fn probe(&self, ip: &str) -> SoapResult<()>;
+
     /// Joins a speaker to a coordinator for synchronized playback.
     ///
     /// This sets the speaker's AVTransport URI to point to the coordinator using

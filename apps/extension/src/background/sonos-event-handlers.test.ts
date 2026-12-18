@@ -309,6 +309,31 @@ describe('stream events for this client’s own cast', () => {
     });
   });
 
+  it('should keep the cast with its own reason when its lost leader is handed on', async () => {
+    const lost = freshIp();
+    const kept = freshIp();
+    registerOwnCast(1, 'own-stream', [lost, kept]);
+    notifications.length = 0;
+
+    await handleSonosEvent(
+      streamEvent({
+        type: 'playbackStopped',
+        streamId: 'own-stream',
+        speakerIp: lost,
+        reason: 'speaker_lost',
+      }),
+    );
+
+    expect(getSession(1)?.speakerIps).toEqual([kept]);
+    expect(broker.stoppedTabs).toEqual([]);
+    expect(notifications).toContainEqual({
+      type: 'SPEAKER_REMOVED',
+      tabId: 1,
+      speakerIp: lost,
+      reason: 'speaker_lost',
+    });
+  });
+
   it('should degrade a reason this build does not know to playback_stopped', async () => {
     const speakerIp = freshIp();
     registerOwnCast(1, 'own-stream', [speakerIp, freshIp()]);

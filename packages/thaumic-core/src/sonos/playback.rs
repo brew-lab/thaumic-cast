@@ -297,6 +297,30 @@ pub async fn get_position_info(client: &Client, ip: &str, port: u16) -> SoapResu
     })
 }
 
+/// Asks a speaker for its transport state (`GetTransportInfo`) only to see
+/// whether it answers, as one request with the HTTP client's own timeouts.
+///
+/// Unlike [`get_transport_info`] it does not give up early, so a speaker
+/// that cannot be reached fails with the client's connect timeout and the
+/// error says so (see [`SoapError::never_connected`]).
+///
+/// # Arguments
+/// * `client` - The HTTP client to use for the request
+/// * `ip` - IP address of the Sonos speaker
+/// * `port` - TCP port the speaker's UPnP services listen on (1400 on real hardware)
+pub async fn probe(client: &Client, ip: &str, port: u16) -> SoapResult<()> {
+    soap_request(
+        client,
+        ip,
+        port,
+        SonosService::AVTransport,
+        "GetTransportInfo",
+        &[("InstanceID", "0")],
+    )
+    .await
+    .map(drop)
+}
+
 /// Gets a speaker's current transport state.
 ///
 /// Used by the speaker monitor as a fallback when the GENA-reported state

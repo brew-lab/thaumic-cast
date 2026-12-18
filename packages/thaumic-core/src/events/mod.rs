@@ -29,6 +29,8 @@ use serde::{Deserialize, Serialize};
 /// - `SpeakerTakenOver`: Another cast client started its own stream on this speaker
 /// - `ContinuationFailed`: A long PCM cast could not be moved on to its next
 ///   segment (the speaker would not start it), so it ended there
+/// - `SpeakerLost`: The cast's leading speaker stopped answering while other
+///   rooms did, so another room took the cast on
 ///
 /// Wire strings are snake_case and are part of the client protocol: never
 /// rename an existing variant.
@@ -41,6 +43,7 @@ pub enum SpeakerRemovalReason {
     UserRemoved,
     SpeakerTakenOver,
     ContinuationFailed,
+    SpeakerLost,
 }
 
 /// Events broadcast to clients.
@@ -583,6 +586,7 @@ mod tests {
             wire(SpeakerRemovalReason::ContinuationFailed),
             "\"continuation_failed\""
         );
+        assert_eq!(wire(SpeakerRemovalReason::SpeakerLost), "\"speaker_lost\"");
     }
 
     /// The latency event's shape is protocol, shared with the extension's

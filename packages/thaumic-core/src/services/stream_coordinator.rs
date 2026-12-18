@@ -44,6 +44,7 @@ use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, JoinedRoom, SyncG
 use super::volume_router::VolumeRouter;
 
 mod continuation;
+mod leader_loss;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // StreamSinkBridge — Float32 → PCM16 conversion for capture sources
@@ -2416,6 +2417,9 @@ mod tests {
             }
             async fn get_transport_info(&self, _: &str) -> SoapResult<TransportState> {
                 Ok(TransportState::Playing)
+            }
+            async fn probe(&self, _: &str) -> SoapResult<()> {
+                Ok(())
             }
             async fn join_group(&self, _: &str, _: &str) -> SoapResult<()> {
                 self.join_group_count.fetch_add(1, Ordering::SeqCst);

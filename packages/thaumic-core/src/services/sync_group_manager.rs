@@ -142,6 +142,10 @@ const JOIN_RETRY_SETTLE: Duration = Duration::from_secs(1);
 /// How often the leader's transport state is looked at while waiting.
 const JOIN_RETRY_POLL: Duration = Duration::from_millis(100);
 
+/// How often a lost speaker is asked whether it is back (see
+/// [`SyncGroupManager::stop_if_it_comes_back`]).
+const COME_BACK_CHECK: Duration = Duration::from_secs(5);
+
 /// A room joining a cast's Sonos group (see
 /// [`SyncGroupManager::join_room`]).
 pub(crate) struct JoinRoomRequest<'a> {
@@ -1545,6 +1549,95 @@ impl SyncGroupManager {
         self.end_session(stream_id, speaker_ip, reason);
     }
 
+    /// Ends the session of a cast's old coordinator, as
+    /// [`Self::teardown_speaker`] does. One that is `lost` (it does not
+    /// answer) is sent nothing: its subscriptions are dropped here only (see
+    /// [`SubscriptionArbiter::forget`]), and it is watched in case it comes
+    /// back (see [`Self::stop_if_it_comes_back`]).
+    async fn end_speaker(
+        &self,
+        stream_id: &str,
+        speaker_ip: &str,
+        reason: Option<SpeakerRemovalReason>,
+        lost: bool,
+    ) {
+        if !lost {
+            self.teardown_speaker(stream_id, speaker_ip, reason).await;
+            return;
+        }
+        self.arbiter.forget(speaker_ip);
+        if let Some(session) = self.sessions.get(stream_id, speaker_ip) {
+            self.stop_if_it_comes_back(stream_id, speaker_ip, session.stream_url);
+        }
+        self.end_session(stream_id, speaker_ip, reason);
+    }
+
+    /// Stops a lost speaker that comes back still playing `stream_id`.
+    ///
+    /// One cut off from the network rather than unplugged may keep its
+    /// connection to the stream and play it again once it is back, alone
+    /// and out of step with the rooms that carried on, with no session for
+    /// anything to stop it by. So it is asked every [`COME_BACK_CHECK`]
+    /// while the stream lasts and it is in no cast, and once it answers it
+    /// is stopped if it is playing this stream. Under its start lock, so a
+    /// start of this stream on it meanwhile is not undone.
+    fn stop_if_it_comes_back(&self, stream_id: &str, speaker_ip: &str, stream_url: String) {
+        let sonos = Arc::clone(&self.sonos);
+        let sessions = Arc::clone(&self.sessions);
+        let registry = Arc::clone(&self.stream_registry);
+        let (stream_id, ip) = (stream_id.to_string(), speaker_ip.to_string());
+        tokio::spawn(async move {
+            let free = || {
+                registry.get_stream(&stream_id).is_some()
+                    && sessions.get_by_speaker_ip(&ip).is_none()
+            };
+            loop {
+                tokio::time::sleep(COME_BACK_CHECK).await;
+                if !free() {
+                    return;
+                }
+                if sonos.probe(&ip).await.is_err() {
+                    continue;
+                }
+                let _start = sessions.lock_speaker_start(&stream_id, &ip).await;
+                if !free() {
+                    return;
+                }
+                let playing = sonos
+                    .get_position_info(&ip)
+                    .await
+                    .is_ok_and(|position| same_stream(&position.track_uri, &stream_url));
+                if playing {
+                    log::info!(
+                        "[GroupSync] Lost speaker {ip} came back playing {stream_id}; stopping it"
+                    );
+                    if let Err(e) = sonos.stop(&ip).await {
+                        log::warn!("[GroupSync] Could not stop {ip}: {e}");
+                    }
+                }
+                return;
+            }
+        });
+    }
+
+    /// Whether a promotion's cast has ended while it ran: its stream is gone,
+    /// or, for a removal, the client that asked for it has gone away (see
+    /// [`abandoned`]), and the stream goes with it. The promotion then fails
+    /// there, before the stream is given to anyone, so its caller stops the
+    /// rest of the cast and puts its rooms back as after any failed
+    /// promotion. A hand-on for a cast that takes the old coordinator is the
+    /// other client's work, so its abandoning does not count.
+    fn cast_ended(&self, stream_id: &str, promotion: Promotion<'_>) -> Result<(), String> {
+        let ended = (matches!(promotion, Promotion::Removed) && abandoned())
+            || self.stream_registry.get_stream(stream_id).is_none();
+        if ended {
+            return Err(format!(
+                "cast {stream_id} ended during its hand-on; giving the stream to no one"
+            ));
+        }
+        Ok(())
+    }
+
     /// Removes a speaker's session and emits a `PlaybackStopped` event; its
     /// sync session is left to the caller.
     fn end_session(&self, stream_id: &str, speaker_ip: &str, reason: Option<SpeakerRemovalReason>) {
@@ -1596,12 +1689,20 @@ impl SyncGroupManager {
                 .release(self.sessions.get_ips_for_stream(&other));
             let seen = self.household_for_stop(&self.stream_sessions(&other)).await;
             let reason = Some(SpeakerRemovalReason::SpeakerTakenOver);
+            let mut lost = false;
             if let Err(e) = self
-                .promote_slave_to_coordinator(&seen, &other, ip, reason, Promotion::Taken(taken))
+                .promote_slave_to_coordinator(
+                    &seen,
+                    &other,
+                    ip,
+                    reason,
+                    Promotion::Taken(taken),
+                    &mut lost,
+                )
                 .await
             {
                 log::warn!("[GroupSync] Could not hand {other} on ({e}); stopping it");
-                self.stop_coordinator_and_slaves(&seen, &other, ip, reason, None)
+                self.stop_coordinator_and_slaves(&seen, &other, ip, reason, None, lost)
                     .await;
             }
             // Its session is gone now; a late NOTIFY still naming `other` is
@@ -1618,6 +1719,11 @@ impl SyncGroupManager {
     /// - **Coordinator with slaves**: attempts to promote a slave to coordinator;
     ///   falls back to full teardown if promotion fails.
     /// - **Coordinator without slaves**: tears down the coordinator.
+    ///
+    /// With [`SpeakerRemovalReason::SpeakerLost`] the speaker is known not to
+    /// answer: it is sent nothing at all, and only forgotten here. That is a
+    /// hand-on, so it is done only if the speaker still leads other rooms of
+    /// the cast; a cast to one room is left as it is.
     ///
     /// Runs under the regroup lock, with the grouping read fresh. Triggers a
     /// topology refresh when sync-group membership changes.
@@ -1636,6 +1742,18 @@ impl SyncGroupManager {
             Some(s) => s,
             None => return Vec::new(),
         };
+        let has_slaves = session.role == GroupRole::Coordinator
+            && !self
+                .sessions
+                .get_slaves_for_coordinator(stream_id, speaker_ip)
+                .is_empty();
+        let lost = reason == Some(SpeakerRemovalReason::SpeakerLost);
+        if lost && !has_slaves {
+            log::info!(
+                "[GroupSync] {speaker_ip} no longer leads other rooms of {stream_id}; not handing it on"
+            );
+            return Vec::new();
+        }
         // Every room of the cast may be switched to its queue, out of the
         // group or into another below, before its session is removed or
         // rewritten: none of their NOTIFYs is a source change meanwhile.
@@ -1654,43 +1772,40 @@ impl SyncGroupManager {
                 self.stop_slave_speaker(&seen, stream_id, speaker_ip, reason)
                     .await
             }
-            GroupRole::Coordinator => {
-                let has_slaves = !self
-                    .sessions
-                    .get_slaves_for_coordinator(stream_id, speaker_ip)
-                    .is_empty();
-
-                if has_slaves {
-                    match self
-                        .promote_slave_to_coordinator(
+            GroupRole::Coordinator if has_slaves => {
+                let mut lost = lost;
+                match self
+                    .promote_slave_to_coordinator(
+                        &seen,
+                        stream_id,
+                        speaker_ip,
+                        reason,
+                        Promotion::Removed,
+                        &mut lost,
+                    )
+                    .await
+                {
+                    Ok(stopped) => stopped,
+                    Err(e) => {
+                        log::warn!(
+                            "[GroupSync] Promotion failed ({}), falling back to teardown",
+                            e
+                        );
+                        self.stop_coordinator_and_slaves(
                             &seen,
                             stream_id,
                             speaker_ip,
                             reason,
-                            Promotion::Removed,
+                            Some(session),
+                            lost,
                         )
                         .await
-                    {
-                        Ok(stopped) => stopped,
-                        Err(e) => {
-                            log::warn!(
-                                "[GroupSync] Promotion failed ({}), falling back to teardown",
-                                e
-                            );
-                            self.stop_coordinator_and_slaves(
-                                &seen,
-                                stream_id,
-                                speaker_ip,
-                                reason,
-                                Some(session),
-                            )
-                            .await
-                        }
                     }
-                } else {
-                    self.stop_coordinator_and_slaves(&seen, stream_id, speaker_ip, reason, None)
-                        .await
                 }
+            }
+            GroupRole::Coordinator => {
+                self.stop_coordinator_and_slaves(&seen, stream_id, speaker_ip, reason, None, false)
+                    .await
             }
         };
 
@@ -1785,6 +1900,10 @@ impl SyncGroupManager {
     /// `old_coordinator` is the coordinator's session when a failed
     /// promotion has already ended it, so it can still be put back.
     ///
+    /// A coordinator that is `lost` (it does not answer) is sent nothing:
+    /// its session ends, its subscriptions are forgotten here, and it is not
+    /// put back. Its slaves end as `playback_stopped`, since only it is lost.
+    ///
     /// # Returns
     /// List of stopped speaker IPs.
     async fn stop_coordinator_and_slaves(
@@ -1794,6 +1913,7 @@ impl SyncGroupManager {
         coordinator_ip: &str,
         reason: Option<SpeakerRemovalReason>,
         old_coordinator: Option<PlaybackSession>,
+        lost: bool,
     ) -> Vec<String> {
         log::info!(
             "[GroupSync] Stopping coordinator {} and its slaves from stream {}",
@@ -1818,6 +1938,13 @@ impl SyncGroupManager {
         let split = self.split_slaves(seen, slaves);
 
         let stuck = self.leave_slaves(&split).await;
+        // The rooms following a lost coordinator did nothing wrong: only it
+        // is reported lost.
+        let slave_reason = if lost {
+            Some(SpeakerRemovalReason::PlaybackStopped)
+        } else {
+            reason
+        };
         let mut stopped_ips = Vec::new();
         for session in split
             .leave
@@ -1825,7 +1952,7 @@ impl SyncGroupManager {
             .chain(&split.stay)
             .chain(&split.regrouped)
         {
-            self.end_session(stream_id, &session.speaker_ip, reason);
+            self.end_session(stream_id, &session.speaker_ip, slave_reason);
             stopped_ips.push(session.speaker_ip.clone());
         }
         let mut leaving: Vec<Leaving> = split
@@ -1840,9 +1967,14 @@ impl SyncGroupManager {
             .and_then(|s| s.coordinator_uuid.clone())
             .or_else(|| self.sonos_state.get_coordinator_uuid_by_ip(coordinator_ip));
 
-        let stopped = match self.sonos.stop(coordinator_ip).await {
+        let stop = if lost {
+            Ok(())
+        } else {
+            self.sonos.stop(coordinator_ip).await
+        };
+        let stopped = match stop {
             Ok(()) => {
-                if let Some(uuid) = coordinator_uuid {
+                if let (false, Some(uuid)) = (lost, coordinator_uuid) {
                     if let Err(e) = self.sonos.switch_to_queue(coordinator_ip, &uuid).await {
                         log::warn!(
                             "[GroupSync] Failed to switch coordinator {} to queue: {}",
@@ -1853,10 +1985,10 @@ impl SyncGroupManager {
                 }
 
                 if has_session {
-                    self.teardown_speaker(stream_id, coordinator_ip, reason)
+                    self.end_speaker(stream_id, coordinator_ip, reason, lost)
                         .await;
                 }
-                if let Some(session) = &coordinator {
+                if let (false, Some(session)) = (lost, &coordinator) {
                     if !stuck.is_empty() {
                         log::warn!(
                             "[GroupSync] A room still follows {coordinator_ip}; not putting it back"
@@ -1890,10 +2022,10 @@ impl SyncGroupManager {
             }
         };
 
-        let gone: HashSet<&str> = leaving.iter().map(|l| l.uuid.as_str()).collect();
+        let going_back: HashSet<&str> = leaving.iter().map(|l| l.uuid.as_str()).collect();
         let others: HashSet<String> = cast_rooms
             .iter()
-            .filter(|uuid| !gone.contains(uuid.as_str()))
+            .filter(|uuid| !going_back.contains(uuid.as_str()))
             .cloned()
             .collect();
         self.put_back(seen, &leaving, &others).await;
@@ -1919,6 +2051,13 @@ impl SyncGroupManager {
     /// cast: it is not switched to its queue or put back, and no room that
     /// cast takes too is picked.
     ///
+    /// `lost` says the old coordinator is known not to answer, and is set
+    /// when its `Stop` finds it so, for the caller's fallback too: it is then
+    /// sent nothing (more), its session ends with its subscriptions
+    /// forgotten here, and it is not put back. A promotion whose cast ends
+    /// meanwhile fails before the stream is given to anyone (see
+    /// [`Self::cast_ended`]).
+    ///
     /// # Returns
     /// List of stopped speaker IPs (only the old coordinator).
     /// On failure, returns `Err` so the caller can fall back to full teardown.
@@ -1929,6 +2068,7 @@ impl SyncGroupManager {
         coordinator_ip: &str,
         reason: Option<SpeakerRemovalReason>,
         promotion: Promotion<'_>,
+        lost: &mut bool,
     ) -> Result<Vec<String>, String> {
         // 1. Gather info from coordinator session
         let coord_session = self
@@ -1987,18 +2127,24 @@ impl SyncGroupManager {
             stream_id
         );
 
-        // 5. Stop old coordinator
-        if let Err(e) = self.sonos.stop(coordinator_ip).await {
-            log::warn!(
-                "[GroupSync] Failed to stop old coordinator {}: {}",
-                coordinator_ip,
-                e
-            );
-            // Continue - the speaker may already be stopped
+        // 5. Stop old coordinator, unless it is known not to answer
+        if !*lost {
+            if let Err(e) = self.sonos.stop(coordinator_ip).await {
+                log::warn!(
+                    "[GroupSync] Failed to stop old coordinator {}: {}",
+                    coordinator_ip,
+                    e
+                );
+                // Continue - the speaker may already be stopped; one that never
+                // took the connection is sent nothing more
+                *lost = e.never_connected();
+            }
         }
 
-        // One going to another cast is given that cast's stream next.
-        if let (None, Some(uuid)) = (taken, &coordinator_uuid) {
+        if *lost {
+            log::info!("[GroupSync] {coordinator_ip} does not answer; sending it nothing more");
+        } else if let (None, Some(uuid)) = (taken, &coordinator_uuid) {
+            // One going to another cast is given that cast's stream next.
             if let Err(e) = self.sonos.switch_to_queue(coordinator_ip, uuid).await {
                 log::warn!(
                     "[GroupSync] Failed to switch old coordinator {} to queue: {}",
@@ -2007,8 +2153,7 @@ impl SyncGroupManager {
                 );
             }
         }
-
-        self.teardown_speaker(stream_id, coordinator_ip, reason)
+        self.end_speaker(stream_id, coordinator_ip, reason, *lost)
             .await;
 
         // 6. Promote the chosen slave.
@@ -2035,6 +2180,7 @@ impl SyncGroupManager {
                 promoted_ip
             ));
         }
+        self.cast_ended(stream_id, promotion)?;
 
         if let Err(e) = self.sonos.leave_group(&promoted_ip).await {
             log::warn!(
@@ -2044,6 +2190,7 @@ impl SyncGroupManager {
             );
             // Continue - may already be detached if coordinator stopped
         }
+        self.cast_ended(stream_id, promotion)?;
 
         self.sonos
             .play_uri(
@@ -2190,15 +2337,15 @@ impl SyncGroupManager {
         let still_followed = repoints.iter().any(|r| matches!(r, Repoint::StillFollows));
         if still_followed {
             log::warn!("[GroupSync] A room still follows {coordinator_ip}; not putting it back");
-        } else if goes_back {
+        } else if goes_back && !*lost {
             leaving.extend(self.leaving(seen, &coord_session));
         }
         if !leaving.is_empty() {
-            let gone: HashSet<&str> = leaving.iter().map(|l| l.uuid.as_str()).collect();
+            let going_back: HashSet<&str> = leaving.iter().map(|l| l.uuid.as_str()).collect();
             let others: HashSet<String> = self
                 .room_uuids(seen, &self.stream_sessions(stream_id))
                 .into_iter()
-                .filter(|uuid| !gone.contains(uuid.as_str()))
+                .filter(|uuid| !going_back.contains(uuid.as_str()))
                 .collect();
             self.put_back(seen, &leaving, &others).await;
         }
