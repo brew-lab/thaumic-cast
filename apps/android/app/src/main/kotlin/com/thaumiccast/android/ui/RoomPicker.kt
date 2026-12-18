@@ -48,6 +48,9 @@ import com.thaumiccast.android.ui.theme.rememberControlState
 import com.thaumiccast.android.words
 import kotlin.math.min
 
+/** What a RoomPicker shows in place of its rows: an EmptyState of [kind] saying [body]. */
+class PickerWait(val kind: EmptyKind, val body: String)
+
 /** Rows after the sixth arrive with it (`min(var(--row-idx) - 1, 5)`). */
 private const val STAGGER_CAP = 5
 
@@ -55,8 +58,9 @@ private const val STAGGER_CAP = 5
  * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Cast to", or "Add to this
  * cast" for the add list) and a RoomRow `pick` per room, each a checkbox, as the extension
  * chooses rooms. [chosen] holds the chosen rooms' ids, and no room starts louder than [limit].
- * [onToggle] is called with the room a row chooses or lets go. With no rooms yet, it shows the
- * searching EmptyState, as the web's RoomPicker does while loading.
+ * [onToggle] is called with the room a row chooses or lets go. In place of the rows it shows the
+ * EmptyState [wait] names (searching, empty or offline, as the web's RoomPicker `state` does),
+ * or with no rooms yet the searching one.
  *
  * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
  * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
@@ -69,6 +73,7 @@ fun RoomPicker(
     onToggle: (Room) -> Unit,
     modifier: Modifier = Modifier,
     legend: String = words().targetSpeaker,
+    wait: PickerWait? = null,
 ) {
     val c = LocalDsColors.current
     val words = words()
@@ -81,8 +86,9 @@ fun RoomPicker(
                 .semantics { heading() },
             style = body(DsType.text2, c.onSurfaceVariant, strong = true),
         )
-        if (rooms.isEmpty()) {
-            DsEmptyState(words.roomsLooking, kind = EmptyKind.SEARCHING)
+        val empty = wait ?: PickerWait(EmptyKind.SEARCHING, words.roomsLooking).takeIf { rooms.isEmpty() }
+        if (empty != null) {
+            DsEmptyState(empty.body, kind = empty.kind)
             return@Column
         }
         Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {

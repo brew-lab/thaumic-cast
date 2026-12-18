@@ -269,10 +269,10 @@ private fun CastRow(
 }
 
 /**
- * "Add a room" (A-button quiet md, the plus glyph), which opens the add list: the rooms to add,
- * as the picker's checkbox rows under "Add to this cast", the line about Sonos groups they
- * leave, and "Add {{count}} rooms" (the extension's add bar), which is "Add a room" and disabled
- * until a room is chosen.
+ * "Add a room" (A-button quiet md, the plus glyph, `expanded` with its chevron, and `flush`, so
+ * its glyph lines up with the room rows' text), which opens the add list: the rooms to add, as
+ * the picker's checkbox rows under "Add to this cast". The bar at the end of the screen holds the
+ * rest of the add mode (CastScreen's AddBar), as the extension's CastBar does.
  */
 @Composable
 private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: FocusRequester) {
@@ -281,24 +281,12 @@ private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: Fo
         DsButton(
             words.addRoom,
             { actions.openAdd(!add.open) },
-            Modifier
-                .focusRequester(focus)
-                .semantics { disclosure(add.open, actions::openAdd) },
+            Modifier.focusRequester(focus),
             kind = ButtonKind.QUIET,
             glyph = DsGlyphs.plus,
+            expanded = add.open,
+            flush = true,
         )
-        if (add.open) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-                RoomPicker(add.rooms, add.chosen, limit, actions::toggleAdd, legend = words.addToCast)
-                add.leaving?.let { Note(it, warning = false) }
-                val n = add.chosen.size
-                DsButton(
-                    if (n > 0) words.addNRooms(count = n) else words.addRoom,
-                    actions::addChosen,
-                    Modifier.fillMaxWidth(),
-                    enabled = n > 0,
-                )
-            }
-        }
+        if (add.open) RoomPicker(add.rooms, add.chosen, limit, actions::toggleAdd, legend = words.addToCast)
     }
 }
