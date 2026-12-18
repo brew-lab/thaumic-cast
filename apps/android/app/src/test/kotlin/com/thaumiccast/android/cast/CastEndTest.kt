@@ -50,6 +50,11 @@ class CastEndTest {
     }
 
     @Test
+    fun `the companion losing its network ends it with that problem`() {
+        assertEquals(StreamStop.Ended(CastProblem.NETWORK_LOST, office), castEndOf(stopped(office, "network_lost"), ours, one))
+    }
+
+    @Test
     fun `any other reason, or none, ends it as the room stopping`() {
         for (reason in listOf("playback_stopped", "speaker_stopped", "continuation_failed", "something_new", null)) {
             assertEquals(reason, StreamStop.Ended(CastProblem.ROOM_STOPPED, office), castEndOf(stopped(office, reason), ours, one))

@@ -122,6 +122,7 @@ fun CastScreen(
                 cast.problem == CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
                 cast.problem == CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
                 cast.problem == CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
+                cast.problem == CastProblem.NETWORK_LOST -> words.castNetworkLost(name = named)
                 cast.problem == CastProblem.ROOM_STOPPED -> words.castRoomStopped(name = named)
                 noRoomYet && present.isEmpty() -> words.errorNoSpeakersSelected
                 else -> null

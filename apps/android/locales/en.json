@@ -9,6 +9,7 @@
   "connection_unreachable": "No speaker can be reached on this Wi-Fi. Check that they have power, and pause any VPN on this phone.",
   "audio_permission_needed": "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.",
   "cast_room_stopped": "{{name}} stopped playing the cast. Cast again.",
+  "cast_network_lost": "This phone lost its Wi-Fi, and {{name}} could not be started again. Cast again.",
   "settings_casting": "Casting",
   "head_start_description": "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects."
 }
