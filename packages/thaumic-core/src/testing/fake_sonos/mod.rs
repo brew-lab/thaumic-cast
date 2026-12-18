@@ -18,7 +18,8 @@
 //! and the UUID of the coordinator it follows (its own when standalone). The
 //! household's zone-group model is derived from those coordinator UUIDs, so
 //! `GetZoneGroupState` and ZoneGroupTopology NOTIFYs always describe the
-//! groups the SOAP traffic has built.
+//! groups the SOAP traffic has built, unless a test holds the grouping back
+//! ([`FakeSonosSystem::hold_grouping`]).
 //!
 //! * `SetAVTransportURI` with an `x-rincon:<uuid>` URI joins that
 //!   coordinator's group and takes on its transport state at once, with no
@@ -587,7 +588,9 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::ZoneGroupTopology, "GetZoneGroupState") => {
-                pairs(&[("ZoneGroupState", &system.zone_group_state_xml())])
+                let held = system.held_grouping.lock().clone();
+                let state = held.unwrap_or_else(|| system.zone_group_state_xml());
+                pairs(&[("ZoneGroupState", &state)])
             }
             _ => return Err(401),
         };
@@ -643,6 +646,9 @@ pub(crate) struct FakeSonosSystem {
     refused_joins: Mutex<Vec<(String, String)>>,
     /// UUIDs of speakers that have dropped out of the household's topology.
     vanished: Mutex<std::collections::HashSet<String>>,
+    /// While set, the grouping `GetZoneGroupState` answers with in place of
+    /// the current one (see [`FakeSonosSystem::hold_grouping`]).
+    held_grouping: Mutex<Option<String>>,
     /// Client used to push NOTIFYs to the recorded callback URLs.
     notifier: reqwest::Client,
     /// Holds the household's port on `127.0.0.1` so no other test is handed it.
@@ -743,6 +749,7 @@ impl FakeSonosSystem {
             restarts: Mutex::new(Vec::new()),
             refused_joins: Mutex::new(Vec::new()),
             vanished: Mutex::new(std::collections::HashSet::new()),
+            held_grouping: Mutex::new(None),
             notifier: reqwest::Client::builder()
                 .no_proxy()
                 .build()
@@ -1037,6 +1044,12 @@ impl FakeSonosSystem {
     /// would, promoting a member if it coordinated others.
     pub fn make_standalone_externally(&self, name: &str) {
         self.leave_group(self.speaker_named(name));
+    }
+
+    /// Has `GetZoneGroupState` go on answering with the grouping as it is now,
+    /// as a household that trails a change does for a moment.
+    pub fn hold_grouping(&self) {
+        *self.held_grouping.lock() = Some(self.zone_group_state_xml());
     }
 
     /// Drops `name` out of the household's topology, as a speaker that was

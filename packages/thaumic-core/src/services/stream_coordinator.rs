@@ -1959,6 +1959,13 @@ impl StreamCoordinator {
             .schedule_topology_refresh_in(Duration::from_millis(HANDOVER_SETTLE_MS));
     }
 
+    /// Forgets the moves of ours that a stop still trusts over a read, as
+    /// some seconds on (see [`SyncGroupManager::settle_moves`]).
+    #[cfg(test)]
+    pub(crate) fn settle_moves(&self) {
+        self.sync_group.settle_moves();
+    }
+
     /// The room `speaker_ip` follows in stream `stream_id`, by its session.
     /// A room that fetches the stream while it still follows another is
     /// taking that one's place: Sonos hands it the stream about a second
