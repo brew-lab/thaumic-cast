@@ -20,7 +20,8 @@
 //! [`WATCH_TICK`] until it settles:
 //!
 //! - **Still playing this stream:** it plays out what it holds. It is
-//!   released once it fetches again, or after [`DRAIN_MAX`].
+//!   released once it fetches again, or after [`DRAIN_MAX`]. A fetch that
+//!   closes part way in turn is watched as the first was.
 //! - **Playing or paused otherwise:** someone saw to it already; released.
 //! - **Stopped on this stream's URL, at the companion's address now:** it
 //!   starved, and is told to Play. It fetches the same URL again, which
@@ -32,24 +33,30 @@
 //!   have:** the address may only lag the network's return, so it is looked
 //!   for again, and asked again until [`CUT_OFF_MAX`].
 //!
-//! After the Play the hold lasts until GENA reports PLAYING: the STOPPED of
-//! the outage, which GENA may deliver seconds after the network returns,
-//! comes before it and is not shown. With no word from GENA in
-//! [`RESTART_PLAY_TIMEOUT`] the speaker is asked again, and one still
-//! stopped is told once more; one that no longer answers is cut off again,
-//! and waited for afresh.
+//! After the Play the hold lasts until GENA reports PLAYING, or the speaker
+//! answers PLAYING: the STOPPED of the outage, which GENA may deliver
+//! seconds after the network returns, comes before it and is not shown.
+//! With no word from GENA in [`RESTART_PLAY_TIMEOUT`] the speaker is asked
+//! again, and one still stopped is told once more; one that no longer
+//! answers is cut off again, and waited for afresh.
 //!
-//! A speaker that does not answer within [`CUT_OFF_MAX`] of the close, is
-//! still on an old address then, or will not play again, ends the whole
-//! cast with [`SpeakerRemovalReason::NetworkLost`], so clients say why
-//! rather than that the room stopped. Nothing is sent to any of its rooms
-//! (see [`SyncGroupManager::hand_on_lost_cast`]). When a witness answers by
-//! then, the companion's network is up and the speaker is the one lost: as
-//! for a lost leader, the cast is handed on to a room that answered, if it
-//! has one, with [`SpeakerRemovalReason::SpeakerLost`].
+//! A speaker still on an old address at [`CUT_OFF_MAX`] after the close,
+//! or that will not play again, answers, so the network is up: the whole
+//! cast ends as a normal stop does, its rooms put back (see
+//! [`SyncGroupManager::end_cast`]), with [`SpeakerRemovalReason::NetworkLost`]
+//! so clients say why rather than that the room stopped. One that does not
+//! answer by then ends the cast with nothing sent to any of its rooms (see
+//! [`SyncGroupManager::hand_on_lost_cast`]): as `NetworkLost` when the
+//! witnesses do not answer either; when one does, the companion's network
+//! is up and the speaker is the one lost, so, as for a lost leader, the
+//! cast is handed on to a room that answered, if it has one, with
+//! [`SpeakerRemovalReason::SpeakerLost`]. With no other speaker to ask, a
+//! lost speaker cannot be told from a lost network, and it ends as
+//! `SpeakerLost`.
 //!
 //! [`PlayoutEvent::ClosedMid`]: crate::stream::PlayoutEvent::ClosedMid
 //! [`SonosState::hold_transport`]: crate::state::SonosState::hold_transport
+//! [`SyncGroupManager::end_cast`]: crate::services::sync_group_manager::SyncGroupManager::end_cast
 //! [`SyncGroupManager::hand_on_lost_cast`]: crate::services::sync_group_manager::SyncGroupManager::hand_on_lost_cast
 
 use std::collections::HashMap;
@@ -125,39 +132,33 @@ impl CutOffs {
 }
 
 /// What a cut-off speaker said once it answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 enum Answer {
     /// Playing, paused, or stopped on another source or none, or an error
     /// of its own: left to the usual handling.
     Settled,
-    /// Playing this stream (or moving to): with its fetch closed, it plays
-    /// out what it holds.
-    Draining,
+    /// Playing this stream, or moving to (TRANSITIONING) if not `playing`:
+    /// with its fetch closed, it plays out what it holds.
+    Draining { playing: bool },
     /// Stopped on this URL segment of the stream, at the companion's address.
     Starved(u32),
     /// Stopped on this stream at an address the companion does not have.
     Stale,
 }
 
-/// Why a watch ends the cast.
-#[derive(Debug, Clone, Copy)]
-enum GiveUp {
-    /// The speaker did not answer by [`CUT_OFF_MAX`].
-    Unanswered,
-    /// It was still on an old address then.
-    Stale,
-    /// It would not play again.
-    WontPlay,
-}
+/// Why a watch ends the cast, for the log, and whether the speaker
+/// answers.
+type GiveUp = (&'static str, bool);
 
-impl GiveUp {
-    fn why(self) -> &'static str {
-        match self {
-            GiveUp::Unanswered => "it did not answer",
-            GiveUp::Stale => "its URL names an address the companion no longer has",
-            GiveUp::WontPlay => "it would not play again",
-        }
-    }
+/// What the speakers other than a cut-off one said.
+enum Witnesses {
+    /// There are none to ask.
+    Absent,
+    /// None answered: the companion's network is down.
+    Silent,
+    /// One answered, so the companion's network is up: the followers that
+    /// did not.
+    Answered(Vec<String>),
 }
 
 /// `call`'s result, or `None` if the speaker could not be reached: the
@@ -182,14 +183,19 @@ fn host_of(authority: &str) -> &str {
 
 impl StreamCoordinator {
     /// Starts watching `key`'s speaker after its fetch closed part way, if it
-    /// leads a live cast and is not watched already (see the module docs).
+    /// leads a live cast (see the module docs). One watched already and not
+    /// told to Play, whose fetch since settled it, is watched on: that fetch
+    /// closed part way too.
     pub(super) fn watch_cut_off(self: &Arc<Self>, key: HandoffKey) {
         if !self.leads_cast(&key) {
             return;
         }
         {
             let mut cut_offs = self.cut_offs.0.lock();
-            if cut_offs.contains_key(&key) {
+            if let Some(cut_off) = cut_offs.get_mut(&key) {
+                if !cut_off.played {
+                    cut_off.settled = false;
+                }
                 return;
             }
             cut_offs.insert(key.clone(), CutOff::default());
@@ -257,26 +263,30 @@ impl StreamCoordinator {
     }
 
     /// Asks the speakers other than `key`'s, its followers first (see
-    /// [`StreamCoordinator::witnesses`]). When one answers, the companion's
-    /// network is up: the followers that did not answer. `None` when none
-    /// did.
-    async fn ask_witnesses(&self, key: &HandoffKey) -> Option<Vec<String>> {
+    /// [`StreamCoordinator::witnesses`]).
+    async fn ask_witnesses(&self, key: &HandoffKey) -> Witnesses {
         let rooms = self.cut_off_followers(key);
         let witnesses = self.witnesses(&key.speaker_ip, &rooms);
+        if witnesses.is_empty() {
+            return Witnesses::Absent;
+        }
         let answered: Vec<bool> =
             futures::future::join_all(witnesses.iter().map(|ip| ask(self.sonos.probe(ip))))
                 .await
                 .iter()
                 .map(Option::is_some)
                 .collect();
-        answered.contains(&true).then(|| {
+        if !answered.contains(&true) {
+            return Witnesses::Silent;
+        }
+        Witnesses::Answered(
             rooms
                 .into_iter()
                 .zip(answered)
                 .filter(|(_, answered)| !answered)
                 .map(|(ip, _)| ip)
-                .collect()
-        })
+                .collect(),
+        )
     }
 
     /// The watch of `key`, from the probe to the release.
@@ -285,13 +295,13 @@ impl StreamCoordinator {
         let drained_by = Instant::now() + DRAIN_MAX;
         let (answer, witnesses) =
             tokio::join!(self.read_cut_off(&key, false), self.ask_witnesses(&key));
-        let network_up = witnesses.is_some();
+        let network_up = matches!(witnesses, Witnesses::Answered(_));
         let hold = {
             let mut cut_offs = self.cut_offs.0.lock();
             let heard = cut_offs.get(&key).map_or(true, |c| c.reported || c.settled);
             let hold = !heard
                 && match answer {
-                    Some(answer) => answer == Answer::Draining,
+                    Some(answer) => matches!(answer, Answer::Draining { .. }),
                     None => !network_up,
                 };
             match cut_offs.get_mut(&key) {
@@ -323,8 +333,8 @@ impl StreamCoordinator {
                 "no answer"
             }
         );
-        if let Err(give_up) = self.ride_out_cut_off(&key, deadline, drained_by).await {
-            self.give_up_cut_off(&key, give_up).await;
+        if let Err((why, answers)) = self.ride_out_cut_off(&key, deadline, drained_by).await {
+            self.give_up_cut_off(&key, why, answers).await;
         }
         let held = self
             .cut_offs
@@ -355,11 +365,20 @@ impl StreamCoordinator {
             let now = Instant::now();
             match answer {
                 Some(Answer::Settled) => return Ok(()),
-                // After a Play, playing this stream is the Play working.
-                Some(Answer::Draining) if plays > 0 || now >= drained_by => return Ok(()),
-                Some(Answer::Draining) => {}
+                // After a Play, PLAYING is the Play working; TRANSITIONING
+                // is read again.
+                Some(Answer::Draining { playing }) => {
+                    let done = if plays > 0 {
+                        playing || now >= deadline
+                    } else {
+                        now >= drained_by
+                    };
+                    if done {
+                        return Ok(());
+                    }
+                }
                 Some(Answer::Starved(_)) if plays >= RESTART_ATTEMPTS => {
-                    return Err(GiveUp::WontPlay)
+                    return Err(("it would not play again", true))
                 }
                 Some(Answer::Starved(url_segment)) => {
                     plays += 1;
@@ -367,7 +386,9 @@ impl StreamCoordinator {
                         return Ok(());
                     }
                 }
-                Some(Answer::Stale) if now >= deadline => return Err(GiveUp::Stale),
+                Some(Answer::Stale) if now >= deadline => {
+                    return Err(("its URL names an address the companion no longer has", true))
+                }
                 Some(Answer::Stale) => {}
                 // Cut off again after a Play: waited for afresh.
                 None if plays > 0 => {
@@ -380,7 +401,7 @@ impl StreamCoordinator {
                         key.speaker_ip
                     );
                 }
-                None if now >= deadline => return Err(GiveUp::Unanswered),
+                None if now >= deadline => return Err(("it did not answer", false)),
                 None => {}
             }
         }
@@ -413,7 +434,11 @@ impl StreamCoordinator {
                     Answer::Stale
                 }
             }
-            (TransportState::Playing | TransportState::Transitioning, Some(_)) => Answer::Draining,
+            (TransportState::Playing | TransportState::Transitioning, Some(_)) => {
+                Answer::Draining {
+                    playing: state == TransportState::Playing,
+                }
+            }
         };
         if record {
             self.sonos_state.record_transport_state(ip, state);
@@ -492,32 +517,36 @@ impl StreamCoordinator {
         false
     }
 
-    /// Ends the cast `key`'s speaker leads, which it cannot go on with: every
-    /// room of it, the leader last, with nothing sent to any. A leader that
-    /// did not answer while a witness does is lost, not cut off: then, as
-    /// for a lost leader (see [`super::leader_loss`]), only the followers
-    /// that did not answer end, and the cast is handed on to one that did.
-    async fn give_up_cut_off(&self, key: &HandoffKey, give_up: GiveUp) {
-        let lost = match give_up {
-            GiveUp::Unanswered => self.ask_witnesses(key).await,
-            GiveUp::Stale | GiveUp::WontPlay => None,
-        };
-        let (reason, lost_rooms) = match lost {
-            Some(lost_rooms) => (SpeakerRemovalReason::SpeakerLost, lost_rooms),
-            None => (
-                SpeakerRemovalReason::NetworkLost,
-                self.cut_off_followers(key),
-            ),
+    /// Ends the cast `key`'s speaker leads, which it cannot go on with, for
+    /// `why`. One that `answers` is stopped with its rooms as a normal stop
+    /// does. One that does not is sent nothing, nor are its rooms; when a
+    /// witness answers it is lost, not cut off: then, as for a lost leader
+    /// (see [`super::leader_loss`]), only the followers that did not answer
+    /// end, and the cast is handed on to one that did.
+    async fn give_up_cut_off(&self, key: &HandoffKey, why: &str, answers: bool) {
+        use SpeakerRemovalReason::{NetworkLost, SpeakerLost};
+        let (stream_id, ip) = (key.stream_id.as_str(), key.speaker_ip.as_str());
+        let (reason, lost_rooms) = if answers {
+            (NetworkLost, None)
+        } else {
+            match self.ask_witnesses(key).await {
+                Witnesses::Silent => (NetworkLost, Some(self.cut_off_followers(key))),
+                // With none to ask, a lost speaker cannot be told from a lost
+                // network; it has no followers either.
+                Witnesses::Absent => (SpeakerLost, Some(Vec::new())),
+                Witnesses::Answered(lost_rooms) => (SpeakerLost, Some(lost_rooms)),
+            }
         };
         log::warn!(
-            "[Stream] Cut off: stream={} speaker={}: {}; ending the cast ({:?})",
-            key.stream_id,
-            key.speaker_ip,
-            give_up.why(),
-            reason
+            "[Stream] Cut off: stream={stream_id} speaker={ip}: {why}; ending the cast ({reason:?})"
         );
-        self.sync_group
-            .hand_on_lost_cast(&key.stream_id, &key.speaker_ip, &lost_rooms, reason)
-            .await;
+        match lost_rooms {
+            None => self.sync_group.end_cast(stream_id, ip, reason).await,
+            Some(lost_rooms) => {
+                self.sync_group
+                    .hand_on_lost_cast(stream_id, ip, &lost_rooms, reason)
+                    .await
+            }
+        };
     }
 }

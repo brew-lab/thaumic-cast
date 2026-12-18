@@ -1649,10 +1649,51 @@ impl SyncGroupManager {
             self.schedule_topology_refresh();
         }
         ended.extend(
-            self.stop_speaker_for_stream_locked(stream_id, leader_ip, Some(reason))
+            self.stop_speaker_for_stream_locked(stream_id, leader_ip, Some(reason), true)
                 .await,
         );
         ended
+    }
+
+    /// Ends the cast `stream_id` whose leader at `leader_ip` answers but
+    /// cannot go on, for `reason`, as a normal stop does: its followers
+    /// leave its group, it is stopped, and their rooms are put back (see
+    /// [`Self::stop_coordinator_and_slaves`]). The leader ends last, so a
+    /// client's last word on the cast is `reason`.
+    ///
+    /// Under the regroup lock. A cast whose leader is no longer `leader_ip`
+    /// is left as it is.
+    ///
+    /// # Returns
+    /// The speakers whose sessions ended.
+    pub(crate) async fn end_cast(
+        &self,
+        stream_id: &str,
+        leader_ip: &str,
+        reason: SpeakerRemovalReason,
+    ) -> Vec<String> {
+        let _regroup = self.lock_regroup().await;
+        let leads = self
+            .sessions
+            .get(stream_id, leader_ip)
+            .is_some_and(|session| session.role == GroupRole::Coordinator);
+        if !leads {
+            return Vec::new();
+        }
+        let _releasing = self
+            .sessions
+            .release(self.sessions.get_ips_for_stream(stream_id));
+        let seen = self
+            .household_for_stop(&self.stream_sessions(stream_id))
+            .await;
+        let grouped = self.sessions.has_slaves_for_stream(stream_id);
+        let stopped = self
+            .stop_coordinator_and_slaves(&seen, stream_id, leader_ip, Some(reason), None, false)
+            .await;
+        if grouped && !stopped.is_empty() {
+            self.schedule_topology_refresh();
+        }
+        stopped
     }
 
     /// Stops a lost speaker that comes back still playing `stream_id`.
@@ -1806,11 +1847,11 @@ impl SyncGroupManager {
     ///   falls back to full teardown if promotion fails.
     /// - **Coordinator without slaves**: tears down the coordinator.
     ///
-    /// With [`SpeakerRemovalReason::SpeakerLost`] or
-    /// [`SpeakerRemovalReason::NetworkLost`] the speaker is known not to
-    /// answer: it is sent nothing at all, and only forgotten here. One that
-    /// still leads other rooms of the cast is handed on; one that leads none
-    /// any more ends the cast, and a room following it is left as it is.
+    /// With [`SpeakerRemovalReason::SpeakerLost`] the speaker is known not
+    /// to answer: it is sent nothing at all, and only forgotten here. One
+    /// that still leads other rooms of the cast is handed on; one that leads
+    /// none any more ends the cast, and a room following it is left as it
+    /// is.
     ///
     /// Runs under the regroup lock, with the grouping read fresh. Triggers a
     /// topology refresh when sync-group membership changes.
@@ -1825,16 +1866,20 @@ impl SyncGroupManager {
         reason: Option<SpeakerRemovalReason>,
     ) -> Vec<String> {
         let _regroup = self.lock_regroup().await;
-        self.stop_speaker_for_stream_locked(stream_id, speaker_ip, reason)
+        let lost = reason == Some(SpeakerRemovalReason::SpeakerLost);
+        self.stop_speaker_for_stream_locked(stream_id, speaker_ip, reason, lost)
             .await
     }
 
-    /// [`Self::stop_speaker_for_stream`], with the regroup lock held.
+    /// [`Self::stop_speaker_for_stream`], with the regroup lock held, for a
+    /// speaker that is `lost` (known not to answer) or not, whatever the
+    /// `reason`.
     async fn stop_speaker_for_stream_locked(
         &self,
         stream_id: &str,
         speaker_ip: &str,
         reason: Option<SpeakerRemovalReason>,
+        lost: bool,
     ) -> Vec<String> {
         let session = match self.sessions.get(stream_id, speaker_ip) {
             Some(s) => s,
@@ -1845,10 +1890,6 @@ impl SyncGroupManager {
                 .sessions
                 .get_slaves_for_coordinator(stream_id, speaker_ip)
                 .is_empty();
-        let lost = matches!(
-            reason,
-            Some(SpeakerRemovalReason::SpeakerLost | SpeakerRemovalReason::NetworkLost)
-        );
         if lost && !has_slaves {
             if session.role != GroupRole::Coordinator {
                 return Vec::new();
