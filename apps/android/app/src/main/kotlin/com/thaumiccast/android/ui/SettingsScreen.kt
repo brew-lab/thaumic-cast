@@ -80,17 +80,18 @@ private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onL
     }
 }
 
-/** The speaker head start, with its value on the name's line. */
+/**
+ * The speaker head start, with its value on the name's line. TalkBack hears it all from the
+ * slider, its name, what it does and its value, as one stop, as it hears a Switch's row.
+ */
 @Composable
 private fun HeadStart(headStartMs: Int, onHeadStart: (Int) -> Unit) {
     val words = words()
     val shown = { ms: Int -> if (ms == 0) words.audioHeadStartValueOff else words.audioOptionMs(value = ms.toString()) }
     Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-        SettingRow(words.audioHeadStart, words.headStartDescription) {
-            // The slider says the value.
+        SettingRow(words.audioHeadStart, words.headStartDescription, Modifier.clearAndSetSemantics { }) {
             BasicText(
                 shown(headStartMs),
-                Modifier.clearAndSetSemantics { },
                 style = body(DsType.text4Fixed, LocalDsColors.current.onSurfaceVariant, tabular = true),
             )
         }
@@ -101,6 +102,7 @@ private fun HeadStart(headStartMs: Int, onHeadStart: (Int) -> Unit) {
             max = HEAD_START_MAX_MS,
             step = HEAD_START_STEP_MS,
             valueText = shown,
+            description = words.headStartDescription,
         )
     }
 }

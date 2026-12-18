@@ -187,6 +187,10 @@ class Words(private val res: Resources) {
     val roomsWaiting: String get() = res.getString(R.string.rooms_waiting)
     /** `casting`: "Casting". */
     val casting: String get() = res.getString(R.string.casting)
+    /** `state_muted`: "Muted". */
+    val stateMuted: String get() = res.getString(R.string.state_muted)
+    /** `state_not_muted`: "Not muted". */
+    val stateNotMuted: String get() = res.getString(R.string.state_not_muted)
 }
 
 /** The words for the current configuration. */

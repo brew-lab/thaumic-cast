@@ -80,9 +80,11 @@ import kotlin.math.roundToInt
  * on a touch screen in a scrolling card a down may still become a scroll, and a scroll that
  * starts on the track must not change the room's level. The arrow
  * keys move a [step], Page Up and Page Down ten steps, Home and End to the ends. TalkBack hears
- * [label], the value through [valueText] (or [unknownText] while it is not known) and can set it.
+ * [label], then any [description] (the web's `aria-describedby`), the value through [valueText]
+ * (or [unknownText] while it is not known) and can set it.
  *
  * @param label the name, e.g. "Kitchen volume".
+ * @param description what the setting does, where no switch above it has said so.
  * @param value the value, or null while it is not known: no handle and no fill, and inert.
  * @param onChange called with each new value, on every step of a drag, a tap or a key.
  * @param valueText the words read for a value; its number by default.
@@ -107,6 +109,7 @@ fun DsSlider(
     readout: Int? = null,
     onPointerDown: () -> Unit = {},
     onPointerUp: () -> Unit = {},
+    description: String? = null,
 ) {
     val c = LocalDsColors.current
     val known = value != null
@@ -149,7 +152,7 @@ fun DsSlider(
                 .weight(1f)
                 .height(DsSize.controlMd)
                 .semantics {
-                    contentDescription = label
+                    contentDescription = description?.let { "$label, $it" } ?: label
                     if (known) {
                         progressBarRangeInfo = ProgressBarRangeInfo(
                             shown.toFloat(),

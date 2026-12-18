@@ -101,4 +101,6 @@
     <string name="rooms_none_found">No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.</string>
     <string name="rooms_waiting">Rooms are listed here once this phone can reach them.</string>
     <string name="casting">Casting</string>
+    <string name="state_muted">Muted</string>
+    <string name="state_not_muted">Not muted</string>
 </resources>

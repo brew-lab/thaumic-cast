@@ -16,13 +16,17 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -36,7 +40,8 @@ import com.thaumiccast.android.ui.theme.controlSurface
  * Its edge is `--line-hair` `--outline`; `--line-bold` `--primary` with the ring on focus;
  * `--line-bold` `--danger-ink` while there is an [error]. The label is part of the field, so a
  * press on it starts the typing, and TalkBack reads it with the text and the error. The
- * [placeholder] shows while the field is empty.
+ * [placeholder] shows while the field is empty. It holds an address (its only use), so the
+ * text, the placeholder and the caret run left to right even in a right-to-left language.
  */
 @Composable
 fun DsTextField(
@@ -52,7 +57,8 @@ fun DsTextField(
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val style = body(DsType.text4Fixed, c.onSurface, tabular = true)
+    // An address reads left to right in every language (A-text `address`, `dir="ltr"`).
+    val style = body(DsType.text4Fixed, c.onSurface, tabular = true).copy(textDirection = TextDirection.Ltr)
     val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, 0f)
     val (width, edge) = when {
         error != null -> DsShape.lineBold to c.dangerInk
@@ -73,17 +79,20 @@ fun DsTextField(
         decorator = { text ->
             Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
                 FieldName(label)
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = DsSize.controlMd)
-                        .controlSurface(shape, c.fieldBg, focused, c.surface, c.focus)
-                        .border(width, edge, shape)
-                        .padding(horizontal = DsSpace.s4),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (state.text.isEmpty()) BasicText(placeholder, style = style.copy(color = c.onSurfaceVariant))
-                    text()
+                // The box is laid out left to right too, so the address starts at its left.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = DsSize.controlMd)
+                            .controlSurface(shape, c.fieldBg, focused, c.surface, c.focus)
+                            .border(width, edge, shape)
+                            .padding(horizontal = DsSpace.s4),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (state.text.isEmpty()) BasicText(placeholder, style = style.copy(color = c.onSurfaceVariant))
+                        text()
+                    }
                 }
             }
         },

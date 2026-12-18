@@ -20,5 +20,7 @@
   "notice_lead_local_network": "Permission needed to find rooms",
   "rooms_none_found": "No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.",
   "rooms_waiting": "Rooms are listed here once this phone can reach them.",
-  "casting": "Casting"
+  "casting": "Casting",
+  "state_muted": "Muted",
+  "state_not_muted": "Not muted"
 }

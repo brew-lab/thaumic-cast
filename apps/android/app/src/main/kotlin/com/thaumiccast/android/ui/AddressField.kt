@@ -104,7 +104,10 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
     }
 }
 
-/** The addresses added, each in a row tall enough to press its Remove. */
+/**
+ * The addresses added, each in a row tall enough to press its Remove: the X, as the desktop's
+ * address Chip removes one with its ×, not the square that takes a room out of a cast.
+ */
 @Composable
 private fun Added(addresses: List<String>, onRemove: (String) -> Unit) {
     val words = words()
