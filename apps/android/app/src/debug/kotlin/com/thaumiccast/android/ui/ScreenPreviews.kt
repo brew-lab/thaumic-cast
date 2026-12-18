@@ -1,0 +1,106 @@
+package com.thaumiccast.android.ui
+
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.tooling.preview.Preview
+import com.thaumiccast.android.cast.CastLevel
+import com.thaumiccast.android.cast.CastLevels
+import com.thaumiccast.android.cast.CastNote
+import com.thaumiccast.android.cast.CastPhase
+import com.thaumiccast.android.cast.CastProblem
+import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.LeftReason
+import com.thaumiccast.android.core.ConnectionProblem
+import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.ui.theme.DsTheme
+
+// The main screen in each of its states, light and dark, with made-up rooms and casts, for
+// review without a phone: `android preview render` in apps/android/app.
+
+/** Light and dark on a phone (portrait only). */
+@Preview(name = "light", widthDp = 412, heightDp = 915)
+@Preview(name = "dark", widthDp = 412, heightDp = 915, uiMode = Configuration.UI_MODE_NIGHT_YES)
+annotation class Screen
+
+/** A shorter phone, where ten rooms run past the screen's end. */
+@Preview(name = "light", widthDp = 412, heightDp = 560)
+@Preview(name = "dark", widthDp = 412, heightDp = 560, uiMode = Configuration.UI_MODE_NIGHT_YES)
+annotation class ShortScreen
+
+private object None : CastActions {
+    override fun toggle(room: Room) = Unit
+    override fun cast() = Unit
+    override fun stop() = Unit
+    override fun undo(removed: CastNote.Removed) = Unit
+    override fun dismiss() = Unit
+    override fun dismissEnded() = Unit
+    override fun dismissNoReply() = Unit
+    override fun allowNetwork() = Unit
+    override fun openSettings() = Unit
+    override fun volume(ip: String?, volume: Int) = true
+    override fun mute(ip: String?, muted: Boolean) = Unit
+    override fun remove(room: ChosenRoom) = Unit
+    override fun fold(open: Boolean) = Unit
+    override fun openAdd(open: Boolean) = Unit
+    override fun toggleAdd(room: Room) = Unit
+    override fun addChosen() = Unit
+}
+
+private val three = listOf(
+    Room("K", "Kitchen", "10.0.0.2", volume = 12),
+    Room("O", "Office", "10.0.0.3", volume = 44, playing = true, groupedWith = listOf("Study")),
+    Room("L", "Living Room", "10.0.0.4", volume = 60),
+)
+private val ten = three + listOf("Bathroom", "Bedroom", "Dining Room", "Garage", "Hall", "Patio", "Study")
+    .mapIndexed { i, name -> Room("R$i", name, "10.0.1.$i", volume = 20 + i * 5) }
+private val k = ChosenRoom("K", "Kitchen", "10.0.0.2")
+private val o = ChosenRoom("O", "Office", "10.0.0.3")
+private val l = ChosenRoom("L", "Living Room", "10.0.0.4")
+private val one = CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12))
+private val two = CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.0.0.3", 44)), CastLevel(volume = 28))
+private val live2 = CastState(CastPhase.PLAYING, listOf(k, o))
+
+@Composable
+private fun Show(
+    rooms: List<Room> = three,
+    chosen: List<String> = listOf("K", "O"),
+    cast: CastState = CastState(),
+    levels: CastLevels = CastLevels(),
+    allowed: Boolean = true,
+    problem: ConnectionProblem? = null,
+    expanded: Boolean = false,
+    add: AddRooms? = null,
+) = DsTheme { CastScreen(rooms, chosen, cast, levels, allowed, problem, false, 30, expanded, add, None) }
+
+@Screen @Composable fun Idle3() = Show()
+@Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
+@ShortScreen @Composable fun Idle10() = Show(ten)
+@Screen @Composable fun Starting() = Show(cast = CastState(CastPhase.STARTING, joining = listOf(k, o)))
+@Screen @Composable fun Live1() = Show(cast = CastState(CastPhase.PLAYING, listOf(k)), levels = one, add = AddRooms(false, three.drop(1), emptyList(), null))
+@Screen @Composable fun LiveMany() = Show(
+    cast = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l)),
+    levels = two,
+    expanded = true,
+    add = AddRooms(true, ten.drop(3).take(3), listOf("R0"), null),
+)
+@Screen @Composable fun LiveLeft() = Show(cast = live2.copy(note = CastNote.Left(l, LeftReason.SOURCE_CHANGED)), levels = two)
+@Screen @Composable fun LiveJoinFailed() = Show(cast = live2.copy(note = CastNote.JoinFailed(listOf(l))), levels = two)
+@Screen @Composable fun UndoToast() = Show(cast = live2.copy(note = CastNote.Removed(l, 20)), levels = two, add = AddRooms(false, listOf(three[2]), emptyList(), null))
+@Screen @Composable fun ConnNoWifi() = Show(problem = ConnectionProblem.NO_WIFI)
+@Screen @Composable fun ConnUnreachable() = Show(problem = ConnectionProblem.UNREACHABLE)
+@Screen @Composable fun ConnNoReply() = Show(problem = ConnectionProblem.NOT_RESPONDING)
+@Screen @Composable fun ConnUpnpOff() = Show(problem = ConnectionProblem.UPNP_OFF)
+@Composable private fun Ended(problem: CastProblem) = Show(cast = CastState(rooms = listOf(k, o), problem = problem))
+@Screen @Composable fun EndCastFailed() = Ended(CastProblem.CAST_FAILED)
+@Screen @Composable fun EndPlaybackFailed() = Ended(CastProblem.PLAYBACK_FAILED)
+@Screen @Composable fun EndSourceChanged() = Ended(CastProblem.ROOM_SOURCE_CHANGED)
+@Screen @Composable fun EndTakenOver() = Ended(CastProblem.ROOM_TAKEN_OVER)
+@Screen @Composable fun EndRoomLost() = Ended(CastProblem.ROOM_LOST)
+@Screen @Composable fun EndNetworkLost() = Ended(CastProblem.NETWORK_LOST)
+@Screen @Composable fun EndRoomStopped() = Ended(CastProblem.ROOM_STOPPED)
+@Screen @Composable fun EmptySearching() = Show(rooms = emptyList())
+@Screen @Composable fun EmptyNoRooms() = Show(rooms = emptyList(), problem = ConnectionProblem.UNREACHABLE)
+@Screen @Composable fun EmptyUpnpOff() = Show(rooms = emptyList(), problem = ConnectionProblem.UPNP_OFF)
+@Screen @Composable fun EmptyOffline() = Show(rooms = emptyList(), problem = ConnectionProblem.NO_WIFI)
+@Screen @Composable fun NoPermission() = Show(rooms = emptyList(), allowed = false)

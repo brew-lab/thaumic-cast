@@ -13,8 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.R
@@ -50,8 +49,14 @@ interface CastActions : GroupActions {
     /** Adds back the room [removed] took out, at its level then. */
     fun undo(removed: CastNote.Removed)
 
-    /** Clears the line that a room was removed (its Dismiss). */
+    /** Clears the Toast that a room was removed (its X). */
     fun dismiss()
+
+    /** Clears what the screen says about how the last cast ended (its X). */
+    fun dismissEnded()
+
+    /** Puts "No reply from the speakers" away (its X). */
+    fun dismissNoReply()
 
     /** Asks for the Local network permission. */
     fun allowNetwork()
@@ -61,18 +66,22 @@ interface CastActions : GroupActions {
 }
 
 /**
- * The app's main screen: a Card under the app's name and Settings. Before a cast it holds the
- * room picker, a line saying why the last cast ended (or that no room is chosen), the line saying
- * which chosen rooms leave their Sonos groups, and Cast, which reads "Cast to {{count}} rooms" once rooms are
- * chosen, as the extension's cast bar does. During a cast it holds "Starting…" until a room
- * plays, Stop, and the cast's [GroupVolume], --space-2 below Stop, as the extension's open
- * CastTile puts its GroupVolume after the head row that holds Stop (DESIGN.md C-casttile,
- * M-groupvol). Between them, right under Stop, comes the line about what became of a room, so
- * it is seen above the open room lines. After a removal the line is instead the extension's
- * Toast, with Undo and Dismiss, which goes on the next action (M-toast): it follows the
- * GroupVolume, as the tile's notes do, so the room rows do not move under the finger that
- * removed one. A line on top says why the speakers cannot be used. Without the Local network
- * permission the picker gives way to a note and a button that asks for it.
+ * The app's main screen, built as the extension's popup is: under the app's name and Settings,
+ * the one Notice that says why the speakers cannot be used ([Banner]), then a Card, then the bar
+ * at the end (L-bar), which holds the Toast and the CastBar, so Cast never scrolls away.
+ *
+ * Before a cast the Card holds the room picker, or its EmptyState while it searches, found
+ * nothing, or cannot reach the speakers ([PickerState]). The bar holds why the last cast failed
+ * (a danger NoticeLine) or the Toast saying why one ended, the line about Sonos groups (or that
+ * no room is chosen), and Cast, which reads "Cast to {{count}} rooms" and is disabled until it
+ * can start a cast (C-castbar).
+ *
+ * During a cast the Card holds "Starting…" until a room plays, Stop (tonal danger with the
+ * square, named "Stop casting {{title}}", P-stop), the NoticeLine about what became of a room,
+ * right under Stop so it is seen above the open room lines, and the cast's [GroupVolume],
+ * `--space-2` below Stop, as the extension's open CastTile puts its GroupVolume after the head
+ * row that holds Stop. The bar holds the Toast after a removal, with Undo (M-toast), and, while
+ * the add list is open, the CastBar's add mode: Cancel and "Add {{count}} rooms".
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
@@ -80,8 +89,8 @@ interface CastActions : GroupActions {
  * @param levels the cast's levels and mutes ([com.thaumiccast.android.cast.CastVolume]).
  * @param networkAllowed whether the app may reach the LAN.
  * @param problem why the speakers cannot be used, or null.
+ * @param noReplyDismissed "No reply from the speakers" was put away.
  * @param limit the level a room starts no louder than, or null.
- * @param noRoomYet Cast was pressed with no room chosen.
  * @param expanded the cast's rooms fold is open.
  * @param add "Add a room" and its list, or null when no room is left to add.
  */
@@ -93,120 +102,232 @@ fun CastScreen(
     levels: CastLevels,
     networkAllowed: Boolean,
     problem: ConnectionProblem?,
+    noReplyDismissed: Boolean,
     limit: Int?,
-    noRoomYet: Boolean,
     expanded: Boolean,
     add: AddRooms?,
     actions: CastActions,
 ) {
     val words = words()
     val present = rooms.filter { it.id in chosen }
-    Page(stringResource(R.string.app_name), onSettings = actions::openSettings) {
+    val picker = pickerState(networkAllowed, problem, rooms.size)
+    val named = ListFormatter.getInstance().format((cast.rooms + cast.joining).map { it.name })
+    val ended = cast.problem.takeIf { !cast.live }
+    val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
+    val toast: (@Composable () -> Unit)? = when {
+        removed != null -> {
+            { DsToast(words.roomLeftCast(name = removed.room.name), actions::dismiss, action = NoticeAction(words.undo) { actions.undo(removed) }) }
+        }
+        // As the popup says an auto-stop: "Cast to Kitchen ended. Kitchen stopped answering."
+        ended != null && endsInToast(ended) -> {
+            { DsToast("${words.castEnded(name = named)}. ${endedText(ended, named, words)}", actions::dismissEnded) }
+        }
+        else -> null
+    }
+    val bar: (@Composable () -> Unit)? = when {
+        !cast.live -> {
+            {
+                val ready = castReady(picker, present.size)
+                CastBar(
+                    label = if (ready) words.castToNRooms(count = present.size) else words.startCasting,
+                    onCast = actions::cast,
+                    enabled = ready,
+                    line = when {
+                        picker != PickerState.READY -> null
+                        present.isEmpty() -> words.errorNoSpeakersSelected
+                        else -> leavingLine(present.map { it.id }, rooms, words)
+                    },
+                    failure = ended?.takeUnless(::endsInToast),
+                    onDismiss = actions::dismissEnded,
+                )
+            }
+        }
+        add?.open == true -> {
+            { AddBar(add, actions) }
+        }
+        else -> null
+    }
+    Page(stringResource(R.string.app_name), onSettings = actions::openSettings, toast = toast, bar = bar) {
+        bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
         DsCard {
-            if (!networkAllowed) {
-                Note(words.localNetworkNeeded, warning = false)
-                DsButton(words.localNetworkAllow, actions::allowNetwork, kind = ButtonKind.QUIET)
-            } else {
-                // Not in a box of its own like the lines below: on top, an empty one would leave a gap.
-                problem?.let {
-                    Note(problemText(it, words), warning = true, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                // With no rooms the picker only says it is looking, and the problem says more.
-                if (!cast.live && (rooms.isNotEmpty() || problem == null)) RoomPicker(rooms, chosen, limit, actions::toggle)
-            }
-            val named = ListFormatter.getInstance().format(cast.rooms.map { it.name })
-            val note = cast.note.takeIf { cast.phase == CastPhase.PLAYING }
-            val status = when {
-                cast.phase == CastPhase.STARTING -> words.starting
-                cast.problem == CastProblem.CAST_FAILED -> words.errorCastFailed
-                cast.problem == CastProblem.PLAYBACK_FAILED -> words.errorPlaybackFailed
-                cast.problem == CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
-                cast.problem == CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
-                cast.problem == CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
-                cast.problem == CastProblem.NETWORK_LOST -> words.castNetworkLost(name = named)
-                cast.problem == CastProblem.ROOM_STOPPED -> words.castRoomStopped(name = named)
-                noRoomYet && present.isEmpty() -> words.errorNoSpeakersSelected
-                else -> null
-            }
-            val polite = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            Box(polite) { status?.let { Note(it, cast.problem != null || noRoomYet, busy = cast.phase == CastPhase.STARTING) } }
             if (cast.live) {
-                // One group, --space-2 apart, as the open CastTile spaces its head row and its
-                // GroupVolume, inside the card's --space-4 rhythm. The line about a room goes
-                // right under Stop, so it is seen and Stop never moves; only while there is one,
-                // as an empty slot would add a gap.
-                val removed = note as? CastNote.Removed
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-                    DsButton(words.stopCast, actions::stop, Modifier.fillMaxWidth())
-                    if (note != null && removed == null) NoteLine(note, words, actions, polite)
-                    GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
-                }
-                Box(polite) { removed?.let { NoteLine(it, words, actions) } }
+                LiveCast(cast, named, levels, limit, rooms, expanded, add, actions)
             } else {
-                if (networkAllowed) leavingLine(present.map { it.id }, rooms, words)?.let { Note(it, warning = false) }
-                val label = if (present.isEmpty()) words.startCasting else words.castToNRooms(count = present.size)
-                DsButton(label, actions::cast, Modifier.fillMaxWidth())
+                RoomPicker(rooms, chosen, limit, actions::toggle, wait = waitOf(picker, problem, words))
             }
         }
     }
 }
 
 /**
- * The line about a room of the live cast: after a removal, the extension's Toast (M-toast), its
- * words with Undo (A-button quiet sm) and Dismiss (IconButton sm, the x glyph); else the words.
+ * The Card during a cast: "Starting…" with the Clacks until a room plays, then one group
+ * `--space-2` apart, as the open CastTile spaces its head row and its GroupVolume inside the
+ * card's `--space-4` rhythm: Stop, the line about a room (only while there is one, as an empty
+ * slot would add a gap) and the [GroupVolume]. [named] names the cast's rooms for Stop.
  */
 @Composable
-private fun NoteLine(note: CastNote, words: Words, actions: CastActions, modifier: Modifier = Modifier) {
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
-    ) {
-        Note(noteText(note, words), noteWarning(note), Modifier.weight(1f))
-        if (note is CastNote.Removed) {
-            // --gap-target apart (F-size), so their hit areas never overlap.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(gapTarget),
-            ) {
-                DsButton(words.undo, { actions.undo(note) }, kind = ButtonKind.QUIET, small = true)
-                DsIconButton(DsGlyphs.x, words.dismiss, actions::dismiss)
+private fun LiveCast(
+    cast: CastState,
+    named: String,
+    levels: CastLevels,
+    limit: Int?,
+    rooms: List<Room>,
+    expanded: Boolean,
+    add: AddRooms?,
+    actions: CastActions,
+) {
+    val words = words()
+    // Plain text beside the Clacks, never a live region (P-states): what changes is said by
+    // what changed it, the joining rooms' announcer.
+    if (cast.phase == CastPhase.STARTING) Note(words.starting, warning = false, busy = true)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+        val stopName = words.stopCastNamed(title = named)
+        DsButton(
+            words.stopCast,
+            actions::stop,
+            Modifier.fillMaxWidth().semantics { contentDescription = stopName },
+            kind = ButtonKind.TONAL,
+            danger = true,
+            glyph = DsGlyphs.stop,
+            filledGlyph = true,
+        )
+        cast.note?.takeIf { it !is CastNote.Removed && cast.phase == CastPhase.PLAYING }?.let { RoomLine(it, words) }
+        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
+    }
+}
+
+/**
+ * The NoticeLine about a room of the live cast ([noteTone]): its lead names the room and what
+ * became of it, and the text after a room left says why. A failure is said at once.
+ */
+@Composable
+private fun RoomLine(note: CastNote, words: Words) {
+    val tone = noteTone(note)
+    DsNoticeLine(tone, noteLead(note, words), text = (note as? CastNote.Left)?.let { leftText(it, words) }, urgent = tone == Tone.DANGER)
+}
+
+/** The lead of the line about [note]: "Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast". */
+private fun noteLead(note: CastNote, words: Words): String = when (note) {
+    is CastNote.JoinFailed -> words.roomJoinFailed(name = ListFormatter.getInstance().format(note.rooms.map { it.name }))
+    is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
+    is CastNote.Left -> words.roomLeftCast(name = note.room.name)
+    is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
+}
+
+/** Why the room of [note] left, after the lead; null for a reason the lead already says. */
+private fun leftText(note: CastNote.Left, words: Words): String? = when (note.reason) {
+    LeftReason.SOURCE_CHANGED -> words.speakerRemovedSourceChanged(name = note.room.name)
+    LeftReason.SPEAKER_STOPPED -> words.speakerRemovedSpeakerStopped(name = note.room.name)
+    LeftReason.TAKEN_OVER -> words.speakerRemovedSpeakerTakenOver(name = note.room.name)
+    LeftReason.CONTINUATION_FAILED -> words.speakerRemovedContinuationFailed(name = note.room.name)
+    LeftReason.LOST -> words.speakerRemovedSpeakerLost(name = note.room.name)
+    LeftReason.OTHER -> null
+}
+
+/**
+ * The CastBar (C-castbar): a failure line (a danger NoticeLine with its X, said at once) when the
+ * last cast did not start, the polite [line] while it has something to say, said once when it
+ * changes, then Cast, full width, `--space-3` apart.
+ */
+@Composable
+private fun CastBar(label: String, onCast: () -> Unit, enabled: Boolean, line: String?, failure: CastProblem?, onDismiss: () -> Unit) {
+    val words = words()
+    Box {
+        DsAnnouncer(line.orEmpty())
+        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
+            failure?.let {
+                val failed = it == CastProblem.CAST_FAILED
+                DsNoticeLine(
+                    Tone.DANGER,
+                    if (failed) words.castbarLeadCastFailed else words.castbarLeadPlaybackFailed,
+                    text = if (failed) words.errorCastFailed else words.errorPlaybackFailed,
+                    onDismiss = onDismiss,
+                    urgent = true,
+                )
+            }
+            line?.let { BarLine(it) }
+            DsButton(label, onCast, Modifier.fillMaxWidth(), enabled = enabled)
+        }
+    }
+}
+
+/**
+ * The CastBar's add mode: the line about Sonos groups the rooms to add leave, then Cancel
+ * (outline, which shuts the add list) and "Add {{count}} rooms" (filled, the plus glyph), which
+ * is "Add a room" and disabled until a room is chosen.
+ */
+@Composable
+private fun AddBar(add: AddRooms, actions: CastActions) {
+    val words = words()
+    Box {
+        DsAnnouncer(add.leaving.orEmpty())
+        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
+            add.leaving?.let { BarLine(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
+                DsButton(words.cancel, { actions.openAdd(false) }, kind = ButtonKind.OUTLINE)
+                val n = add.chosen.size
+                DsButton(
+                    if (n > 0) words.addNRooms(count = n) else words.addRoom,
+                    actions::addChosen,
+                    Modifier.weight(1f),
+                    enabled = n > 0,
+                    glyph = DsGlyphs.plus,
+                )
             }
         }
     }
 }
 
-/** What the screen says about [problem]. */
-private fun problemText(problem: ConnectionProblem, words: Words): String = when (problem) {
-    ConnectionProblem.NO_WIFI -> words.connectionNoWifi
-    ConnectionProblem.UNREACHABLE -> words.connectionUnreachable
-    ConnectionProblem.NOT_RESPONDING -> words.networkSpeakersNotResponding
-    ConnectionProblem.UPNP_OFF -> words.networkSpeakersUpnpDisabled
+/** The CastBar's polite line: `--text-2` in `--on-surface-variant`. */
+@Composable
+private fun BarLine(text: String) {
+    BasicText(text, style = body(DsType.text2, LocalDsColors.current.onSurfaceVariant))
 }
 
 /**
- * Whether [note] takes the warning glyph: a failed join, a room still playing, or a room that
- * went without anyone asking (it stopped, or stopped answering); any other room that left is news.
+ * The [Banner] (M-notice): its tone, lead and text, Allow for the permission, and an X only for
+ * "no reply". A danger banner is said at once.
  */
-internal fun noteWarning(note: CastNote): Boolean = when (note) {
-    is CastNote.JoinFailed, is CastNote.StillPlaying -> true
-    is CastNote.Left -> note.reason == LeftReason.LOST || note.reason == LeftReason.SPEAKER_STOPPED
-    is CastNote.Removed -> false
+@Composable
+private fun BannerNotice(banner: Banner, words: Words, actions: CastActions) {
+    val (lead, text) = when (banner) {
+        Banner.LOCAL_NETWORK -> words.noticeLeadLocalNetwork to words.localNetworkNeeded
+        Banner.NO_WIFI -> words.noticeLeadUnreachable to words.connectionNoWifi
+        Banner.UNREACHABLE -> words.noticeLeadUnreachable to words.connectionUnreachable
+        Banner.UPNP_OFF -> words.noticeLeadUpnpDisabled to words.networkSpeakersUpnpDisabled
+        Banner.NO_REPLY -> words.noticeLeadNoReply to words.networkSpeakersNotResponding
+    }
+    DsNotice(
+        banner.tone,
+        lead,
+        text = text,
+        action = if (banner == Banner.LOCAL_NETWORK) NoticeAction(words.localNetworkAllow, actions::allowNetwork) else null,
+        onDismiss = if (banner.dismissible) actions::dismissNoReply else null,
+        urgent = banner.tone == Tone.DANGER,
+    )
 }
 
-/** What the screen says about [note]. */
-private fun noteText(note: CastNote, words: Words): String = when (note) {
-    is CastNote.JoinFailed -> words.roomJoinFailed(name = ListFormatter.getInstance().format(note.rooms.map { it.name }))
-    is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
-    is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
-    is CastNote.Left -> when (note.reason) {
-        LeftReason.SOURCE_CHANGED -> words.speakerRemovedSourceChanged(name = note.room.name)
-        LeftReason.SPEAKER_STOPPED -> words.speakerRemovedSpeakerStopped(name = note.room.name)
-        LeftReason.TAKEN_OVER -> words.speakerRemovedSpeakerTakenOver(name = note.room.name)
-        LeftReason.CONTINUATION_FAILED -> words.speakerRemovedContinuationFailed(name = note.room.name)
-        LeftReason.LOST -> words.speakerRemovedSpeakerLost(name = note.room.name)
-        LeftReason.OTHER -> words.roomLeftCast(name = note.room.name)
-    }
+/**
+ * What the picker shows in place of its rooms in [picker] state, or null when it shows them:
+ * the popup's words for each EmptyState, with the phone's own where the popup's name the
+ * companion. UPnP switched off is said as the popup says it, since "no speaker answered" would be
+ * wrong when they answered no.
+ */
+private fun waitOf(picker: PickerState, problem: ConnectionProblem?, words: Words): PickerWait? = when (picker) {
+    PickerState.READY -> null
+    PickerState.SEARCHING -> PickerWait(EmptyKind.SEARCHING, words.roomsLooking)
+    PickerState.EMPTY ->
+        PickerWait(EmptyKind.EMPTY, if (problem == ConnectionProblem.UPNP_OFF) words.noticeLeadUpnpDisabled else words.roomsNoneFound)
+    PickerState.OFFLINE -> PickerWait(EmptyKind.OFFLINE, words.roomsWaiting)
+}
+
+/** Why a cast that played ended ([problem]), naming its rooms, [named]: the Toast's second sentence. */
+private fun endedText(problem: CastProblem, named: String, words: Words): String = when (problem) {
+    CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
+    CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
+    CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
+    CastProblem.NETWORK_LOST -> words.castNetworkLost(name = named)
+    CastProblem.ROOM_STOPPED, CastProblem.CAST_FAILED, CastProblem.PLAYBACK_FAILED -> words.castRoomStopped(name = named)
 }
 
 /**

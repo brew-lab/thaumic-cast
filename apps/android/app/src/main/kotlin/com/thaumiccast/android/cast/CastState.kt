@@ -99,7 +99,7 @@ sealed interface CastNote {
  * @property joining the rooms asked to play it that have not answered yet.
  * @property joinLevels the level each joining room was asked to start at, by player UUID, when
  *   one was given (Undo); a room not in it starts at its own level, no louder than the limit.
- * @property problem why the last cast ended early, until the next one starts.
+ * @property problem why the last cast ended early, until the next one starts or it is dismissed.
  * @property note the latest line about the live cast's rooms, or null.
  */
 data class CastState(
@@ -121,7 +121,7 @@ data class CastState(
 
         /**
          * The cast now, and each change. Only the capture service writes it, but for the screen
-         * clearing a [CastNote.Removed] ([dismissRemoved]).
+         * clearing a [CastNote.Removed] ([dismissRemoved]) or why the last cast ended ([dismissEnded]).
          */
         val flow: StateFlow<CastState> = current.asStateFlow()
 
@@ -172,6 +172,14 @@ data class CastState(
          */
         fun dismissRemoved() {
             current.update { if (it.note is CastNote.Removed) it.copy(note = null) else it }
+        }
+
+        /**
+         * Clears why the last cast ended, and the rooms it names, as the X of its line or Toast
+         * does (M-toast, C-castbar); a live cast is left as it is.
+         */
+        fun dismissEnded() {
+            current.update { if (!it.live && it.problem != null) CastState() else it }
         }
 
         /**

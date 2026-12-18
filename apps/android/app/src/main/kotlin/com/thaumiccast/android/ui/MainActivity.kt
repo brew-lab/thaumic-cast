@@ -83,11 +83,13 @@ class MainActivity : ComponentActivity() {
                 val levels by CastVolume.flow.collectAsState()
                 val settings by remember { Settings.flow(this) }.collectAsState()
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this).map { it.id }) }
-                var noRoomYet by rememberSaveable { mutableStateOf(false) }
+                var noReplyDismissed by remember { mutableStateOf(false) }
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 var addOpen by rememberSaveable { mutableStateOf(false) }
                 var toAdd by rememberSaveable { mutableStateOf(emptyList<String>()) }
                 LaunchedEffect(rooms) { RoomChoice.refresh(this@MainActivity, rooms) }
+                // "No reply" put away stays away until it clears; if it comes back, it is said again.
+                LaunchedEffect(problem) { if (problem != ConnectionProblem.NOT_RESPONDING) noReplyDismissed = false }
                 // A new cast starts with the fold shut and no add list; once it ends, the picker
                 // shows the rooms it played in (or chosen since), as the tile casts to them.
                 LaunchedEffect(cast.live) {
@@ -109,12 +111,13 @@ class MainActivity : ComponentActivity() {
                         val next = if (now.any { it.id == room.id }) now.filter { it.id != room.id } else now + chosenOf(room)
                         RoomChoice.set(this@MainActivity, next)
                         chosen = next.map { it.id }
+                        // The Toast saying why the last cast ended goes on the next action (M-toast).
+                        if (cast.problem?.let(::endsInToast) == true) CastState.dismissEnded()
                     }
 
                     override fun cast() {
-                        // Only the chosen rooms found on this Wi-Fi are cast to.
+                        // Only the chosen rooms found on this Wi-Fi are cast to; Cast is disabled without one.
                         val present = RoomChoice.get(this@MainActivity).filter { c -> rooms.any { it.id == c.id } }
-                        noRoomYet = present.isEmpty()
                         if (present.isEmpty()) return
                         RoomChoice.set(this@MainActivity, present)
                         startActivity(ConsentActivity.intent(this@MainActivity))
@@ -136,6 +139,12 @@ class MainActivity : ComponentActivity() {
                     }
 
                     override fun dismiss() = CastState.dismissRemoved()
+
+                    override fun dismissEnded() = CastState.dismissEnded()
+
+                    override fun dismissNoReply() {
+                        noReplyDismissed = true
+                    }
 
                     override fun volume(ip: String?, volume: Int): Boolean {
                         CastState.dismissRemoved()
@@ -208,8 +217,8 @@ class MainActivity : ComponentActivity() {
                     levels = levels,
                     networkAllowed = networkAllowed,
                     problem = problem,
+                    noReplyDismissed = noReplyDismissed,
                     limit = settings.limit,
-                    noRoomYet = noRoomYet,
                     expanded = expanded,
                     add = add,
                     actions = actions,

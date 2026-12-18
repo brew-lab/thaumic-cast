@@ -23,10 +23,14 @@ class Words(private val res: Resources) {
     val starting: String get() = res.getString(R.string.starting)
     /** `stop_cast`: "Stop". */
     val stopCast: String get() = res.getString(R.string.stop_cast)
+    /** `stop_cast_named`: "Stop casting {{title}}". */
+    fun stopCastNamed(title: String): String = res.getString(R.string.stop_cast_named, title)
     /** `dismiss`: "Dismiss". */
     val dismiss: String get() = res.getString(R.string.dismiss)
     /** `undo`: "Undo". */
     val undo: String get() = res.getString(R.string.undo)
+    /** `cancel`: "Cancel". */
+    val cancel: String get() = res.getString(R.string.cancel)
     /** `error_cast_failed`: "The cast did not start. Trying again costs nothing and sometimes works.". */
     val errorCastFailed: String get() = res.getString(R.string.error_cast_failed)
     /** `try_again`: "Try again". */
@@ -35,6 +39,10 @@ class Words(private val res: Resources) {
     val errorNoSpeakersSelected: String get() = res.getString(R.string.error_no_speakers_selected)
     /** `error_playback_failed`: "The audio was offered and no speaker began playing it. Check they play from the Sonos app, then try again.". */
     val errorPlaybackFailed: String get() = res.getString(R.string.error_playback_failed)
+    /** `castbar_lead_cast_failed`: "The cast did not start". */
+    val castbarLeadCastFailed: String get() = res.getString(R.string.castbar_lead_cast_failed)
+    /** `castbar_lead_playback_failed`: "No speaker began playing". */
+    val castbarLeadPlaybackFailed: String get() = res.getString(R.string.castbar_lead_playback_failed)
     /** `auto_stop_source_changed`: "{{name}} started playing something else, and it only plays one thing at a time.". */
     fun autoStopSourceChanged(name: String): String = res.getString(R.string.auto_stop_source_changed, name)
     /** `auto_stop_speaker_taken_over`: "Another cast was started on {{name}}, and the newer one gets it.". */
@@ -89,6 +97,14 @@ class Words(private val res: Resources) {
     fun startLevelUnknown(limit: String): String = res.getString(R.string.start_level_unknown, limit)
     /** `start_level_starts_at`: "starts at {{start}}". */
     fun startLevelStartsAt(start: String): String = res.getString(R.string.start_level_starts_at, start)
+    /** `notice_lead_unreachable`: "No speaker can be reached". */
+    val noticeLeadUnreachable: String get() = res.getString(R.string.notice_lead_unreachable)
+    /** `notice_lead_no_reply`: "No reply from the speakers". */
+    val noticeLeadNoReply: String get() = res.getString(R.string.notice_lead_no_reply)
+    /** `notice_lead_upnp_disabled`: "Sonos UPnP is switched off". */
+    val noticeLeadUpnpDisabled: String get() = res.getString(R.string.notice_lead_upnp_disabled)
+    /** `cast_ended`: "Cast to {{name}} ended". */
+    fun castEnded(name: String): String = res.getString(R.string.cast_ended, name)
     /** `room_left_cast`: "{{name}} left this cast". */
     fun roomLeftCast(name: String): String = res.getString(R.string.room_left_cast, name)
     /** `room_still_playing`: "{{name}} is still playing". */
@@ -153,7 +169,7 @@ class Words(private val res: Resources) {
     val localNetworkAllow: String get() = res.getString(R.string.local_network_allow)
     /** `connection_no_wifi`: "This phone is not using Wi-Fi, which is where the speakers are.". */
     val connectionNoWifi: String get() = res.getString(R.string.connection_no_wifi)
-    /** `connection_unreachable`: "No speaker can be reached on this Wi-Fi. Check that they have power, and pause any VPN on this phone.". */
+    /** `connection_unreachable`: "Check that the speakers have power and share this Wi-Fi, and pause any VPN on this phone.". */
     val connectionUnreachable: String get() = res.getString(R.string.connection_unreachable)
     /** `audio_permission_needed`: "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.". */
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
@@ -165,6 +181,12 @@ class Words(private val res: Resources) {
     val settingsCasting: String get() = res.getString(R.string.settings_casting)
     /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */
     val headStartDescription: String get() = res.getString(R.string.head_start_description)
+    /** `notice_lead_local_network`: "Permission needed to find rooms". */
+    val noticeLeadLocalNetwork: String get() = res.getString(R.string.notice_lead_local_network)
+    /** `rooms_none_found`: "No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.". */
+    val roomsNoneFound: String get() = res.getString(R.string.rooms_none_found)
+    /** `rooms_waiting`: "Rooms are listed here once this phone can reach them.". */
+    val roomsWaiting: String get() = res.getString(R.string.rooms_waiting)
 }
 
 /** The words for the current configuration. */

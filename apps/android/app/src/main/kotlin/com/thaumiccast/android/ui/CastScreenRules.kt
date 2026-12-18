@@ -1,0 +1,99 @@
+package com.thaumiccast.android.ui
+
+import com.thaumiccast.android.cast.CastNote
+import com.thaumiccast.android.cast.CastProblem
+import com.thaumiccast.android.cast.LeftReason
+import com.thaumiccast.android.core.ConnectionProblem
+
+/** What the room picker shows (packages/ui RoomPicker `state`). */
+enum class PickerState {
+    /** The rooms, to choose from. */
+    READY,
+
+    /** No room has answered yet, and nothing says one will not: the searching EmptyState. */
+    SEARCHING,
+
+    /** The search ended and found no room: the empty EmptyState. */
+    EMPTY,
+
+    /** The speakers cannot be reached from here at all: the offline EmptyState. */
+    OFFLINE,
+}
+
+/**
+ * What the picker shows, as the extension's popup decides it. Without the Local network
+ * permission, or off Wi-Fi, no room can be reached, so rooms found earlier are not offered (the
+ * popup's `disconnected`). Core reports "no speaker can be reached" (or UPnP switched off) when a
+ * search ends with nothing, so that and no rooms is the empty state; no rooms otherwise is a
+ * search still under way.
+ */
+internal fun pickerState(networkAllowed: Boolean, problem: ConnectionProblem?, rooms: Int): PickerState = when {
+    !networkAllowed || problem == ConnectionProblem.NO_WIFI -> PickerState.OFFLINE
+    rooms > 0 -> PickerState.READY
+    problem == ConnectionProblem.UNREACHABLE || problem == ConnectionProblem.UPNP_OFF -> PickerState.EMPTY
+    else -> PickerState.SEARCHING
+}
+
+/**
+ * The one Notice over the card (the popup's banner, P-notices): why the speakers cannot be used.
+ *
+ * @property tone danger for what blocks every cast, warning for "no reply", which may pass.
+ * @property dismissible only "no reply" has an X: a blocking danger notice has none (M-notice).
+ */
+enum class Banner(val tone: Tone, val dismissible: Boolean) {
+    /** No Local network permission: its action asks for it. */
+    LOCAL_NETWORK(Tone.DANGER, false),
+
+    /** The phone is not on Wi-Fi. */
+    NO_WIFI(Tone.DANGER, false),
+
+    /** No speaker answers. */
+    UNREACHABLE(Tone.DANGER, false),
+
+    /** The speakers refuse control: Sonos UPnP is off. */
+    UPNP_OFF(Tone.DANGER, false),
+
+    /** The speakers answer, but nothing they send arrives (the popup's section notice). */
+    NO_REPLY(Tone.WARNING, true),
+}
+
+/**
+ * The banner for what stands between the app and the speakers, or null: the permission first,
+ * as nothing else can be known without it, then the connection [problem]. "No reply" stays put
+ * away once [noReplyDismissed], as the popup keeps it for its session.
+ */
+internal fun bannerOf(networkAllowed: Boolean, problem: ConnectionProblem?, noReplyDismissed: Boolean): Banner? = when {
+    !networkAllowed -> Banner.LOCAL_NETWORK
+    else -> when (problem) {
+        null -> null
+        ConnectionProblem.NO_WIFI -> Banner.NO_WIFI
+        ConnectionProblem.UNREACHABLE -> Banner.UNREACHABLE
+        ConnectionProblem.UPNP_OFF -> Banner.UPNP_OFF
+        ConnectionProblem.NOT_RESPONDING -> Banner.NO_REPLY.takeUnless { noReplyDismissed }
+    }
+}
+
+/**
+ * Whether Cast can start a cast: the rooms are listed and [chosen] of them are chosen. The
+ * extension disables Cast the same way, rather than letting a press fail.
+ */
+internal fun castReady(picker: PickerState, chosen: Int): Boolean = picker == PickerState.READY && chosen > 0
+
+/**
+ * Whether the screen says why a cast ended in the Toast: a cast that played and was then ended
+ * (the popup's `CAST_AUTO_STOPPED` Toast). One that never played fails on the CastBar's line,
+ * where Cast is the retry.
+ */
+internal fun endsInToast(problem: CastProblem): Boolean =
+    problem != CastProblem.CAST_FAILED && problem != CastProblem.PLAYBACK_FAILED
+
+/**
+ * The tone of the line about a room of the live cast: danger for a room that did not join or
+ * still plays (the popup's row line and "Still playing" Badge), warning for one that went
+ * without anyone asking (it stopped, or stopped answering), else info, as the popup's tile note.
+ */
+internal fun noteTone(note: CastNote): Tone = when (note) {
+    is CastNote.JoinFailed, is CastNote.StillPlaying -> Tone.DANGER
+    is CastNote.Left -> if (note.reason == LeftReason.LOST || note.reason == LeftReason.SPEAKER_STOPPED) Tone.WARNING else Tone.INFO
+    is CastNote.Removed -> Tone.INFO
+}

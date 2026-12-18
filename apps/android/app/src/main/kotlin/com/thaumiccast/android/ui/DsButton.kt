@@ -129,6 +129,7 @@ fun buttonPaint(
  * `--disabled-fill` (none for quiet and outline), the ink `--on-surface` at `--disabled-ink`,
  * and nothing reacts. The colours are [buttonPaint]'s.
  *
+ * @param filledGlyph draws a [glyph] packages/ui fills, such as Stop's square.
  * @param danger tonal danger is Stop (with [DsGlyphs.stop]); filled danger is Stop all.
  * @param status busy shows the Clacks in the glyph slot and keeps the colours and the focus,
  *   but a press does nothing and TalkBack hears it disabled (`aria-busy`, `aria-disabled`);
@@ -148,6 +149,7 @@ fun DsButton(
     kind: ButtonKind = ButtonKind.FILLED,
     enabled: Boolean = true,
     glyph: List<String>? = null,
+    filledGlyph: Boolean = false,
     small: Boolean = false,
     danger: Boolean = false,
     status: ButtonStatus = ButtonStatus.IDLE,
@@ -190,7 +192,7 @@ fun DsButton(
         when (status) {
             ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }
             ButtonStatus.FAILED -> Glyph(DsGlyphs.danger, leadInk, iconSize)
-            ButtonStatus.IDLE -> glyph?.let { Glyph(it, leadInk, iconSize) }
+            ButtonStatus.IDLE -> glyph?.let { Glyph(it, leadInk, iconSize, filled = filledGlyph) }
         }
         BasicText(label, style = body(if (small) DsType.text3 else DsType.text4Fixed, ink, strong = true))
         expanded?.let { open ->
