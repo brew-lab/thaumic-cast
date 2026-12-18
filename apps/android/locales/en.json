@@ -19,5 +19,6 @@
   "head_start_description": "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.",
   "notice_lead_local_network": "Permission needed to find rooms",
   "rooms_none_found": "No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.",
-  "rooms_waiting": "Rooms are listed here once this phone can reach them."
+  "rooms_waiting": "Rooms are listed here once this phone can reach them.",
+  "casting": "Casting"
 }

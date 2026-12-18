@@ -101,4 +101,5 @@
     <string name="notice_lead_local_network">Permission needed to find rooms</string>
     <string name="rooms_none_found">No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.</string>
     <string name="rooms_waiting">Rooms are listed here once this phone can reach them.</string>
+    <string name="casting">Casting</string>
 </resources>

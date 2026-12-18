@@ -187,6 +187,8 @@ class Words(private val res: Resources) {
     val roomsNoneFound: String get() = res.getString(R.string.rooms_none_found)
     /** `rooms_waiting`: "Rooms are listed here once this phone can reach them.". */
     val roomsWaiting: String get() = res.getString(R.string.rooms_waiting)
+    /** `casting`: "Casting". */
+    val casting: String get() = res.getString(R.string.casting)
 }
 
 /** The words for the current configuration. */

@@ -1,6 +1,7 @@
 package com.thaumiccast.android.ui
 
 import com.thaumiccast.android.cast.CastNote
+import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
@@ -84,5 +85,12 @@ class CastScreenRulesTest {
         assertEquals(listOf(LeftReason.SPEAKER_STOPPED, LeftReason.LOST), warned)
         for (reason in LeftReason.entries - warned) assertEquals(Tone.INFO, noteTone(CastNote.Left(kitchen, reason)))
         assertEquals(Tone.INFO, noteTone(CastNote.Removed(kitchen, null)))
+    }
+
+    @Test
+    fun `the title says Casting once a room plays, and Cast to before`() {
+        assertFalse(titleLive(CastPhase.IDLE))
+        assertFalse(titleLive(CastPhase.STARTING))
+        assertTrue(titleLive(CastPhase.PLAYING))
     }
 }
