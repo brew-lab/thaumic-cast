@@ -652,6 +652,8 @@ async fn stop_leaves_rooms_someone_else_regrouped_alone() {
             .start_rooms(&stream, &["Office", "Patio", "Hall"], None)
             .await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
+        // Some seconds on, as before anyone changes it in the Sonos app.
+        sys.coordinator().settle_moves();
 
         // In the Sonos app: Patio joins Den, and Hall is ungrouped.
         sys.fake.regroup_externally("Patio", "Den");
@@ -2101,6 +2103,47 @@ async fn a_joining_room_whose_level_read_fails_once_is_asked_again() {
                     if *speaker_ip == office && *volume == 21)
             })
             .await;
+    })
+    .await;
+}
+
+/// Proves: a room removed just after a hand-on moved it to the new
+/// coordinator leaves and goes back, though the household still shows it
+/// with the old coordinator. Taken for a room regrouped in the Sonos app, it
+/// would be left in the cast's group, playing.
+#[tokio::test]
+async fn a_room_removed_before_the_household_shows_our_move_still_leaves() {
+    within("removal before the household catches up", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Den", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys
+            .start_rooms(&stream, &["Kitchen", "Den", "Office"], None)
+            .await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
+
+        sys.fake.hold_grouping();
+        let coordinator = sys.coordinator();
+        coordinator
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+        let moved = sys
+            .sessions()
+            .into_iter()
+            .find(|s| s.stream_id == stream && s.role == GroupRole::Slave)
+            .expect("a room moved to the new coordinator");
+        let name = sys.fake.speaker_at(&moved.speaker_ip).name.clone();
+
+        let stopped = coordinator
+            .stop_playback_speaker(&stream, &moved.speaker_ip, None)
+            .await;
+
+        assert_eq!(stopped, std::slice::from_ref(&moved.speaker_ip));
+        assert_eq!(sys.fake.coordinator_name_of(&name), name);
+        assert!(sys.session(&stream, &name).is_none());
     })
     .await;
 }

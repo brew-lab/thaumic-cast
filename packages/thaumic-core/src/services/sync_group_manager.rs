@@ -7,9 +7,9 @@
 //! - Putting rooms back into the groups they left, when nothing else has
 //!   regrouped them since
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, Notify};
@@ -73,9 +73,17 @@ pub(crate) struct SyncGroupManager {
     volume: Option<Arc<dyn SonosVolumeControl>>,
     /// One regroup at a time (see [`Self::lock_regroup`]).
     regroup_lock: AsyncMutex<()>,
+    /// The coordinator each room was last moved to by a join of ours, and
+    /// when (see [`Household::moved`]).
+    moves: parking_lot::Mutex<HashMap<String, (String, Instant)>>,
     /// One sync-session settle at a time (see [`Self::settle_sync_session`]).
     settle_lock: AsyncMutex<()>,
 }
+
+/// How long the household's grouping may still show a room where it was
+/// before a join of ours moved it. A read 0.4 s after one still did
+/// (2026-12-18).
+const OWN_MOVE_SETTLE: Duration = Duration::from_secs(5);
 
 /// How long one fresh read of the household's grouping may take.
 const FRESH_TOPOLOGY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -166,6 +174,7 @@ impl SyncGroupManager {
             topology: None,
             volume: None,
             regroup_lock: AsyncMutex::new(()),
+            moves: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
         }
     }
@@ -338,6 +347,7 @@ impl SyncGroupManager {
 
         match self.sonos.join_group(room_ip, coordinator_uuid).await {
             Ok(()) => {
+                self.note_move(room_ip, coordinator_uuid);
                 let rincon_uri = format!("x-rincon:{coordinator_uuid}");
                 self.sessions.insert(PlaybackSession {
                     stream_id: stream_id.to_string(),
@@ -1094,7 +1104,33 @@ impl SyncGroupManager {
         } else {
             self.sonos_state.groups.read().clone()
         };
-        Household { groups }
+        self.household(groups)
+    }
+
+    /// `groups` as read, with the moves of ours they may not show yet.
+    fn household(&self, groups: Vec<ZoneGroup>) -> Household {
+        let mut moves = self.moves.lock();
+        moves.retain(|_, (_, at)| at.elapsed() < OWN_MOVE_SETTLE);
+        let moved = moves
+            .iter()
+            .map(|(ip, (uuid, _))| (ip.clone(), uuid.clone()))
+            .collect();
+        Household { groups, moved }
+    }
+
+    /// Forgets every move of ours, as [`OWN_MOVE_SETTLE`] on.
+    #[cfg(test)]
+    pub(crate) fn settle_moves(&self) {
+        self.moves.lock().clear();
+    }
+
+    /// Records that a join of ours has just moved `room_ip` to
+    /// `coordinator_uuid`.
+    fn note_move(&self, room_ip: &str, coordinator_uuid: &str) {
+        self.moves.lock().insert(
+            room_ip.to_string(),
+            (coordinator_uuid.to_string(), Instant::now()),
+        );
     }
 
     /// Splits a cast group's slaves for a stop: rooms to make leave, rooms
@@ -1206,9 +1242,7 @@ impl SyncGroupManager {
             return;
         }
         let ips: Vec<String> = moved.iter().map(|(ip, _)| ip.clone()).collect();
-        let seen = Household {
-            groups: self.fresh_groups(&ips).await,
-        };
+        let seen = self.household(self.fresh_groups(&ips).await);
         let leaving: Vec<Leaving> = moved
             .iter()
             .filter_map(|(ip, old_group)| {
@@ -1429,6 +1463,7 @@ impl SyncGroupManager {
         speaker_ip: &str,
         reason: Option<SpeakerRemovalReason>,
     ) {
+        self.moves.lock().remove(speaker_ip);
         self.leave_sync_session(speaker_ip).await;
         self.end_session(stream_id, speaker_ip, reason);
     }
@@ -2030,6 +2065,7 @@ impl SyncGroupManager {
                     return Repoint::Stranded(slave_session.clone());
                 }
 
+                self.note_move(&slave_key.speaker_ip, &promoted_uuid);
                 // Update session to point to new coordinator
                 let rincon_uri = format!("x-rincon:{}", promoted_uuid);
                 self.sessions.insert(PlaybackSession {
@@ -2200,6 +2236,12 @@ struct SlaveSplit {
 /// The household's grouping as one stop or restore read it.
 struct Household {
     groups: Vec<ZoneGroup>,
+    /// Rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
+    /// coordinator's UUID: a read can trail such a move, and a room it shows
+    /// elsewhere must not be taken for one regrouped in the Sonos app. A read
+    /// that does show the move says nothing of the next, which may come from
+    /// a speaker further behind.
+    moved: HashMap<String, String>,
 }
 
 impl Household {
@@ -2213,8 +2255,13 @@ impl Household {
     }
 
     /// Whether the speaker at `ip` still follows `coordinator_uuid`. A
-    /// speaker missing from the grouping counts as following, as before.
+    /// speaker missing from the grouping counts as following, as before, and
+    /// so does one we have just moved to it.
     fn still_follows(&self, ip: &str, coordinator_uuid: Option<&str>) -> bool {
+        if coordinator_uuid.is_some() && self.moved.get(ip).map(String::as_str) == coordinator_uuid
+        {
+            return true;
+        }
         match self
             .groups
             .iter()
