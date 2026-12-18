@@ -99,7 +99,7 @@ async fn handle_soap(
         return upnp_refusal();
     }
 
-    match system.failure_for(&speaker.ip_string(), &action) {
+    match system.failure_for_request(&speaker.ip_string(), &action, &args) {
         Some(Failure::Fault(code) | Failure::FaultOnce(code)) => {
             return fault_response(code, "Injected fault")
         }

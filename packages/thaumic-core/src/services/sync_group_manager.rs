@@ -364,7 +364,7 @@ impl SyncGroupManager {
         }
 
         match self
-            .join_group_once_more(room_ip, coordinator_ip, coordinator_uuid)
+            .join_group_once_more(room_ip, coordinator_ip, coordinator_uuid, || true)
             .await
         {
             Ok(()) => {
@@ -414,12 +414,14 @@ impl SyncGroupManager {
     /// [`JOIN_RETRY_SETTLE`] if it already has. Only a PLAYING heard since the
     /// join was asked counts: an older one may be other music the leader was
     /// playing, or stale behind a dead callback. A start abandoned meanwhile
-    /// is not tried again, and keeps the refusal.
+    /// is not tried again, and keeps the refusal; so is one `wanted` says is
+    /// no longer wanted.
     async fn join_group_once_more(
         &self,
         room_ip: &str,
         coordinator_ip: &str,
         coordinator_uuid: &str,
+        wanted: impl Fn() -> bool,
     ) -> crate::error::SoapResult<()> {
         let asked = Instant::now();
         let refused = match self.sonos.join_group(room_ip, coordinator_uuid).await {
@@ -446,15 +448,16 @@ impl SyncGroupManager {
                     .get(coordinator_ip)
                     .is_some_and(|s| *s == TransportState::Playing)
         };
+        let gone = || abandoned() || !wanted();
         if playing() {
             tokio::time::sleep(JOIN_RETRY_SETTLE).await;
         } else {
             let deadline = Instant::now() + JOIN_RETRY_LEADER_WAIT;
-            while !playing() && !abandoned() && Instant::now() < deadline {
+            while !playing() && !gone() && Instant::now() < deadline {
                 tokio::time::sleep(JOIN_RETRY_POLL).await;
             }
         }
-        if abandoned() {
+        if gone() {
             log::info!("[Regroup] Not asking {room_ip} again: nobody is waiting for it");
             return Err(refused);
         }
@@ -2094,57 +2097,66 @@ impl SyncGroupManager {
             .map(|(slave_key, slave_session)| async {
                 // Same race as the promotion above, per slave. Each future
                 // locks only its own speaker, so they still run concurrently.
-                let _start = self
-                    .sessions
-                    .lock_speaker_start(stream_id, &slave_key.speaker_ip)
-                    .await;
-                if self
-                    .sessions
-                    .get(stream_id, &slave_key.speaker_ip)
-                    .is_none()
-                {
+                let slave_ip = &slave_key.speaker_ip;
+                let _start = self.sessions.lock_speaker_start(stream_id, slave_ip).await;
+                let in_cast = || self.sessions.get(stream_id, slave_ip).is_some();
+                if !in_cast() {
                     log::info!(
                         "[GroupSync] Slave {} was taken by another stream; not re-pointing it",
-                        slave_key.speaker_ip
+                        slave_ip
                     );
                     return Repoint::Done;
                 }
 
                 log::debug!(
                     "[GroupSync] Re-pointing slave {} to new coordinator {}",
-                    slave_key.speaker_ip,
+                    slave_ip,
                     promoted_ip
                 );
 
-                if let Err(e) = self.sonos.leave_group(&slave_key.speaker_ip).await {
+                if let Err(e) = self.sonos.leave_group(slave_ip).await {
                     log::warn!(
                         "[GroupSync] Failed to unjoin slave {} during re-point: {}",
-                        slave_key.speaker_ip,
+                        slave_ip,
                         e
                     );
                     return Repoint::StillFollows;
                 }
 
+                // A room asked again after a refusal is still in the cast,
+                // and so is its new coordinator, still leading it.
+                let wanted = || {
+                    in_cast()
+                        && self
+                            .sessions
+                            .get(stream_id, &promoted_ip)
+                            .is_some_and(|s| s.role == GroupRole::Coordinator)
+                };
                 if let Err(e) = self
-                    .sonos
-                    .join_group(&slave_key.speaker_ip, &promoted_uuid)
+                    .join_group_once_more(slave_ip, &promoted_ip, &promoted_uuid, wanted)
                     .await
                 {
+                    if !in_cast() {
+                        log::info!(
+                            "[GroupSync] Slave {slave_ip} left the cast while it was re-pointed"
+                        );
+                        return Repoint::Done;
+                    }
                     log::warn!(
                         "[GroupSync] Failed to re-point slave {} to new coordinator {}: {}",
-                        slave_key.speaker_ip,
+                        slave_ip,
                         promoted_ip,
                         e
                     );
                     return Repoint::Stranded(slave_session.clone());
                 }
 
-                self.note_move(&slave_key.speaker_ip, &promoted_uuid);
+                self.note_move(slave_ip, &promoted_uuid);
                 // Update session to point to new coordinator
                 let rincon_uri = format!("x-rincon:{}", promoted_uuid);
                 self.sessions.insert(PlaybackSession {
                     stream_id: stream_id.to_string(),
-                    speaker_ip: slave_key.speaker_ip.clone(),
+                    speaker_ip: slave_ip.clone(),
                     stream_url: rincon_uri,
                     codec,
                     role: GroupRole::Slave,

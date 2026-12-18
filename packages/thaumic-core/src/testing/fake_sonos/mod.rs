@@ -144,6 +144,10 @@ impl Call {
     }
 }
 
+/// The failure key [`FakeSonosSystem::fail_joins`] files a join failure under: no
+/// SOAP action is named so.
+const JOIN_FAILURE_KEY: &str = "SetAVTransportURI x-rincon:";
+
 /// How an injected failure manifests.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Failure {
@@ -932,6 +936,31 @@ impl FakeSonosSystem {
         self.failures
             .lock()
             .insert((speaker_ip.to_string(), action.to_string()), failure);
+    }
+
+    /// Makes every `x-rincon:` join of the speaker at `speaker_ip` fail as
+    /// `failure` from now on, while its other `SetAVTransportURI` requests
+    /// are answered as before. Takes precedence over [`Self::fail`].
+    pub fn fail_joins(&self, speaker_ip: &str, failure: Failure) {
+        self.fail(speaker_ip, JOIN_FAILURE_KEY, failure);
+    }
+
+    /// The failure injected for a request of `action` with `args` on the
+    /// speaker at `speaker_ip`, if any.
+    pub(super) fn failure_for_request(
+        &self,
+        speaker_ip: &str,
+        action: &str,
+        args: &[(String, String)],
+    ) -> Option<Failure> {
+        let joins = action == "SetAVTransportURI"
+            && args
+                .iter()
+                .any(|(key, value)| key == "CurrentURI" && value.starts_with("x-rincon:"));
+        joins
+            .then(|| self.failure_for(speaker_ip, JOIN_FAILURE_KEY))
+            .flatten()
+            .or_else(|| self.failure_for(speaker_ip, action))
     }
 
     fn failure_for(&self, speaker_ip: &str, action: &str) -> Option<Failure> {
