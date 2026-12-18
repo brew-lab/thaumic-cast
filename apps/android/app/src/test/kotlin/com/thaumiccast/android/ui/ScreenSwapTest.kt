@@ -6,20 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenSwapTest {
-    private fun assertPose(expected: ScreenPose, actual: ScreenPose) {
-        assertEquals(expected.shift, actual.shift, 1e-6f)
-        assertEquals(expected.alpha, actual.alpha, 1e-6f)
-    }
-
     @Test
-    fun `Settings comes in whole from the end edge while the main screen moves a little toward the start and fades`() {
-        assertPose(ScreenPose(0f, 1f), mainPose(0f))
-        assertPose(ScreenPose(1f, 1f), settingsPose(0f))
-        assertPose(ScreenPose(-SWAP_PARALLAX, 0f), mainPose(1f))
-        assertPose(ScreenPose(0f, 1f), settingsPose(1f))
-        assertEquals(-SWAP_PARALLAX / 2, mainPose(0.5f).shift, 1e-6f)
-        assertEquals(0.5f, mainPose(0.5f).alpha, 1e-6f)
-        assertEquals(0.5f, settingsPose(0.5f).shift, 1e-6f)
+    fun `Settings comes in whole from the end edge while the main screen moves a little toward the start`() {
+        assertEquals(0f, mainShift(0f), 1e-6f)
+        assertEquals(1f, settingsShift(0f), 1e-6f)
+        assertEquals(-SWAP_PARALLAX, mainShift(1f), 1e-6f)
+        assertEquals(0f, settingsShift(1f), 1e-6f)
+        assertEquals(-SWAP_PARALLAX / 2, mainShift(0.5f), 1e-6f)
+        assertEquals(0.5f, settingsShift(0.5f), 1e-6f)
     }
 
     @Test

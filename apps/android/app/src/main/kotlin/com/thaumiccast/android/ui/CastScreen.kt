@@ -82,7 +82,9 @@ interface CastActions : GroupActions {
  * (a danger NoticeLine) or the Toast saying why one ended, the line about Sonos groups (or that
  * no room is chosen), and Cast, which reads "Cast to {{count}} rooms" and is disabled until it
  * can start a cast (C-castbar). While a cast starts, all of that stays and Cast is busy, reading
- * "Starting…" with the Clacks, so nothing on the screen moves until a room plays (F-shift).
+ * "Starting…" with the Clacks, so nothing on the screen moves until a room plays (F-shift); the
+ * picker, whose rooms the cast has taken, takes no touch, and the rooms joining are said. As in
+ * the popup, Stop arrives with the live card; until then the media card and the tile can stop it.
  *
  * Once a room plays the Card holds Stop (tonal danger with the
  * square, named "Stop casting {{title}}", P-stop), the NoticeLine about what became of a room,
@@ -140,6 +142,8 @@ fun CastScreen(
             {
                 val ready = castReady(picker, present.size)
                 val starting = view == CastView.STARTING
+                // The rooms joining are said as the cast starts, as the live card says those still to join.
+                if (starting) SayOnArrival(cast.joining.joinToString(" ") { words.roomJoining(name = it.name) })
                 CastBar(
                     label = when {
                         // The popup's busyLabel: the shared "Starting…".
@@ -180,7 +184,8 @@ fun CastScreen(
             if (playing) {
                 LiveCast(cast, named, levels, limit, rooms, expanded, add, actions)
             } else {
-                RoomPicker(rooms, chosen, limit, actions::toggle, wait = waitOf(picker, problem, words))
+                // The cast starting has taken its rooms, so the picker holds still until it plays.
+                RoomPicker(rooms, chosen, limit, actions::toggle, enabled = view == CastView.PICKER, wait = waitOf(picker, problem, words))
             }
         }
     }

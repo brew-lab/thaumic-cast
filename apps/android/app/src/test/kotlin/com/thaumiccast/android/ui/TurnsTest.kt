@@ -1,6 +1,7 @@
 package com.thaumiccast.android.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +36,29 @@ class TurnsTest {
         assertEquals(160, turnWidth(100, 160, 1f))
         assertTrue(turnWidth(100, 160, 0.5f) > 130) // --ease-effects is well past half way at half time
         for (t in steps) assertEquals(300, turnWidth(300, 300, t))
+    }
+
+    @Test
+    fun `turnOutAt finds the point of the fade the leaving words have reached`() {
+        for (step in listOf(0f, 0.2f, 0.5f, 0.9f, 1f)) assertEquals(step, turnOut(turnOutAt(step)), 1e-3f)
+    }
+
+    @Test
+    fun `a change from rest starts at 0`() {
+        assertEquals(0f, turnRestart(1f, turning = false))
+    }
+
+    @Test
+    fun `a change before the new words have shown lets the leaving ones run on`() {
+        for (t in listOf(0f, 0.3f, TURN_IN_START)) assertNull(turnRestart(t, turning = true))
+    }
+
+    @Test
+    fun `a change after the new words have begun to show starts them leaving from the opacity they reached`() {
+        for (t in listOf(0.6f, 0.75f, 0.9f)) {
+            val start = checkNotNull(turnRestart(t, turning = true))
+            // Their opacity arriving at t is their opacity leaving at the new change's start.
+            assertEquals(turnIn(t), 1 - turnOut(start), 1e-3f)
+        }
     }
 }

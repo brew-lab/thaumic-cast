@@ -209,11 +209,14 @@ class MainActivity : ComponentActivity() {
                 // Android 14's predictive back: Settings follows the finger, with the main screen
                 // behind it; letting go leaves Settings, giving up puts it back.
                 PredictiveBackHandler(enabled = settingsOpen) { gesture ->
+                    // From where Settings is, so a swipe while it still slides in does not jump.
+                    val from = swap.value
                     try {
-                        gesture.collect { if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(1f - it.progress) }
+                        gesture.collect { if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(from * (1f - it.progress)) }
                         settingsOpen = false
                     } catch (e: CancellationException) {
-                        scope.launch { swap.animateTo(1f, swapSpec) }
+                        // Unless Settings was closed meanwhile (a new intent), which takes the swap home.
+                        scope.launch { if (settingsOpen) swap.animateTo(1f, swapSpec) }
                         throw e
                     }
                 }

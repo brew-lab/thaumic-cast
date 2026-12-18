@@ -8,13 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
+import kotlin.math.roundToInt
 
 /** The share of `--dur-change` over which the words being left fade out (packages/ui morph.ts `OUT_END`). */
 internal const val TURN_OUT_END = 0.4f
@@ -47,6 +49,29 @@ internal fun turnIn(t: Float): Float =
 /** The box's inline size at [t] of the change, eased from [from] to [to] on `--ease-effects`. */
 internal fun turnWidth(from: Int, to: Int, t: Float): Int = lerp(from, to, DsMotion.easeEffects.transform(t.coerceIn(0f, 1f)))
 
+/** The point of a change at which the leaving words are [step] of the way through their fade ([turnOut]). */
+internal fun turnOutAt(step: Float): Float {
+    var lo = 0f
+    var hi = TURN_OUT_END
+    repeat(20) {
+        val mid = (lo + hi) / 2
+        if (turnOut(mid) < step) lo = mid else hi = mid
+    }
+    return (lo + hi) / 2
+}
+
+/**
+ * Where the clock of a new change starts when it comes at [t] of the last ([turning] while that
+ * runs): at 0 from rest. Cutting in, the words that were arriving become the ones leaving, so it
+ * starts where they leave from the opacity they have reached ([turnOutAt]); or null while they
+ * have not begun to show, when the words already leaving go on leaving and the clock runs on.
+ */
+internal fun turnRestart(t: Float, turning: Boolean): Float? = when {
+    !turning -> 0f
+    t <= TURN_IN_START -> null
+    else -> turnOutAt(1 - turnIn(t))
+}
+
 /** A still frame of a change, for previews: from [from] to the words shown, at [at] of it. */
 internal class TurnStill(val from: Any, val at: Float)
 
@@ -59,28 +84,45 @@ internal val LocalTurnStill = staticCompositionLocalOf<TurnStill?> { null }
  * of it, held where they were at [alignment], out of the flow and the accessibility tree; the
  * new ones fade in from `--space-1` below from [TURN_IN_START], so the two never show at once.
  * The box eases its inline size from the old words to the new ([turnWidth]); its block size is
- * the new words', so the line it sits on never moves. [clip] clips both to the box, as a Button
- * does. With Android's animations removed the change is instant. [content] draws [words].
+ * the new words', so the line it sits on never moves. A change that cuts into another starts from
+ * the live width and opacity ([turnRestart]). Neither is clipped to the box: a Button clips them
+ * at its own edge. With Android's animations removed the change is instant. [content] draws
+ * [words].
  */
 @Composable
 internal fun <T : Any> Turns(
     words: T,
     modifier: Modifier = Modifier,
     alignment: Alignment = Alignment.CenterStart,
-    clip: Boolean = false,
     content: @Composable (T) -> Unit,
 ) {
     var shown by remember { mutableStateOf(words) }
     var leaving by remember { mutableStateOf<T?>(null) }
     val clock = remember { Animatable(1f) }
+    // The width the box was last laid out at, and the width and point the change eases from.
+    val laidOut = remember { intArrayOf(0) }
+    var startWidth by remember { mutableIntStateOf(0) }
+    var startAt by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(words) {
-        if (words == shown) return@LaunchedEffect
-        val animate = ValueAnimator.areAnimatorsEnabled()
-        // Back to the change's start before the old words show again, so no frame shows them gone.
-        if (animate) clock.snapTo(0f)
-        leaving = shown
-        shown = words
-        if (animate) clock.animateTo(1f, tween(DsMotion.DUR_CHANGE, easing = LinearEasing))
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            shown = words
+            leaving = null
+            clock.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (words != shown) {
+            val restart = turnRestart(clock.value, leaving != null)
+            startWidth = laidOut[0]
+            startAt = restart ?: clock.value
+            if (restart != null) {
+                // The clock first, so no frame shows the words now leaving at the end of the change.
+                clock.snapTo(restart)
+                leaving = shown
+            }
+            shown = words
+        }
+        // A change cut short whose words came back to those shown runs on to its end.
+        clock.animateTo(1f, tween(((1 - clock.value) * DsMotion.DUR_CHANGE).roundToInt(), easing = LinearEasing))
         leaving = null
     }
     val still = LocalTurnStill.current?.takeIf { it.from::class == words::class }
@@ -110,13 +152,17 @@ internal fun <T : Any> Turns(
                 ) { content(it) }
             }
         },
-        modifier = if (clip) modifier.clipToBounds() else modifier,
+        modifier = modifier,
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val arriving = measurables[0].measure(loose)
         val left = measurables.getOrNull(1)?.measure(loose)
-        val width = (left?.let { turnWidth(it.width, arriving.width, t()) } ?: arriving.width)
-            .coerceIn(constraints.minWidth, constraints.maxWidth)
+        val width = when {
+            left == null -> arriving.width
+            still != null -> turnWidth(left.width, arriving.width, still.at)
+            else -> turnWidth(startWidth, arriving.width, (t() - startAt) / (1 - startAt))
+        }.coerceIn(constraints.minWidth, constraints.maxWidth)
+        laidOut[0] = width
         val height = arriving.height.coerceIn(constraints.minHeight, constraints.maxHeight)
         val box = IntSize(width, height)
         layout(width, height) {
