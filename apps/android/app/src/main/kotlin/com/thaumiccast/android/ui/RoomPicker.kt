@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -161,10 +162,26 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, modifier: Modifi
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         val phrase = body(DsType.text2, c.onSurfaceVariant, tabular = true)
-                        grouped?.let { BasicText(it, style = phrase) }
-                        badge?.let { DsBadge(it, BadgeTone.WARNING) }
-                        // A phrase after another item reads apart from it: "· at 32 now".
-                        sub?.let { BasicText(if (grouped != null || badge != null) "· $it" else it, style = phrase) }
+                        // The level reads apart from what comes before it ("In use · at 32 now").
+                        // The dot ends that item rather than starting the level, so a level that
+                        // wraps at 360 dp does not open its line with it.
+                        val dotAfter = @Composable { content: @Composable RowScope.() -> Unit ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
+                            ) {
+                                content()
+                                BasicText("·", style = phrase)
+                            }
+                        }
+                        grouped?.let {
+                            val text = @Composable { m: Modifier -> BasicText(it, m, style = phrase) }
+                            if (sub != null && badge == null) dotAfter { text(Modifier.weight(1f, fill = false)) } else text(Modifier)
+                        }
+                        badge?.let {
+                            if (sub != null) dotAfter { DsBadge(it, BadgeTone.WARNING) } else DsBadge(it, BadgeTone.WARNING)
+                        }
+                        sub?.let { BasicText(it, style = phrase) }
                     }
                 }
             }
