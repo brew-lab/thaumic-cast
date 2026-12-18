@@ -2847,6 +2847,28 @@ mod tests {
             assert!(!rig.state.is_transport_held(COORDINATOR));
         }
 
+        /// A discovery during the outage finds no speakers and empties the
+        /// household's groups; the witnesses asked at two minutes are the
+        /// household as it was at the cut, so the cast still ends as
+        /// `network_lost`.
+        #[tokio::test(start_paused = true)]
+        async fn a_household_emptied_during_the_outage_still_ends_as_network_lost() {
+            let rig = cut_rig(false);
+            close_mid(&rig, true).await;
+            sleep_ms(2_500).await;
+            assert!(rig.state.is_transport_held(COORDINATOR));
+            rig.state.groups.write().clear();
+            sleep_ms(122_500).await;
+            assert_eq!(
+                rig.stop_reasons(),
+                [(
+                    COORDINATOR.to_string(),
+                    Some(SpeakerRemovalReason::NetworkLost)
+                )]
+            );
+            assert_eq!(rig.sonos.stops.load(Ordering::SeqCst), 0);
+        }
+
         /// With no other speaker to ask, a leader that does not answer for
         /// two minutes may be the one lost: it is held and waited for as
         /// any other, then ends its cast as `speaker_lost`.

@@ -11,7 +11,9 @@
 //! So when the leader's fetch closes part way ([`PlayoutEvent::ClosedMid`]),
 //! the speaker, and up to three others as witnesses (see
 //! [`StreamCoordinator::witnesses`]), are asked at once what they are doing,
-//! for at most [`CUT_PROBE_TIMEOUT`]. A leader that answers, other than
+//! for at most [`CUT_PROBE_TIMEOUT`]. The household's speakers are taken as
+//! they are then, for every later ask too: a discovery during the outage
+//! finds none and empties the groups. A leader that answers, other than
 //! playing this stream, was paused, stopped or skipped by someone with the
 //! network up, and is left to the usual handling; so is one whose silence a
 //! witness or a GENA event shows is not the companion's. Otherwise its
@@ -71,6 +73,7 @@ use tokio::time::Instant;
 use super::continuation::{
     url_segment_of, HandoffKey, RESTART_ATTEMPTS, RESTART_PLAY_TIMEOUT, WATCH_TICK,
 };
+use super::leader_loss::pick_witnesses;
 use super::StreamCoordinator;
 use crate::error::SoapResult;
 use crate::events::SpeakerRemovalReason;
@@ -262,11 +265,11 @@ impl StreamCoordinator {
             .collect()
     }
 
-    /// Asks the speakers other than `key`'s, its followers first (see
-    /// [`StreamCoordinator::witnesses`]).
-    async fn ask_witnesses(&self, key: &HandoffKey) -> Witnesses {
+    /// Asks the speakers other than `key`'s, its followers first, then the
+    /// others of `household` (see [`StreamCoordinator::witnesses`]).
+    async fn ask_witnesses(&self, key: &HandoffKey, household: &[String]) -> Witnesses {
         let rooms = self.cut_off_followers(key);
-        let witnesses = self.witnesses(&key.speaker_ip, &rooms);
+        let witnesses = pick_witnesses(&key.speaker_ip, &rooms, household);
         if witnesses.is_empty() {
             return Witnesses::Absent;
         }
@@ -293,8 +296,11 @@ impl StreamCoordinator {
     async fn run_cut_off(self: Arc<Self>, key: HandoffKey) {
         let deadline = Instant::now() + CUT_OFF_MAX;
         let drained_by = Instant::now() + DRAIN_MAX;
-        let (answer, witnesses) =
-            tokio::join!(self.read_cut_off(&key, false), self.ask_witnesses(&key));
+        let household = self.household();
+        let (answer, witnesses) = tokio::join!(
+            self.read_cut_off(&key, false),
+            self.ask_witnesses(&key, &household)
+        );
         let network_up = matches!(witnesses, Witnesses::Answered(_));
         let hold = {
             let mut cut_offs = self.cut_offs.0.lock();
@@ -313,8 +319,9 @@ impl StreamCoordinator {
             hold
         };
         if !hold {
-            log::debug!(
-                "[Stream] Cut off? stream={} speaker={}: no; answered {:?}, others answered {}",
+            log::info!(
+                "[Stream] Closed mid-segment: stream={} speaker={}: not held; answered {:?}, \
+                 others answered {}",
                 key.stream_id,
                 key.speaker_ip,
                 answer,
@@ -334,7 +341,7 @@ impl StreamCoordinator {
             }
         );
         if let Err((why, answers)) = self.ride_out_cut_off(&key, deadline, drained_by).await {
-            self.give_up_cut_off(&key, why, answers).await;
+            self.give_up_cut_off(&key, &household, why, answers).await;
         }
         let held = self
             .cut_offs
@@ -440,16 +447,19 @@ impl StreamCoordinator {
                 }
             }
         };
+        let on = track_uri.as_deref().unwrap_or("its track");
         if record {
             self.sonos_state.record_transport_state(ip, state);
+            log::info!(
+                "[Stream] Cut off: stream={} speaker={ip} answered {state} on {on}",
+                key.stream_id
+            );
+        } else {
+            log::debug!(
+                "[Stream] Closed mid-segment: stream={} speaker={ip} answered {state} on {on}",
+                key.stream_id
+            );
         }
-        log::info!(
-            "[Stream] Cut off: stream={} speaker={} answered {} on {}",
-            key.stream_id,
-            ip,
-            state,
-            track_uri.as_deref().unwrap_or("its track")
-        );
         Some(answer)
     }
 
@@ -522,14 +532,21 @@ impl StreamCoordinator {
     /// does. One that does not is sent nothing, nor are its rooms; when a
     /// witness answers it is lost, not cut off: then, as for a lost leader
     /// (see [`super::leader_loss`]), only the followers that did not answer
-    /// end, and the cast is handed on to one that did.
-    async fn give_up_cut_off(&self, key: &HandoffKey, why: &str, answers: bool) {
+    /// end, and the cast is handed on to one that did. The witnesses come
+    /// from `household`, as it was when the watch began.
+    async fn give_up_cut_off(
+        &self,
+        key: &HandoffKey,
+        household: &[String],
+        why: &str,
+        answers: bool,
+    ) {
         use SpeakerRemovalReason::{NetworkLost, SpeakerLost};
         let (stream_id, ip) = (key.stream_id.as_str(), key.speaker_ip.as_str());
         let (reason, lost_rooms) = if answers {
             (NetworkLost, None)
         } else {
-            match self.ask_witnesses(key).await {
+            match self.ask_witnesses(key, household).await {
                 Witnesses::Silent => (NetworkLost, Some(self.cut_off_followers(key))),
                 // With none to ask, a lost speaker cannot be told from a lost
                 // network; it has no followers either.
