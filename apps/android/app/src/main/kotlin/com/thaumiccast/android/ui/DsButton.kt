@@ -1,23 +1,33 @@
 package com.thaumiccast.android.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.ui.theme.ControlState
+import com.thaumiccast.android.ui.theme.DsColors
+import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
@@ -40,18 +50,95 @@ enum class ButtonKind {
     /** `--secondary-container` with its ink: an action that is not the screen's main one. */
     TONAL,
 
+    /** No fill, `--primary` ink and an `--outline` edge: a notice's action. */
+    OUTLINE,
+
     /** No fill, `--primary` ink: a lesser action. */
     QUIET,
 }
 
+/** Where a Button's action is (A-button). Done is left out: no Button on the phone holds a result. */
+enum class ButtonStatus {
+    /** At rest: its own words and glyph. */
+    IDLE,
+
+    /** The action runs: the Clacks in the glyph slot, the colours kept, a press does nothing. */
+    BUSY,
+
+    /** The action failed: the danger container and the danger glyph, with words such as "Try again". */
+    FAILED,
+}
+
 /**
- * A-button at md, with a text [label] and an optional leading [glyph]: `--control-md` tall,
- * `2 × --space-3` inline padding, the `--text-4-fixed` label at `--weight-strong`, the glyph at
- * `--icon-md` `--space-2` before it. At sm ([small]) it is `--control-sm` tall, with `--space-4`
- * inline padding, the `--text-3` label and the glyph at `--icon-sm` (F-size). The state layer mixes the ink into the fill; focus and
- * press take the bevel, as every control does ([rememberControlState]). Disabled ([enabled]
- * false), the fill is `--on-surface` at `--disabled-fill` (none for quiet), the ink `--on-surface`
- * at `--disabled-ink`, and nothing reacts.
+ * What a Button paints with.
+ *
+ * @property fill the surface under the words, before the state layer.
+ * @property ink the words, and the layer mixed into the fill.
+ * @property lead the glyph in the start slot (`--btn-lead`).
+ * @property edge the `--line-hair` edge: transparent for every kind but outline.
+ */
+data class ButtonPaint(val fill: Color, val ink: Color, val lead: Color, val edge: Color)
+
+/**
+ * The colours of a Button, as Button.module.css sets its `--btn-*` tokens. Disabled wins, then
+ * failed, then the kind. [danger] holds for filled (the danger ink with `--on-danger`) and tonal
+ * (the danger container, its glyph in the tone's glyph colour) only. Busy keeps the idle colours.
+ * [onInk] re-points an outline or quiet Button's ink and edge to what it sits on, as a notice
+ * re-points `--btn-fg` and `--btn-edge`.
+ */
+fun buttonPaint(
+    kind: ButtonKind,
+    danger: Boolean,
+    status: ButtonStatus,
+    enabled: Boolean,
+    c: DsColors,
+    onInk: Color? = null,
+): ButtonPaint {
+    val none = Color.Transparent
+    if (!enabled) {
+        val ink = mixOklch(c.onSurface, DsMotion.DISABLED_INK, none)
+        val faint = mixOklch(c.onSurface, DsMotion.DISABLED_FILL, none)
+        return when (kind) {
+            ButtonKind.QUIET -> ButtonPaint(none, ink, ink, none)
+            ButtonKind.OUTLINE -> ButtonPaint(none, ink, ink, faint)
+            ButtonKind.FILLED, ButtonKind.TONAL -> ButtonPaint(faint, ink, ink, none)
+        }
+    }
+    val tone = toneColors(Tone.DANGER, c)
+    if (status == ButtonStatus.FAILED) return ButtonPaint(tone.container, tone.onContainer, tone.glyph, none)
+    return when (kind) {
+        ButtonKind.FILLED ->
+            if (danger) ButtonPaint(tone.ink, c.onDanger, c.onDanger, none) else ButtonPaint(c.primary, c.onPrimary, c.onPrimary, none)
+        ButtonKind.TONAL -> if (danger) {
+            ButtonPaint(tone.container, tone.onContainer, tone.glyph, none)
+        } else {
+            ButtonPaint(c.secondaryContainer, c.onSecondaryContainer, c.onSecondaryContainer, none)
+        }
+        ButtonKind.OUTLINE -> (onInk ?: c.primary).let { ButtonPaint(none, it, it, onInk ?: c.outline) }
+        ButtonKind.QUIET -> (onInk ?: c.primary).let { ButtonPaint(none, it, it, none) }
+    }
+}
+
+/**
+ * A-button with a text [label] and an optional leading [glyph]. At md it is `--control-md` tall,
+ * with `2 × --space-3` inline padding, the `--text-4-fixed` label at `--weight-strong` and the
+ * glyph at `--icon-md` `--space-2` before it. At sm ([small]) it is `--control-sm` tall, with
+ * `--space-4` inline padding, the `--text-3` label and the glyph at `--icon-sm` (F-size). The
+ * state layer mixes the ink into the fill; focus and press take the bevel, as every control does
+ * ([rememberControlState]). Disabled ([enabled] false), the fill is `--on-surface` at
+ * `--disabled-fill` (none for quiet and outline), the ink `--on-surface` at `--disabled-ink`,
+ * and nothing reacts. The colours are [buttonPaint]'s.
+ *
+ * @param danger tonal danger is Stop (with [DsGlyphs.stop]); filled danger is Stop all.
+ * @param status busy shows the Clacks in the glyph slot and keeps the colours and the focus,
+ *   but a press does nothing and TalkBack hears it disabled (`aria-busy`, `aria-disabled`);
+ *   failed shows the danger glyph on the danger container. The words for each are the caller's.
+ * @param expanded set for a disclosure trigger ("Add a room"): a trailing chevron that turns
+ *   when open, the end padding drawn in for it, and TalkBack's expand or collapse.
+ * @param flush pulls a quiet Button back by its start padding, so its glyph (or first letter)
+ *   lines up with the text column above it.
+ * @param onInk re-points an outline or quiet Button's ink to what it sits on (a notice's).
+ * @param ringGap what it sits on, which the gap of its focus ring shows.
  */
 @Composable
 fun DsButton(
@@ -62,40 +149,68 @@ fun DsButton(
     enabled: Boolean = true,
     glyph: List<String>? = null,
     small: Boolean = false,
+    danger: Boolean = false,
+    status: ButtonStatus = ButtonStatus.IDLE,
+    expanded: Boolean? = null,
+    flush: Boolean = false,
+    onInk: Color? = null,
+    ringGap: Color = LocalDsColors.current.surface,
 ) {
     val c = LocalDsColors.current
+    val busy = status == ButtonStatus.BUSY
+    val press = { if (!busy) onClick() }
     val source = remember { MutableInteractionSource() }
-    val live = rememberControlState(source)
+    val live = rememberControlState(source, ignorePress = busy)
     val state = if (enabled) live else ControlState(0f, shaped = false, focused = false)
     val t by animateShape(state)
-    val disabledInk = mixOklch(c.onSurface, DsMotion.DISABLED_INK, Color.Transparent)
-    val (bg, fg) = when {
-        !enabled && kind != ButtonKind.QUIET -> mixOklch(c.onSurface, DsMotion.DISABLED_FILL, Color.Transparent) to disabledInk
-        !enabled -> Color.Transparent to disabledInk
-        kind == ButtonKind.FILLED -> c.primary to c.onPrimary
-        kind == ButtonKind.TONAL -> c.secondaryContainer to c.onSecondaryContainer
-        else -> Color.Transparent to c.primary
-    }
-    val fill by animateDsColor(mixOklch(fg, state.layer, bg))
+    val paint = buttonPaint(kind, danger, status, enabled, c, onInk)
+    val fill by animateDsColor(mixOklch(paint.ink, state.layer, paint.fill))
+    val ink by animateDsColor(paint.ink)
+    val leadInk by animateDsColor(paint.lead)
+    val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t)
+    val pad = if (small) DsSpace.s4 else DsSpace.s3 * 2
+    // --btn-pad-icon: the padding on the side of a trailing chevron, drawn in towards it.
+    val padIcon = if (small) DsSpace.s4 - DsSpace.s1 else pad - DsSpace.s2
+    val iconSize = if (small) DsSize.iconSm else DsSize.iconMd
     Row(
         modifier
+            .then(if (flush) Modifier.pullStart(pad) else Modifier)
             .heightIn(min = if (small) DsSize.controlSm else DsSize.controlMd)
-            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
-            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (small) DsSpace.s4 else DsSpace.s3 * 2),
+            .controlSurface(shape, fill, state.focused, ringGap, c.focus)
+            .then(if (paint.edge.alpha > 0f) Modifier.border(DsShape.lineHair, paint.edge, shape) else Modifier)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = press)
+            .semantics {
+                if (busy) disabled()
+                expanded?.let { disclosure(it) { press() } }
+            }
+            .padding(start = pad, end = if (expanded != null) padIcon else pad),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        glyph?.let { Glyph(it, fg, if (small) DsSize.iconSm else DsSize.iconMd) }
-        BasicText(
-            label,
-            style = TextStyle(
-                color = fg,
-                fontFamily = FontFamily.Default,
-                fontWeight = FontWeight(DsType.WEIGHT_STRONG),
-                fontSize = (if (small) DsType.text3 else DsType.text4Fixed).size,
-                lineHeight = (if (small) DsType.text3 else DsType.text4Fixed).lineHeight,
-            ),
-        )
+        when (status) {
+            ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true) }
+            ButtonStatus.FAILED -> Glyph(DsGlyphs.danger, leadInk, iconSize)
+            ButtonStatus.IDLE -> glyph?.let { Glyph(it, leadInk, iconSize) }
+        }
+        BasicText(label, style = body(if (small) DsType.text3 else DsType.text4Fixed, ink, strong = true))
+        expanded?.let { open ->
+            val turn by animateFloatAsState(
+                if (open) 180f else 0f,
+                tween(DsMotion.DUR_EFFECTS, easing = DsMotion.easeEffects),
+                label = "chevron",
+            )
+            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.rotate(turn))
+        }
     }
+}
+
+/**
+ * Reaches back by [pull] at the start (`--btn-pull`): measured [pull] wider than its slot and
+ * placed [pull] before it, so its margin box, not its drawn box, fits the container.
+ */
+private fun Modifier.pullStart(pull: Dp): Modifier = layout { measurable, constraints ->
+    val px = pull.roundToPx()
+    val wider = if (constraints.hasBoundedWidth) constraints.maxWidth + px else Constraints.Infinity
+    val placeable = measurable.measure(constraints.copy(maxWidth = wider))
+    layout((placeable.width - px).coerceAtLeast(constraints.minWidth), placeable.height) { placeable.placeRelative(-px, 0) }
 }
