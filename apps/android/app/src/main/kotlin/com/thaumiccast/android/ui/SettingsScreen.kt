@@ -31,7 +31,6 @@ private const val HEAD_START_STEP_MS = 250
  * @param onChange called with a change to make to the settings.
  * @param onAdd tries a typed address.
  * @param onRemove takes an added address off the list.
- * @param onBack leaves the screen.
  */
 @Composable
 fun SettingsScreen(
@@ -42,10 +41,9 @@ fun SettingsScreen(
     onChange: ((AppSettings) -> AppSettings) -> Unit,
     onAdd: (String) -> Unit,
     onRemove: (String) -> Unit,
-    onBack: () -> Unit,
 ) {
     val words = words()
-    Page(words.settingsTitle, onBack = onBack) {
+    Page(words.settingsTitle) {
         CastingCard(
             settings,
             onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },

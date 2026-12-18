@@ -68,7 +68,6 @@ export const SHARED_KEYS = [
   'notice_lead_no_reply',
   'notice_lead_unreachable',
   'notice_lead_upnp_disabled',
-  'onboarding.back',
   'onboarding.step_speakers',
   'remove_speaker',
   'room_grouped_with',
