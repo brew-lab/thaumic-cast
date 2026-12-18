@@ -13,10 +13,11 @@ import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsTheme
 
-// The main screen in each of its states, light and dark, with made-up rooms and casts, for
-// review without a phone: `android preview render` in apps/android/app.
+// The main screen in each of its states, and the settings, light and dark, with made-up rooms and
+// casts, for review without a phone: `android preview render` in apps/android/app.
 
 /** Light and dark on a phone (portrait only). */
 @Preview(name = "light", widthDp = 412, heightDp = 915)
@@ -27,6 +28,15 @@ annotation class Screen
 @Preview(name = "light", widthDp = 412, heightDp = 560)
 @Preview(name = "dark", widthDp = 412, heightDp = 560, uiMode = Configuration.UI_MODE_NIGHT_YES)
 annotation class ShortScreen
+
+/**
+ * The narrowest common phone, 360 dp, light and dark, and with Android's font size at 1.3: where
+ * room rows with Badges, the fold's summary, notices and the bar's actions first run short of room.
+ */
+@Preview(name = "narrow light", widthDp = 360, heightDp = 800)
+@Preview(name = "narrow dark", widthDp = 360, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "narrow large", widthDp = 360, heightDp = 800, fontScale = 1.3f)
+annotation class Narrow
 
 private object None : CastActions {
     override fun toggle(room: Room) = Unit
@@ -74,12 +84,12 @@ private fun Show(
     add: AddRooms? = null,
 ) = DsTheme { CastScreen(rooms, chosen, cast, levels, allowed, problem, false, 30, expanded, add, None) }
 
-@Screen @Composable fun Idle3() = Show()
+@Screen @Narrow @Composable fun Idle3() = Show()
 @Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
 @ShortScreen @Composable fun Idle10() = Show(ten)
 @Screen @Composable fun Starting() = Show(cast = CastState(CastPhase.STARTING, joining = listOf(k, o)))
 @Screen @Composable fun Live1() = Show(cast = CastState(CastPhase.PLAYING, listOf(k)), levels = one, add = AddRooms(false, three.drop(1), emptyList(), null))
-@Screen @Composable fun LiveMany() = Show(
+@Screen @Narrow @Composable fun LiveMany() = Show(
     cast = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l)),
     levels = two,
     expanded = true,
@@ -87,12 +97,12 @@ private fun Show(
 )
 @Screen @Composable fun LiveLeft() = Show(cast = live2.copy(note = CastNote.Left(l, LeftReason.SOURCE_CHANGED)), levels = two)
 @Screen @Composable fun LiveLost() = Show(cast = live2.copy(note = CastNote.Left(l, LeftReason.LOST)), levels = two)
-@Screen @Composable fun LiveJoinFailed() = Show(cast = live2.copy(note = CastNote.JoinFailed(listOf(l))), levels = two)
+@Screen @Narrow @Composable fun LiveJoinFailed() = Show(cast = live2.copy(note = CastNote.JoinFailed(listOf(l))), levels = two)
 @Screen @Composable fun LiveStillPlaying() = Show(cast = live2.copy(note = CastNote.StillPlaying(l)), levels = two)
-@Screen @Composable fun UndoToast() = Show(cast = live2.copy(note = CastNote.Removed(l, 20)), levels = two, add = AddRooms(false, listOf(three[2]), emptyList(), null))
+@Screen @Narrow @Composable fun UndoToast() = Show(cast = live2.copy(note = CastNote.Removed(l, 20)), levels = two, add = AddRooms(false, listOf(three[2]), emptyList(), null))
 @Screen @Composable fun ConnNoWifi() = Show(problem = ConnectionProblem.NO_WIFI)
 @Screen @Composable fun ConnUnreachable() = Show(problem = ConnectionProblem.UNREACHABLE)
-@Screen @Composable fun ConnNoReply() = Show(problem = ConnectionProblem.NOT_RESPONDING)
+@Screen @Narrow @Composable fun ConnNoReply() = Show(problem = ConnectionProblem.NOT_RESPONDING)
 @Screen @Composable fun ConnUpnpOff() = Show(problem = ConnectionProblem.UPNP_OFF)
 // A room's own reason ends a cast only in its last room, so it names one; `ended` names them all.
 @Composable private fun Ended(problem: CastProblem, rooms: List<ChosenRoom> = listOf(k)) = Show(cast = CastState(rooms = rooms, problem = problem))
@@ -102,9 +112,14 @@ private fun Show(
 @Screen @Composable fun EndTakenOver() = Ended(CastProblem.ROOM_TAKEN_OVER)
 @Screen @Composable fun EndRoomLost() = Ended(CastProblem.ROOM_LOST)
 @Screen @Composable fun EndNetworkLost() = Ended(CastProblem.NETWORK_LOST)
-@Screen @Composable fun EndRoomStopped() = Ended(CastProblem.ROOM_STOPPED, listOf(k, o))
+@Screen @Narrow @Composable fun EndRoomStopped() = Ended(CastProblem.ROOM_STOPPED, listOf(k, o))
 @Screen @Composable fun EmptySearching() = Show(rooms = emptyList())
 @Screen @Composable fun EmptyNoRooms() = Show(rooms = emptyList(), problem = ConnectionProblem.UNREACHABLE)
 @Screen @Composable fun EmptyUpnpOff() = Show(rooms = emptyList(), problem = ConnectionProblem.UPNP_OFF)
 @Screen @Composable fun EmptyOffline() = Show(rooms = emptyList(), problem = ConnectionProblem.NO_WIFI)
 @Screen @Composable fun NoPermission() = Show(rooms = emptyList(), allowed = false)
+
+/** The settings, with a speaker added by hand. */
+@Screen @Narrow @Composable fun SettingsPage() = DsTheme {
+    SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, {})
+}
