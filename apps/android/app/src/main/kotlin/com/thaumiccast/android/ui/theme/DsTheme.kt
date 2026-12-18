@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.R
+import com.thaumiccast.android.ui.DsAnnouncerHost
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -74,7 +75,8 @@ val Geist = FontFamily(Font(R.font.geist_semibold, FontWeight.SemiBold))
  * Light or dark from the system setting, both always (DESIGN.md §1). Under touch a control's hit
  * area reaches `--hit-min` (44) while its box stays drawn at its size (F-size): Compose widens
  * a small control's touch bounds to the view configuration's minimum touch target, which this
- * sets to `--hit-min` in place of Android's 48.
+ * sets to `--hit-min` in place of Android's 48. It holds the app's announcers
+ * (DsAnnouncerHost), which say the messages that arrive.
  */
 @Composable
 fun DsTheme(content: @Composable () -> Unit) {
@@ -84,8 +86,9 @@ fun DsTheme(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDsColors provides colors,
         LocalViewConfiguration provides touch,
-        content = content,
-    )
+    ) {
+        DsAnnouncerHost(content)
+    }
 }
 
 /** The platform's view configuration with `--hit-min` as the minimum touch target. */
