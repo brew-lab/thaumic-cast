@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
         // where it is forced; the bars' icons keep the theme's tone (ds_light_bars), and Page
         // keeps the content clear of them.
         WindowCompat.enableEdgeToEdge(window)
+        // enableEdgeToEdge turns contrast enforcement off for both bars. Back it on for the
+        // navigation bar, as ComponentActivity.enableEdgeToEdge did: 3-button navigation then
+        // gets a scrim, as the page can scroll under it; gesture navigation gets none. The
+        // status bar stays clear, as Page keeps content below it and only ground shows there.
+        window.isNavigationBarContrastEnforced = true
         askedForNetwork = savedInstanceState?.getBoolean(ASKED_FOR_NETWORK) ?: false
         settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
         setContent {
