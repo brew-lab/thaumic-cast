@@ -103,6 +103,10 @@ async fn handle_soap(
         Some(Failure::Fault(code) | Failure::FaultOnce(code)) => {
             return fault_response(code, "Injected fault")
         }
+        Some(Failure::SlowFault(code, delay)) => {
+            tokio::time::sleep(delay).await;
+            return fault_response(code, "Injected fault");
+        }
         Some(Failure::Hang) => std::future::pending::<()>().await,
         Some(Failure::Delay(delay)) => tokio::time::sleep(delay).await,
         None => {}
@@ -222,9 +226,11 @@ fn handle_unsubscribe(
 /// and a delay is not supported on this path.
 fn gena_failure(failure: Failure) -> Response {
     match failure {
-        Failure::Fault(_) | Failure::FaultOnce(_) | Failure::Hang | Failure::Delay(_) => {
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+        Failure::Fault(_)
+        | Failure::FaultOnce(_)
+        | Failure::SlowFault(..)
+        | Failure::Hang
+        | Failure::Delay(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
