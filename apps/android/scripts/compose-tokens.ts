@@ -63,6 +63,8 @@ export const APP_GLYPHS = [
   'chevron-start',
   'settings',
   'x',
+  'info',
+  'danger',
 ] as const;
 
 /** A colour scheme. */
@@ -260,6 +262,9 @@ function sizesBlock(): string {
     'size-track',
     'size-handle-w',
     'size-handle-h',
+    'size-art-md',
+    'size-art-lg',
+    'track-card',
   ];
   const density = Object.entries(DENSITY)
     .filter(([, d]) => /rem$/.test(d.popup))
@@ -361,8 +366,8 @@ object DsMotion {
 }
 
 /**
- * One glyph node as SVG path data: a `path` as it is, a `line` or a `rect` (with an optional
- * `rx`) as the path that draws it.
+ * One glyph node as SVG path data: a `path` as it is, a `line`, a `circle` or a `rect` (with an
+ * optional `rx`) as the path that draws it.
  * @param glyph - The glyph's name, for the error
  * @param tag - The node's element
  * @param attrs - Its attributes
@@ -378,6 +383,13 @@ export function pathData(
     const { x1, y1, x2, y2 } = attrs;
     if ([x1, y1, x2, y2].every((v) => v !== undefined)) return `M${x1} ${y1} ${x2} ${y2}`;
   }
+  if (tag === 'circle') {
+    const [cx, cy, r] = [attrs.cx, attrs.cy, attrs.r].map(Number);
+    // Two half-circle arcs: one arc cannot end where it starts.
+    if ([cx, cy, r].every((v) => Number.isFinite(v))) {
+      return `M${cx! - r!} ${cy}a${r} ${r} 0 1 0 ${2 * r!} 0a${r} ${r} 0 1 0 ${-2 * r!} 0z`;
+    }
+  }
   if (tag === 'rect') {
     const [x, y, w, h] = [attrs.x, attrs.y, attrs.width, attrs.height].map(Number);
     const r = Math.min(Number(attrs.rx ?? 0), w! / 2, h! / 2);
@@ -390,7 +402,7 @@ export function pathData(
       );
     }
   }
-  throw new Error(`${glyph}: only paths, lines and rects are ported`);
+  throw new Error(`${glyph}: only paths, lines, circles and rects are ported`);
 }
 
 /**

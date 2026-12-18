@@ -283,6 +283,12 @@ object DsSize {
     val sizeHandleW = 4.dp
     /** `--size-handle-h`. */
     val sizeHandleH = 28.dp
+    /** `--size-art-md`. */
+    val sizeArtMd = 40.dp
+    /** `--size-art-lg`. */
+    val sizeArtLg = 48.dp
+    /** `--track-card`. */
+    val trackCard = 288.dp
     /** `--control-xs`. */
     val controlXs = 28.dp
     /** `--control-sm`. */
@@ -393,4 +399,8 @@ object DsGlyphs {
     val settings = listOf("M10 5H3", "M12 19H3", "M14 3v4", "M16 17v4", "M21 12h-9", "M21 19h-5", "M21 5h-7", "M8 10v4", "M8 12H3")
     /** Lucide `x` (ISC), as packages/ui draws it. */
     val x = listOf("M18 6 6 18", "m6 6 12 12")
+    /** Lucide `info` (ISC), as packages/ui draws it. */
+    val info = listOf("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z", "M12 16v-4", "M12 8h.01")
+    /** Lucide `danger` (ISC), as packages/ui draws it. */
+    val danger = listOf("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z", "m15 9-6 6", "m9 9 6 6")
 }

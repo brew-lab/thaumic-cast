@@ -95,7 +95,13 @@ describe('glyphs', () => {
     expect(pathData('g', 'rect', { x: '1', y: '2', width: '3', height: '4' })).toBe('M1 2h3v4h-3z');
   });
 
+  it('should draw a circle as two half-circle arcs', () => {
+    expect(pathData('g', 'circle', { cx: '12', cy: '12', r: '10' })).toBe(
+      'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z',
+    );
+  });
+
   it('should reject any other node', () => {
-    expect(() => pathData('g', 'circle', { cx: '1', cy: '1', r: '1' })).toThrow('g:');
+    expect(() => pathData('g', 'ellipse', { cx: '1', cy: '1', rx: '1', ry: '1' })).toThrow('g:');
   });
 });
