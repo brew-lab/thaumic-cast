@@ -125,7 +125,7 @@ internal class CastMediaSession(private val context: Context, private val stop: 
      */
     private fun show(cast: CastState, levels: CastLevels, id: String) {
         val level = levels.cast
-        val name = CaptureService.namesOf(cast.rooms.ifEmpty { cast.joining })
+        val name = CaptureService.namesOf(context, cast.rooms.ifEmpty { cast.joining })
         if (name != title) {
             title = name
             session.setMetadata(

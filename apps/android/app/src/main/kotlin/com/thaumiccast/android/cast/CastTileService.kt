@@ -20,7 +20,7 @@ class CastTileService : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
             state = if (CastState.flow.value.live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            subtitle = RoomChoice.get(this@CastTileService).takeIf { it.isNotEmpty() }?.let(CaptureService::namesOf)
+            subtitle = RoomChoice.get(this@CastTileService).takeIf { it.isNotEmpty() }?.let { CaptureService.namesOf(this@CastTileService, it) }
             updateTile()
         }
     }

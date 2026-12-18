@@ -13,7 +13,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
-import android.icu.text.ListFormatter
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
@@ -39,6 +38,7 @@ import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.decode
 import com.thaumiccast.android.rooms.encode
+import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -451,7 +451,7 @@ class CaptureService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mark)
             .setContentTitle(words.castingPhoneAudio)
-            .setContentText(namesOf(rooms))
+            .setContentText(namesOf(this, rooms))
             .setContentIntent(open)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -532,8 +532,9 @@ class CaptureService : Service() {
         fun stopIntent(context: Context, from: String): Intent =
             Intent(context, CaptureService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_FROM, from)
 
-        /** [rooms]' names as a list in the phone's language: "Kitchen and Study". */
-        fun namesOf(rooms: List<ChosenRoom>): String = ListFormatter.getInstance().format(rooms.map { it.name })
+        /** [rooms]' names as a list in [context]'s language: "Kitchen and Study". */
+        fun namesOf(context: Context, rooms: List<ChosenRoom>): String =
+            listOfNames(rooms.map { it.name }, context.resources.configuration.locales[0])
 
         private fun Intent.rooms(): List<ChosenRoom> = decode(getStringExtra(EXTRA_ROOMS))
 

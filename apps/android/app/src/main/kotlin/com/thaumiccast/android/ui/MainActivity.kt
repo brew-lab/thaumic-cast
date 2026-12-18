@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalLocale
 import androidx.core.view.WindowCompat
 import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastNote
@@ -116,93 +117,97 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(addable.isEmpty()) { if (addable.isEmpty()) addOpen = false }
                 val add = addable.takeIf { cast.live && it.isNotEmpty() }?.let { list ->
                     val picked = toAdd.filter { id -> list.any { it.id == id } }
-                    AddRooms(addOpen, list, picked, leavingLine(picked, rooms, words()))
+                    AddRooms(addOpen, list, picked, leavingLine(picked, rooms, words(), LocalLocale.current.platformLocale))
                 }
-                val actions = object : CastActions {
-                    override fun toggle(room: Room) {
-                        val now = RoomChoice.get(this@MainActivity)
-                        val next = if (now.any { it.id == room.id }) now.filter { it.id != room.id } else now + chosenOf(room)
-                        RoomChoice.set(this@MainActivity, next)
-                        chosen = next.map { it.id }
-                        // The Toast saying why the last cast ended goes on the next action (M-toast).
-                        if (cast.problem?.let(::endsInToast) == true) CastState.dismissEnded()
+                // One object for the screen's life: it reads the state above when called, so
+                // nothing under it recomposes for a new one.
+                val actions = remember {
+                    object : CastActions {
+                        override fun toggle(room: Room) {
+                            val now = RoomChoice.get(this@MainActivity)
+                            val next = if (now.any { it.id == room.id }) now.filter { it.id != room.id } else now + chosenOf(room)
+                            RoomChoice.set(this@MainActivity, next)
+                            chosen = next.map { it.id }
+                            // The Toast saying why the last cast ended goes on the next action (M-toast).
+                            if (cast.problem?.let(::endsInToast) == true) CastState.dismissEnded()
+                        }
+
+                        override fun cast() {
+                            // Only the chosen rooms found on this Wi-Fi are cast to; Cast is disabled without one.
+                            val present = RoomChoice.get(this@MainActivity).filter { c -> rooms.any { it.id == c.id } }
+                            if (present.isEmpty()) return
+                            RoomChoice.set(this@MainActivity, present)
+                            startActivity(ConsentActivity.intent(this@MainActivity))
+                        }
+
+                        override fun stop() {
+                            startService(CaptureService.stopIntent(this@MainActivity, "app"))
+                        }
+
+                        override fun undo(removed: CastNote.Removed) {
+                            val levels = removed.level?.let { mapOf(removed.room.id to it) }.orEmpty()
+                            startService(CaptureService.addIntent(this@MainActivity, listOf(removed.room), "app's Undo", levels))
+                        }
+
+                        override fun allowNetwork() = this@MainActivity.allowNetwork()
+
+                        override fun openSettings() {
+                            settingsOpen = true
+                        }
+
+                        override fun dismiss() = CastState.dismissRemoved()
+
+                        override fun dismissNote(note: CastNote) = CastState.dismissNote(note)
+
+                        override fun dismissEnded() = CastState.dismissEnded()
+
+                        override fun dismissNoReply() {
+                            noReplyDismissed = true
+                        }
+
+                        override fun volume(ip: String?, volume: Int): Boolean {
+                            CastState.dismissRemoved()
+                            return CastVolume.set(volume, from(ip), ip)
+                        }
+
+                        override fun mute(ip: String?, muted: Boolean) {
+                            CastState.dismissRemoved()
+                            CastVolume.setMuted(muted, from(ip), ip)
+                        }
+
+                        override fun remove(room: ChosenRoom) {
+                            startService(CaptureService.removeIntent(this@MainActivity, room, "app"))
+                        }
+
+                        override fun fold(open: Boolean) {
+                            CastState.dismissRemoved()
+                            expanded = open
+                        }
+
+                        override fun openAdd(open: Boolean) {
+                            CastState.dismissRemoved()
+                            addOpen = open
+                            toAdd = emptyList()
+                        }
+
+                        override fun toggleAdd(room: Room) {
+                            CastState.dismissRemoved()
+                            toAdd = if (room.id in toAdd) toAdd - room.id else toAdd + room.id
+                        }
+
+                        override fun addChosen() {
+                            val picked = toAdd.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) }
+                            addOpen = false
+                            toAdd = emptyList()
+                            if (picked.isEmpty()) return
+                            // The new rows show in the fold, as the extension opens it on Add.
+                            expanded = true
+                            startService(CaptureService.addIntent(this@MainActivity, picked, "app"))
+                        }
+
+                        /** The app's control at [ip], for the log: the cast's line, or a room's. */
+                        private fun from(ip: String?): String = if (ip == null) "the app" else "the app's room line"
                     }
-
-                    override fun cast() {
-                        // Only the chosen rooms found on this Wi-Fi are cast to; Cast is disabled without one.
-                        val present = RoomChoice.get(this@MainActivity).filter { c -> rooms.any { it.id == c.id } }
-                        if (present.isEmpty()) return
-                        RoomChoice.set(this@MainActivity, present)
-                        startActivity(ConsentActivity.intent(this@MainActivity))
-                    }
-
-                    override fun stop() {
-                        startService(CaptureService.stopIntent(this@MainActivity, "app"))
-                    }
-
-                    override fun undo(removed: CastNote.Removed) {
-                        val levels = removed.level?.let { mapOf(removed.room.id to it) }.orEmpty()
-                        startService(CaptureService.addIntent(this@MainActivity, listOf(removed.room), "app's Undo", levels))
-                    }
-
-                    override fun allowNetwork() = this@MainActivity.allowNetwork()
-
-                    override fun openSettings() {
-                        settingsOpen = true
-                    }
-
-                    override fun dismiss() = CastState.dismissRemoved()
-
-                    override fun dismissNote(note: CastNote) = CastState.dismissNote(note)
-
-                    override fun dismissEnded() = CastState.dismissEnded()
-
-                    override fun dismissNoReply() {
-                        noReplyDismissed = true
-                    }
-
-                    override fun volume(ip: String?, volume: Int): Boolean {
-                        CastState.dismissRemoved()
-                        return CastVolume.set(volume, from(ip), ip)
-                    }
-
-                    override fun mute(ip: String?, muted: Boolean) {
-                        CastState.dismissRemoved()
-                        CastVolume.setMuted(muted, from(ip), ip)
-                    }
-
-                    override fun remove(room: ChosenRoom) {
-                        startService(CaptureService.removeIntent(this@MainActivity, room, "app"))
-                    }
-
-                    override fun fold(open: Boolean) {
-                        CastState.dismissRemoved()
-                        expanded = open
-                    }
-
-                    override fun openAdd(open: Boolean) {
-                        CastState.dismissRemoved()
-                        addOpen = open
-                        toAdd = emptyList()
-                    }
-
-                    override fun toggleAdd(room: Room) {
-                        CastState.dismissRemoved()
-                        toAdd = if (room.id in toAdd) toAdd - room.id else toAdd + room.id
-                    }
-
-                    override fun addChosen() {
-                        val picked = toAdd.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) }
-                        addOpen = false
-                        toAdd = emptyList()
-                        if (picked.isEmpty()) return
-                        // The new rows show in the fold, as the extension opens it on Add.
-                        expanded = true
-                        startService(CaptureService.addIntent(this@MainActivity, picked, "app"))
-                    }
-
-                    /** The app's control at [ip], for the log: the cast's line, or a room's. */
-                    private fun from(ip: String?): String = if (ip == null) "the app" else "the app's room line"
                 }
                 // 0 shows the main screen, 1 Settings; between, the swap (ScreenSwap).
                 val swap = remember { Animatable(if (settingsOpen) 1f else 0f) }

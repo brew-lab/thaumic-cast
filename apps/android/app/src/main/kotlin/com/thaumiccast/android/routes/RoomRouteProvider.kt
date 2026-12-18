@@ -1,6 +1,5 @@
 package com.thaumiccast.android.routes
 
-import android.icu.text.ListFormatter
 import android.media.MediaRoute2Info
 import android.media.MediaRoute2ProviderService
 import android.media.RoutingSessionInfo
@@ -18,6 +17,7 @@ import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.chosenOf
+import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.rooms.Rooms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,7 +138,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
 
     private fun info(route: RoomRoute): MediaRoute2Info {
         val grouped = route.groupedWith.takeIf { it.isNotEmpty() }
-            ?.let { Words(resources).roomGroupedWith(names = ListFormatter.getInstance().format(it)) }
+            ?.let { Words(resources).roomGroupedWith(names = listOfNames(it, resources.configuration.locales[0])) }
         return MediaRoute2Info.Builder(route.id, route.name)
             .addFeature(FEATURE_ROOM)
             .setDescription(grouped)
@@ -158,7 +158,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
 
     private fun info(routes: CastRoutes): RoutingSessionInfo =
         RoutingSessionInfo.Builder(SessionId.flow.value, packageName)
-            .setName(ListFormatter.getInstance().format(routes.names))
+            .setName(listOfNames(routes.names, resources.configuration.locales[0]))
             .apply {
                 routes.selected.forEach(::addSelectedRoute)
                 routes.transferable.forEach(::addTransferableRoute)
