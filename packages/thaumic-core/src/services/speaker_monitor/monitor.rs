@@ -243,10 +243,17 @@ pub struct SpeakerMonitor {
 }
 
 /// A stream and the speaker fetching it whose position polls have failed
-/// [`BACKOFF_AFTER_FAILURES`] times in a row or more, sent once per failed
-/// poll from then on (every [`BACKOFF_POLL_INTERVAL_MS`]). It only says the
-/// speaker may be gone; the receiver checks before acting on it.
+/// [`LEADER_CHECK_AFTER_FAILURES`] times in a row or more, sent once per
+/// failed poll from then on. It only says the speaker may be gone; the
+/// receiver checks before acting on it.
 pub type LeaderLossSignal = (String, IpAddr);
+
+/// Failed polls in a row from which a speaker is reported (see
+/// [`LeaderLossSignal`]): the first, since the receiver asks the speaker
+/// and the household before it acts, and each poll waited for costs the
+/// silent rooms seconds more. The backoff waits for more
+/// ([`BACKOFF_AFTER_FAILURES`]).
+const LEADER_CHECK_AFTER_FAILURES: u32 = 1;
 
 impl SpeakerMonitor {
     /// Creates a new SpeakerMonitor.
@@ -810,8 +817,8 @@ async fn poll_position(
 ///
 /// `gena` is what GENA currently says about the speaker's transport.
 ///
-/// Returns whether the speaker may be lost: this poll failed and so did at
-/// least the [`BACKOFF_AFTER_FAILURES`] before it, counting this one.
+/// Returns whether the speaker may be lost: this poll failed, the
+/// [`LEADER_CHECK_AFTER_FAILURES`]th in a row or later.
 pub(super) fn apply_poll_result(
     session: &mut SpeakerSession,
     poll: PollResult,
@@ -846,7 +853,7 @@ pub(super) fn apply_poll_result(
                     e
                 );
             }
-            return session.consecutive_failures >= BACKOFF_AFTER_FAILURES;
+            return session.consecutive_failures >= LEADER_CHECK_AFTER_FAILURES;
         }
     };
     if session.consecutive_failures >= BACKOFF_AFTER_FAILURES {

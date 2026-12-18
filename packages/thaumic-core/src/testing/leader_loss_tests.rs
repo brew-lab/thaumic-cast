@@ -1,7 +1,8 @@
 //! A cast whose leading speaker stops answering, end to end against the fake
-//! household: the cast is handed on to another of its rooms only when the
-//! leader cannot be reached and another room can, the lost leader is sent
-//! nothing more, and a hand-on whose cast has ended gives no room the stream.
+//! household: the cast is handed on to another of its rooms, or ended when
+//! it has no other room, only when the leader cannot be reached and another
+//! speaker can; the lost leader is sent nothing more, and a hand-on whose
+//! cast has ended gives no room the stream.
 //!
 //! These run on the real clock (see `failure_tests` for why) with the speaker
 //! monitor running, so a leader is noticed after its real poll cadence: a
@@ -19,9 +20,14 @@ use crate::sonos::services::SonosService;
 
 use super::harness::{within, TestSystem};
 
-/// Longest a leader takes to be noticed: three failed polls at the monitor's
-/// cadence (2-3 s apart), the poll after the first backoff, and the probes.
-const NOTICED_WITHIN: Duration = Duration::from_secs(20);
+/// Longest a leader takes to be noticed, with room to spare: a poll at the
+/// monitor's cadence (2-3 s apart) that fails, and the probes; with no room
+/// left to take the cast on, the probes again 3 s later.
+const NOTICED_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long a cast is watched to show nothing is done: several failed polls
+/// of its leader, each reported and checked.
+const LEFT_ALONE_FOR: Duration = Duration::from_secs(8);
 
 /// A household of Kitchen and Office with the speaker monitor running, and
 /// a stream fed with audio, so the speaker fetching it is polled.
@@ -148,9 +154,7 @@ async fn a_phone_off_its_network_does_nothing() {
 
     sys.fake.unplug("Kitchen");
     sys.fake.unplug("Office");
-    // Kitchen has failed three polls in a row well before this, and been
-    // reported, probed and left alone at least once.
-    tokio::time::sleep(Duration::from_secs(14)).await;
+    tokio::time::sleep(LEFT_ALONE_FOR).await;
 
     assert_eq!(leader(&sys, &stream).as_deref(), Some("Kitchen"));
     assert!(sys.events.playback_stopped().is_empty());
@@ -167,10 +171,8 @@ async fn a_phone_off_its_network_does_nothing() {
     );
 }
 
-/// Proves: a cast to one room whose speaker is unplugged is left as it is
-/// today: no stop, no event, its session kept.
-#[tokio::test]
-async fn a_one_room_cast_whose_speaker_is_unplugged_is_left_alone() {
+/// A cast to Kitchen alone, with the speaker monitor polling it.
+async fn cast_to_kitchen() -> (TestSystem, String) {
     let (sys, stream) = monitored_stream().await;
     let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
     assert!(results.iter().all(|r| r.success), "{results:?}");
@@ -178,9 +180,47 @@ async fn a_one_room_cast_whose_speaker_is_unplugged_is_left_alone() {
     sys.fake
         .wait_for_call(0, |call| call.is(&kitchen, "GetPositionInfo"))
         .await;
+    (sys, stream)
+}
+
+/// Proves: a cast to one room whose speaker is unplugged, while another
+/// speaker of the household answers, ends: clients hear the room stopped
+/// with `speaker_lost`, the stream ends, and Kitchen is sent nothing.
+#[tokio::test]
+async fn a_one_room_cast_whose_speaker_is_unplugged_ends() {
+    let (sys, stream) = cast_to_kitchen().await;
+    let kitchen = sys.ip("Kitchen");
+    let from = sys.fake.next_seq();
 
     sys.fake.unplug("Kitchen");
-    tokio::time::sleep(Duration::from_secs(14)).await;
+
+    eventually(NOTICED_WITHIN, "the end of the cast", || {
+        sys.coordinator().get_stream(&stream).is_none()
+    })
+    .await;
+    assert_eq!(
+        stopped_for(&sys, "Kitchen"),
+        [Some(SpeakerRemovalReason::SpeakerLost)]
+    );
+    assert!(sys.session(&stream, "Kitchen").is_none());
+    let to_kitchen: Vec<_> = sys
+        .fake
+        .calls_since(from)
+        .into_iter()
+        .filter(|call| call.speaker_ip == kitchen)
+        .collect();
+    assert!(to_kitchen.is_empty(), "{to_kitchen:?}");
+}
+
+/// Proves: a cast to one room is left as it is while nothing answers, as
+/// when the companion's own network is down.
+#[tokio::test]
+async fn a_one_room_cast_with_the_phone_off_its_network_is_left_alone() {
+    let (sys, stream) = cast_to_kitchen().await;
+
+    sys.fake.unplug("Kitchen");
+    sys.fake.unplug("Office");
+    tokio::time::sleep(LEFT_ALONE_FOR).await;
 
     assert!(sys.session(&stream, "Kitchen").is_some());
     assert!(sys.events.playback_stopped().is_empty());

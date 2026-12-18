@@ -34,6 +34,9 @@ enum class CastProblem {
     /** Another cast was started in the last room (core's `speaker_taken_over`). */
     ROOM_TAKEN_OVER,
 
+    /** The last room stopped answering (core's `speaker_lost`). */
+    ROOM_LOST,
+
     /** The last room stopped playing the cast for another reason, or core ended the stream. */
     ROOM_STOPPED,
 }

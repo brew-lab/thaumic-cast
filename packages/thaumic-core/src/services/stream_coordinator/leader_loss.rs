@@ -1,40 +1,62 @@
-//! Handing a cast on when its leading speaker stops answering.
+//! Acting on a cast whose leading speaker stops answering.
 //!
 //! The rooms of a cast to several rooms follow its leading speaker: only the
 //! leader fetches the stream, and the others play what it plays. A leader
 //! that is unplugged or loses power silences every room, and Sonos itself
 //! goes on listing the others as following it, so nothing changes unless
-//! the companion acts.
+//! the companion acts. A cast to one room whose speaker is lost plays
+//! nowhere at all.
 //!
-//! The speaker monitor reports a leader once its position polls have failed
-//! three times in a row, and again at each failed poll after that (see
-//! [`LeaderLossSignal`]). A failed poll alone proves little: the companion's
-//! own network may be down. So the leader and every other room of the cast
-//! are asked at once, and the cast is handed on only when the leader never
-//! took the connection while another room answered. Then it is handed on
-//! exactly as when the user removes the leader (see
-//! [`StreamCoordinator::stop_playback_speaker`]), with
-//! [`SpeakerRemovalReason::SpeakerLost`]. A cast to one room is left alone.
+//! The speaker monitor reports a leader at each failed position poll (see
+//! [`LeaderLossSignal`]). A failed poll alone proves little: the
+//! companion's own network may be down. So the leader, the cast's other
+//! rooms and, to make up [`WITNESSES`], other speakers of the household are
+//! asked at once. The leader is lost only when it never took the
+//! connection while another of them answered. Then, under the regroup lock
+//! (see [`SyncGroupManager::hand_on_lost_cast`]), the rooms that did not
+//! answer leave the cast, and the cast is handed on to one that did, as
+//! when the user removes the leader, with
+//! [`SpeakerRemovalReason::SpeakerLost`].
+//!
+//! When no room of the cast answered (a cast to one room, or one whose
+//! other rooms are lost too), the cast would end, which cannot be undone:
+//! so they are all asked again [`CONFIRM_AFTER`] later, and the cast ends,
+//! with the leader's last word `speaker_lost`, only if the leader is still
+//! lost and no room answers then either.
 //!
 //! Only a polled leader is noticed: with speaker monitoring turned off (and
-//! no video sync) nothing polls it, and a lost leader is not handed on.
+//! no video sync) nothing polls it, and a lost leader is not acted on.
+//!
+//! [`SyncGroupManager::hand_on_lost_cast`]: crate::services::sync_group_manager::SyncGroupManager::hand_on_lost_cast
+//! [`SpeakerRemovalReason::SpeakerLost`]: crate::events::SpeakerRemovalReason::SpeakerLost
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::error::SoapResult;
-use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::GroupRole;
 use crate::services::speaker_monitor::monitor::LeaderLossSignal;
 
 use super::StreamCoordinator;
 
+/// How many speakers are asked alongside a leader that may be lost, to
+/// tell a lost leader from a companion off its network: the cast's other
+/// rooms, then other speakers of the household. A cast with more rooms
+/// than this asks them all, and no others.
+const WITNESSES: usize = 3;
+
+/// How long after finding a leader lost, with no room of its cast to take
+/// the cast on, everyone is asked again before the cast is ended: a
+/// speaker off its Wi-Fi for a few seconds is not ended for it.
+const CONFIRM_AFTER: Duration = Duration::from_secs(3);
+
 impl StreamCoordinator {
     /// Spawns the task that checks each speaker `signals` reports (see
-    /// [`LeaderLossSignal`]) and hands its cast on if it is a lost leader.
+    /// [`LeaderLossSignal`]) and acts on its cast if it is a lost leader.
     ///
     /// Runs on the control runtime (see [`Self::set_control_runtime`]).
     /// A report for a speaker still being checked is dropped; the monitor
@@ -78,44 +100,73 @@ impl StreamCoordinator {
     }
 
     /// Checks the speaker at `leader_ip`, reported as failing its polls for
-    /// `stream_id`, and hands the cast on if it leads other rooms of it and
-    /// is lost (see [`leader_lost`]).
+    /// `stream_id`, and if it leads the cast and is lost (see
+    /// [`leader_lost`]), hands the cast on to a room of it that answered, or
+    /// ends it when none did (or it has none) and none does when asked again
+    /// [`CONFIRM_AFTER`] later.
     pub(super) async fn check_leader(&self, stream_id: &str, leader_ip: &str) {
-        let Some(others) = self.leader_followers(stream_id, leader_ip) else {
+        let Some(rooms) = self.leader_followers(stream_id, leader_ip) else {
             return;
         };
+        let witnesses = self.witnesses(leader_ip, &rooms);
+        let Some(mut lost_rooms) = self.lost_rooms(leader_ip, &rooms, &witnesses).await else {
+            return;
+        };
+        if lost_rooms.len() == rooms.len() {
+            tokio::time::sleep(CONFIRM_AFTER).await;
+            let Some(still) = self.lost_rooms(leader_ip, &rooms, &witnesses).await else {
+                return;
+            };
+            lost_rooms = still;
+        }
+        log::info!(
+            "[StreamCoordinator] leader {leader_ip} of cast {stream_id} lost; \
+             {} of its {} other rooms answered",
+            rooms.len() - lost_rooms.len(),
+            rooms.len()
+        );
+        self.sync_group
+            .hand_on_lost_cast(stream_id, leader_ip, &lost_rooms)
+            .await;
+    }
+
+    /// Asks `leader_ip` and the `witnesses` (its cast's `rooms` first) at
+    /// once. When the leader is lost (see [`leader_lost`]), the rooms that
+    /// did not answer; else `None`.
+    async fn lost_rooms(
+        &self,
+        leader_ip: &str,
+        rooms: &[String],
+        witnesses: &[String],
+    ) -> Option<Vec<String>> {
         let (leader, answers) = tokio::join!(
             self.sonos.probe(leader_ip),
-            futures::future::join_all(others.iter().map(|ip| self.sonos.probe(ip))),
+            futures::future::join_all(witnesses.iter().map(|ip| self.sonos.probe(ip))),
         );
         if !leader_lost(&leader, &answers) {
             log::debug!(
-                "[StreamCoordinator] {leader_ip} is failing its polls for cast {stream_id}, \
-                 but is not lost (leader: {:?}; {} of {} other rooms answered)",
+                "[StreamCoordinator] {leader_ip} is failing its polls, but is not lost \
+                 (leader: {:?}; {} of {} others answered)",
                 leader.as_ref().err().map(ToString::to_string),
                 answers.iter().filter(|a| a.is_ok()).count(),
                 answers.len()
             );
-            return;
+            return None;
         }
-        // A removal or a regroup may have got there while the rooms were
-        // asked; the hand-on would then only report a session not found.
-        if self.leader_followers(stream_id, leader_ip).is_none() {
-            return;
-        }
-        log::info!("[StreamCoordinator] leader {leader_ip} lost, handing cast {stream_id} on");
-        self.stop_playback_speaker(
-            stream_id,
-            leader_ip,
-            Some(SpeakerRemovalReason::SpeakerLost),
+        Some(
+            rooms
+                .iter()
+                .zip(&answers)
+                .filter(|(_, answer)| answer.is_err())
+                .map(|(ip, _)| ip.clone())
+                .collect(),
         )
-        .await;
     }
 
     /// The other rooms of `stream_id` that follow `leader_ip`, when it leads
-    /// the cast's group and there are any. `None` for a cast by an older
-    /// client, which names a speaker for its whole Sonos group and has no
-    /// row for a room the cast could be handed to.
+    /// the cast's group: none for a cast to one room. `None` for a cast by
+    /// an older client, which names a speaker for its whole Sonos group and
+    /// has no row for a room the cast could be handed to.
     fn leader_followers(&self, stream_id: &str, leader_ip: &str) -> Option<Vec<String>> {
         if self.get_stream(stream_id).is_none() || self.legacy_extras.lock().contains_key(stream_id)
         {
@@ -124,30 +175,46 @@ impl StreamCoordinator {
         self.sessions
             .get(stream_id, leader_ip)
             .filter(|session| session.role == GroupRole::Coordinator)?;
-        let followers: Vec<String> = self
-            .sessions
-            .get_slaves_for_coordinator(stream_id, leader_ip)
-            .into_iter()
-            .map(|(key, _)| key.speaker_ip)
-            .collect();
-        (!followers.is_empty()).then_some(followers)
+        Some(
+            self.sessions
+                .get_slaves_for_coordinator(stream_id, leader_ip)
+                .into_iter()
+                .map(|(key, _)| key.speaker_ip)
+                .collect(),
+        )
+    }
+
+    /// The speakers to ask alongside `leader_ip`: its cast's `rooms` first,
+    /// then other speakers of the household, in its order, up to
+    /// [`WITNESSES`] in all.
+    fn witnesses(&self, leader_ip: &str, rooms: &[String]) -> Vec<String> {
+        let mut witnesses = rooms.to_vec();
+        let groups = self.sonos_state.groups.read();
+        for ip in groups.iter().flat_map(|g| &g.members).map(|m| &m.ip) {
+            if witnesses.len() >= WITNESSES {
+                break;
+            }
+            if ip != leader_ip && !witnesses.contains(ip) {
+                witnesses.push(ip.clone());
+            }
+        }
+        witnesses
     }
 }
 
-/// Whether a leader is lost, by its answer and the other rooms' answers to
+/// Whether a leader is lost, by its answer and the witnesses' answers to
 /// one request each, sent together: it never took the connection, and at
-/// least one other room answered, so the companion's own network is up.
+/// least one witness answered, so the companion's own network is up.
 /// A leader that took the connection but did not answer in time may only
 /// be slow, and is not lost.
-fn leader_lost(leader: &SoapResult<()>, others: &[SoapResult<()>]) -> bool {
-    leader.as_ref().is_err_and(|e| e.never_connected()) && others.iter().any(Result::is_ok)
+fn leader_lost(leader: &SoapResult<()>, witnesses: &[SoapResult<()>]) -> bool {
+    leader.as_ref().is_err_and(|e| e.never_connected()) && witnesses.iter().any(Result::is_ok)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
 
     use async_trait::async_trait;
     use parking_lot::Mutex;
@@ -156,7 +223,8 @@ mod tests {
     use super::*;
     use crate::context::NetworkContext;
     use crate::events::{
-        EventEmitter, LatencyEvent, NetworkEvent, SonosEvent, StreamEvent, TopologyEvent,
+        EventEmitter, LatencyEvent, NetworkEvent, SonosEvent, SpeakerRemovalReason, StreamEvent,
+        TopologyEvent,
     };
     use crate::services::playback_session_store::PlaybackSession;
     use crate::services::regroup::OldGroup;
@@ -514,6 +582,23 @@ mod tests {
                 .map(|s| s.speaker_ip)
         }
 
+        /// Adds the room at `ip` to the cast, following the leader.
+        fn follow(&self, ip: &str, uuid: &str) {
+            self.coordinator.sonos_state.groups.write()[0]
+                .members
+                .push(member(ip, uuid));
+            self.coordinator.insert_test_session(PlaybackSession {
+                stream_id: self.stream_id.clone(),
+                speaker_ip: ip.to_string(),
+                stream_url: format!("x-rincon:{LEADER_UUID}"),
+                codec: AudioCodec::Aac,
+                role: GroupRole::Slave,
+                coordinator_ip: Some(LEADER.to_string()),
+                coordinator_uuid: Some(LEADER_UUID.to_string()),
+                old_group: None,
+            });
+        }
+
         fn gena_sent_to_leader(&self) -> usize {
             self.gena_counter.connections.load(Ordering::SeqCst)
         }
@@ -601,37 +686,159 @@ mod tests {
     }
 
     /// Proves: a leader that takes the connection but does not answer is not
-    /// handed on; nor is one whose follower does not answer either (the
-    /// companion's own network is down).
+    /// acted on, whether its cast has another room or not.
     #[tokio::test]
-    async fn a_slow_leader_or_a_silent_household_is_left_alone() {
-        let cast = Cast::start(true).await;
-        cast.household.slow.lock().insert(LEADER.to_string());
-        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+    async fn a_slow_leader_is_left_alone() {
+        for follower in [true, false] {
+            let cast = Cast::start(follower).await;
+            cast.household.slow.lock().insert(LEADER.to_string());
 
-        cast.household.slow.lock().clear();
-        cast.household.unplug(LEADER);
-        cast.household.unplug(FOLLOWER);
-        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+            cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
-        assert_eq!(cast.leads().as_deref(), Some(LEADER));
-        assert_eq!(cast.household.sent_to(LEADER), ["probe", "probe"]);
-        assert!(cast.stops.0.lock().is_empty());
+            assert_eq!(cast.leads().as_deref(), Some(LEADER));
+            assert_eq!(cast.household.sent_to(LEADER), ["probe"]);
+            assert!(cast.stops.0.lock().is_empty());
+        }
     }
 
-    /// Proves: nothing is probed or handed on for a cast to one room, for a
-    /// session already gone, or for a cast already ended.
+    /// Proves: when no speaker answers, as when the companion's own network
+    /// is down, a cast is neither handed on nor ended, whether it has one
+    /// room or two; and the household is asked too, not only the cast.
     #[tokio::test]
-    async fn no_hand_on_without_a_leader_and_a_room_to_take_it() {
-        let alone = Cast::start(false).await;
-        alone.household.unplug(LEADER);
-        alone
-            .coordinator
-            .check_leader(&alone.stream_id, LEADER)
-            .await;
-        assert!(alone.household.calls.lock().is_empty());
-        assert_eq!(alone.leads().as_deref(), Some(LEADER));
+    async fn a_silent_household_is_left_alone() {
+        for follower in [true, false] {
+            let cast = Cast::start(follower).await;
+            for ip in [LEADER, FOLLOWER, PARTNER] {
+                cast.household.unplug(ip);
+            }
 
+            cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+
+            assert_eq!(cast.leads().as_deref(), Some(LEADER));
+            assert!(cast.coordinator.get_stream(&cast.stream_id).is_some());
+            assert!(cast.stops.0.lock().is_empty());
+            assert_eq!(cast.household.sent_to(PARTNER), ["probe"]);
+            assert_eq!(cast.household.sent_to(LEADER), ["probe"]);
+        }
+    }
+
+    /// Proves: a lost speaker casting to one room, while the household
+    /// answers, ends its cast once asked again: the session ends with
+    /// `speaker_lost`, the stream ends, and the speaker is sent nothing
+    /// beyond the two probes.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_one_room_cast_is_ended() {
+        let cast = Cast::start(false).await;
+        cast.household.unplug(LEADER);
+
+        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+
+        assert_eq!(
+            *cast.stops.0.lock(),
+            [(LEADER.to_string(), Some(SpeakerRemovalReason::SpeakerLost))]
+        );
+        assert_eq!(cast.leads(), None);
+        assert!(cast.coordinator.get_stream(&cast.stream_id).is_none());
+        assert_eq!(cast.household.sent_to(LEADER), ["probe", "probe"]);
+        assert_eq!(cast.household.sent_to(PARTNER), ["probe", "probe"]);
+        assert_eq!(cast.gena_sent_to_leader(), 0);
+        assert!(!cast
+            .gena
+            .is_subscribed(LEADER, SonosService::RenderingControl));
+    }
+
+    /// Proves: a cast whose leader and other room are both lost, while the
+    /// household answers, ends rather than going to the lost room: that
+    /// room ends as `playback_stopped`, then the leader as `speaker_lost`,
+    /// and neither is sent anything beyond the two probes.
+    #[tokio::test(start_paused = true)]
+    async fn a_cast_whose_rooms_are_all_lost_is_ended() {
+        let cast = Cast::start(true).await;
+        cast.household.unplug(LEADER);
+        cast.household.unplug(FOLLOWER);
+
+        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+
+        assert_eq!(
+            *cast.stops.0.lock(),
+            [
+                (
+                    FOLLOWER.to_string(),
+                    Some(SpeakerRemovalReason::PlaybackStopped)
+                ),
+                (LEADER.to_string(), Some(SpeakerRemovalReason::SpeakerLost)),
+            ]
+        );
+        assert!(cast.coordinator.get_all_sessions().is_empty());
+        assert!(cast.coordinator.get_stream(&cast.stream_id).is_none());
+        assert_eq!(cast.household.sent_to(LEADER), ["probe", "probe"]);
+        assert_eq!(cast.household.sent_to(FOLLOWER), ["probe", "probe"]);
+        assert_eq!(cast.gena_sent_to_leader(), 0);
+    }
+
+    /// Proves: a leader found lost with no room of its cast answering, that
+    /// answers when asked again, keeps its cast, one room or two.
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_back_when_asked_again_keeps_its_cast() {
+        for follower in [true, false] {
+            let cast = Cast::start(follower).await;
+            cast.household.unplug(LEADER);
+            cast.household.unplug(FOLLOWER);
+            let check = {
+                let coordinator = Arc::clone(&cast.coordinator);
+                let stream_id = cast.stream_id.clone();
+                tokio::spawn(async move { coordinator.check_leader(&stream_id, LEADER).await })
+            };
+            while cast.household.sent_to(LEADER).is_empty() {
+                tokio::task::yield_now().await;
+            }
+            cast.household.unreachable.lock().remove(LEADER);
+
+            check.await.expect("check");
+
+            assert_eq!(cast.household.sent_to(LEADER), ["probe", "probe"]);
+            assert_eq!(cast.leads().as_deref(), Some(LEADER));
+            assert!(cast.coordinator.get_stream(&cast.stream_id).is_some());
+            assert!(cast.stops.0.lock().is_empty());
+        }
+    }
+
+    /// Proves: a lost leader is handed on to a room of its cast that
+    /// answered, never to one that did not, which leaves the cast as
+    /// `playback_stopped` and is sent nothing beyond the probe. The rooms
+    /// come in no set order, so it is tried a few times.
+    #[tokio::test]
+    async fn a_lost_leader_is_handed_on_to_a_room_that_answered() {
+        const SECOND: &str = "192.0.2.13";
+        for _ in 0..8 {
+            let cast = Cast::start(true).await;
+            cast.follow(SECOND, "RINCON_SECOND");
+            cast.household.unplug(LEADER);
+            cast.household.unplug(FOLLOWER);
+
+            cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+
+            assert_eq!(cast.leads().as_deref(), Some(SECOND));
+            assert_eq!(
+                *cast.stops.0.lock(),
+                [
+                    (
+                        FOLLOWER.to_string(),
+                        Some(SpeakerRemovalReason::PlaybackStopped)
+                    ),
+                    (LEADER.to_string(), Some(SpeakerRemovalReason::SpeakerLost)),
+                ]
+            );
+            assert_eq!(cast.household.sent_to(FOLLOWER), ["probe"]);
+            assert_eq!(cast.household.sent_to(LEADER), ["probe"]);
+        }
+    }
+
+    /// Proves: nothing is probed or acted on for a speaker that does not
+    /// lead the cast, for a stream that does not exist, or for a cast
+    /// already ended.
+    #[tokio::test]
+    async fn nothing_is_checked_without_a_cast_the_speaker_leads() {
         let cast = Cast::start(true).await;
         cast.household.unplug(LEADER);
         cast.coordinator
@@ -715,19 +922,23 @@ mod tests {
     }
 
     /// Proves: a hand-on for a lost leader that finds, under the regroup
-    /// lock, that nothing follows it any more leaves the one-room cast as it
-    /// is.
+    /// lock, that nothing follows it any more ends the cast, sending the
+    /// leader nothing.
     #[tokio::test]
-    async fn a_lost_leader_with_no_one_left_to_take_over_is_left_alone() {
+    async fn a_lost_leader_with_no_one_left_to_take_over_ends_the_cast() {
         let cast = Cast::start(false).await;
         cast.household.unplug(LEADER);
 
         let stopped = cast.remove_leader(SpeakerRemovalReason::SpeakerLost).await;
 
-        assert!(stopped.is_empty());
-        assert_eq!(cast.leads().as_deref(), Some(LEADER));
+        assert_eq!(stopped, [LEADER]);
+        assert_eq!(cast.leads(), None);
+        assert!(cast.coordinator.get_stream(&cast.stream_id).is_none());
         assert!(cast.household.calls.lock().is_empty());
-        assert!(cast.stops.0.lock().is_empty());
+        assert_eq!(
+            *cast.stops.0.lock(),
+            [(LEADER.to_string(), Some(SpeakerRemovalReason::SpeakerLost))]
+        );
     }
 
     /// Proves: when the hand-on for a lost leader fails, only the leader is

@@ -39,6 +39,8 @@ class Words(private val res: Resources) {
     fun autoStopSourceChanged(name: String): String = res.getString(R.string.auto_stop_source_changed, name)
     /** `auto_stop_speaker_taken_over`: "Another cast was started on {{name}}, and the newer one gets it.". */
     fun autoStopSpeakerTakenOver(name: String): String = res.getString(R.string.auto_stop_speaker_taken_over, name)
+    /** `auto_stop_speaker_lost`: "{{name}} stopped answering. Cast again.". */
+    fun autoStopSpeakerLost(name: String): String = res.getString(R.string.auto_stop_speaker_lost, name)
     /** `speaker_removed_source_changed`: "{{name}} started playing something else, and it only plays one thing at a time. The cast carries on without it.". */
     fun speakerRemovedSourceChanged(name: String): String = res.getString(R.string.speaker_removed_source_changed, name)
     /** `speaker_removed_speaker_stopped`: "{{name}} reported that it had stopped, and was taken at its word. The cast carries on without it.". */

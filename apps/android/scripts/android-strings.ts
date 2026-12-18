@@ -49,6 +49,7 @@ export const SHARED_KEYS = [
   'audio_head_start_value_off',
   'audio_option_ms',
   'auto_stop_source_changed',
+  'auto_stop_speaker_lost',
   'auto_stop_speaker_taken_over',
   'badge_joining',
   'cast_leaves_group',

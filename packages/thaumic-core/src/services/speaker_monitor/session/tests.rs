@@ -714,11 +714,10 @@ mod polling {
         assert!(session.next_poll_after < Duration::from_millis(BACKOFF_POLL_INTERVAL_MS));
     }
 
-    /// The leader watch hears of a speaker from its third failed poll in a
-    /// row, and again at each one after that, but not before, and not once
-    /// it answers.
+    /// The leader watch hears of a speaker from its first failed poll, and
+    /// again at each one after that, but not once it answers.
     #[test]
-    fn a_speaker_is_reported_lost_from_its_third_failed_poll_on() {
+    fn a_speaker_is_reported_lost_from_its_first_failed_poll_on() {
         let mut session = SpeakerSession::new(true, 0);
         let fail = |session: &mut SpeakerSession, poll_id: u64| {
             session.in_flight = Some(poll_id);
@@ -730,7 +729,7 @@ mod polling {
             )
         };
         let reported: Vec<bool> = (1..=4).map(|id| fail(&mut session, id)).collect();
-        assert_eq!(reported, [false, false, true, true]);
+        assert_eq!(reported, [true, true, true, true]);
 
         session.in_flight = Some(5);
         assert!(!apply_poll_result(
@@ -739,7 +738,7 @@ mod polling {
             &NoEvents,
             None
         ));
-        assert!(!fail(&mut session, 6));
+        assert!(fail(&mut session, 6));
     }
 
     #[test]

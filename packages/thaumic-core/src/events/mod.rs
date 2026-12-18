@@ -30,7 +30,8 @@ use serde::{Deserialize, Serialize};
 /// - `ContinuationFailed`: A long PCM cast could not be moved on to its next
 ///   segment (the speaker would not start it), so it ended there
 /// - `SpeakerLost`: The cast's leading speaker stopped answering while other
-///   rooms did, so another room took the cast on
+///   speakers did: another room took the cast on, or, with no room of the
+///   cast left to take it, the cast ended
 ///
 /// Wire strings are snake_case and are part of the client protocol: never
 /// rename an existing variant.
