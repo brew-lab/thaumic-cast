@@ -37,6 +37,9 @@ import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
 import com.thaumiccast.android.ui.theme.animateShape
@@ -80,6 +83,7 @@ fun DsDisclosure(
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier
+                .bleedInline(DsSpace.s3)
                 .fillMaxWidth()
                 .heightIn(min = DsSize.controlMd)
                 .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
@@ -118,4 +122,15 @@ fun DsDisclosure(
             ) { content() }
         }
     }
+}
+
+/**
+ * `margin-inline: calc(-1 * [by])`: measured [by] wider on each side and placed [by] before its
+ * slot, so the trigger's padding bleeds out and its chevron starts on the text edge above it.
+ */
+private fun Modifier.bleedInline(by: Dp): Modifier = layout { measurable, constraints ->
+    val px = by.roundToPx()
+    val wider = if (constraints.hasBoundedWidth) constraints.maxWidth + 2 * px else Constraints.Infinity
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + 2 * px, maxWidth = wider))
+    layout((placeable.width - 2 * px).coerceAtLeast(constraints.minWidth), placeable.height) { placeable.placeRelative(-px, 0) }
 }
