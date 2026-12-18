@@ -298,6 +298,8 @@ object DsSize {
     val sizeArtLg = 48.dp
     /** `--track-card`. */
     val trackCard = 288.dp
+    /** `--page-max`. */
+    val pageMax = 640.dp
     /** `--control-xs`. */
     val controlXs = 28.dp
     /** `--control-sm`. */

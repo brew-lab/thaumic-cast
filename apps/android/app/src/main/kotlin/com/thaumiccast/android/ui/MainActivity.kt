@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
+import androidx.core.view.WindowCompat
 import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastState
@@ -75,6 +76,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Under transparent system bars on every version, not only from Android 15 (target 35),
+        // where it is forced; the bars' icons keep the theme's tone (ds_light_bars), and Page
+        // keeps the content clear of them.
+        WindowCompat.enableEdgeToEdge(window)
         askedForNetwork = savedInstanceState?.getBoolean(ASKED_FOR_NETWORK) ?: false
         settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
         setContent {

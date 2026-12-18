@@ -295,6 +295,7 @@ function sizesBlock(): string {
     'size-art-md',
     'size-art-lg',
     'track-card',
+    'page-max',
   ];
   const density = Object.entries(DENSITY)
     .filter(([, d]) => /rem$/.test(d.desktop))
