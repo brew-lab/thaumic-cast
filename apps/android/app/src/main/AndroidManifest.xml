@@ -18,8 +18,9 @@
     <!-- Discovery needs multicast replies, which Wi-Fi drops without a multicast lock. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- enableOnBackInvokedCallback opts in to predictive back, so the back gesture shows the
-         main screen behind Settings as it is swiped (Android 14 and later; API 33 ignores it). -->
+    <!-- enableOnBackInvokedCallback opts in to predictive back: from Android 13, back comes
+         through OnBackInvokedCallback; from Android 14 the gesture shows the main screen behind
+         Settings as it is swiped. -->
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"

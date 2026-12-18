@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -24,20 +27,15 @@ internal val swapSpec = tween<Float>(DsMotion.DUR_SPATIAL, easing = DsMotion.eas
 internal const val SWAP_PARALLAX = 0.25f
 
 /**
- * Where a screen is in the swap: [shift] of the width toward the end (less than 0 is toward
- * the start), drawn at [alpha].
+ * How far the main screen is moved toward the end at [p] of the way to Settings (0 shows it, 1
+ * Settings), as a share of the width: it slides [SWAP_PARALLAX] of it toward the start, staying
+ * whole, so the back gesture's peek shows it clearly (the slide with parallax Android uses
+ * between activities).
  */
-internal data class ScreenPose(val shift: Float, val alpha: Float)
+internal fun mainShift(p: Float): Float = -SWAP_PARALLAX * p
 
-/**
- * The main screen at [p] of the way to Settings (0 shows it, 1 Settings): it moves [SWAP_PARALLAX]
- * of the width toward the start and fades out, as Android's shared-axis X motion moves the screen
- * being left.
- */
-internal fun mainPose(p: Float): ScreenPose = ScreenPose(-SWAP_PARALLAX * p, 1 - p)
-
-/** Settings at [p] of the way to it: in from the end edge, whole, over the main screen. */
-internal fun settingsPose(p: Float): ScreenPose = ScreenPose(1 - p, 1f)
+/** How far Settings is moved toward the end at [p] of the way to it: in from the end edge, over the main screen. */
+internal fun settingsShift(p: Float): Float = 1 - p
 
 /** Whether the main screen is composed at [p]: until Settings covers it. */
 internal fun mainComposed(p: Float): Boolean = p < 1f
@@ -46,14 +44,14 @@ internal fun mainComposed(p: Float): Boolean = p < 1f
 internal fun settingsComposed(p: Float, open: Boolean): Boolean = open || p > 0f
 
 /**
- * The main screen and Settings, [progress] of the way from one to the other ([mainPose],
- * [settingsPose]); each is composed only while it shows ([mainComposed], [settingsComposed]), so
+ * The main screen and Settings, [progress] of the way from one to the other ([mainShift],
+ * [settingsShift]); each is composed only while it shows ([mainComposed], [settingsComposed]), so
  * both are only during the swap. [progress] is read in the draw only, so a frame of the swap
  * recomposes nothing. In right-to-left, the end edge is the left, so it all mirrors.
  *
- * The screen being left ([open] says which) is out of the accessibility tree from the start of the
- * swap, and the one arriving says its arrival notices ([LocalOnScreen]) only once it has
- * [arrived], come to rest, so a back gesture given up, which shows the main screen for a moment,
+ * The screen being left ([open] says which) is out of the accessibility tree and takes no touch
+ * from the start of the swap, and the one arriving says its arrival notices ([LocalOnScreen])
+ * only once it has [arrived], come to rest, so a back gesture given up, which shows the main screen for a moment,
  * says nothing, and Settings, which stayed, says nothing again.
  */
 @Composable
@@ -66,24 +64,31 @@ internal fun ScreenSwap(
 ) {
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     Box(Modifier.fillMaxSize().background(LocalDsColors.current.ground)) {
-        main?.let { Posed(towardEnd, { mainPose(progress()) }, shown = !open, settled = arrived && !open, it) }
-        settings?.let { Posed(towardEnd, { settingsPose(progress()) }, shown = open, settled = arrived && open, it) }
+        main?.let { Posed(towardEnd, { mainShift(progress()) }, shown = !open, settled = arrived && !open, it) }
+        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, shown = open, settled = arrived && open, it) }
     }
 }
 
-/** One screen of the swap at its [pose], in the accessibility tree while [shown]. */
+/**
+ * One screen of the swap, [shift] of the width toward the end, in the accessibility tree and
+ * touchable while [shown].
+ */
 @Composable
-private fun Posed(towardEnd: Float, pose: () -> ScreenPose, shown: Boolean, settled: Boolean, content: @Composable () -> Unit) {
+private fun Posed(towardEnd: Float, shift: () -> Float, shown: Boolean, settled: Boolean, content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .then(if (shown) Modifier else Modifier.clearAndSetSemantics { })
-            .graphicsLayer {
-                val now = pose()
-                translationX = now.shift * size.width * towardEnd
-                alpha = now.alpha
-            },
+            .graphicsLayer { translationX = shift() * size.width * towardEnd }
+            // Inside the layer, so only where the screen is drawn takes the touch.
+            .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) { swallowTouches() }),
     ) {
         CompositionLocalProvider(LocalOnScreen provides settled, content = content)
+    }
+}
+
+/** Takes every touch before what is inside sees it. */
+private suspend fun PointerInputScope.swallowTouches() {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }
 }

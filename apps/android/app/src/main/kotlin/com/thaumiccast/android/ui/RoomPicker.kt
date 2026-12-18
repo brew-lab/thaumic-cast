@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -59,7 +60,9 @@ private const val STAGGER_CAP = 5
  * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Add to this cast" for the add
  * list, or none where the page's title already says "Cast to") and a RoomRow `pick` per room,
  * each a checkbox, as the extension chooses rooms. [chosen] holds the chosen rooms' ids, and no
- * room starts louder than [limit]. [onToggle] is called with the room a row chooses or lets go.
+ * room starts louder than [limit]. [onToggle] is called with the room a row chooses or lets go;
+ * while not [enabled] (a cast starting with these rooms) the rows look as they are but take no
+ * touch, and TalkBack hears them as disabled.
  * In place of the rows it shows the EmptyState [wait] names (searching, empty or offline, as the
  * web's RoomPicker `state` does), or with no rooms yet the searching one.
  *
@@ -73,6 +76,7 @@ fun RoomPicker(
     limit: Int?,
     onToggle: (Room) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     legend: String? = null,
     wait: PickerWait? = null,
 ) {
@@ -98,7 +102,7 @@ fun RoomPicker(
             rooms.forEachIndexed { i, room ->
                 key(room.id) {
                     val entrance = rememberArrival(min(i, STAGGER_CAP) * DsMotion.DUR_STAGGER)
-                    PickRow(room, room.id in chosen, limit, Modifier.arrival(entrance)) { onToggle(room) }
+                    PickRow(room, room.id in chosen, limit, enabled, Modifier.arrival(entrance)) { onToggle(room) }
                 }
             }
         }
@@ -111,7 +115,7 @@ fun RoomPicker(
  * The row is the target, a checkbox; it takes the layer, and the bevel on focus and press.
  */
 @Composable
-private fun PickRow(room: Room, selected: Boolean, limit: Int?, modifier: Modifier, onToggle: () -> Unit) {
+private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean, modifier: Modifier, onToggle: () -> Unit) {
     val c = LocalDsColors.current
     val words = words()
     val start = startWords(room, limit)
@@ -132,11 +136,12 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, modifier: Modifi
             .fillMaxWidth()
             .heightIn(min = rowMin)
             .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
-            .toggleable(selected, source, indication = null, role = Role.Checkbox) { onToggle() }
+            .toggleable(selected, source, indication = null, enabled = enabled, role = Role.Checkbox) { onToggle() }
             .clearAndSetSemantics {
                 contentDescription = spoken
                 role = Role.Checkbox
                 toggleableState = ToggleableState(selected)
+                if (!enabled) disabled()
             }
             .padding(horizontal = DsSpace.s3, vertical = DsSpace.s1),
         verticalAlignment = Alignment.CenterVertically,

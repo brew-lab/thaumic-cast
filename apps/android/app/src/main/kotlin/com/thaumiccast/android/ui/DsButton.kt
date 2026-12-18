@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -188,11 +189,13 @@ fun DsButton(
                 if (busy) disabled()
                 expanded?.let { disclosure(it) { press() } }
             }
+            // The words that take turns are cut at the Button's own edge, not at their box.
+            .clip(shape)
             .padding(start = pad, end = if (expanded != null) padIcon else pad),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center, clip = true) { face ->
+        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center) { face ->
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                 when (face.status) {
                     ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }
