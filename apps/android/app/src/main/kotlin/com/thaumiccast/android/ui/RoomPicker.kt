@@ -55,12 +55,12 @@ class PickerWait(val kind: EmptyKind, val body: String)
 private const val STAGGER_CAP = 5
 
 /**
- * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Cast to", or "Add to this
- * cast" for the add list) and a RoomRow `pick` per room, each a checkbox, as the extension
- * chooses rooms. [chosen] holds the chosen rooms' ids, and no room starts louder than [limit].
- * [onToggle] is called with the room a row chooses or lets go. In place of the rows it shows the
- * EmptyState [wait] names (searching, empty or offline, as the web's RoomPicker `state` does),
- * or with no rooms yet the searching one.
+ * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Add to this cast" for the add
+ * list, or none where the page's title already says "Cast to") and a RoomRow `pick` per room,
+ * each a checkbox, as the extension chooses rooms. [chosen] holds the chosen rooms' ids, and no
+ * room starts louder than [limit]. [onToggle] is called with the room a row chooses or lets go.
+ * In place of the rows it shows the EmptyState [wait] names (searching, empty or offline, as the
+ * web's RoomPicker `state` does), or with no rooms yet the searching one.
  *
  * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
  * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
@@ -72,20 +72,22 @@ fun RoomPicker(
     limit: Int?,
     onToggle: (Room) -> Unit,
     modifier: Modifier = Modifier,
-    legend: String = words().targetSpeaker,
+    legend: String? = null,
     wait: PickerWait? = null,
 ) {
     val c = LocalDsColors.current
     val words = words()
     // The fieldset's gap, --space-2, is the only space under the legend.
     Column(modifier, verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-        BasicText(
-            legend,
-            Modifier
-                .padding(horizontal = DsSpace.s3)
-                .semantics { heading() },
-            style = body(DsType.text2, c.onSurfaceVariant, strong = true),
-        )
+        legend?.let {
+            BasicText(
+                it,
+                Modifier
+                    .padding(horizontal = DsSpace.s3)
+                    .semantics { heading() },
+                style = body(DsType.text2, c.onSurfaceVariant, strong = true),
+            )
+        }
         val empty = wait ?: PickerWait(EmptyKind.SEARCHING, words.roomsLooking).takeIf { rooms.isEmpty() }
         if (empty != null) {
             DsEmptyState(empty.body, kind = empty.kind)

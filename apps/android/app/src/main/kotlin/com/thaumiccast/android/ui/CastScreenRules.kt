@@ -1,6 +1,7 @@
 package com.thaumiccast.android.ui
 
 import com.thaumiccast.android.cast.CastNote
+import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
@@ -97,3 +98,10 @@ internal fun noteTone(note: CastNote): Tone = when (note) {
     is CastNote.Left -> if (note.reason == LeftReason.LOST || note.reason == LeftReason.SPEAKER_STOPPED) Tone.WARNING else Tone.INFO
     is CastNote.Removed -> Tone.INFO
 }
+
+/**
+ * Whether the main screen's title says "Casting", in the live gradient, rather than "Cast to":
+ * once a room plays, as the extension heads its casts "Casting now" only once there is one.
+ * Starting keeps "Cast to", since nothing plays yet and the start may still fail.
+ */
+internal fun titleLive(phase: CastPhase): Boolean = phase == CastPhase.PLAYING

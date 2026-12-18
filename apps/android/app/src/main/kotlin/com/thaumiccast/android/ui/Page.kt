@@ -3,6 +3,7 @@ package com.thaumiccast.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -45,12 +46,16 @@ import com.thaumiccast.android.words
  * One screen of the app: the ground, and on it a header and [content]'s Cards, which scroll
  * together. The header is the [title], after Back when there is an [onBack] and before Settings
  * (the tonal IconButton, A-iconbtn) when there is an [onSettings]. TalkBack reads the title when
- * the screen changes. A [toast] or [bar] goes in the bar at the end ([ActionBar]), outside the
- * scroll, so the action it holds never scrolls out of reach.
+ * the screen changes, or [pane] where the title says the screen's state rather than its name.
+ * A [live] title is drawn in the live gradient, at the same step, so nothing under it moves when
+ * it turns live. A [toast] or [bar] goes in the bar at the end ([ActionBar]), outside the scroll,
+ * so the action it holds never scrolls out of reach.
  */
 @Composable
 fun Page(
     title: String,
+    pane: String = title,
+    live: Boolean = false,
     onBack: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     toast: (@Composable () -> Unit)? = null,
@@ -67,7 +72,7 @@ fun Page(
         Modifier
             .fillMaxSize()
             .background(ground)
-            .semantics { paneTitle = title }
+            .semantics { paneTitle = pane }
             // Outside the scroll, so a field can scroll clear of the keyboard.
             .imePadding(),
     ) {
@@ -89,7 +94,7 @@ fun Page(
                     val mirror = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
                     DsIconButton(DsGlyphs.chevronStart, words.onboardingBack, it, Modifier.scale(mirror, 1f), ringGap = ground)
                 }
-                Heading(title, DsType.text6, Modifier.weight(1f))
+                Heading(title, DsType.text6, Modifier.weight(1f), live)
                 onSettings?.let { DsIconButton(DsGlyphs.settings, words.settingsTitle, it, kind = IconButtonKind.TONAL, ringGap = ground) }
             }
             content()
@@ -146,12 +151,19 @@ fun DsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/** A heading in Geist at [step]. */
+/**
+ * A heading in Geist at [step]; a [live] one in the live gradient, which spans the words alone
+ * (they sit in a box that takes [modifier]), so a short title still runs from purple to pink.
+ */
 @Composable
-private fun Heading(text: String, step: DsTextStep, modifier: Modifier = Modifier) {
-    BasicText(
-        text,
-        modifier.semantics { heading() },
-        style = heading(step),
-    )
+private fun Heading(text: String, step: DsTextStep, modifier: Modifier = Modifier, live: Boolean = false) {
+    if (!live) {
+        BasicText(text, modifier.semantics { heading() }, style = heading(step))
+        return
+    }
+    val c = LocalDsColors.current
+    val drift = rememberDrift()
+    Box(modifier) {
+        BasicText(text, Modifier.semantics { heading() }.liveGradient(c.liveFrom, c.liveTo, drift), style = heading(step))
+    }
 }

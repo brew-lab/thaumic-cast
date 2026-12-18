@@ -69,9 +69,13 @@ interface CastActions : GroupActions {
 }
 
 /**
- * The app's main screen, built as the extension's popup is: under the app's name and Settings,
+ * The app's main screen, built as the extension's popup is: under its title and Settings,
  * the one Notice that says why the speakers cannot be used ([Banner]), then a Card, then the bar
- * at the end (L-bar), which holds the Toast and the CastBar, so Cast never scrolls away.
+ * at the end (L-bar), which holds the Toast and the CastBar, so Cast never scrolls away. The
+ * title says what the screen is doing: "Cast to" over the picker (whose own legend it replaces),
+ * and "Casting" in the live gradient once a room plays ([titleLive]). The launcher, the
+ * notification and Settings carry the app's name; TalkBack still names the screen by it, so a
+ * cast starting changes the title's words without announcing a new screen.
  *
  * Before a cast the Card holds the room picker, or its EmptyState while it searches, found
  * nothing, or cannot reach the speakers ([PickerState]). The bar holds why the last cast failed
@@ -150,7 +154,15 @@ fun CastScreen(
         }
         else -> null
     }
-    Page(stringResource(R.string.app_name), onSettings = actions::openSettings, toast = toast, bar = bar) {
+    val playing = titleLive(cast.phase)
+    Page(
+        if (playing) words.casting else words.targetSpeaker,
+        pane = stringResource(R.string.app_name),
+        live = playing,
+        onSettings = actions::openSettings,
+        toast = toast,
+        bar = bar,
+    ) {
         bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
         DsCard {
             if (cast.live) {
