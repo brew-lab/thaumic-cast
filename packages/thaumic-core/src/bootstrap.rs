@@ -313,7 +313,6 @@ pub(crate) fn bootstrap_services_with_speaker_port(
     // A cast whose leading speaker keeps failing its polls is checked, and
     // handed on to another of its rooms if the leader is gone.
     let (leader_loss_tx, leader_loss_rx) = tokio::sync::mpsc::channel(LEADER_LOSS_QUEUE);
-    stream_coordinator.spawn_leader_watch(leader_loss_rx);
 
     // Wire up latency monitor with its dependencies
     let speaker_monitor = Arc::new(SpeakerMonitor::new(
@@ -328,6 +327,7 @@ pub(crate) fn bootstrap_services_with_speaker_port(
         spawner.clone(),
         Some(leader_loss_tx),
     ));
+    stream_coordinator.spawn_leader_watch(leader_loss_rx, Arc::clone(&speaker_monitor));
 
     // Wire up discovery service with its dependencies (gena_manager is passed in, not created internally)
     let discovery_service = Arc::new(DiscoveryService::new(

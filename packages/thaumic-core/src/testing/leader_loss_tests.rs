@@ -18,6 +18,7 @@ use crate::services::GroupRole;
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
 
+use super::fake_sonos::Failure;
 use super::harness::{within, TestSystem};
 
 /// Longest a leader takes to be noticed, with room to spare: a poll at the
@@ -28,6 +29,10 @@ const NOTICED_WITHIN: Duration = Duration::from_secs(10);
 /// How long a cast is watched to show nothing is done: several failed polls
 /// of its leader, each reported and checked.
 const LEFT_ALONE_FOR: Duration = Duration::from_secs(8);
+
+/// Longer than the speaker monitor waits between polls of a speaker that
+/// failed its last few (5 s): a speaker still polled is polled within it.
+const UNPOLLED_FOR: Duration = Duration::from_secs(6);
 
 /// A household of Kitchen and Office with the speaker monitor running, and
 /// a stream fed with audio, so the speaker fetching it is polled.
@@ -142,6 +147,39 @@ async fn a_cast_whose_leader_is_unplugged_plays_on_in_the_other_room() {
         .await;
     assert!(!sys.fake.speaker_named("Kitchen").is_fetching());
     assert_eq!(leader(&sys, &stream).as_deref(), Some("Office"));
+}
+
+/// Proves: a leader lost from its cast is no longer polled by the speaker
+/// monitor, though its stream fetch is still open, as a room a client
+/// removes is not. Once back, it is asked nothing about its position: its
+/// come-back check never gets past its first question, which it is made
+/// never to answer, so any position asked of it is a poll.
+#[tokio::test]
+async fn a_lost_leader_is_no_longer_polled() {
+    let (sys, stream) = cast_to_kitchen_and_office().await;
+    let kitchen = sys.ip("Kitchen");
+
+    sys.fake.unplug("Kitchen");
+    eventually(NOTICED_WITHIN, "the hand-on", || {
+        leader(&sys, &stream).as_deref() == Some("Office")
+    })
+    .await;
+    sys.fake.fail(&kitchen, "GetTransportInfo", Failure::Hang);
+    sys.fake.plug_in("Kitchen").await;
+    let back = sys.fake.next_seq();
+    tokio::time::sleep(UNPOLLED_FOR).await;
+
+    assert!(sys.fake.speaker_named("Kitchen").is_fetching());
+    let polls: Vec<_> = sys
+        .fake
+        .calls_since(back)
+        .into_iter()
+        .filter(|call| call.is(&kitchen, "GetPositionInfo"))
+        .collect();
+    assert!(
+        polls.is_empty(),
+        "the lost leader is still polled: {polls:?}"
+    );
 }
 
 /// Proves: when nothing answers, as when the companion's own network is
@@ -283,7 +321,7 @@ async fn a_promotion_whose_cast_ends_gives_nobody_the_stream() {
         sys.fake.fail(
             &office,
             "BecomeCoordinatorOfStandaloneGroup",
-            super::fake_sonos::Failure::Delay(Duration::from_millis(300)),
+            Failure::Delay(Duration::from_millis(300)),
         );
         let from = sys.fake.next_seq();
 

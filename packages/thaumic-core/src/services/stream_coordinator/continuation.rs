@@ -706,6 +706,7 @@ impl StreamCoordinator {
         current_uri: Option<&str>,
         next_uri: Option<&str>,
     ) {
+        self.drop_ended_arms();
         if let Some(next) = next_uri {
             self.drop_cleared_arm(speaker_ip, next);
         }
@@ -779,6 +780,20 @@ impl StreamCoordinator {
         self.spawn_control(async move {
             tokio::time::sleep(ARM_DELAY).await;
             coordinator.send_arm(key, generation).await;
+        });
+    }
+
+    /// Forgets every arm whose speaker no longer leads its stream's cast,
+    /// however the cast ended there. An arm is otherwise dropped only by its
+    /// speaker's own events or its playout retiring, and a speaker lost or
+    /// out of reach when its cast ended may never send another event, so its
+    /// arm would outlive the cast. Any speaker's event sweeps them, as a
+    /// handoff's watch ends a handoff whose cast is gone.
+    fn drop_ended_arms(&self) {
+        self.continuations.arms.lock().retain(|key, _| {
+            self.sessions
+                .get(&key.stream_id, &key.speaker_ip)
+                .is_some_and(|s| s.role == GroupRole::Coordinator)
         });
     }
 
@@ -2439,6 +2454,33 @@ mod tests {
         rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
         sleep_ms(ARM_DELAY.as_millis() as u64 + 500).await;
         assert_eq!(rig.sonos.queued(), vec![rig.base(1), rig.base(1)]);
+    }
+
+    /// A cast that ends on a speaker that never reports again (lost, say)
+    /// leaves no queued segment behind: the next event from any speaker
+    /// forgets it, and the speaker coming back with its queue empty is not
+    /// queued anything for the ended cast.
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_cast_leaves_nothing_queued_behind() {
+        let rig = Rig::with_segment(false, MINUTE * 2);
+        let _first = rig.play_in_background(PcmContinuation::Next, PcmSegmentDidl::Broadcast);
+        sleep_ms(500).await;
+        rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
+        sleep_ms(ARM_DELAY.as_millis() as u64 + ARM_SETTLE.as_millis() as u64 + 500).await;
+        assert_eq!(rig.sonos.queued(), vec![rig.base(1)]);
+
+        rig.coordinator.sessions.remove(&rig.stream_id, COORDINATOR);
+        rig.gena(MEMBER, TransportState::Playing, None);
+        assert!(rig.coordinator.continuations.arms.lock().is_empty());
+
+        rig.gena_next(
+            COORDINATOR,
+            TransportState::Playing,
+            Some(&rig.uri(0)),
+            Some(""),
+        );
+        sleep_ms(ARM_DELAY.as_millis() as u64 + 500).await;
+        assert_eq!(rig.sonos.queued(), vec![rig.base(1)]);
     }
 
     /// A handoff built for [`Handoff::audible_gap`], its segment having

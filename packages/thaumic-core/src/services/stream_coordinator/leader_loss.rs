@@ -40,6 +40,7 @@ use tokio::task::JoinSet;
 use crate::error::SoapResult;
 use crate::services::playback_session_store::GroupRole;
 use crate::services::speaker_monitor::monitor::LeaderLossSignal;
+use crate::services::SpeakerMonitor;
 
 use super::StreamCoordinator;
 
@@ -57,12 +58,18 @@ const CONFIRM_AFTER: Duration = Duration::from_secs(3);
 impl StreamCoordinator {
     /// Spawns the task that checks each speaker `signals` reports (see
     /// [`LeaderLossSignal`]) and acts on its cast if it is a lost leader.
+    /// The rooms that leave the cast stop being polled by `monitor`, as
+    /// rooms a client removes do.
     ///
     /// Runs on the control runtime (see [`Self::set_control_runtime`]).
     /// A report for a speaker still being checked is dropped; the monitor
     /// reports it again at its next failed poll. The task ends when every
     /// sender is gone.
-    pub fn spawn_leader_watch(self: &Arc<Self>, mut signals: mpsc::Receiver<LeaderLossSignal>) {
+    pub fn spawn_leader_watch(
+        self: &Arc<Self>,
+        mut signals: mpsc::Receiver<LeaderLossSignal>,
+        monitor: Arc<SpeakerMonitor>,
+    ) {
         let runtime = self
             .control_runtime
             .clone()
@@ -79,9 +86,13 @@ impl StreamCoordinator {
                             continue;
                         }
                         let coordinator = Arc::clone(&coordinator);
+                        let monitor = Arc::clone(&monitor);
                         let (stream_id, ip) = signal.clone();
                         let check = checks.spawn(async move {
-                            coordinator.check_leader(&stream_id, &ip.to_string()).await;
+                            let ended = coordinator.check_leader(&stream_id, &ip.to_string()).await;
+                            for ip in ended {
+                                monitor.stop_speaker(&stream_id, &ip).await;
+                            }
                         });
                         checking.insert(check.id(), signal);
                     }
@@ -104,18 +115,21 @@ impl StreamCoordinator {
     /// [`leader_lost`]), hands the cast on to a room of it that answered, or
     /// ends it when none did (or it has none) and none does when asked again
     /// [`CONFIRM_AFTER`] later.
-    pub(super) async fn check_leader(&self, stream_id: &str, leader_ip: &str) {
+    ///
+    /// # Returns
+    /// The speakers whose sessions ended.
+    pub(super) async fn check_leader(&self, stream_id: &str, leader_ip: &str) -> Vec<String> {
         let Some(rooms) = self.leader_followers(stream_id, leader_ip) else {
-            return;
+            return Vec::new();
         };
         let witnesses = self.witnesses(leader_ip, &rooms);
         let Some(mut lost_rooms) = self.lost_rooms(leader_ip, &rooms, &witnesses).await else {
-            return;
+            return Vec::new();
         };
         if lost_rooms.len() == rooms.len() {
             tokio::time::sleep(CONFIRM_AFTER).await;
             let Some(still) = self.lost_rooms(leader_ip, &rooms, &witnesses).await else {
-                return;
+                return Vec::new();
             };
             lost_rooms = still;
         }
@@ -127,7 +141,7 @@ impl StreamCoordinator {
         );
         self.sync_group
             .hand_on_lost_cast(stream_id, leader_ip, &lost_rooms)
-            .await;
+            .await
     }
 
     /// Asks `leader_ip` and the `witnesses` (its cast's `rooms` first) at
