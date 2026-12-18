@@ -695,6 +695,10 @@ async function handlePlaybackStopped(
     log.warn(`Speaker ${speakerIp} would not start the next part of a long cast`);
   } else if (reason === 'speaker_lost') {
     log.warn(`Speaker ${speakerIp} stopped answering, and another room took the cast on`);
+  } else if (reason === 'network_lost') {
+    log.warn(
+      `Speaker ${speakerIp} could not be started again after the companion lost its network`,
+    );
   }
 
   // Delegate to shared removal logic with pre-resolved session
