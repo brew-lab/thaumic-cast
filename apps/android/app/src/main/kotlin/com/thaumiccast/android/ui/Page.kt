@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +61,13 @@ import com.thaumiccast.android.words
  * gradient arrives with the new words. A [toast] or [bar] goes in the bar at the end
  * ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach.
  *
+ * The app draws edge to edge, under transparent system bars. The status bar's inset (and a
+ * cutout's) is kept outside the scroll, so the page scrolls away below the status bar on the
+ * ground rather than under its icons; the navigation bar's is the bar's, or the scroll's when
+ * there is no bar, so the last Card can scroll clear of the gesture handle. The column is at
+ * most `--page-max` wide and centred (L-page), so a tablet held upright keeps a phone's line
+ * lengths; the scroll still spans the screen, so a drag in the margin scrolls it too.
+ *
  * [arrival] is what takes focus when the screen is arrived at: Settings, coming back to a screen
  * that has it, or else the title, which holds focus as a heading the web focuses with
  * `tabindex="-1"` does, so once focus leaves it, it is no Tab stop.
@@ -79,42 +87,47 @@ fun Page(
     val ground = LocalDsColors.current.ground
     val scroll = rememberScrollState()
     val pinned = toast != null || bar != null
-    // The bar takes the bottom inset while there is one; else the scroll does.
-    val sides = if (pinned) WindowInsetsSides.Top else WindowInsetsSides.Vertical
     Column(
         Modifier
             .fillMaxSize()
             .background(ground)
             .semantics { paneTitle = pane }
-            // Outside the scroll, so a field can scroll clear of the keyboard.
-            .imePadding(),
+            // Outside the scroll, so a field can scroll clear of the keyboard, and the page
+            // scrolls away below the status bar.
+            .imePadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             Modifier
                 .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(scroll)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(sides + WindowInsetsSides.Horizontal))
+                // The bar takes the navigation bar's inset while there is one; else the scroll does.
+                .windowInsetsPadding(if (pinned) WindowInsets(0) else WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
                 .padding(DsSpace.s5),
-            verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
-            ) {
-                // The title takes focus on arrival until focus leaves it once.
-                val titleSource = remember { MutableInteractionSource() }
-                var titleHolds by remember { mutableStateOf(true) }
-                LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
-                val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
-                    ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
-                Turns(PageTitle(title, live), Modifier.weight(1f)) { Heading(it.text, DsType.text6, titleFocus, it.live) }
-                onSettings?.let {
-                    val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
-                    DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+            Column(Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
+                ) {
+                    // The title takes focus on arrival until focus leaves it once.
+                    val titleSource = remember { MutableInteractionSource() }
+                    var titleHolds by remember { mutableStateOf(true) }
+                    LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
+                    val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
+                        ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
+                    Turns(PageTitle(title, live), Modifier.weight(1f)) { Heading(it.text, DsType.text6, titleFocus, it.live) }
+                    onSettings?.let {
+                        val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
+                        DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                    }
                 }
+                content()
             }
-            content()
         }
         if (pinned) ActionBar(scroll.canScrollForward, toast, bar)
     }
@@ -128,7 +141,8 @@ internal data class PageTitle(val text: String, val live: Boolean)
  * actions, `--space-2` apart, padded `--space-3` in the block and on the page's inline edges.
  * With actions it is on `--surface`; holding only a Toast it draws no surface, and the Toast sits
  * on the ground. Its `--line-hair` `--divider` hairline shows only while content runs on past it
- * ([under]). It takes the navigation bar's inset, so its actions sit above it.
+ * ([under]). It takes the navigation bar's inset, so its actions sit above it, and its actions
+ * keep to the page's `--page-max` column while its surface spans the screen.
  */
 @Composable
 private fun ActionBar(under: Boolean, toast: (@Composable () -> Unit)?, bar: (@Composable () -> Unit)?) {
@@ -139,12 +153,14 @@ private fun ActionBar(under: Boolean, toast: (@Composable () -> Unit)?, bar: (@C
             .fillMaxWidth()
             .background(if (bar != null) c.surface else c.ground)
             .drawBehind { if (under) drawRect(rule, size = Size(size.width, DsShape.lineHair.toPx())) }
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(horizontal = DsSpace.s5, vertical = DsSpace.s3),
-        verticalArrangement = Arrangement.spacedBy(DsSpace.s2),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        toast?.invoke()
-        bar?.invoke()
+        Column(Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+            toast?.invoke()
+            bar?.invoke()
+        }
     }
 }
 

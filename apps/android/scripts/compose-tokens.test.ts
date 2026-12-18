@@ -60,6 +60,8 @@ describe('colours', () => {
       'Color(0.54f, 0.2167f, -0.0382f, 1f, ColorSpaces.Oklab)',
     );
     expect(tokensKotlin()).toContain('const val DUR_DRIFT = 8000');
+    // L-page: the column a tablet's page is capped to.
+    expect(tokensKotlin()).toContain('val pageMax = 640.dp');
   });
 
   it('should reject a token that does not exist', () => {
