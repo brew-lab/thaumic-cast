@@ -13,14 +13,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import com.thaumiccast.android.ui.theme.DsColors
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
-import com.thaumiccast.android.ui.theme.Geist
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 
@@ -93,14 +90,7 @@ fun DsBadge(label: String, tone: BadgeTone) {
         paint.glyph?.let { (glyph, ink) -> Glyph(glyph, ink, DsSize.iconSm * 0.75f) }
         BasicText(
             label.uppercase(LocalLocale.current.platformLocale),
-            style = TextStyle(
-                color = paint.ink,
-                fontFamily = Geist,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = DsType.text1.size,
-                lineHeight = DsType.text1.lineHeight,
-                letterSpacing = DsType.text1.tracking,
-            ),
+            style = heading(DsType.text1).copy(color = paint.ink),
         )
     }
 }

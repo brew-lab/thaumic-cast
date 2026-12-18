@@ -8,11 +8,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.ui.theme.DsTextStep
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Geist
 import com.thaumiccast.android.ui.theme.LocalDsColors
+
+/**
+ * CSS's line box, for every style the app sets a line height on. Compose's default
+ * (Proportional, Trim.Both) drops the half-leading above a block's first line and below its
+ * last, so a lead sits closer to its text than the text's own lines do, and every padding reads
+ * tighter than the web's. CSS keeps whole line boxes, the leading split evenly above and below.
+ */
+private val CssLineBox = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 
 /** The body face (system, as `--font-body`) at a type step, 400 or 600. */
 internal fun body(step: DsTextStep, color: Color, strong: Boolean = false, tabular: Boolean = false) = TextStyle(
@@ -21,10 +30,11 @@ internal fun body(step: DsTextStep, color: Color, strong: Boolean = false, tabul
     fontWeight = if (strong) FontWeight(DsType.WEIGHT_STRONG) else FontWeight(DsType.WEIGHT_BODY),
     fontSize = step.size,
     lineHeight = step.lineHeight,
+    lineHeightStyle = CssLineBox,
     fontFeatureSettings = if (tabular) "tnum" else null,
 )
 
-/** A heading (`--font-head`, Geist 600) at [step], in `--title-ink`: a page's, a card's, an empty state's. */
+/** A heading (`--font-head`, Geist 600) at [step], in `--title-ink`: a page's, a card's, an empty state's (a Badge re-inks it). */
 @Composable
 internal fun heading(step: DsTextStep) = TextStyle(
     color = LocalDsColors.current.titleInk,
@@ -32,6 +42,7 @@ internal fun heading(step: DsTextStep) = TextStyle(
     fontWeight = FontWeight.SemiBold,
     fontSize = step.size,
     lineHeight = step.lineHeight,
+    lineHeightStyle = CssLineBox,
     letterSpacing = step.tracking,
 )
 

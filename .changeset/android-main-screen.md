@@ -15,3 +15,4 @@ feat(android): tidy the main screen to match the extension
 - The lines under Stop about a room ("Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast" and why, without naming the room twice) have an X to close them.
 - Settings is a filled button. "Add a room" shows whether its list is open, and its Cancel and Add buttons are in the bottom bar.
 - When adding a speaker by address fails, "Try again" is shown in red.
+- Titles and the words under them are spaced as in the extension: a message's title no longer sits closer to its text than the text's own lines do, and messages and room rows have their full padding.
