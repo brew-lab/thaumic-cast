@@ -140,6 +140,8 @@ class MainActivity : ComponentActivity() {
 
                     override fun dismiss() = CastState.dismissRemoved()
 
+                    override fun dismissNote(note: CastNote) = CastState.dismissNote(note)
+
                     override fun dismissEnded() = CastState.dismissEnded()
 
                     override fun dismissNoReply() {

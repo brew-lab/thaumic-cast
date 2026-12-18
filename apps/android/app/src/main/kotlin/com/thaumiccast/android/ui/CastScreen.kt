@@ -23,7 +23,6 @@ import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
-import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.leavingRooms
@@ -51,6 +50,9 @@ interface CastActions : GroupActions {
 
     /** Clears the Toast that a room was removed (its X). */
     fun dismiss()
+
+    /** Clears the line about a room of the live cast (its X). */
+    fun dismissNote(note: CastNote)
 
     /** Clears what the screen says about how the last cast ended (its X). */
     fun dismissEnded()
@@ -191,19 +193,21 @@ private fun LiveCast(
             glyph = DsGlyphs.stop,
             filledGlyph = true,
         )
-        cast.note?.takeIf { it !is CastNote.Removed && cast.phase == CastPhase.PLAYING }?.let { RoomLine(it, words) }
+        cast.note?.takeIf { it !is CastNote.Removed && cast.phase == CastPhase.PLAYING }?.let { RoomLine(it, words, actions) }
         GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
     }
 }
 
 /**
- * The NoticeLine about a room of the live cast ([noteTone]): its lead names the room and what
- * became of it, and the text after a room left says why. A failure is said at once.
+ * The NoticeLine about a room of the live cast ([noteTone]), with its X, as the popup's tile note
+ * and row lines: its lead names the room and what became of it. Why a room left is not said: the
+ * popup keeps that behind Details, and a reason inline made a box of up to three lines that
+ * stayed for the rest of the cast. A failure is said at once.
  */
 @Composable
-private fun RoomLine(note: CastNote, words: Words) {
+private fun RoomLine(note: CastNote, words: Words, actions: CastActions) {
     val tone = noteTone(note)
-    DsNoticeLine(tone, noteLead(note, words), text = (note as? CastNote.Left)?.let { leftText(it, words) }, urgent = tone == Tone.DANGER)
+    DsNoticeLine(tone, noteLead(note, words), onDismiss = { actions.dismissNote(note) }, urgent = tone == Tone.DANGER)
 }
 
 /** The lead of the line about [note]: "Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast". */
@@ -212,16 +216,6 @@ private fun noteLead(note: CastNote, words: Words): String = when (note) {
     is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
     is CastNote.Left -> words.roomLeftCast(name = note.room.name)
     is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
-}
-
-/** Why the room of [note] left, after the lead; null for a reason the lead already says. */
-private fun leftText(note: CastNote.Left, words: Words): String? = when (note.reason) {
-    LeftReason.SOURCE_CHANGED -> words.speakerRemovedSourceChanged(name = note.room.name)
-    LeftReason.SPEAKER_STOPPED -> words.speakerRemovedSpeakerStopped(name = note.room.name)
-    LeftReason.TAKEN_OVER -> words.speakerRemovedSpeakerTakenOver(name = note.room.name)
-    LeftReason.CONTINUATION_FAILED -> words.speakerRemovedContinuationFailed(name = note.room.name)
-    LeftReason.LOST -> words.speakerRemovedSpeakerLost(name = note.room.name)
-    LeftReason.OTHER -> null
 }
 
 /**

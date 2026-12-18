@@ -45,8 +45,8 @@ enum class CastProblem {
 }
 
 /**
- * Why a room left a cast that carries on without it: core's `playbackStopped` reason, which
- * the extension words as `speaker_removed_<reason>`.
+ * Why a room left a cast that carries on without it: core's `playbackStopped` reason. The
+ * screen says only that the room left, as the popup's tile note does until Details is opened.
  */
 enum class LeftReason {
     /** It started playing something else (`source_changed`). */
@@ -121,7 +121,8 @@ data class CastState(
 
         /**
          * The cast now, and each change. Only the capture service writes it, but for the screen
-         * clearing a [CastNote.Removed] ([dismissRemoved]) or why the last cast ended ([dismissEnded]).
+         * clearing a line about a room ([dismissRemoved], [dismissNote]) or why the last cast ended
+         * ([dismissEnded]).
          */
         val flow: StateFlow<CastState> = current.asStateFlow()
 
@@ -172,6 +173,14 @@ data class CastState(
          */
         fun dismissRemoved() {
             current.update { if (it.note is CastNote.Removed) it.copy(note = null) else it }
+        }
+
+        /**
+         * Clears [note], as its X does (the popup's tile note and row lines have one). A line that
+         * has taken its place since stays, so a late X never clears a newer one.
+         */
+        fun dismissNote(note: CastNote) {
+            current.update { if (it.note == note) it.copy(note = null) else it }
         }
 
         /**
