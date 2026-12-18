@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.thaumiccast.android.core.AddTry
 import com.thaumiccast.android.settings.AppSettings
@@ -31,6 +32,7 @@ private const val HEAD_START_STEP_MS = 250
  * @param onChange called with a change to make to the settings.
  * @param onAdd tries a typed address.
  * @param onRemove takes an added address off the list.
+ * @param arrival takes focus to the title when the page arrives ([Page]).
  */
 @Composable
 fun SettingsScreen(
@@ -41,9 +43,10 @@ fun SettingsScreen(
     onChange: ((AppSettings) -> AppSettings) -> Unit,
     onAdd: (String) -> Unit,
     onRemove: (String) -> Unit,
+    arrival: FocusRequester? = null,
 ) {
     val words = words()
-    Page(words.settingsTitle) {
+    Page(words.settingsTitle, arrival = arrival) {
         CastingCard(
             settings,
             onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },

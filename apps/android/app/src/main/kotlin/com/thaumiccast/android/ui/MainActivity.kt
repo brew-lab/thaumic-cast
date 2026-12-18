@@ -1,21 +1,26 @@
 package com.thaumiccast.android.ui
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastState
@@ -34,12 +39,15 @@ import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The app's main screen ([CastScreen]), and the settings ([SettingsScreen]) in its place once
- * opened. On the main one, choose rooms, then cast the phone's audio to them; during the cast,
- * change each room's level and the cast's, add rooms, remove them (with Undo), or stop.
+ * opened, sliding in over it from the end edge and back out on Android's back ([ScreenSwap]). On
+ * the main one, choose rooms, then cast the phone's audio to them; during the cast, change each
+ * room's level and the cast's, add rooms, remove them (with Undo), or stop.
  *
  * While it shows, it holds the embedded core ([CoreHost]), so rooms are found before a cast.
  * That needs the Local network permission, which it asks for on its first start; once refused
@@ -191,38 +199,81 @@ class MainActivity : ComponentActivity() {
                     /** The app's control at [ip], for the log: the cast's line, or a room's. */
                     private fun from(ip: String?): String = if (ip == null) "the app" else "the app's room line"
                 }
-                if (settingsOpen) {
-                    BackHandler { settingsOpen = false }
-                    val added by AddedSpeakers.list.collectAsState()
-                    val lastTry by AddedSpeakers.lastTry.collectAsState()
-                    LaunchedEffect(Unit) { AddedSpeakers.open(applicationContext) }
-                    SettingsScreen(
-                        settings,
-                        version,
-                        added,
-                        lastTry,
-                        onChange = { change ->
-                            val before = settings.headStartMs
-                            val next = Settings.update(this, change)
-                            if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
-                        },
-                        onAdd = { AddedSpeakers.add(applicationContext, it) },
-                        onRemove = { AddedSpeakers.remove(applicationContext, it) },
-                    )
-                    return@DsTheme
+                // 0 shows the main screen, 1 Settings; between, the swap (ScreenSwap).
+                val swap = remember { Animatable(if (settingsOpen) 1f else 0f) }
+                val scope = rememberCoroutineScope()
+                LaunchedEffect(settingsOpen) {
+                    val to = if (settingsOpen) 1f else 0f
+                    if (ValueAnimator.areAnimatorsEnabled()) swap.animateTo(to, swapSpec) else swap.snapTo(to)
                 }
-                CastScreen(
-                    rooms = rooms,
-                    chosen = chosen,
-                    cast = cast,
-                    levels = levels,
-                    networkAllowed = networkAllowed,
-                    problem = problem,
-                    noReplyDismissed = noReplyDismissed,
-                    limit = settings.limit,
-                    expanded = expanded,
-                    add = add,
-                    actions = actions,
+                // Android 14's predictive back: Settings follows the finger, with the main screen
+                // behind it; letting go leaves Settings, giving up puts it back.
+                PredictiveBackHandler(enabled = settingsOpen) { gesture ->
+                    try {
+                        gesture.collect { if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(1f - it.progress) }
+                        settingsOpen = false
+                    } catch (e: CancellationException) {
+                        scope.launch { swap.animateTo(1f, swapSpec) }
+                        throw e
+                    }
+                }
+                val showMain by remember { derivedStateOf { mainComposed(swap.value) } }
+                val showSettings by remember { derivedStateOf { settingsComposed(swap.value, settingsOpen) } }
+                val settled by remember { derivedStateOf { swap.value == if (settingsOpen) 1f else 0f } }
+                // The screen the swap last came to rest on (true: Settings). It stays on screen
+                // through a back gesture given up, so nothing on it is said twice.
+                var restsOn by remember { mutableStateOf(settingsOpen) }
+                // Focus goes to Settings' title on arrival, and back to the Settings button after.
+                val settingsFocus = remember { FocusRequester() }
+                val titleFocus = remember { FocusRequester() }
+                LaunchedEffect(settled) {
+                    if (!settled || restsOn == settingsOpen) return@LaunchedEffect
+                    restsOn = settingsOpen
+                    runCatching { (if (settingsOpen) titleFocus else settingsFocus).requestFocus() }
+                }
+                ScreenSwap(
+                    progress = { swap.value },
+                    open = settingsOpen,
+                    arrived = restsOn == settingsOpen,
+                    main = if (!showMain) null else {
+                        {
+                            CastScreen(
+                                rooms = rooms,
+                                chosen = chosen,
+                                cast = cast,
+                                levels = levels,
+                                networkAllowed = networkAllowed,
+                                problem = problem,
+                                noReplyDismissed = noReplyDismissed,
+                                limit = settings.limit,
+                                expanded = expanded,
+                                add = add,
+                                actions = actions,
+                                arrival = settingsFocus,
+                            )
+                        }
+                    },
+                    settings = if (!showSettings) null else {
+                        {
+                            val added by AddedSpeakers.list.collectAsState()
+                            val lastTry by AddedSpeakers.lastTry.collectAsState()
+                            LaunchedEffect(Unit) { AddedSpeakers.open(applicationContext) }
+                            SettingsScreen(
+                                settings,
+                                version,
+                                added,
+                                lastTry,
+                                onChange = { change ->
+                                    val before = settings.headStartMs
+                                    val next = Settings.update(this@MainActivity, change)
+                                    if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
+                                },
+                                onAdd = { AddedSpeakers.add(applicationContext, it) },
+                                onRemove = { AddedSpeakers.remove(applicationContext, it) },
+                                arrival = titleFocus,
+                            )
+                        }
+                    },
                 )
             }
         }

@@ -2,6 +2,9 @@ package com.thaumiccast.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,9 +25,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -49,6 +59,10 @@ import com.thaumiccast.android.words
  * it turns live; a new title takes turns with the old ([Turns]), held to the start edge, and the
  * gradient arrives with the new words. A [toast] or [bar] goes in the bar at the end
  * ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach.
+ *
+ * [arrival] is what takes focus when the screen is arrived at: Settings, coming back to a screen
+ * that has it, or else the title, which holds focus as a heading the web focuses with
+ * `tabindex="-1"` does, so once focus leaves it, it is no Tab stop.
  */
 @Composable
 fun Page(
@@ -56,6 +70,7 @@ fun Page(
     pane: String = title,
     live: Boolean = false,
     onSettings: (() -> Unit)? = null,
+    arrival: FocusRequester? = null,
     toast: (@Composable () -> Unit)? = null,
     bar: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -87,8 +102,17 @@ fun Page(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
             ) {
-                Turns(PageTitle(title, live), Modifier.weight(1f)) { Heading(it.text, DsType.text6, live = it.live) }
-                onSettings?.let { DsIconButton(DsGlyphs.settings, words.settingsTitle, it, kind = IconButtonKind.TONAL, header = true, ringGap = ground) }
+                // The title takes focus on arrival until focus leaves it once.
+                val titleSource = remember { MutableInteractionSource() }
+                var titleHolds by remember { mutableStateOf(true) }
+                LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
+                val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
+                    ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
+                Turns(PageTitle(title, live), Modifier.weight(1f)) { Heading(it.text, DsType.text6, titleFocus, it.live) }
+                onSettings?.let {
+                    val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
+                    DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                }
             }
             content()
         }
