@@ -13,7 +13,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsTheme
@@ -112,8 +111,6 @@ fun ClacksPreview() = Surface {
             }
         }
     }
-    Caption("beside words: the Starting… line")
-    Note("Starting…", warning = false, inset = 0.dp, busy = true)
 }
 
 @LightDark

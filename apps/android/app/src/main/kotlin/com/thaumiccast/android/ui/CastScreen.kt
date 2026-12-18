@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -73,7 +72,7 @@ interface CastActions : GroupActions {
  * the one Notice that says why the speakers cannot be used ([Banner]), then a Card, then the bar
  * at the end (L-bar), which holds the Toast and the CastBar, so Cast never scrolls away. The
  * title says what the screen is doing: "Cast to" over the picker (whose own legend it replaces),
- * and "Casting" in the live gradient once a room plays ([titleLive]). The launcher, the
+ * and "Casting" in the live gradient once a room plays ([castView]). The launcher, the
  * notification and Settings carry the app's name; TalkBack still names the screen by it, so a
  * cast starting changes the title's words without announcing a new screen.
  *
@@ -81,9 +80,10 @@ interface CastActions : GroupActions {
  * nothing, or cannot reach the speakers ([PickerState]). The bar holds why the last cast failed
  * (a danger NoticeLine) or the Toast saying why one ended, the line about Sonos groups (or that
  * no room is chosen), and Cast, which reads "Cast to {{count}} rooms" and is disabled until it
- * can start a cast (C-castbar).
+ * can start a cast (C-castbar). While a cast starts, all of that stays and Cast is busy, reading
+ * "Starting…" with the Clacks, so nothing on the screen moves until a room plays (F-shift).
  *
- * During a cast the Card holds "Starting…" until a room plays, Stop (tonal danger with the
+ * Once a room plays the Card holds Stop (tonal danger with the
  * square, named "Stop casting {{title}}", P-stop), the NoticeLine about what became of a room,
  * right under Stop so it is seen above the open room lines, and the cast's [GroupVolume],
  * `--space-2` below Stop, as the extension's open CastTile puts its GroupVolume after the head
@@ -131,14 +131,22 @@ fun CastScreen(
         }
         else -> null
     }
+    val view = castView(cast.phase)
     val bar: (@Composable () -> Unit)? = when {
-        !cast.live -> {
+        view != CastView.LIVE -> {
             {
                 val ready = castReady(picker, present.size)
+                val starting = view == CastView.STARTING
                 CastBar(
-                    label = if (ready) words.castToNRooms(count = present.size) else words.startCasting,
+                    label = when {
+                        // The popup's busyLabel: the shared "Starting…".
+                        starting -> words.starting
+                        ready -> words.castToNRooms(count = present.size)
+                        else -> words.startCasting
+                    },
                     onCast = actions::cast,
-                    enabled = ready,
+                    enabled = ready || starting,
+                    busy = starting,
                     line = when {
                         picker != PickerState.READY -> null
                         present.isEmpty() -> words.errorNoSpeakersSelected
@@ -154,7 +162,7 @@ fun CastScreen(
         }
         else -> null
     }
-    val playing = titleLive(cast.phase)
+    val playing = view == CastView.LIVE
     Page(
         if (playing) words.casting else words.targetSpeaker,
         pane = stringResource(R.string.app_name),
@@ -165,7 +173,7 @@ fun CastScreen(
     ) {
         bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
         DsCard {
-            if (cast.live) {
+            if (playing) {
                 LiveCast(cast, named, levels, limit, rooms, expanded, add, actions)
             } else {
                 RoomPicker(rooms, chosen, limit, actions::toggle, wait = waitOf(picker, problem, words))
@@ -175,7 +183,7 @@ fun CastScreen(
 }
 
 /**
- * The Card during a cast: "Starting…" with the Clacks until a room plays, then one group
+ * The Card once a room plays: one group
  * `--space-2` apart, as the open CastTile spaces its head row and its GroupVolume inside the
  * card's `--space-4` rhythm: Stop, the line about a room (only while there is one, as an empty
  * slot would add a gap) and the [GroupVolume]. [named] names the cast's rooms for Stop.
@@ -192,9 +200,6 @@ private fun LiveCast(
     actions: CastActions,
 ) {
     val words = words()
-    // Plain text beside the Clacks, never a live region (P-states): what changes is said by
-    // what changed it, the joining rooms' announcer.
-    if (cast.phase == CastPhase.STARTING) Note(words.starting, warning = false, busy = true)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         val stopName = words.stopCastNamed(title = named)
         DsButton(
@@ -206,7 +211,7 @@ private fun LiveCast(
             glyph = DsGlyphs.stop,
             filledGlyph = true,
         )
-        cast.note?.takeIf { it !is CastNote.Removed && cast.phase == CastPhase.PLAYING }?.let { RoomLine(it, words, actions) }
+        cast.note?.takeIf { it !is CastNote.Removed }?.let { RoomLine(it, words, actions) }
         GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
     }
 }
@@ -248,10 +253,19 @@ private fun leftText(reason: LeftReason, words: Words): String? = when (reason) 
 /**
  * The CastBar (C-castbar): a failure line (a danger NoticeLine with its X, said at once) when the
  * last cast did not start, the polite [line] while it has something to say, said once when it
- * changes, then Cast, full width, `--space-3` apart.
+ * changes, then Cast, full width, `--space-3` apart. [busy] while a cast starts: Cast keeps its
+ * place and size and shows the Clacks, and a press does nothing (A-button busy, not said).
  */
 @Composable
-private fun CastBar(label: String, onCast: () -> Unit, enabled: Boolean, line: String?, failure: CastProblem?, onDismiss: () -> Unit) {
+private fun CastBar(
+    label: String,
+    onCast: () -> Unit,
+    enabled: Boolean,
+    busy: Boolean,
+    line: String?,
+    failure: CastProblem?,
+    onDismiss: () -> Unit,
+) {
     val words = words()
     Box {
         DsAnnouncer(line.orEmpty())
@@ -267,7 +281,7 @@ private fun CastBar(label: String, onCast: () -> Unit, enabled: Boolean, line: S
                 )
             }
             line?.let { BarLine(it) }
-            DsButton(label, onCast, Modifier.fillMaxWidth(), enabled = enabled)
+            DsButton(label, onCast, Modifier.fillMaxWidth(), enabled = enabled, status = if (busy) ButtonStatus.BUSY else ButtonStatus.IDLE)
         }
     }
 }
@@ -369,12 +383,11 @@ internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words):
 }
 
 /**
- * A line of text in the card, with the warning glyph when it says something went wrong, or the
- * Clacks in the glyph's slot while [busy] ("Starting…"), as busy words always carry it. [inset]
+ * A line of text in the card, with the warning glyph when it says something went wrong. [inset]
  * puts it on the room rows' text edge.
  */
 @Composable
-internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier, inset: Dp = DsSpace.s3, busy: Boolean = false) {
+internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier, inset: Dp = DsSpace.s3) {
     val c = LocalDsColors.current
     Row(
         modifier.padding(horizontal = inset),
@@ -382,7 +395,6 @@ internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier,
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
     ) {
         if (warning) Glyph(DsGlyphs.warning, c.dangerGlyph, DsSize.iconSm)
-        if (busy) Box(Modifier.size(DsSize.iconSm), contentAlignment = Alignment.Center) { Clacks(small = true, c.onSurfaceVariant) }
         BasicText(text, style = body(DsType.text3, if (warning) c.onSurface else c.onSurfaceVariant))
     }
 }
