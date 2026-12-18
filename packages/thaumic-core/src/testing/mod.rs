@@ -14,6 +14,7 @@ mod household_regroup_tests;
 mod household_tests;
 mod joined_room_tests;
 mod listen_tests;
+mod one_leader_tests;
 mod playback_tests;
 mod queue_tests;
 mod real_desktop;

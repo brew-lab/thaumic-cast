@@ -27,7 +27,7 @@ use crate::protocol_constants::{HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED};
 use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
-use crate::sonos::types::TransportState;
+use crate::sonos::types::{TransportState, ZoneGroup};
 use crate::sonos::SonosPlayback;
 use crate::state::{SonosState, StreamingConfig};
 use crate::stream::{
@@ -332,6 +332,9 @@ fn rebase_local_url(url: &str, old_base: &str, new_base: &str) -> String {
 /// Parameters for starting playback on a single speaker.
 struct SinglePlaybackParams<'a> {
     speaker_ip: &'a str,
+    /// The speaker's UUID when the caller has it from a fresh grouping read;
+    /// otherwise the cached grouping's, which can have lost the speaker.
+    speaker_uuid: Option<&'a str>,
     stream_id: &'a str,
     stream_url: &'a str,
     codec: AudioCodec,
@@ -361,6 +364,7 @@ impl<'a> SinglePlaybackParams<'a> {
     ) -> Self {
         Self {
             speaker_ip,
+            speaker_uuid: None,
             stream_id,
             stream_url,
             codec: stream.0,
@@ -989,17 +993,40 @@ impl StreamCoordinator {
         )
     }
 
-    /// The UUID of the room leading `stream_id`'s running cast, if it has
-    /// one: a speaker with a coordinator session for the stream.
-    fn cast_coordinator_uuid(&self, stream_id: &str) -> Option<String> {
-        self.sessions
+    /// The UUID of the room leading `stream_id`'s running cast in `groups`
+    /// (the grouping just read fresh): `Ok(None)` when the stream has no
+    /// coordinator session. A session's room is found by its recorded UUID,
+    /// else by its IP, never from the cache, which can have dropped a
+    /// speaker that just rebooted.
+    ///
+    /// # Errors
+    /// When the stream has coordinator sessions but none of their rooms
+    /// leads a group in `groups`: the cast was regrouped by someone else, or
+    /// its leader cannot be found, and a second leader must not be made.
+    fn cast_coordinator_uuid(
+        &self,
+        stream_id: &str,
+        groups: &[ZoneGroup],
+    ) -> Result<Option<String>, ()> {
+        let leaders: Vec<_> = self
+            .sessions
             .all_sessions()
             .into_iter()
             .filter(|s| s.stream_id == stream_id && s.role == GroupRole::Coordinator)
+            .collect();
+        if leaders.is_empty() {
+            return Ok(None);
+        }
+        leaders
+            .iter()
             .find_map(|s| {
-                s.coordinator_uuid
-                    .or_else(|| self.sonos_state.get_member_uuid_by_ip(&s.speaker_ip))
+                groups.iter().find(|g| match &s.coordinator_uuid {
+                    Some(uuid) => &g.coordinator_uuid == uuid,
+                    None => g.coordinator_ip == s.speaker_ip,
+                })
             })
+            .map(|g| Some(g.coordinator_uuid.clone()))
+            .ok_or(())
     }
 
     /// Sets where the household's grouping is read fresh before a regroup.
@@ -1094,19 +1121,16 @@ impl StreamCoordinator {
                     .collect();
             }
         };
-        let cast = self.cast_coordinator_uuid(stream_id);
         // A running cast whose coordinator no longer leads a group has been
         // regrouped by someone else: nothing joins it, and no second
         // coordinator is made for the stream.
-        if let Some(uuid) = cast.as_deref() {
-            if !groups.iter().any(|g| g.coordinator_uuid == uuid) {
-                log::warn!("[Regroup] The coordinator of stream {stream_id} leads no group");
-                return rooms
-                    .iter()
-                    .map(|uuid| failed(&named(uuid), "The cast's group has changed"))
-                    .collect();
-            }
-        }
+        let Ok(cast) = self.cast_coordinator_uuid(stream_id, &groups) else {
+            log::warn!("[Regroup] The coordinator of stream {stream_id} leads no group");
+            return rooms
+                .iter()
+                .map(|uuid| failed(&named(uuid), "The cast's group has changed"))
+                .collect();
+        };
         let plan = match plan_regroup(rooms, &groups, cast.as_deref()) {
             Ok(plan) => plan,
             Err(e) => {
@@ -1180,6 +1204,7 @@ impl StreamCoordinator {
             let outcome = self
                 .start_single(SinglePlaybackParams {
                     speaker_ip: &coordinator.ip,
+                    speaker_uuid: Some(&coordinator.uuid),
                     stream_id,
                     stream_url: &stream_url,
                     codec,
@@ -1531,6 +1556,7 @@ impl StreamCoordinator {
     async fn start_single(&self, params: SinglePlaybackParams<'_>) -> SingleOutcome {
         let SinglePlaybackParams {
             speaker_ip,
+            speaker_uuid,
             stream_id,
             stream_url,
             codec,
@@ -1713,8 +1739,10 @@ impl StreamCoordinator {
             .await
         {
             Ok(()) => {
-                // Look up speaker's UUID for cleanup operations
-                let coordinator_uuid = self.sonos_state.get_member_uuid_by_ip(speaker_ip);
+                // The speaker's UUID, for cleanup and for rooms added later.
+                let coordinator_uuid = speaker_uuid
+                    .map(str::to_string)
+                    .or_else(|| self.sonos_state.get_member_uuid_by_ip(speaker_ip));
 
                 // Record the playback session
                 self.sessions.insert(PlaybackSession {
