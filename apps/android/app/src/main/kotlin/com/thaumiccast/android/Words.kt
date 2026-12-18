@@ -159,6 +159,8 @@ class Words(private val res: Resources) {
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
     /** `cast_room_stopped`: "{{name}} stopped playing the cast. Cast again.". */
     fun castRoomStopped(name: String): String = res.getString(R.string.cast_room_stopped, name)
+    /** `cast_network_lost`: "This phone lost its Wi-Fi, and {{name}} could not be started again. Cast again.". */
+    fun castNetworkLost(name: String): String = res.getString(R.string.cast_network_lost, name)
     /** `settings_casting`: "Casting". */
     val settingsCasting: String get() = res.getString(R.string.settings_casting)
     /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */

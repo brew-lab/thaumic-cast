@@ -37,6 +37,9 @@ enum class CastProblem {
     /** The last room stopped answering (core's `speaker_lost`). */
     ROOM_LOST,
 
+    /** This phone lost its Wi-Fi, and the cast's leading room could not be started again (core's `network_lost`). */
+    NETWORK_LOST,
+
     /** The last room stopped playing the cast for another reason, or core ended the stream. */
     ROOM_STOPPED,
 }
