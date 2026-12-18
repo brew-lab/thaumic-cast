@@ -5,6 +5,7 @@ import {
   APP_GLYPHS,
   argb,
   colorsXml,
+  oklab,
   parseOklch,
   pathData,
   px,
@@ -51,6 +52,14 @@ describe('colours', () => {
       // --ring-gap is var(--ground).
       expect(resolve('ring-gap', theme)).toBe(resolve('ground', theme));
     }
+  });
+
+  it("should keep the live gradient's ends in OKLab, unclipped", () => {
+    // oklch(54% 0.22 350): a = 0.22 cos 350°, b = 0.22 sin 350°.
+    expect(oklab('live-to', 'light')).toBe(
+      'Color(0.54f, 0.2167f, -0.0382f, 1f, ColorSpaces.Oklab)',
+    );
+    expect(tokensKotlin()).toContain('const val DUR_DRIFT = 8000');
   });
 
   it('should reject a token that does not exist', () => {
