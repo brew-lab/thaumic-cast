@@ -128,10 +128,18 @@ impl TrayState {
     }
 
     /// Sets the tray icon, logging warnings on failure.
+    ///
+    /// On macOS the icon must be re-marked as a template on every swap: tray-icon's
+    /// `set_icon` clears the template flag, which leaves the tinted PNG showing in
+    /// full colour instead of following the menu bar's light/dark appearance.
     fn set_icon_or_warn(&self, icon: Result<Image<'static>, TrayError>) {
         match icon {
             Ok(img) => {
-                if let Err(e) = self.tray_icon.set_icon(Some(img)) {
+                let is_template = cfg!(target_os = "macos");
+                if let Err(e) = self
+                    .tray_icon
+                    .set_icon_with_as_template(Some(img), is_template)
+                {
                     log::warn!("Failed to update tray icon: {}", e);
                 }
             }
