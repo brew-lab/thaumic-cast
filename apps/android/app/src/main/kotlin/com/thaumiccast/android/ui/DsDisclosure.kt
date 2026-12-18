@@ -94,18 +94,24 @@ fun DsDisclosure(
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
         ) {
             Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconSm, Modifier.rotate(turn))
-            BasicText(
-                label,
-                style = body(DsType.text4Fixed, c.onSurface, strong = true),
-                maxLines = 1,
-            )
-            BasicText(
-                summary,
-                Modifier.weight(1f),
-                style = body(DsType.text2, c.onSurfaceVariant, tabular = true),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // The label and the smaller summary share a baseline. Centring each box apart puts
+            // them on one line only in fonts whose metrics happen to agree: on a Pixel's system
+            // font the summary rode above the label's line.
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+                BasicText(
+                    label,
+                    Modifier.alignByBaseline(),
+                    style = body(DsType.text4Fixed, c.onSurface, strong = true),
+                    maxLines = 1,
+                )
+                BasicText(
+                    summary,
+                    Modifier.weight(1f).alignByBaseline(),
+                    style = body(DsType.text2, c.onSurfaceVariant, tabular = true),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         AnimatedVisibility(
             open,
