@@ -14,8 +14,10 @@
  * converted the same way.
  *
  * Fluid steps (`--space-5` up, `--text-4` up) take their minimum, the value at a 400 px
- * container: a phone is narrower than the ramp's start. The density tokens take the popup's
- * values with its touch (`any-pointer: coarse`) overrides, as a phone is a touch surface.
+ * container: a phone is narrower than the ramp's start. The density tokens take the desktop's
+ * values (`[data-density='desktop']`, as the desktop app and the options page): the app fills
+ * a phone's screen as a window does, and the popup's 13 sp body and 36 dp controls read small
+ * there. Every hit area is the desktop's `--hit-min`, 44, so touch (F-size) needs nothing more.
  *
  * It also writes `ds_colors.xml` in `res/values` and `res/values-night`, the colours Android
  * itself draws before Compose does: the window's ground, the tone of the system bars' icons, and
@@ -296,8 +298,11 @@ function sizesBlock(): string {
     'track-card',
   ];
   const density = Object.entries(DENSITY)
-    .filter(([, d]) => /rem$/.test(d.popup))
-    .map(([k, d]): [string, number] => [`--${k}`, px(d.coarse ?? d.popup)]);
+    .filter(([, d]) => /rem$/.test(d.desktop))
+    .map(([k, d]): [string, number] => [`--${k}`, px(d.desktop)]);
+  // F-size: a touch target is never under 44 dp. The desktop density meets it on its own; if
+  // the table ever lowered it, the app would need the coarse value back.
+  if (px(DENSITY['hit-min'].desktop) < 44) throw new Error('--hit-min is under 44 dp on desktop');
   const sizes: [string, number][] = [
     ...sizeNames.map((k): [string, number] => [`--${k}`, px(plainValue(k))]),
     ...density,
@@ -311,11 +316,7 @@ function sizesBlock(): string {
   return [
     spaceKt,
     dpObject('DsShape', 'T-shape: radii, bevels (corner cut) and lines, in dp.', shapes),
-    dpObject(
-      'DsSize',
-      'T-icon, T-size and T-target (popup density with its touch values), in dp.',
-      sizes,
-    ),
+    dpObject('DsSize', 'T-icon, T-size and T-target (desktop density), in dp.', sizes),
     chKt,
   ].join('\n\n');
 }

@@ -69,7 +69,7 @@ fun DsNoticeLine(
             .padding(start = padStart, end = padEnd, top = DsSpace.s2, bottom = DsSpace.s2),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2_5),
     ) {
-        LineGlyph(toneGlyph(tone), colors.glyph, Modifier.padding(top = band))
+        LineGlyph(toneGlyph(tone), colors.glyph, DsType.text3, DsSize.iconSm, Modifier.padding(top = band))
         BasicText(
             buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight(DsType.WEIGHT_STRONG))) { append(lead) }

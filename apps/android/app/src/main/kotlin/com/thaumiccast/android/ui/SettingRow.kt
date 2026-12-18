@@ -14,7 +14,10 @@ import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.LocalDsColors
 
-/** A setting (M-setrow): its [label] with [end] on the same line, and the [description] under them. */
+/**
+ * A setting (M-setrow): its [label] (`--text-4-fixed`, the desktop density's) with [end] on the
+ * same line, and the [description] under them.
+ */
 @Composable
 fun SettingRow(label: String, description: String, modifier: Modifier = Modifier, end: @Composable () -> Unit) {
     val c = LocalDsColors.current
@@ -24,7 +27,7 @@ fun SettingRow(label: String, description: String, modifier: Modifier = Modifier
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s4),
         ) {
-            BasicText(label, Modifier.weight(1f), style = body(DsType.text3, c.onSurface, strong = true))
+            BasicText(label, Modifier.weight(1f), style = body(DsType.text4Fixed, c.onSurface, strong = true))
             end()
         }
         BasicText(description, style = body(DsType.text2, c.onSurfaceVariant))

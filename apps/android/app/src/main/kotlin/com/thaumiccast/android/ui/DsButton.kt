@@ -120,9 +120,10 @@ fun buttonPaint(
 }
 
 /**
- * A-button with a text [label] and an optional leading [glyph]. At md it is `--control-md` tall,
- * with `2 × --space-3` inline padding, the `--text-4-fixed` label at `--weight-strong` and the
- * glyph at `--icon-md` `--space-2` before it. At sm ([small]) it is `--control-sm` tall, with
+ * A-button with a text [label] and an optional leading [glyph]. At md, as at the desktop
+ * density, it is `--control-md` tall, with `--space-4 + --space-3` inline padding, the
+ * `--text-4-fixed` label at `--weight-strong` and the glyph at `--icon-md` `--space-2` before
+ * it. At sm ([small]) it is `--control-sm` tall, with
  * `--space-4` inline padding, the `--text-3` label and the glyph at `--icon-sm` (F-size). The
  * state layer mixes the ink into the fill; focus and press take the bevel, as every control does
  * ([rememberControlState]). Disabled ([enabled] false), the fill is `--on-surface` at
@@ -170,7 +171,7 @@ fun DsButton(
     val ink by animateDsColor(paint.ink)
     val leadInk by animateDsColor(paint.lead)
     val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t)
-    val pad = if (small) DsSpace.s4 else DsSpace.s3 * 2
+    val pad = if (small) DsSpace.s4 else DsSpace.s4 + DsSpace.s3
     // --btn-pad-icon: the padding on the side of a trailing chevron, drawn in towards it.
     val padIcon = if (small) DsSpace.s4 - DsSpace.s1 else pad - DsSpace.s2
     val iconSize = if (small) DsSize.iconSm else DsSize.iconMd
