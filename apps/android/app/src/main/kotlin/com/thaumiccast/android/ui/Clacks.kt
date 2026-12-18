@@ -16,6 +16,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -46,19 +49,24 @@ internal fun clacksOpen(cell: Int, step: Int, reduced: Boolean): Boolean =
  * The web's walk is discrete (`step-end`), so a step counter drives it rather than an animation.
  * With Android's animations removed it does what the web does under `prefers-reduced-motion`: a
  * step per `--dur-fade-step`, four open, no squash. That is checked every step, so a change in
- * Settings lands on the next one. Previews hold the first frame. It has no semantics: it is
- * always shown with words, which say what is busy.
+ * Settings lands on the next one. The walk only runs while the app is started: a composition
+ * outlives onStop, and a searching screen can sit in the background for hours, so without the
+ * gate it would wake the phone eight times a second to draw nothing. Previews hold the first
+ * frame. It has no semantics: it is always shown with words, which say what is busy.
  */
 @Composable
 internal fun Clacks(small: Boolean, color: Color, modifier: Modifier = Modifier) {
     var step by remember { mutableIntStateOf(0) }
     var reduced by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
     if (!LocalInspectionMode.current) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                reduced = !ValueAnimator.areAnimatorsEnabled()
-                delay((if (reduced) DsMotion.DUR_FADE_STEP else DsMotion.DUR_STEP).toLong())
-                step = (step + 1) % CLACKS_PATH.size
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    reduced = !ValueAnimator.areAnimatorsEnabled()
+                    delay((if (reduced) DsMotion.DUR_FADE_STEP else DsMotion.DUR_STEP).toLong())
+                    step = (step + 1) % CLACKS_PATH.size
+                }
             }
         }
     }
@@ -76,7 +84,7 @@ internal fun ClacksFrame(small: Boolean, color: Color, step: () -> Int, reduced:
     Canvas(modifier.size(cellDp * 4 + gapDp * 3, cellDp * 2 + gapDp)) {
         val cell = cellDp.toPx()
         val gap = gapDp.toPx()
-        val radius = CornerRadius(DsShape.lineHair.toPx())
+        val radius = DsShape.lineHair.toPx()
         val now = step()
         val fade = reduced()
         for (i in CLACKS_PATH.indices) {
@@ -86,7 +94,9 @@ internal fun ClacksFrame(small: Boolean, color: Color, step: () -> Int, reduced:
                 color,
                 topLeft = Offset(i % 4 * (cell + gap), i / 4 * (cell + gap) + (cell - height) / 2),
                 size = Size(cell, height),
-                cornerRadius = radius,
+                // The web's `scale` squashes the corners with the box, so a shut shutter's
+                // ends stay nearly square rather than rounding off into a dash.
+                cornerRadius = CornerRadius(radius, radius * height / cell),
                 alpha = if (open) 1f else DsMotion.CLACK_DIM,
             )
         }
