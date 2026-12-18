@@ -12,7 +12,8 @@
 //! address, and claimed by the stream handler for that peer. The handle is
 //! only ever read with a statistics query and only while the response body
 //! that claimed it is alive; the connection outlives the body, so the handle
-//! cannot have been reused by then.
+//! cannot have been reused by then. The switch that closes the connection
+//! (see [`super::cut`]) is registered and claimed beside it.
 //!
 //! Connections are kept alive, so the one a stream claims may already have
 //! carried other responses (a `HEAD`, an error, artwork). The kernel's byte
@@ -30,12 +31,20 @@ use dashmap::DashMap;
 use parking_lot::Mutex;
 use serde::Serialize;
 
+use super::cut::ConnectionCut;
 use crate::events::LinkQuality;
 
 /// Accepted connections not yet claimed by a handler, by peer address.
 #[derive(Default)]
 pub struct TcpLinkRegistry {
-    sockets: DashMap<SocketAddr, (u64, Instant)>,
+    sockets: DashMap<SocketAddr, Accepted>,
+}
+
+/// One accepted connection, as registered.
+struct Accepted {
+    raw_socket: u64,
+    cut: Option<Arc<ConnectionCut>>,
+    at: Instant,
 }
 
 /// Unclaimed entries older than this are dropped on the next registration:
@@ -48,25 +57,36 @@ impl TcpLinkRegistry {
         Arc::new(Self::default())
     }
 
-    /// Records the raw socket of a connection just accepted from `peer`.
-    pub fn register(&self, peer: SocketAddr, raw_socket: u64) {
+    /// Records the raw socket of a connection just accepted from `peer`, and
+    /// the switch that closes it, if it can be closed from this end (see
+    /// [`super::cut`]).
+    pub fn register(&self, peer: SocketAddr, raw_socket: u64, cut: Option<Arc<ConnectionCut>>) {
         let now = Instant::now();
         self.sockets
-            .retain(|_, (_, at)| now.duration_since(*at) < UNCLAIMED_TTL);
-        self.sockets.insert(peer, (raw_socket, now));
+            .retain(|_, accepted| now.duration_since(accepted.at) < UNCLAIMED_TTL);
+        self.sockets.insert(
+            peer,
+            Accepted {
+                raw_socket,
+                cut,
+                at: now,
+            },
+        );
     }
 
     /// Claims the connection from `peer` for statistics, if it was registered.
     pub fn claim(&self, peer: SocketAddr) -> Option<TcpLinkProbe> {
         self.sockets
             .remove(&peer)
-            .map(|(_, (raw, _))| TcpLinkProbe::new(raw))
+            .map(|(_, accepted)| TcpLinkProbe::new(accepted.raw_socket, accepted.cut))
     }
 }
 
 /// Reads TCP statistics for one connection, reporting deltas between reads.
 pub struct TcpLinkProbe {
     raw_socket: u64,
+    /// Closes the connection, where it was accepted as one that can be.
+    cut: Option<Arc<ConnectionCut>>,
     /// The byte counters as the probe found them, before the response it
     /// was claimed for; `None` where they could not be read, in which case
     /// no acknowledged bytes are reported.
@@ -117,9 +137,10 @@ pub struct TcpLinkWindow {
 }
 
 impl TcpLinkProbe {
-    fn new(raw_socket: u64) -> Self {
+    fn new(raw_socket: u64, cut: Option<Arc<ConnectionCut>>) -> Self {
         Self {
             raw_socket,
+            cut,
             baseline: read_baseline(raw_socket),
             last: Mutex::new(None),
             total_retransmitted: Mutex::new(0),
@@ -181,6 +202,12 @@ impl TcpLinkProbe {
     /// Retransmitted data over the probe's life (segments on Linux, bytes on Windows).
     pub fn total_retransmitted(&self) -> u64 {
         *self.total_retransmitted.lock()
+    }
+
+    /// Closes the connection (see [`super::cut`]). Returns whether it could
+    /// be: only one accepted as a connection that can be.
+    pub fn cut(&self) -> bool {
+        self.cut.as_ref().map(|cut| cut.cut()).is_some()
     }
 }
 
@@ -499,7 +526,7 @@ mod tests {
 
         let registry = TcpLinkRegistry::new();
         let peer_addr = accepted.peer_addr().unwrap();
-        registry.register(peer_addr, accepted.as_raw_fd() as u64);
+        registry.register(peer_addr, accepted.as_raw_fd() as u64, None);
         let probe = registry.claim(peer_addr).expect("registered");
         assert!(registry.claim(peer_addr).is_none(), "claimed once");
 
@@ -520,7 +547,7 @@ mod tests {
         let (mut accepted, _) = listener.accept().expect("accept");
         let registry = TcpLinkRegistry::new();
         let peer_addr = accepted.peer_addr().unwrap();
-        registry.register(peer_addr, accepted.as_raw_fd() as u64);
+        registry.register(peer_addr, accepted.as_raw_fd() as u64, None);
         let probe = registry.claim(peer_addr).expect("registered");
 
         let body = vec![0u8; 64 * 1024];
@@ -557,7 +584,7 @@ mod tests {
         let (mut accepted, _) = listener.accept().expect("accept");
         let registry = TcpLinkRegistry::new();
         let peer_addr = accepted.peer_addr().unwrap();
-        registry.register(peer_addr, accepted.as_raw_fd() as u64);
+        registry.register(peer_addr, accepted.as_raw_fd() as u64, None);
 
         // An earlier response, read in full, then the next request (whose
         // segment acknowledges it) before the stream claims the connection.

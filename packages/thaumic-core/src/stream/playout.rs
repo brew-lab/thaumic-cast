@@ -1367,7 +1367,7 @@ impl PlayoutChain {
             deferred.wake(slot.waker.take());
         }
         deferred.unregister = true;
-        let level = if matches!(reason, "replaced" | "untracked_reader") {
+        let level = if matches!(reason, "replaced" | "untracked_reader" | "speaker_lost") {
             log::Level::Info
         } else {
             log::Level::Warn

@@ -430,6 +430,7 @@ async fn serve_stream(
         framing,
         first_wait,
     );
+    stream_state.track_delivery(&guard);
 
     let stats = playout_stats(
         &id,
@@ -979,6 +980,7 @@ fn route_segment(
             Route::Attach(body) => {
                 let start = body.start();
                 let guard = Arc::clone(body.guard());
+                stream_state.track_delivery(&guard);
                 let builder = segment_head(
                     response_head(content_type, false, response_framing),
                     &start,
@@ -3138,6 +3140,102 @@ mod tests {
         .expect("the server drops the body")
     }
 
+    /// Serves one endless body the way speakers are served (see
+    /// [`crate::api::serve`]), its connection a speaker's delivery of
+    /// `stream`. Returns the address and where the guard appears once the
+    /// request arrives.
+    async fn serve_speaker(stream: std::sync::Weak<StreamState>) -> (SocketAddr, GuardSlot) {
+        let slot: GuardSlot = Arc::default();
+        let handler_slot = Arc::clone(&slot);
+        let registry = crate::stream::link::TcpLinkRegistry::new();
+        let handler_registry = Arc::clone(&registry);
+        let app = axum::Router::new().route(
+            "/",
+            axum::routing::get(move |ConnectInfo(peer): ConnectInfo<SocketAddr>| {
+                let guard = Arc::new(
+                    LoggingStreamGuard::new("s".into(), test_ip())
+                        .with_link_probe(handler_registry.claim(peer)),
+                );
+                if let Some(stream) = stream.upgrade() {
+                    stream.track_delivery(&guard);
+                }
+                *handler_slot.lock() = Some(Arc::clone(&guard));
+                let body = with_delivery_record(endless_items(), guard, ());
+                async move { Body::from_stream(body) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("address");
+        tokio::spawn(crate::api::serve(listener, app, registry));
+        (addr, slot)
+    }
+
+    /// Opens a fetch of `addr` that is never read again once its head has
+    /// arrived, as a speaker that has vanished, and returns it, with its
+    /// guard once the server's writes to it are stuck.
+    async fn dead_fetch(
+        addr: SocketAddr,
+        slot: &GuardSlot,
+    ) -> (tokio::net::TcpStream, Arc<LoggingStreamGuard>) {
+        let (conn, _, _) = request(addr, "GET / HTTP/1.1\r\nHost: s\r\n\r\n").await;
+        let guard = Arc::clone(slot.lock().as_ref().expect("the guard"));
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            guard.stuck_for(Duration::from_millis(100)),
+        )
+        .await
+        .expect("the server's writes get stuck");
+        (conn, guard)
+    }
+
+    /// Waits up to a second for the server to drop the body of `guard`.
+    async fn closed_promptly(guard: &LoggingStreamGuard) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !guard.body_closed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the server drops the body promptly");
+    }
+
+    /// A speaker core gives up on that has stopped reading has its
+    /// connection closed though the write to it is stuck, so hyper never
+    /// polls the body again to find anything out.
+    #[tokio::test]
+    async fn a_lost_speakers_stuck_connection_is_closed() {
+        let state = test_stream_state();
+        let (addr, slot) = serve_speaker(Arc::downgrade(&state)).await;
+        let (_conn, guard) = dead_fetch(addr, &slot).await;
+        assert_eq!(state.open_deliveries_to(test_ip()).len(), 1);
+
+        state.end_deliveries_to(test_ip());
+
+        closed_promptly(&guard).await;
+        assert!(state.open_deliveries_to(test_ip()).is_empty());
+    }
+
+    /// A stream that ends while its write to a speaker is stuck closes that
+    /// connection once the grace for a body to finish has passed, and not
+    /// before.
+    #[tokio::test]
+    async fn a_stream_that_ends_closes_a_connection_left_stuck() {
+        let state = test_stream_state();
+        let (addr, slot) = serve_speaker(Arc::downgrade(&state)).await;
+        let (_conn, guard) = dead_fetch(addr, &slot).await;
+
+        drop(state);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!guard.body_closed(), "closed before the grace was up");
+        tokio::time::pause();
+        tokio::time::sleep(crate::stream::STREAM_END_GRACE).await;
+        tokio::time::resume();
+
+        closed_promptly(&guard).await;
+    }
+
     /// Items of these sizes, then the end of the stream.
     fn finite_items(sizes: &[usize]) -> AudioStream {
         let items: Vec<FrameResult> = sizes
@@ -3695,7 +3793,7 @@ mod tests {
         let (mut accepted, _) = listener.accept().expect("accept");
         let registry = crate::stream::link::TcpLinkRegistry::new();
         let peer_addr = accepted.peer_addr().unwrap();
-        registry.register(peer_addr, accepted.as_raw_fd() as u64);
+        registry.register(peer_addr, accepted.as_raw_fd() as u64, None);
         // Framed as a PCM connection is with no switch set.
         let framing =
             ResponseFraming::new(Version::HTTP_11, Some(&PcmHttpSettings::default())).framing;
