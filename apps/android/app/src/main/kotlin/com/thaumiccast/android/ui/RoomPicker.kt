@@ -55,8 +55,8 @@ private const val STAGGER_CAP = 5
  * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Cast to", or "Add to this
  * cast" for the add list) and a RoomRow `pick` per room, each a checkbox, as the extension
  * chooses rooms. [chosen] holds the chosen rooms' ids, and no room starts louder than [limit].
- * [onToggle] is called with the room a row chooses or lets go. With no rooms yet, it says it is
- * looking.
+ * [onToggle] is called with the room a row chooses or lets go. With no rooms yet, it shows the
+ * searching EmptyState, as the web's RoomPicker does while loading.
  *
  * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
  * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
@@ -82,11 +82,7 @@ fun RoomPicker(
             style = body(DsType.text2, c.onSurfaceVariant, strong = true),
         )
         if (rooms.isEmpty()) {
-            BasicText(
-                words.roomsLooking,
-                Modifier.padding(horizontal = DsSpace.s3, vertical = DsSpace.s2),
-                style = body(DsType.text3, c.onSurfaceVariant),
-            )
+            DsEmptyState(words.roomsLooking, kind = EmptyKind.SEARCHING)
             return@Column
         }
         Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {

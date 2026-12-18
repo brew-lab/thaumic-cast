@@ -32,10 +32,11 @@ import com.thaumiccast.android.words
 
 /**
  * AddressField for a speaker (DESIGN.md M-address), drawn natively: the addresses added, each with
- * Remove, then the field and its button. One try at a time, and only the button shows it. After a
- * failure the button reads "Try again" and a line says why, until the address changes; an address
- * that cannot be right also marks the field. Once its speaker is added the field clears. Each
- * answer is said once. The keyboard closes on a try, so it covers none of this.
+ * Remove, then the field and its button. One try at a time, and only the button shows it: busy
+ * ("Knocking politely…", the Clacks in its glyph slot). After a failure the button reads "Try
+ * again" and a line says why, until the address changes; an address that cannot be right also
+ * marks the field. Once its speaker is added the field clears. Each answer is said once. The
+ * keyboard closes on a try, so it covers none of this.
  *
  * @param added the addresses added.
  * @param last the last try, if any.
@@ -92,7 +93,8 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
                 add,
                 Modifier.fillMaxWidth(),
                 kind = ButtonKind.TONAL,
-                enabled = !busy && typed.isNotBlank(),
+                enabled = typed.isNotBlank(),
+                status = if (busy) ButtonStatus.BUSY else ButtonStatus.IDLE,
             )
         }
     }

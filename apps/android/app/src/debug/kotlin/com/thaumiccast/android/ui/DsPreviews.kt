@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsTheme
@@ -77,7 +78,7 @@ fun ButtonStatesPreview() = Surface {
     Caption("tonal danger (Stop) · filled danger (Stop all)")
     DsButton("Stop", none, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL, danger = true, glyph = DsGlyphs.stop)
     DsButton("Stop all casts", none, kind = ButtonKind.FILLED, danger = true)
-    Caption("busy (the Clacks' place is kept, drawn by Clacks-1) · failed")
+    Caption("busy (the Clacks in the glyph slot, its colours kept) · failed")
     DsButton("Knocking politely…", none, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL, status = ButtonStatus.BUSY)
     DsButton("Try again", none, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL, status = ButtonStatus.FAILED)
     Caption("expanded: shut, open")
@@ -97,6 +98,22 @@ fun IconButtonPreview() = Surface {
         DsIconButton(DsGlyphs.stop, "Remove Kitchen", none, filled = true)
         DsIconButton(DsGlyphs.x, "Dismiss", none, small = true)
     }
+}
+
+@LightDark
+@Composable
+fun ClacksPreview() = Surface {
+    val ink = LocalDsColors.current.onSurfaceVariant
+    for (small in listOf(true, false)) {
+        for (reduced in listOf(false, true)) {
+            Caption("${if (small) "sm" else "md"}, steps 0 to 7${if (reduced) ", animations removed" else ""}")
+            Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
+                for (step in 0 until 8) ClacksFrame(small, ink, { step }, { reduced })
+            }
+        }
+    }
+    Caption("beside words: the Starting… line")
+    Note("Starting…", warning = false, inset = 0.dp, busy = true)
 }
 
 @LightDark

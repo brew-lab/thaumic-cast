@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -128,7 +129,7 @@ fun CastScreen(
                 else -> null
             }
             val polite = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            Box(polite) { status?.let { Note(it, cast.problem != null || noRoomYet) } }
+            Box(polite) { status?.let { Note(it, cast.problem != null || noRoomYet, busy = cast.phase == CastPhase.STARTING) } }
             if (cast.live) {
                 // One group, --space-2 apart, as the open CastTile spaces its head row and its
                 // GroupVolume, inside the card's --space-4 rhythm. The line about a room goes
@@ -221,11 +222,12 @@ internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words):
 }
 
 /**
- * A line of text in the card, with the warning glyph when it says something went wrong. [inset]
+ * A line of text in the card, with the warning glyph when it says something went wrong, or the
+ * Clacks in the glyph's slot while [busy] ("Starting…"), as busy words always carry it. [inset]
  * puts it on the room rows' text edge.
  */
 @Composable
-internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier, inset: Dp = DsSpace.s3) {
+internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier, inset: Dp = DsSpace.s3, busy: Boolean = false) {
     val c = LocalDsColors.current
     Row(
         modifier.padding(horizontal = inset),
@@ -233,6 +235,7 @@ internal fun Note(text: String, warning: Boolean, modifier: Modifier = Modifier,
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
     ) {
         if (warning) Glyph(DsGlyphs.warning, c.dangerGlyph, DsSize.iconSm)
+        if (busy) Box(Modifier.size(DsSize.iconSm), contentAlignment = Alignment.Center) { Clacks(small = true, c.onSurfaceVariant) }
         BasicText(text, style = body(DsType.text3, if (warning) c.onSurface else c.onSurfaceVariant))
     }
 }
