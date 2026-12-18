@@ -207,7 +207,7 @@ impl StreamCoordinator {
     /// The speakers to ask alongside `leader_ip`: its cast's `rooms` first,
     /// then other speakers of the household, in its order, up to
     /// [`WITNESSES`] in all.
-    fn witnesses(&self, leader_ip: &str, rooms: &[String]) -> Vec<String> {
+    pub(super) fn witnesses(&self, leader_ip: &str, rooms: &[String]) -> Vec<String> {
         let mut witnesses = rooms.to_vec();
         let groups = self.sonos_state.groups.read();
         for ip in groups.iter().flat_map(|g| &g.members).map(|m| &m.ip) {

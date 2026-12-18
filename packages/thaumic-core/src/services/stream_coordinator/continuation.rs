@@ -352,6 +352,12 @@ impl StreamCoordinator {
             stream_id: chain.stream_id().to_string(),
             speaker_ip: chain.speaker_ip().to_string(),
         };
+        if matches!(
+            event,
+            PlayoutEvent::Continued { .. } | PlayoutEvent::Started { .. }
+        ) {
+            self.note_cut_off_fetch(&key);
+        }
         match event {
             PlayoutEvent::HandoffNear { seg, url_segment } => {
                 self.begin_handoff(&key, chain.id(), seg, url_segment);
@@ -1625,6 +1631,10 @@ mod tests {
         /// While set, `GetTransportInfo`, `GetPositionInfo` and `Play` are
         /// never answered, as for a companion cut off from its network.
         cut: std::sync::atomic::AtomicBool,
+        /// Speakers that never answer, cut off or not, as if unplugged.
+        lost: parking_lot::Mutex<Vec<String>>,
+        /// While set, `GetTransportInfo` is answered with a fault.
+        faults: std::sync::atomic::AtomicBool,
         /// `Play` requests the speaker took, and how many more it refuses.
         plays: AtomicUsize,
         play_refusals: parking_lot::Mutex<usize>,
@@ -1649,9 +1659,9 @@ mod tests {
             self.cut.store(cut, Ordering::SeqCst);
         }
 
-        /// Never answers while cut off.
-        async fn reachable(&self) {
-            if self.cut.load(Ordering::SeqCst) {
+        /// Never answers while cut off, or for a lost speaker.
+        async fn reachable(&self, ip: &str) {
+            if self.cut.load(Ordering::SeqCst) || self.lost.lock().iter().any(|lost| lost == ip) {
                 std::future::pending::<()>().await;
             }
         }
@@ -1709,8 +1719,8 @@ mod tests {
             ));
             Ok(())
         }
-        async fn play(&self, _: &str) -> SoapResult<()> {
-            self.reachable().await;
+        async fn play(&self, ip: &str) -> SoapResult<()> {
+            self.reachable(ip).await;
             let refused = {
                 let mut left = self.play_refusals.lock();
                 let refused = *left > 0;
@@ -1733,19 +1743,26 @@ mod tests {
         async fn switch_to_queue(&self, _: &str, _: &str) -> SoapResult<()> {
             Ok(())
         }
-        async fn get_position_info(&self, _: &str) -> SoapResult<PositionInfo> {
-            self.reachable().await;
+        async fn get_position_info(&self, ip: &str) -> SoapResult<PositionInfo> {
+            self.reachable(ip).await;
             Ok(PositionInfo {
                 track_uri: self.track_uri.lock().clone(),
                 rel_time_ms: 0,
             })
         }
-        async fn get_transport_info(&self, _: &str) -> SoapResult<TransportState> {
+        async fn get_transport_info(&self, ip: &str) -> SoapResult<TransportState> {
             self.polled_at.lock().push(Instant::now());
-            self.reachable().await;
+            self.reachable(ip).await;
+            if self.faults.load(Ordering::SeqCst) {
+                return Err(SoapError::Fault {
+                    code: Some(501),
+                    message: "Action Failed".to_string(),
+                });
+            }
             Ok(self.transport.lock().unwrap_or(TransportState::Playing))
         }
-        async fn probe(&self, _: &str) -> SoapResult<()> {
+        async fn probe(&self, ip: &str) -> SoapResult<()> {
+            self.reachable(ip).await;
             Ok(())
         }
         async fn join_group(&self, _: &str, _: &str) -> SoapResult<()> {
@@ -2762,7 +2779,7 @@ mod tests {
             rig.sonos.stopped_on(&rig.uri(0));
             *rig.sonos.play_refusals.lock() = 2;
             rig.sonos.set_cut(false);
-            sleep_ms(3_000).await;
+            sleep_ms(4_000).await;
             assert_eq!(
                 rig.stop_reasons(),
                 [
@@ -2803,9 +2820,10 @@ mod tests {
         }
 
         /// A leader stopped on this stream's URL at an address the
-        /// companion no longer has cannot fetch it again: the cast ends.
+        /// companion does not have is asked again, as the address may only
+        /// lag the network's return; still so at two minutes, the cast ends.
         #[tokio::test(start_paused = true)]
-        async fn a_leader_on_an_old_address_ends_the_cast_as_network_lost() {
+        async fn a_leader_left_on_an_old_address_ends_the_cast_as_network_lost() {
             let rig = Rig::new(false);
             close_mid(&rig, true).await;
             sleep_ms(2_500).await;
@@ -2814,7 +2832,10 @@ mod tests {
                 rig.stream_id
             ));
             rig.sonos.set_cut(false);
-            sleep_ms(1_500).await;
+            sleep_ms(100_000).await;
+            assert!(rig.stop_reasons().is_empty());
+            assert!(rig.state.is_transport_held(COORDINATOR));
+            sleep_ms(20_000).await;
             assert_eq!(
                 rig.stop_reasons(),
                 [(
@@ -2823,6 +2844,172 @@ mod tests {
                 )]
             );
             assert_eq!(plays(&rig), 0);
+        }
+
+        /// The companion's address may come back a moment after the
+        /// network: a leader first found on it at another address is played
+        /// once it is back.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_is_played_once_the_companions_address_comes_back() {
+            let rig = Rig::new(false);
+            close_mid(&rig, true).await;
+            sleep_ms(2_500).await;
+            rig.coordinator
+                .network
+                .set_local_ip("10.172.165.86".to_string());
+            rig.sonos.stopped_on(&rig.uri(0));
+            rig.sonos.set_cut(false);
+            sleep_ms(1_500).await;
+            assert_eq!(plays(&rig), 0);
+            assert!(rig.stop_reasons().is_empty());
+            rig.coordinator
+                .network
+                .set_local_ip("127.0.0.1".to_string());
+            sleep_ms(1_000).await;
+            assert_eq!(plays(&rig), 1);
+            assert!(rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0))));
+            sleep_ms(600).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            assert!(rig.stop_reasons().is_empty());
+        }
+
+        /// A leader whose answer is a fault can be reached, so the network
+        /// is up: nothing is held or played.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_answering_with_a_fault_is_left_alone() {
+            let rig = Rig::new(false);
+            rig.sonos.stopped_on(&rig.uri(0));
+            rig.sonos.faults.store(true, Ordering::SeqCst);
+            close_mid(&rig, false).await;
+            sleep_ms(3_000).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            sleep_ms(200_000).await;
+            assert_eq!(plays(&rig), 0);
+            assert!(rig.stop_reasons().is_empty());
+        }
+
+        /// A GENA event for the leader before it would be held shows the
+        /// companion hears it: a slow answer is not taken for a cut.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_heard_from_by_gena_is_not_held() {
+            let rig = Rig::new(false);
+            close_mid(&rig, true).await;
+            sleep_ms(500).await;
+            assert!(rig.gena(COORDINATOR, TransportState::Stopped, Some(&rig.uri(0))));
+            sleep_ms(2_000).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            rig.sonos.stopped_on(&rig.uri(0));
+            rig.sonos.set_cut(false);
+            sleep_ms(200_000).await;
+            assert_eq!(plays(&rig), 0);
+            assert!(rig.stop_reasons().is_empty());
+        }
+
+        /// A leader cut off again after it was told to play, before GENA
+        /// said PLAYING, is waited for afresh, not given up on.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_cut_off_again_after_its_play_is_waited_for_afresh() {
+            let rig = Rig::new(false);
+            close_mid(&rig, true).await;
+            sleep_ms(2_500).await;
+            rig.sonos.stopped_on(&rig.uri(0));
+            rig.sonos.set_cut(false);
+            sleep_ms(1_500).await;
+            assert_eq!(plays(&rig), 1);
+            rig.sonos.set_cut(true);
+            sleep_ms(130_000).await;
+            assert!(rig.stop_reasons().is_empty());
+            assert!(rig.state.is_transport_held(COORDINATOR));
+            rig.sonos.set_cut(false);
+            sleep_ms(1_500).await;
+            assert_eq!(plays(&rig), 2);
+            assert!(rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0))));
+            sleep_ms(600).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            assert!(rig.stop_reasons().is_empty());
+        }
+
+        /// A short drop: the leader answers at once, still playing this
+        /// stream from what it holds. It is held, and played once it
+        /// starves.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_playing_out_its_buffer_is_played_once_it_starves() {
+            let rig = Rig::new(false);
+            rig.sonos.stopped_on(&rig.uri(0));
+            *rig.sonos.transport.lock() = Some(TransportState::Playing);
+            close_mid(&rig, false).await;
+            sleep_ms(500).await;
+            assert!(rig.state.is_transport_held(COORDINATOR));
+            *rig.sonos.transport.lock() = Some(TransportState::Stopped);
+            assert!(!rig.gena(COORDINATOR, TransportState::Stopped, Some(&rig.uri(0))));
+            sleep_ms(1_500).await;
+            assert_eq!(plays(&rig), 1);
+            assert!(rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0))));
+            sleep_ms(600).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            assert!(rig.told(COORDINATOR).is_empty());
+        }
+
+        /// A leader still playing this stream is released once it fetches
+        /// again, or, if it neither fetches nor stops, after a while.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_playing_on_is_released() {
+            let key = |rig: &Rig| HandoffKey {
+                stream_id: rig.stream_id.clone(),
+                speaker_ip: COORDINATOR.to_string(),
+            };
+            for fetches in [true, false] {
+                let rig = Rig::new(false);
+                rig.sonos.stopped_on(&rig.uri(0));
+                *rig.sonos.transport.lock() = Some(TransportState::Playing);
+                close_mid(&rig, false).await;
+                sleep_ms(500).await;
+                assert!(rig.state.is_transport_held(COORDINATOR), "{fetches}");
+                if fetches {
+                    rig.coordinator.note_cut_off_fetch(&key(&rig));
+                    sleep_ms(1_000).await;
+                } else {
+                    sleep_ms(15_000).await;
+                    assert!(rig.state.is_transport_held(COORDINATOR));
+                    sleep_ms(6_000).await;
+                }
+                assert!(!rig.state.is_transport_held(COORDINATOR), "{fetches}");
+                assert_eq!(plays(&rig), 0, "{fetches}");
+                assert!(rig.stop_reasons().is_empty(), "{fetches}");
+            }
+        }
+
+        /// A leader that cannot be reached while another speaker can is not
+        /// cut off: the companion's network is up, so nothing is held.
+        #[tokio::test(start_paused = true)]
+        async fn a_lost_leader_whose_follower_answers_is_not_held() {
+            let rig = Rig::new(true);
+            rig.sonos.lost.lock().push(COORDINATOR.to_string());
+            close_mid(&rig, false).await;
+            sleep_ms(3_000).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            assert!(rig.stop_reasons().is_empty());
+        }
+
+        /// A leader that never answers, while its follower does by the
+        /// time it is given up on, is lost: the leader leaves the cast as
+        /// `speaker_lost`, which goes on with the follower if it can.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_given_up_on_while_its_follower_answers_is_lost() {
+            let rig = Rig::new(true);
+            rig.sonos.lost.lock().push(COORDINATOR.to_string());
+            close_mid(&rig, true).await;
+            sleep_ms(2_500).await;
+            assert!(rig.state.is_transport_held(COORDINATOR));
+            rig.sonos.set_cut(false);
+            sleep_ms(125_000).await;
+            assert_eq!(
+                rig.stop_reasons().last(),
+                Some(&(
+                    COORDINATOR.to_string(),
+                    Some(SpeakerRemovalReason::SpeakerLost)
+                ))
+            );
         }
 
         /// A cast ended meanwhile (the client stopped it, or another room
