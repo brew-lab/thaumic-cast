@@ -92,7 +92,10 @@ internal val gapTarget: Dp = maxOf(DsSpace.s3, DsSize.hitMin - DsSize.controlXs)
 /**
  * A-iconbtn as a plain action (Remove, Settings): at md a `--control-sm` box with the [glyph] at
  * `--icon-md`; at sm ([small], a notice's or the Toast's X) a `--control-xs` box with it at
- * `--icon-sm` and the shorter bevel. Quiet has no fill and tonal ([kind]) `--container-high`;
+ * `--icon-sm` and the shorter bevel. In the page header ([header]: Back, Settings) it takes the
+ * md size the spec gives a page header's actions, `--control-md` with the glyph at `--icon-lg`,
+ * so it stands level with the title and the main action rather than shrinking beside them.
+ * Quiet has no fill and tonal ([kind]) `--container-high`;
  * the ink is `--on-surface-variant`, or [onInk] where it sits on a notice or the Toast. [filled]
  * draws a glyph packages/ui fills. The state layer mixes the ink into the box; focus and press
  * take the bevel. Its hit area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label]
@@ -107,6 +110,7 @@ fun DsIconButton(
     filled: Boolean = false,
     kind: IconButtonKind = IconButtonKind.QUIET,
     small: Boolean = false,
+    header: Boolean = false,
     onInk: Color? = null,
     ringGap: Color = LocalDsColors.current.surface,
 ) {
@@ -120,12 +124,12 @@ fun DsIconButton(
     val bevel = if (small) DsShape.shapeBevelShort else DsShape.shapeBevel
     Box(
         modifier
-            .size(if (small) DsSize.controlXs else DsSize.controlSm)
+            .size(if (header) DsSize.controlMd else if (small) DsSize.controlXs else DsSize.controlSm)
             .controlSurface(MorphShape(DsShape.radiusControl, bevel, t), fill, state.focused, ringGap, c.focus)
             .clickable(source, indication = null, role = Role.Button, onClick = onPress)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Glyph(glyph, ink, if (small) DsSize.iconSm else DsSize.iconMd, filled = filled)
+        Glyph(glyph, ink, if (header) DsSize.iconLg else if (small) DsSize.iconSm else DsSize.iconMd, filled = filled)
     }
 }
