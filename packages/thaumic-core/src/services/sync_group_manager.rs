@@ -20,7 +20,7 @@ use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::{SonosTopology, SonosVolumeControl};
-use crate::sonos::types::ZoneGroup;
+use crate::sonos::types::{TransportState, ZoneGroup};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::SonosPlayback;
 use crate::state::SonosState;
@@ -123,6 +123,24 @@ where
 
 /// How many speakers are asked for the grouping before the cache is used.
 const FRESH_TOPOLOGY_ATTEMPTS: usize = 3;
+
+/// The UPnP fault code a room has answered a join with while its leader was
+/// still starting (issue 371). Every room refused with it joined on a later
+/// try, so a join refused with it is tried once more (see
+/// [`SyncGroupManager::join_group_once_more`]). It is not a transient code
+/// for every call: each refusal takes about 2 s to arrive.
+const JOIN_REFUSED_FAULT: u16 = 1001;
+
+/// How long a refused join waits for its leader to report PLAYING before it
+/// is tried again. Leaders seen refusing reported it about 3 s after `Play`.
+const JOIN_RETRY_LEADER_WAIT: Duration = Duration::from_secs(3);
+
+/// How long a refused join waits before it is tried again when its leader
+/// already reports PLAYING.
+const JOIN_RETRY_SETTLE: Duration = Duration::from_secs(1);
+
+/// How often the leader's transport state is looked at while waiting.
+const JOIN_RETRY_POLL: Duration = Duration::from_millis(100);
 
 /// A room joining a cast's Sonos group (see
 /// [`SyncGroupManager::join_room`]).
@@ -345,7 +363,10 @@ impl SyncGroupManager {
             };
         }
 
-        match self.sonos.join_group(room_ip, coordinator_uuid).await {
+        match self
+            .join_group_once_more(room_ip, coordinator_ip, coordinator_uuid)
+            .await
+        {
             Ok(()) => {
                 self.note_move(room_ip, coordinator_uuid);
                 let rincon_uri = format!("x-rincon:{coordinator_uuid}");
@@ -385,6 +406,59 @@ impl SyncGroupManager {
                 }
             }
         }
+    }
+
+    /// Tells `room_ip` to join `coordinator_uuid`'s group, and tells it once
+    /// more if it refuses with fault [`JOIN_REFUSED_FAULT`]: first waiting for
+    /// the leader to report PLAYING (at most [`JOIN_RETRY_LEADER_WAIT`]), or
+    /// [`JOIN_RETRY_SETTLE`] if it already has. Only a PLAYING heard since the
+    /// join was asked counts: an older one may be other music the leader was
+    /// playing, or stale behind a dead callback. A start abandoned meanwhile
+    /// is not tried again, and keeps the refusal.
+    async fn join_group_once_more(
+        &self,
+        room_ip: &str,
+        coordinator_ip: &str,
+        coordinator_uuid: &str,
+    ) -> crate::error::SoapResult<()> {
+        let asked = Instant::now();
+        let refused = match self.sonos.join_group(room_ip, coordinator_uuid).await {
+            Err(
+                e @ SoapError::Fault {
+                    code: Some(JOIN_REFUSED_FAULT),
+                    ..
+                },
+            ) => e,
+            other => return other,
+        };
+        log::info!(
+            "[Regroup] {room_ip} refused to join {coordinator_ip} ({refused}); \
+             trying once more when the leader plays"
+        );
+        let playing = || {
+            let state = &self.sonos_state;
+            state
+                .transport_state_received
+                .get(coordinator_ip)
+                .is_some_and(|at| *at >= asked)
+                && state
+                    .transport_states
+                    .get(coordinator_ip)
+                    .is_some_and(|s| *s == TransportState::Playing)
+        };
+        if playing() {
+            tokio::time::sleep(JOIN_RETRY_SETTLE).await;
+        } else {
+            let deadline = Instant::now() + JOIN_RETRY_LEADER_WAIT;
+            while !playing() && !abandoned() && Instant::now() < deadline {
+                tokio::time::sleep(JOIN_RETRY_POLL).await;
+            }
+        }
+        if abandoned() {
+            log::info!("[Regroup] Not asking {room_ip} again: nobody is waiting for it");
+            return Err(refused);
+        }
+        self.sonos.join_group(room_ip, coordinator_uuid).await
     }
 
     /// Records `room_ip` as a member of the cast's group it is already in:

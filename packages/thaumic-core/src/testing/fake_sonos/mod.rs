@@ -156,6 +156,9 @@ pub(crate) enum Failure {
     Hang,
     /// Answer normally, but only after this long.
     Delay(Duration),
+    /// Like [`Failure::Fault`], but only after this long, as a real speaker
+    /// refusing a join does.
+    SlowFault(u16, Duration),
 }
 
 /// One HTTP fetch of a stream URL a fake speaker made.

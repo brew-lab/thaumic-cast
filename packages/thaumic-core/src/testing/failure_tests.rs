@@ -19,6 +19,7 @@ use crate::events::StreamEvent;
 use crate::sonos::retry::{run_abandonable, with_retry};
 use crate::sonos::services::SonosService;
 use crate::sonos::soap::{soap_request, SoapError};
+use crate::sonos::types::TransportState;
 use crate::sonos::zone_groups::get_zone_group_state;
 
 use super::fake_sonos::Failure;
@@ -551,6 +552,193 @@ async fn an_abandoned_grouped_start_joins_no_further_room() {
         ));
         assert!(sys.fake.joins().is_empty(), "{:?}", sys.fake.joins());
         assert_eq!(sys.sessions().len(), 1);
+    })
+    .await;
+}
+
+/// How many times the speaker at `ip` was told to join a group.
+fn join_attempts(sys: &TestSystem, ip: &str) -> usize {
+    sys.fake
+        .calls()
+        .iter()
+        .filter(|call| call.sets_uri_starting_with(ip, "x-rincon:"))
+        .count()
+}
+
+/// Records `leader_ip` as reporting PLAYING `delay` after `room_ip` is first
+/// told to join a group, as a leader's GENA NOTIFY would.
+fn play_after_first_join(sys: &TestSystem, leader_ip: &str, room_ip: &str, delay: Duration) {
+    let fake = sys.fake.clone();
+    let state = sys.services.sonos_state.clone();
+    let (leader, room) = (leader_ip.to_string(), room_ip.to_string());
+    tokio::spawn(async move {
+        fake.wait_for_call(0, |call| call.sets_uri_starting_with(&room, "x-rincon:"))
+            .await;
+        tokio::time::sleep(delay).await;
+        state.record_transport_state(&leader, TransportState::Playing);
+    });
+}
+
+/// Proves: a room that refuses a join with fault 1001 is told to join once
+/// more as soon as its leader reports PLAYING, and joins. Issue 371: rooms
+/// joining a leader that had been sent `Play` but did not yet report PLAYING
+/// were refused with 1001, and every one joined on a later try.
+#[tokio::test]
+async fn a_join_refused_with_1001_is_tried_once_more_when_the_leader_plays() {
+    within("join refused once", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let kitchen = sys.ip("Kitchen");
+        let office = sys.ip("Office");
+        sys.fake
+            .fail(&office, "SetAVTransportURI", Failure::FaultOnce(1001));
+        let stream = sys.new_stream();
+        play_after_first_join(&sys, &kitchen, &office, Duration::from_millis(300));
+
+        let started = std::time::Instant::now();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        let elapsed = started.elapsed();
+
+        assert!(results.iter().all(|result| result.success), "{results:?}");
+        assert_eq!(join_attempts(&sys, &office), 2);
+        assert!(sys.session(&stream, "Office").is_some());
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "the retry waits for the leader to play, not the whole cap: took {elapsed:?}"
+        );
+    })
+    .await;
+}
+
+/// Proves: a room that refuses a join with fault 1001 twice is told to join
+/// only twice, after a short wait when its leader reported PLAYING while the
+/// refusal was on its way, and is then reported as failed with the refusal,
+/// as a refused join always was.
+#[tokio::test]
+async fn a_join_refused_with_1001_twice_fails() {
+    within("join refused twice", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let office = sys.ip("Office");
+        let refusal = Duration::from_millis(500);
+        sys.fake.fail(
+            &office,
+            "SetAVTransportURI",
+            Failure::SlowFault(1001, refusal),
+        );
+        play_after_first_join(&sys, &sys.ip("Kitchen"), &office, Duration::ZERO);
+        let stream = sys.new_stream();
+
+        let started = std::time::Instant::now();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        let elapsed = started.elapsed();
+
+        assert_eq!(
+            sys.outcome(&results),
+            [("Kitchen".to_string(), true), ("Office".to_string(), false)]
+        );
+        let office_result = results.iter().find(|r| r.speaker_ip == office).unwrap();
+        assert!(
+            office_result
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("1001")),
+            "{results:?}"
+        );
+        assert_eq!(join_attempts(&sys, &office), 2);
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(sys.session(&stream, "Kitchen").is_some());
+        assert!(
+            elapsed >= 2 * refusal + Duration::from_secs(1),
+            "the second try waits for the leader to settle: took {elapsed:?}"
+        );
+    })
+    .await;
+}
+
+/// Proves: a start abandoned while a room refused with fault 1001 waits for
+/// its leader stops waiting and does not tell the room to join again.
+#[tokio::test]
+async fn a_join_refused_with_1001_is_not_retried_once_abandoned() {
+    within("join refused then abandoned", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let office = sys.ip("Office");
+        sys.fake
+            .fail(&office, "SetAVTransportURI", Failure::FaultOnce(1001));
+        let stream = sys.new_stream();
+        let token = CancellationToken::new();
+        let cancel = token.clone();
+        let fake = sys.fake.clone();
+        let joining = office.clone();
+        tokio::spawn(async move {
+            fake.wait_for_call(0, |call| call.sets_uri_starting_with(&joining, "x-rincon:"))
+                .await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            cancel.cancel();
+        });
+
+        let started = std::time::Instant::now();
+        let results = run_abandonable(
+            token,
+            sys.start_rooms(&stream, &["Kitchen", "Office"], None),
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert_eq!(
+            sys.outcome(&results),
+            [("Kitchen".to_string(), true), ("Office".to_string(), false)]
+        );
+        assert_eq!(join_attempts(&sys, &office), 1);
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the wait ends when the start is abandoned: took {elapsed:?}"
+        );
+    })
+    .await;
+}
+
+/// Proves: a PLAYING the leader reported before the join was asked does not
+/// count as the leader playing the cast. It may be other music the leader
+/// was playing, or stale behind a dead callback, so the refused room waits
+/// for a PLAYING heard since, rather than only settling for a second.
+#[tokio::test]
+async fn a_join_refused_with_1001_waits_for_a_playing_heard_since() {
+    within("join refused with a stale playing", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let kitchen = sys.ip("Kitchen");
+        let office = sys.ip("Office");
+        sys.fake
+            .fail(&office, "SetAVTransportURI", Failure::FaultOnce(1001));
+        sys.services
+            .sonos_state
+            .record_transport_state(&kitchen, TransportState::Playing);
+        let fresh = Duration::from_millis(1500);
+        play_after_first_join(&sys, &kitchen, &office, fresh);
+        let stream = sys.new_stream();
+
+        let started = std::time::Instant::now();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        let elapsed = started.elapsed();
+
+        assert!(results.iter().all(|result| result.success), "{results:?}");
+        assert_eq!(join_attempts(&sys, &office), 2);
+        assert!(
+            elapsed >= fresh && elapsed < Duration::from_millis(2500),
+            "the retry waits for the PLAYING heard since the join, not the old one \
+             or the whole cap: took {elapsed:?}"
+        );
     })
     .await;
 }
