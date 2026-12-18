@@ -74,6 +74,7 @@ export const SHARED_KEYS = [
   'speaker_availability_in_use',
   'speaker_removed_continuation_failed',
   'speaker_removed_source_changed',
+  'speaker_removed_speaker_lost',
   'speaker_removed_speaker_stopped',
   'speaker_removed_speaker_taken_over',
   'start_casting',

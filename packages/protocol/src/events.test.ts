@@ -181,6 +181,19 @@ describe('StreamEventSchema', () => {
     expect(parsed.type === 'playbackStopped' && parsed.reason).toBe('continuation_failed');
   });
 
+  it('should accept speaker_lost as a playbackStopped reason', () => {
+    const event = {
+      type: 'playbackStopped',
+      streamId: 's1',
+      speakerIp: SPEAKER,
+      reason: 'speaker_lost',
+      timestamp: NOW,
+    };
+
+    const parsed = StreamEventSchema.parse(event);
+    expect(parsed.type === 'playbackStopped' && parsed.reason).toBe('speaker_lost');
+  });
+
   it('should reject a playbackStopped reason it does not know', () => {
     const event = {
       type: 'playbackStopped',
@@ -261,6 +274,7 @@ describe('SpeakerRemovalReasonSchema', () => {
       'speaker_taken_over',
       'user_removed',
       'continuation_failed',
+      'speaker_lost',
     ]) {
       expect(SpeakerRemovalReasonSchema.safeParse(reason).success).toBe(true);
     }

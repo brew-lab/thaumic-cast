@@ -47,6 +47,8 @@ class Words(private val res: Resources) {
     fun speakerRemovedSpeakerTakenOver(name: String): String = res.getString(R.string.speaker_removed_speaker_taken_over, name)
     /** `speaker_removed_continuation_failed`: "{{name}} reached the end of one stretch of the cast and did not take up the next. The cast carries on without it.". */
     fun speakerRemovedContinuationFailed(name: String): String = res.getString(R.string.speaker_removed_continuation_failed, name)
+    /** `speaker_removed_speaker_lost`: "{{name}} stopped answering. Another room of the cast took the lead, and the cast carries on without it.". */
+    fun speakerRemovedSpeakerLost(name: String): String = res.getString(R.string.speaker_removed_speaker_lost, name)
     /** `rooms_count`: "{{count}} room" / "{{count}} rooms". */
     fun roomsCount(count: Int): String = res.getQuantityString(R.plurals.rooms_count, count, count)
     /** `room_grouped_with`: "Grouped with {{names}}". */

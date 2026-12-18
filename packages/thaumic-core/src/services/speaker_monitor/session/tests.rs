@@ -255,6 +255,9 @@ mod polling {
         async fn get_transport_info(&self, _: &str) -> SoapResult<TransportState> {
             Ok(TransportState::Playing)
         }
+        async fn probe(&self, _: &str) -> SoapResult<()> {
+            Ok(())
+        }
         async fn join_group(&self, _: &str, _: &str) -> SoapResult<()> {
             Ok(())
         }
@@ -339,6 +342,7 @@ mod polling {
                 Arc::new(NoGena),
                 cancel.clone(),
                 TokioSpawner::new(tokio::runtime::Handle::current()),
+                None,
             );
             monitor.start();
             Self {
@@ -708,6 +712,34 @@ mod polling {
         assert_eq!(session.consecutive_failures, 0);
         session.mark_polled(0);
         assert!(session.next_poll_after < Duration::from_millis(BACKOFF_POLL_INTERVAL_MS));
+    }
+
+    /// The leader watch hears of a speaker from its third failed poll in a
+    /// row, and again at each one after that, but not before, and not once
+    /// it answers.
+    #[test]
+    fn a_speaker_is_reported_lost_from_its_third_failed_poll_on() {
+        let mut session = SpeakerSession::new(true, 0);
+        let fail = |session: &mut SpeakerSession, poll_id: u64| {
+            session.in_flight = Some(poll_id);
+            apply_poll_result(
+                session,
+                poll(poll_id, Err("refused".into())),
+                &NoEvents,
+                None,
+            )
+        };
+        let reported: Vec<bool> = (1..=4).map(|id| fail(&mut session, id)).collect();
+        assert_eq!(reported, [false, false, true, true]);
+
+        session.in_flight = Some(5);
+        assert!(!apply_poll_result(
+            &mut session,
+            poll(5, Ok(ours(0))),
+            &NoEvents,
+            None
+        ));
+        assert!(!fail(&mut session, 6));
     }
 
     #[test]

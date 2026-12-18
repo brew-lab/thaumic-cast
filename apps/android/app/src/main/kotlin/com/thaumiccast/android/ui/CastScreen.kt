@@ -187,6 +187,7 @@ private fun noteText(note: CastNote, words: Words): String = when (note) {
         LeftReason.SPEAKER_STOPPED -> words.speakerRemovedSpeakerStopped(name = note.room.name)
         LeftReason.TAKEN_OVER -> words.speakerRemovedSpeakerTakenOver(name = note.room.name)
         LeftReason.CONTINUATION_FAILED -> words.speakerRemovedContinuationFailed(name = note.room.name)
+        LeftReason.LOST -> words.speakerRemovedSpeakerLost(name = note.room.name)
         LeftReason.OTHER -> words.roomLeftCast(name = note.room.name)
     }
 }

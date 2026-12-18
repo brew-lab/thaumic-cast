@@ -67,6 +67,7 @@ class CastEndTest {
     fun `a leaving room's reason is the extension's speaker_removed reason, or other`() {
         assertEquals(LeftReason.SPEAKER_STOPPED, leftReasonOf("speaker_stopped"))
         assertEquals(LeftReason.CONTINUATION_FAILED, leftReasonOf("continuation_failed"))
+        assertEquals(LeftReason.LOST, leftReasonOf("speaker_lost"))
         assertEquals(LeftReason.OTHER, leftReasonOf("playback_stopped"))
         assertEquals(LeftReason.OTHER, leftReasonOf(""))
         // Stopped with a room this phone removed: said by no line, as in the extension.

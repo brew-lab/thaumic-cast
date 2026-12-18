@@ -1676,6 +1676,9 @@ mod tests {
             self.polled_at.lock().push(Instant::now());
             Ok(self.transport.lock().unwrap_or(TransportState::Playing))
         }
+        async fn probe(&self, _: &str) -> SoapResult<()> {
+            Ok(())
+        }
         async fn join_group(&self, _: &str, _: &str) -> SoapResult<()> {
             Ok(())
         }

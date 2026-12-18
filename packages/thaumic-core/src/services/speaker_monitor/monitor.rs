@@ -237,7 +237,16 @@ pub struct SpeakerMonitor {
     cancel: CancellationToken,
     /// Task spawner for background tasks.
     spawner: TokioSpawner,
+    /// Where a speaker that keeps failing its polls is reported (see
+    /// [`LeaderLossSignal`]).
+    lost: Option<mpsc::Sender<LeaderLossSignal>>,
 }
+
+/// A stream and the speaker fetching it whose position polls have failed
+/// [`BACKOFF_AFTER_FAILURES`] times in a row or more, sent once per failed
+/// poll from then on (every [`BACKOFF_POLL_INTERVAL_MS`]). It only says the
+/// speaker may be gone; the receiver checks before acting on it.
+pub type LeaderLossSignal = (String, IpAddr);
 
 impl SpeakerMonitor {
     /// Creates a new SpeakerMonitor.
@@ -252,6 +261,8 @@ impl SpeakerMonitor {
     /// * `transport_view` - GENA's view of each speaker's transport state
     /// * `cancel` - Cancellation token for graceful shutdown
     /// * `spawner` - Task spawner for background tasks
+    /// * `lost` - Where to report a speaker that keeps failing its polls; a
+    ///   full channel drops the report, and the next failed poll sends another
     pub fn new(
         sonos: Arc<dyn SonosPlayback>,
         stream_registry: Arc<StreamRegistry>,
@@ -259,6 +270,7 @@ impl SpeakerMonitor {
         transport_view: Arc<dyn TransportStateView>,
         cancel: CancellationToken,
         spawner: TokioSpawner,
+        lost: Option<mpsc::Sender<LeaderLossSignal>>,
     ) -> Self {
         let (command_tx, command_rx) = mpsc::channel(32);
         let (registrar, register_rx) = MonitorRegistrar::channel();
@@ -274,6 +286,7 @@ impl SpeakerMonitor {
             transport_view,
             cancel,
             spawner,
+            lost,
         }
     }
 
@@ -291,6 +304,7 @@ impl SpeakerMonitor {
                 emitter: Arc::clone(&self.emitter),
                 transport_view: Arc::clone(&self.transport_view),
                 spawner: self.spawner.clone(),
+                lost: self.lost.clone(),
             };
             let cancel = self.cancel.clone();
             self.spawner.spawn(async move {
@@ -382,6 +396,7 @@ impl SpeakerMonitor {
             emitter,
             transport_view,
             spawner,
+            lost,
         } = deps;
         let mut sessions: HashMap<SessionKey, SpeakerSession> = HashMap::new();
         // What drift correction learned about speakers whose sessions have
@@ -485,7 +500,13 @@ impl SpeakerMonitor {
                     // The session may have been stopped while its poll was out.
                     if let Some(session) = sessions.get_mut(&result.key) {
                         let gena = transport_view.gena_transport(&result.key.1.to_string());
-                        apply_poll_result(session, result, emitter.as_ref(), gena);
+                        let key = lost.as_ref().map(|_| result.key.clone());
+                        let maybe_lost = apply_poll_result(session, result, emitter.as_ref(), gena);
+                        if let (true, Some(lost), Some(key)) = (maybe_lost, &lost, key) {
+                            // Never waits: a full channel drops this one, and
+                            // the next failed poll sends another.
+                            let _ = lost.try_send(key);
+                        }
                     }
                 }
 
@@ -664,6 +685,7 @@ struct MonitorDeps {
     emitter: Arc<dyn EventEmitter>,
     transport_view: Arc<dyn TransportStateView>,
     spawner: TokioSpawner,
+    lost: Option<mpsc::Sender<LeaderLossSignal>>,
 }
 
 /// Hands a connection that has started its epoch to its speaker's session,
@@ -787,15 +809,18 @@ async fn poll_position(
 /// diagnostics log and, for video sync, the client event.
 ///
 /// `gena` is what GENA currently says about the speaker's transport.
+///
+/// Returns whether the speaker may be lost: this poll failed and so did at
+/// least the [`BACKOFF_AFTER_FAILURES`] before it, counting this one.
 pub(super) fn apply_poll_result(
     session: &mut SpeakerSession,
     poll: PollResult,
     emitter: &dyn EventEmitter,
     gena: Option<GenaTransport>,
-) {
+) -> bool {
     if session.in_flight != Some(poll.poll_id) {
         // An answer for a poll this session is no longer waiting for.
-        return;
+        return false;
     }
     session.in_flight = None;
     let (stream_id, speaker_ip) = &poll.key;
@@ -821,7 +846,7 @@ pub(super) fn apply_poll_result(
                     e
                 );
             }
-            return;
+            return session.consecutive_failures >= BACKOFF_AFTER_FAILURES;
         }
     };
     if session.consecutive_failures >= BACKOFF_AFTER_FAILURES {
@@ -846,7 +871,7 @@ pub(super) fn apply_poll_result(
     // The speaker reconnected while the poll was out; the next tick resets
     // the session for the new epoch, and this sample belongs to the old one.
     if poll.epoch_id != session.last_epoch_id() {
-        return;
+        return false;
     }
 
     // Verify Sonos is playing OUR stream (not previous content)
@@ -872,7 +897,7 @@ pub(super) fn apply_poll_result(
                 position.track_uri
             );
         }
-        return;
+        return false;
     }
     session.uri_mismatches = 0;
 
@@ -956,7 +981,7 @@ pub(super) fn apply_poll_result(
             state,
             source
         );
-        return;
+        return false;
     }
 
     // Calculate absolute latency (handles track restarts via offset). Audio
@@ -1005,6 +1030,7 @@ pub(super) fn apply_poll_result(
             session.confidence()
         );
     }
+    false
 }
 
 #[cfg(test)]

@@ -148,6 +148,10 @@ impl SonosPlayback for SonosClientImpl {
         playback::get_transport_info(&self.client, ip, self.speaker_port).await
     }
 
+    async fn probe(&self, ip: &str) -> SoapResult<()> {
+        playback::probe(&self.client, ip, self.speaker_port).await
+    }
+
     async fn join_group(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {
         grouping::join_group(&self.client, ip, self.speaker_port, coordinator_uuid).await
     }

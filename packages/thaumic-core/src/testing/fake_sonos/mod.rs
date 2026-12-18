@@ -84,6 +84,7 @@ use parking_lot::Mutex;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
@@ -245,6 +246,9 @@ pub(crate) struct FakeSpeaker {
     /// HTTP client bound to this speaker's address, so its fetches arrive
     /// from it exactly as a hardware speaker's would.
     fetcher: reqwest::Client,
+    /// Cancelled to unplug it (see [`FakeSonosSystem::unplug`]); replaced
+    /// when it is plugged in again.
+    plug: Mutex<CancellationToken>,
 }
 
 impl FakeSpeaker {
@@ -279,7 +283,13 @@ impl FakeSpeaker {
                 fetches: Vec::new(),
             }),
             fetcher,
+            plug: Mutex::new(CancellationToken::new()),
         }
+    }
+
+    /// Whether it is unplugged (see [`FakeSonosSystem::unplug`]).
+    pub fn is_unplugged(&self) -> bool {
+        self.plug.lock().is_cancelled()
     }
 
     /// The address as the crate addresses it: a plain IP string.
@@ -766,18 +776,25 @@ impl FakeSonosSystem {
         });
 
         for (speaker, listener) in system.speakers.iter().zip(listeners) {
-            let router = server::router(Arc::downgrade(&system), Arc::clone(speaker));
-            let reservation = Arc::clone(&system._port_reservation);
-            let task = tokio::spawn(async move {
-                let _held_until_the_listener_closes = reservation;
-                axum::serve(listener, router)
-                    .await
-                    .expect("fake speaker server");
-            });
-            system.servers.lock().push(task);
+            system.serve(speaker, listener);
         }
 
         system
+    }
+
+    /// Serves `speaker` on `listener` until it is unplugged.
+    fn serve(self: &Arc<Self>, speaker: &Arc<FakeSpeaker>, listener: TcpListener) {
+        let router = server::router(Arc::downgrade(self), Arc::clone(speaker));
+        let reservation = Arc::clone(&self._port_reservation);
+        let unplugged = speaker.plug.lock().clone().cancelled_owned();
+        let task = tokio::spawn(async move {
+            let _held_until_the_listener_closes = reservation;
+            axum::serve(listener, router)
+                .with_graceful_shutdown(unplugged)
+                .await
+                .expect("fake speaker server");
+        });
+        self.servers.lock().push(task);
     }
 
     /// The port every speaker in this household listens on.
@@ -1092,6 +1109,32 @@ impl FakeSonosSystem {
         self.vanished
             .lock()
             .insert(self.speaker_named(name).uuid.clone());
+    }
+
+    /// Unplugs `name`: it stops listening, so a new connection to it is
+    /// refused at once (a connect error, as a speaker switched off gives
+    /// after the client's connect timeout), its idle connections are closed,
+    /// and a request on one still open is never answered. Nothing it was
+    /// sent is recorded. Its own stream fetch is left open, as an unplugged
+    /// speaker's connection is never closed from its end.
+    pub fn unplug(&self, name: &str) {
+        self.speaker_named(name).plug.lock().cancel();
+    }
+
+    /// Plugs `name` back in after [`Self::unplug`]: it listens and answers
+    /// again, with the state it had.
+    pub async fn plug_in(self: &Arc<Self>, name: &str) {
+        let speaker = self.speaker_named(name);
+        let address = SocketAddr::from((speaker.ip, self.port));
+        // The old listener closes once its server has seen the unplug.
+        let listener = loop {
+            match TcpListener::bind(address).await {
+                Ok(listener) => break listener,
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        };
+        *speaker.plug.lock() = CancellationToken::new();
+        self.serve(speaker, listener);
     }
 
     /// Restarts `name`, as a speaker that lost power: it has forgotten every

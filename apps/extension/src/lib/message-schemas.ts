@@ -550,6 +550,8 @@ export type TransportStateUpdateMessage = z.infer<typeof TransportStateUpdateMes
  * - `stream_ended`: The stream ended on the server side
  * - `user_removed`: User removed the last speaker via UI
  * - `continuation_failed`: A long cast could not be moved on to its next part
+ * - `speaker_lost`: The cast's leading speaker stopped answering; it ends the cast only
+ *   when no other room of it is left
  * - `offscreen_gone`: The browser closed the offscreen document that held the cast
  */
 export const CastAutoStopReasonSchema = z.enum([
@@ -558,6 +560,7 @@ export const CastAutoStopReasonSchema = z.enum([
   'speaker_stopped',
   'speaker_taken_over',
   'continuation_failed',
+  'speaker_lost',
   'stream_ended',
   'offscreen_gone',
   'user_removed',

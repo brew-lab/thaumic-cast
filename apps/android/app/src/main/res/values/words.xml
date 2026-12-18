@@ -25,6 +25,7 @@
     <string name="speaker_removed_speaker_stopped">%1$s reported that it had stopped, and was taken at its word. The cast carries on without it.</string>
     <string name="speaker_removed_speaker_taken_over">Another cast was started on %1$s, and the newer one gets it. This cast carries on without it.</string>
     <string name="speaker_removed_continuation_failed">%1$s reached the end of one stretch of the cast and did not take up the next. The cast carries on without it.</string>
+    <string name="speaker_removed_speaker_lost">%1$s stopped answering. Another room of the cast took the lead, and the cast carries on without it.</string>
     <plurals name="rooms_count">
         <item quantity="one">%1$d room</item>
         <item quantity="other">%1$d rooms</item>

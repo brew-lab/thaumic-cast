@@ -154,6 +154,10 @@ pub struct StopAllOutcome {
     pub remote: usize,
 }
 
+/// How many reports of a speaker failing its polls may wait for the leader
+/// watch; more are dropped, and the speaker's next failed poll reports again.
+const LEADER_LOSS_QUEUE: usize = 16;
+
 /// Creates the shared HTTP client for all Sonos communication.
 ///
 /// Using a shared client enables connection pooling for better performance.
@@ -306,6 +310,11 @@ pub(crate) fn bootstrap_services_with_speaker_port(
     stream_coordinator.set_control_runtime(runtime_handle);
     let stream_coordinator = Arc::new(stream_coordinator);
 
+    // A cast whose leading speaker keeps failing its polls is checked, and
+    // handed on to another of its rooms if the leader is gone.
+    let (leader_loss_tx, leader_loss_rx) = tokio::sync::mpsc::channel(LEADER_LOSS_QUEUE);
+    stream_coordinator.spawn_leader_watch(leader_loss_rx);
+
     // Wire up latency monitor with its dependencies
     let speaker_monitor = Arc::new(SpeakerMonitor::new(
         Arc::clone(&sonos_impl) as Arc<dyn SonosPlayback>,
@@ -317,6 +326,7 @@ pub(crate) fn bootstrap_services_with_speaker_port(
         )),
         cancel_token.clone(),
         spawner.clone(),
+        Some(leader_loss_tx),
     ));
 
     // Wire up discovery service with its dependencies (gena_manager is passed in, not created internally)

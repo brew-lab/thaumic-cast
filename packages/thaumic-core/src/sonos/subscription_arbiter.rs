@@ -182,6 +182,16 @@ impl SubscriptionArbiter {
         }
     }
 
+    /// Forgets a speaker that has stopped answering: it leaves any sync
+    /// session, and every GENA subscription on it is dropped here without a
+    /// word to it, since asking would only wait out a connect timeout.
+    /// Nothing is restored; the topology monitor subscribes to it again once
+    /// it is back.
+    pub fn forget(&self, ip: &str) {
+        self.sync_ips.remove(ip);
+        self.gena.forget_by_ip(ip);
+    }
+
     /// Ensures GroupRenderingControl is subscribed for a coordinator IP.
     ///
     /// Skips subscription if the speaker is in a sync session (RC is active).
