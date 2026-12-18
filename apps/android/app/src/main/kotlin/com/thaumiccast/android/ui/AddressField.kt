@@ -59,7 +59,7 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
     }
     LaunchedEffect(last) { if (last?.added == true && field.text.toString() == last.typed) field.clearText() }
     Box(Modifier.fillMaxWidth()) {
-        Announcer(
+        DsAnnouncer(
             when {
                 busy -> words.onboardingSpeakersManualTesting
                 last?.added == true && typed.isEmpty() -> words.settingsManualAdded(address = last.typed.trim())

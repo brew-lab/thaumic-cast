@@ -1,6 +1,8 @@
 package com.thaumiccast.android.ui.theme
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -18,6 +20,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameMillis
@@ -38,7 +41,9 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.Font
@@ -178,9 +183,13 @@ class ControlState(val layer: Float, val shaped: Boolean, val focused: Boolean, 
  * plays the whole morph (DESIGN.md T-state, the press hold). A cancelled press (a touch that
  * became a scroll) drops it. The hold follows the system's animation scale, so with animations
  * off it ends with the release.
+ *
+ * [ignorePress] (a busy Button) takes no new press, so it stays as it was under the finger; the
+ * hold of the press that made it busy plays out (A-button, §11 call 78).
  */
 @Composable
-fun rememberControlState(source: InteractionSource): ControlState {
+fun rememberControlState(source: InteractionSource, ignorePress: Boolean = false): ControlState {
+    val ignoring by rememberUpdatedState(ignorePress)
     var hovered by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     var holding by remember { mutableStateOf(false) }
@@ -193,7 +202,7 @@ fun rememberControlState(source: InteractionSource): ControlState {
                 is HoverInteraction.Exit -> hovered = false
                 is FocusInteraction.Focus -> focused = true
                 is FocusInteraction.Unfocus -> focused = false
-                is PressInteraction.Press -> {
+                is PressInteraction.Press -> if (!ignoring) {
                     down = true
                     morphed = false
                     holding = true
@@ -239,6 +248,27 @@ fun animateShape(state: ControlState): State<Float> = animateFloatAsState(
     animationSpec = tween(DsMotion.DUR_SHAPE, easing = DsMotion.easeEffects),
     label = "shape",
 )
+
+/**
+ * An arrival's progress, 0 to 1 (F-shift, T-motion): what arrives in flow fades in and rises
+ * `--space-2` over `--dur-effects`, after [delayMillis], moving nothing around it ([arrival]).
+ * A preview draws it arrived.
+ */
+@Composable
+fun rememberArrival(delayMillis: Int = 0): Animatable<Float, AnimationVector1D> {
+    val still = LocalInspectionMode.current
+    val entrance = remember { Animatable(if (still) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(1f, tween(DsMotion.DUR_EFFECTS, delayMillis = delayMillis, easing = DsMotion.easeEffects))
+    }
+    return entrance
+}
+
+/** Draws [progress] of an arrival ([rememberArrival]): opacity and a rise only, so layout holds. */
+fun Modifier.arrival(progress: Animatable<Float, AnimationVector1D>): Modifier = graphicsLayer {
+    alpha = progress.value
+    translationY = (1 - progress.value) * DsSpace.s2.toPx()
+}
 
 /** [target] eased over `--dur-effects` (a layer or a change of state's colour). */
 @Composable

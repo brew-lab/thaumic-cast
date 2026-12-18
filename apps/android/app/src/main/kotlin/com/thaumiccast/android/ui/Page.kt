@@ -24,8 +24,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -34,7 +32,6 @@ import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsTextStep
 import com.thaumiccast.android.ui.theme.DsType
-import com.thaumiccast.android.ui.theme.Geist
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
 
@@ -110,13 +107,6 @@ private fun Heading(text: String, step: DsTextStep, modifier: Modifier = Modifie
     BasicText(
         text,
         modifier.semantics { heading() },
-        style = TextStyle(
-            color = LocalDsColors.current.titleInk,
-            fontFamily = Geist,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = step.size,
-            lineHeight = step.lineHeight,
-            letterSpacing = step.tracking,
-        ),
+        style = heading(step),
     )
 }

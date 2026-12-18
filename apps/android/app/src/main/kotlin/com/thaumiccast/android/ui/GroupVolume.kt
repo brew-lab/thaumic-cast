@@ -1,26 +1,14 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -29,21 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.collapse
-import androidx.compose.ui.semantics.expand
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevel
@@ -51,19 +29,10 @@ import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.ui.theme.DsGlyphs
-import com.thaumiccast.android.ui.theme.DsMotion
-import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
-import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
-import com.thaumiccast.android.ui.theme.MorphShape
-import com.thaumiccast.android.ui.theme.animateDsColor
-import com.thaumiccast.android.ui.theme.animateShape
-import com.thaumiccast.android.ui.theme.controlSurface
-import com.thaumiccast.android.ui.theme.mixOklch
-import com.thaumiccast.android.ui.theme.rememberControlState
 import com.thaumiccast.android.words
 
 /**
@@ -172,7 +141,7 @@ fun GroupVolume(
     }
     // Over the group, so it takes no room of its own.
     Box(Modifier.fillMaxWidth()) {
-        Announcer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
+        DsAnnouncer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
         Parts(playing, joining, levels, limit, several, count, expanded, add, actions, rows, addFocus, foldFocus)
     }
 }
@@ -209,8 +178,8 @@ private fun Parts(
             onVolume = { actions.volume(null, it) },
             onMute = { actions.mute(null, it) },
         )
-        Divider()
-        Fold(
+        DsDivider()
+        DsDisclosure(
             words.roomsCount(count = count),
             summaryOf(playing, joining, levels, words),
             expanded,
@@ -219,7 +188,7 @@ private fun Parts(
         ) {
             rows()
             if (add != null) {
-                Divider()
+                DsDivider()
                 AddPart(add, limit, actions, addFocus)
             }
         }
@@ -233,31 +202,6 @@ private fun Parts(
  */
 internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, limit: Int?, rooms: List<Room>): Int? =
     joinLevels[room.id] ?: listOfNotNull(rooms.firstOrNull { it.id == room.id }?.volume, limit).minOrNull()
-
-/**
- * Says [text] when it changes, without showing it: a polite live region the size of a hairline,
- * clipped, in no ink (the extension's Announcer, which is visually hidden). Empty says nothing.
- */
-@Composable
-internal fun Announcer(text: String) {
-    BasicText(
-        text,
-        Modifier
-            .size(DsShape.lineHair)
-            .clipToBounds()
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        style = TextStyle(color = Color.Transparent),
-    )
-}
-
-/** Expand or collapse, as the state of a disclosure trigger that is [open]: TalkBack says which. */
-internal fun SemanticsPropertyReceiver.disclosure(open: Boolean, onOpen: (Boolean) -> Unit) {
-    if (open) {
-        collapse { onOpen(false).let { true } }
-    } else {
-        expand { onOpen(true).let { true } }
-    }
-}
 
 /**
  * The fold's summary (packages/ui GroupVolume `volumeSummary`): each playing room's level
@@ -304,7 +248,7 @@ private fun CastRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (joining) Box(Modifier.clearAndSetSemantics {}) { RowBadge(words.badgeJoining, warning = false) }
+            if (joining) Box(Modifier.clearAndSetSemantics {}) { DsBadge(words.badgeJoining, BadgeTone.NEUTRAL) }
         }
         VolumeLine(
             name = name,
@@ -355,84 +299,6 @@ private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: Fo
                     enabled = n > 0,
                 )
             }
-        }
-    }
-}
-
-/** A Divider (A-divider): `--line-hair` of `--divider`. */
-@Composable
-internal fun Divider() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(DsShape.lineHair)
-            .background(LocalDsColors.current.divider),
-    )
-}
-
-/**
- * Disclosure md (M-disclosure): a quiet trigger, `--control-md` tall, holding a chevron that
- * turns, the [label] in 600 and the [summary], which truncates first; open, the [content] shows
- * `--space-3` below it, fading and growing over `--dur-change`.
- */
-@Composable
-private fun Fold(
-    label: String,
-    summary: String,
-    open: Boolean,
-    onOpen: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val c = LocalDsColors.current
-    val source = remember { MutableInteractionSource() }
-    val state = rememberControlState(source)
-    val t by animateShape(state)
-    val fill by animateDsColor(mixOklch(c.onSurface, state.layer, Color.Transparent))
-    val turn by animateFloatAsState(
-        if (open) 180f else 0f,
-        tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects),
-        label = "chevron",
-    )
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            modifier
-                .fillMaxWidth()
-                .heightIn(min = DsSize.controlMd)
-                .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
-                .clickable(source, indication = null, role = Role.Button) { onOpen(!open) }
-                .semantics { disclosure(open, onOpen) }
-                .padding(horizontal = DsSpace.s3),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
-        ) {
-            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconSm, Modifier.rotate(turn))
-            BasicText(
-                label,
-                style = body(DsType.text4Fixed, c.onSurface, strong = true),
-                maxLines = 1,
-            )
-            BasicText(
-                summary,
-                Modifier.weight(1f),
-                style = body(DsType.text2, c.onSurfaceVariant, tabular = true),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        AnimatedVisibility(
-            open,
-            enter = fadeIn(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)) +
-                expandVertically(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)),
-            exit = fadeOut(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)) +
-                shrinkVertically(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = DsSpace.s3),
-                verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
-            ) { content() }
         }
     }
 }

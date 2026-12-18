@@ -75,6 +75,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.13.0")
+    // @Preview and its renderer, for the atoms' previews in src/debug; never in a release.
+    debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is a stub in local unit tests; this is the real one.

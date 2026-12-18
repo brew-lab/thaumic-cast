@@ -1,0 +1,121 @@
+package com.thaumiccast.android.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import com.thaumiccast.android.ui.theme.DsGlyphs
+import com.thaumiccast.android.ui.theme.DsMotion
+import com.thaumiccast.android.ui.theme.DsShape
+import com.thaumiccast.android.ui.theme.DsSize
+import com.thaumiccast.android.ui.theme.DsSpace
+import com.thaumiccast.android.ui.theme.DsType
+import com.thaumiccast.android.ui.theme.Glyph
+import com.thaumiccast.android.ui.theme.LocalDsColors
+import com.thaumiccast.android.ui.theme.MorphShape
+import com.thaumiccast.android.ui.theme.animateDsColor
+import com.thaumiccast.android.ui.theme.animateShape
+import com.thaumiccast.android.ui.theme.controlSurface
+import com.thaumiccast.android.ui.theme.mixOklch
+import com.thaumiccast.android.ui.theme.rememberControlState
+
+/** Expand or collapse, as the state of a disclosure trigger that is [open]: TalkBack says which. */
+internal fun SemanticsPropertyReceiver.disclosure(open: Boolean, onOpen: (Boolean) -> Unit) {
+    if (open) {
+        collapse { onOpen(false).let { true } }
+    } else {
+        expand { onOpen(true).let { true } }
+    }
+}
+
+/**
+ * Disclosure md (M-disclosure): a quiet trigger, `--control-md` tall, holding a chevron that
+ * turns, the [label] in 600 and the [summary], which truncates first; open, the [content] shows
+ * `--space-3` below it, fading and growing over `--dur-change`.
+ */
+@Composable
+fun DsDisclosure(
+    label: String,
+    summary: String,
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val c = LocalDsColors.current
+    val source = remember { MutableInteractionSource() }
+    val state = rememberControlState(source)
+    val t by animateShape(state)
+    val fill by animateDsColor(mixOklch(c.onSurface, state.layer, Color.Transparent))
+    val turn by animateFloatAsState(
+        if (open) 180f else 0f,
+        tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects),
+        label = "chevron",
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = DsSize.controlMd)
+                .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
+                .clickable(source, indication = null, role = Role.Button) { onOpen(!open) }
+                .semantics { disclosure(open, onOpen) }
+                .padding(horizontal = DsSpace.s3),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
+        ) {
+            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconSm, Modifier.rotate(turn))
+            BasicText(
+                label,
+                style = body(DsType.text4Fixed, c.onSurface, strong = true),
+                maxLines = 1,
+            )
+            BasicText(
+                summary,
+                Modifier.weight(1f),
+                style = body(DsType.text2, c.onSurfaceVariant, tabular = true),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        AnimatedVisibility(
+            open,
+            enter = fadeIn(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)) +
+                expandVertically(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)),
+            exit = fadeOut(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)) +
+                shrinkVertically(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = DsSpace.s3),
+                verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
+            ) { content() }
+        }
+    }
+}

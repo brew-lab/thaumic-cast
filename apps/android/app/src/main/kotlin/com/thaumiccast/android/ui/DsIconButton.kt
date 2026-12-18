@@ -14,10 +14,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.ui.theme.ControlState
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
+import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
@@ -72,12 +74,29 @@ fun DsToggleIconButton(
     }
 }
 
+/** An IconButton's kind (A-iconbtn). There is no filled kind. */
+enum class IconButtonKind {
+    /** No fill: Dismiss, mute, Remove, Back. */
+    QUIET,
+
+    /** `--container-high` fill: Settings. */
+    TONAL,
+}
+
 /**
- * A-iconbtn, quiet kind at md, as a plain action (Remove): a `--control-sm` box with the
- * [glyph] at `--icon-md` in `--on-surface-variant` and no fill; [filled] draws a glyph packages/ui
- * fills. The state layer mixes the ink into the box; focus and press take the bevel. Its hit
- * area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label] as a button.
- * [ringGap] is what it sits on, which the gap of its focus ring shows.
+ * `--gap-target`: how far apart two controls sit so their hit areas, which reach `--hit-min`
+ * past a small box, never overlap (F-size): `max(--space-3, --hit-min - --control-xs)`.
+ */
+internal val gapTarget: Dp = maxOf(DsSpace.s3, DsSize.hitMin - DsSize.controlXs)
+
+/**
+ * A-iconbtn as a plain action (Remove, Settings): at md a `--control-sm` box with the [glyph] at
+ * `--icon-md`; at sm ([small], a notice's or the Toast's X) a `--control-xs` box with it at
+ * `--icon-sm` and the shorter bevel. Quiet has no fill and tonal ([kind]) `--container-high`;
+ * the ink is `--on-surface-variant`, or [onInk] where it sits on a notice or the Toast. [filled]
+ * draws a glyph packages/ui fills. The state layer mixes the ink into the box; focus and press
+ * take the bevel. Its hit area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label]
+ * as a button. [ringGap] is what it sits on, which the gap of its focus ring shows.
  */
 @Composable
 fun DsIconButton(
@@ -86,21 +105,27 @@ fun DsIconButton(
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
     filled: Boolean = false,
+    kind: IconButtonKind = IconButtonKind.QUIET,
+    small: Boolean = false,
+    onInk: Color? = null,
     ringGap: Color = LocalDsColors.current.surface,
 ) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
     val t by animateShape(state)
-    val fill by animateDsColor(mixOklch(c.onSurfaceVariant, state.layer, Color.Transparent))
+    val ink = onInk ?: c.onSurfaceVariant
+    val bg = if (kind == IconButtonKind.TONAL) c.containerHigh else Color.Transparent
+    val fill by animateDsColor(mixOklch(ink, state.layer, bg))
+    val bevel = if (small) DsShape.shapeBevelShort else DsShape.shapeBevel
     Box(
         modifier
-            .size(DsSize.controlSm)
-            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, ringGap, c.focus)
+            .size(if (small) DsSize.controlXs else DsSize.controlSm)
+            .controlSurface(MorphShape(DsShape.radiusControl, bevel, t), fill, state.focused, ringGap, c.focus)
             .clickable(source, indication = null, role = Role.Button, onClick = onPress)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Glyph(glyph, c.onSurfaceVariant, DsSize.iconMd, filled = filled)
+        Glyph(glyph, ink, if (small) DsSize.iconSm else DsSize.iconMd, filled = filled)
     }
 }

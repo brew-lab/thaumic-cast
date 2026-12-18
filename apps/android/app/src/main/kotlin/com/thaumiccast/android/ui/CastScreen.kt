@@ -163,10 +163,10 @@ private fun NoteLine(note: CastNote, words: Words, actions: CastActions, modifie
     ) {
         Note(noteText(note, words), noteWarning(note), Modifier.weight(1f))
         if (note is CastNote.Removed) {
-            // --gap-target apart (F-size): max(--space-3, --hit-min - --control-xs).
+            // --gap-target apart (F-size), so their hit areas never overlap.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(maxOf(DsSpace.s3, DsSize.hitMin - DsSize.controlXs)),
+                horizontalArrangement = Arrangement.spacedBy(gapTarget),
             ) {
                 DsButton(words.undo, { actions.undo(note) }, kind = ButtonKind.QUIET, small = true)
                 DsIconButton(DsGlyphs.x, words.dismiss, actions::dismiss)

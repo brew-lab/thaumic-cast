@@ -53,7 +53,7 @@ fun SettingsScreen(
         )
         DsCard(words.onboardingStepSpeakers) {
             HeadStart(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
-            Divider()
+            DsDivider()
             AddressField(added, lastTry, onAdd, onRemove)
         }
         DsCard(words.aboutSectionTitle) {
