@@ -1580,12 +1580,17 @@ impl SyncGroupManager {
             // then left alone as newer than the loss. Off the hand-on's path:
             // the lock may be held by a SOAP call to the lost speaker that
             // runs to its timeout, which the room taking over must not wait
-            // for.
+            // for. The stream is held weakly while it waits: a strong hold
+            // would keep a cast stopped meanwhile from ending, and one that
+            // has ended closes what is stuck on it itself.
             let sessions = Arc::clone(&self.sessions);
+            let stream = Arc::downgrade(&stream);
             let (stream_id, speaker_ip) = (stream_id.to_string(), speaker_ip.to_string());
             tokio::spawn(async move {
                 let _start = sessions.lock_speaker_start(&stream_id, &speaker_ip).await;
-                stream.end_deliveries_to(ip, found_lost);
+                if let Some(stream) = stream.upgrade() {
+                    stream.end_deliveries_to(ip, found_lost);
+                }
             });
         }
         if let Some(session) = self.sessions.get(stream_id, speaker_ip) {
