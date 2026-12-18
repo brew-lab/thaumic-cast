@@ -185,7 +185,7 @@ impl GenaEventProcessor {
                     if broadcast {
                         ""
                     } else {
-                        " (held back: switching segments)"
+                        " (held back: switching segments, or cut off)"
                     }
                 );
             }

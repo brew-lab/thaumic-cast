@@ -38,6 +38,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::error::SoapResult;
+use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::GroupRole;
 use crate::services::speaker_monitor::monitor::LeaderLossSignal;
 use crate::services::SpeakerMonitor;
@@ -140,7 +141,12 @@ impl StreamCoordinator {
             rooms.len()
         );
         self.sync_group
-            .hand_on_lost_cast(stream_id, leader_ip, &lost_rooms)
+            .hand_on_lost_cast(
+                stream_id,
+                leader_ip,
+                &lost_rooms,
+                SpeakerRemovalReason::SpeakerLost,
+            )
             .await
     }
 
