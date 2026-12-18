@@ -32,6 +32,9 @@ use serde::{Deserialize, Serialize};
 /// - `SpeakerLost`: The cast's leading speaker stopped answering while other
 ///   speakers did: another room took the cast on, or, with no room of the
 ///   cast left to take it, the cast ended
+/// - `NetworkLost`: The companion lost its network, and the cast's leading
+///   speaker, which starved meanwhile, could not be started again: the whole
+///   cast ended
 ///
 /// Wire strings are snake_case and are part of the client protocol: never
 /// rename an existing variant.
@@ -45,6 +48,7 @@ pub enum SpeakerRemovalReason {
     SpeakerTakenOver,
     ContinuationFailed,
     SpeakerLost,
+    NetworkLost,
 }
 
 /// Events broadcast to clients.
@@ -588,6 +592,7 @@ mod tests {
             "\"continuation_failed\""
         );
         assert_eq!(wire(SpeakerRemovalReason::SpeakerLost), "\"speaker_lost\"");
+        assert_eq!(wire(SpeakerRemovalReason::NetworkLost), "\"network_lost\"");
     }
 
     /// The latency event's shape is protocol, shared with the extension's

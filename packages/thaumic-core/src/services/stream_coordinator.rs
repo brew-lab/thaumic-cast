@@ -44,6 +44,7 @@ use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, JoinedRoom, SyncG
 use super::volume_router::VolumeRouter;
 
 mod continuation;
+mod cut_off;
 mod leader_loss;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -458,6 +459,9 @@ pub struct StreamCoordinator {
     sync_group: SyncGroupManager,
     /// Speakers being moved on from one PCM segment to the next.
     continuations: continuation::Continuations,
+    /// Cast leaders whose fetch closed part way, watched in case the
+    /// companion was cut off from them.
+    cut_offs: cut_off::CutOffs,
     /// Where a PCM handoff's watch runs, off the streaming runtime (see
     /// [`Self::set_control_runtime`]); the current runtime when unset.
     control_runtime: Option<tokio::runtime::Handle>,
@@ -509,6 +513,7 @@ impl StreamCoordinator {
             emitter,
             sync_group,
             continuations: continuation::Continuations::default(),
+            cut_offs: cut_off::CutOffs::default(),
             control_runtime: None,
             legacy_extras: Mutex::new(HashMap::new()),
             household_look: Mutex::new(None),

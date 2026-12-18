@@ -1600,15 +1600,16 @@ impl SyncGroupManager {
     }
 
     /// Acts on the cast `stream_id` whose leader at `leader_ip` is lost, with
-    /// `lost_rooms` the rooms following it found lost too.
+    /// `lost_rooms` the rooms following it found lost too, for `reason`
+    /// ([`SpeakerRemovalReason::SpeakerLost`] or
+    /// [`SpeakerRemovalReason::NetworkLost`]).
     ///
     /// The lost rooms that still follow it end first, as `playback_stopped`,
     /// so the cast is handed on only to a room not found lost. Then the
-    /// leader is removed with [`SpeakerRemovalReason::SpeakerLost`] (see
+    /// leader is removed with `reason` (see
     /// [`Self::stop_speaker_for_stream`]): the cast is handed on to a room
     /// that follows it then, or, with none left, it ends, the leader last,
-    /// so a client's last word on the cast is that its speaker stopped
-    /// answering. None of the lost speakers is sent anything; each is only
+    /// so a client's last word on the cast is `reason`. None of the lost speakers is sent anything; each is only
     /// forgotten here (see [`Self::end_speaker`]).
     ///
     /// Under the regroup lock. A cast whose leader is no longer `leader_ip`
@@ -1621,6 +1622,7 @@ impl SyncGroupManager {
         stream_id: &str,
         leader_ip: &str,
         lost_rooms: &[String],
+        reason: SpeakerRemovalReason,
     ) -> Vec<String> {
         let _regroup = self.lock_regroup().await;
         let leads = self
@@ -1645,9 +1647,8 @@ impl SyncGroupManager {
         if !ended.is_empty() {
             self.schedule_topology_refresh();
         }
-        let reason = Some(SpeakerRemovalReason::SpeakerLost);
         ended.extend(
-            self.stop_speaker_for_stream_locked(stream_id, leader_ip, reason)
+            self.stop_speaker_for_stream_locked(stream_id, leader_ip, Some(reason))
                 .await,
         );
         ended
@@ -1804,7 +1805,8 @@ impl SyncGroupManager {
     ///   falls back to full teardown if promotion fails.
     /// - **Coordinator without slaves**: tears down the coordinator.
     ///
-    /// With [`SpeakerRemovalReason::SpeakerLost`] the speaker is known not to
+    /// With [`SpeakerRemovalReason::SpeakerLost`] or
+    /// [`SpeakerRemovalReason::NetworkLost`] the speaker is known not to
     /// answer: it is sent nothing at all, and only forgotten here. One that
     /// still leads other rooms of the cast is handed on; one that leads none
     /// any more ends the cast, and a room following it is left as it is.
@@ -1842,7 +1844,10 @@ impl SyncGroupManager {
                 .sessions
                 .get_slaves_for_coordinator(stream_id, speaker_ip)
                 .is_empty();
-        let lost = reason == Some(SpeakerRemovalReason::SpeakerLost);
+        let lost = matches!(
+            reason,
+            Some(SpeakerRemovalReason::SpeakerLost | SpeakerRemovalReason::NetworkLost)
+        );
         if lost && !has_slaves {
             if session.role != GroupRole::Coordinator {
                 return Vec::new();
