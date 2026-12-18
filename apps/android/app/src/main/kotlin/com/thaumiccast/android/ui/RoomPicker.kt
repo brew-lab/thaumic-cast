@@ -1,6 +1,5 @@
 package com.thaumiccast.android.ui
 
-import android.icu.text.ListFormatter
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -32,6 +32,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
@@ -122,7 +123,7 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean
     val words = words()
     val start = startWords(room, limit)
     val grouped = room.groupedWith.takeIf { it.isNotEmpty() }
-        ?.let { words.roomGroupedWith(names = ListFormatter.getInstance().format(it)) }
+        ?.let { words.roomGroupedWith(names = listOfNames(it, LocalLocale.current.platformLocale)) }
     val badge = if (room.playing) words.speakerAvailabilityInUse else null
     val sub = start.sub
     val hasSub = grouped != null || badge != null || sub != null

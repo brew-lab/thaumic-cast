@@ -1,5 +1,7 @@
 package com.thaumiccast.android.rooms
 
+import android.icu.text.ListFormatter
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,6 +26,13 @@ data class Room(
     val fixed: Boolean = false,
     val playing: Boolean = false,
 )
+
+/**
+ * [names] as one list in [locale]'s words, for display and speech: "Kitchen and Office" in
+ * English, "Kitchen y Office" in Spanish. The screens pass Compose's locale, the services their
+ * resources', so the list follows the app's language rather than the process default.
+ */
+fun listOfNames(names: List<String>, locale: Locale): String = ListFormatter.getInstance(locale).format(names)
 
 /**
  * The per-IP maps a room's row needs, as core sends them in `INITIAL_STATE` and its Sonos

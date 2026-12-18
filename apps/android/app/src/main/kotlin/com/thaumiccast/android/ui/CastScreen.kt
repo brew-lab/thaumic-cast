@@ -1,6 +1,5 @@
 package com.thaumiccast.android.ui
 
-import android.icu.text.ListFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +27,7 @@ import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.leavingRooms
+import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -34,6 +35,7 @@ import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
+import java.util.Locale
 
 /** What the screen does when touched, beyond the live cast's volume group. */
 interface CastActions : GroupActions {
@@ -123,7 +125,8 @@ fun CastScreen(
     val words = words()
     val present = rooms.filter { it.id in chosen }
     val picker = pickerState(networkAllowed, problem, rooms.size)
-    val named = ListFormatter.getInstance().format((cast.rooms + cast.joining).map { it.name })
+    val locale = LocalLocale.current.platformLocale
+    val named = listOfNames((cast.rooms + cast.joining).map { it.name }, locale)
     val ended = cast.problem.takeIf { !cast.live }
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
     val toast: (@Composable () -> Unit)? = when {
@@ -157,7 +160,7 @@ fun CastScreen(
                     line = when {
                         picker != PickerState.READY -> null
                         present.isEmpty() -> words.errorNoSpeakersSelected
-                        else -> leavingLine(present.map { it.id }, rooms, words)
+                        else -> leavingLine(present.map { it.id }, rooms, words, locale)
                     },
                     failure = ended?.takeUnless(::endsInToast),
                     onDismiss = actions::dismissEnded,
@@ -234,12 +237,12 @@ private fun LiveCast(
 private fun RoomLine(note: CastNote, words: Words, actions: CastActions) {
     val tone = noteTone(note)
     val text = (note as? CastNote.Left)?.let { leftText(it.reason, words) }
-    DsNoticeLine(tone, noteLead(note, words), text = text, onDismiss = { actions.dismissNote(note) }, urgent = tone == Tone.DANGER)
+    DsNoticeLine(tone, noteLead(note, words, LocalLocale.current.platformLocale), text = text, onDismiss = { actions.dismissNote(note) }, urgent = tone == Tone.DANGER)
 }
 
 /** The lead of the line about [note]: "Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast". */
-private fun noteLead(note: CastNote, words: Words): String = when (note) {
-    is CastNote.JoinFailed -> words.roomJoinFailed(name = ListFormatter.getInstance().format(note.rooms.map { it.name }))
+private fun noteLead(note: CastNote, words: Words, locale: Locale): String = when (note) {
+    is CastNote.JoinFailed -> words.roomJoinFailed(name = listOfNames(note.rooms.map { it.name }, locale))
     is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
     is CastNote.Left -> words.roomLeftCast(name = note.room.name)
     is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
@@ -384,10 +387,10 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
  * `cast_leaves_group`): which of the rooms with ids [chosen] leave a Sonos group they share with
  * rooms not chosen, until the cast stops; null when none do.
  */
-internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words): String? {
+internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words, locale: Locale): String? {
     val leaving = leavingRooms(chosen, rooms)
     if (leaving.isEmpty()) return null
-    val names = ListFormatter.getInstance().format(leaving.map { it.name })
+    val names = listOfNames(leaving.map { it.name }, locale)
     return words.castLeavesGroup(count = leaving.size, name = leaving.first().name, names = names)
 }
 
