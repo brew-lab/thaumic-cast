@@ -92,10 +92,10 @@ fun Page(
                 onBack?.let {
                     // The chevron points back, so it mirrors under right-to-left text.
                     val mirror = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-                    DsIconButton(DsGlyphs.chevronStart, words.onboardingBack, it, Modifier.scale(mirror, 1f), ringGap = ground)
+                    DsIconButton(DsGlyphs.chevronStart, words.onboardingBack, it, Modifier.scale(mirror, 1f), header = true, ringGap = ground)
                 }
                 Heading(title, DsType.text6, Modifier.weight(1f), live)
-                onSettings?.let { DsIconButton(DsGlyphs.settings, words.settingsTitle, it, kind = IconButtonKind.TONAL, ringGap = ground) }
+                onSettings?.let { DsIconButton(DsGlyphs.settings, words.settingsTitle, it, kind = IconButtonKind.TONAL, header = true, ringGap = ground) }
             }
             content()
         }
