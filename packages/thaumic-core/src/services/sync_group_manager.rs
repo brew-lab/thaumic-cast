@@ -1577,15 +1577,16 @@ impl SyncGroupManager {
             // Under its start lock, so a start of this stream on it that is
             // under way (the speaker back, started again by an older client,
             // which takes no regroup lock) finishes first, and its fetch is
-            // then left alone as newer than the loss. Every holder of a start
-            // lock takes the regroup lock either before it or not at all, and
-            // no caller of this holds this speaker's, so taking it here, under
-            // the regroup lock, cannot deadlock.
-            let _start = self
-                .sessions
-                .lock_speaker_start(stream_id, speaker_ip)
-                .await;
-            stream.end_deliveries_to(ip, found_lost);
+            // then left alone as newer than the loss. Off the hand-on's path:
+            // the lock may be held by a SOAP call to the lost speaker that
+            // runs to its timeout, which the room taking over must not wait
+            // for.
+            let sessions = Arc::clone(&self.sessions);
+            let (stream_id, speaker_ip) = (stream_id.to_string(), speaker_ip.to_string());
+            tokio::spawn(async move {
+                let _start = sessions.lock_speaker_start(&stream_id, &speaker_ip).await;
+                stream.end_deliveries_to(ip, found_lost);
+            });
         }
         if let Some(session) = self.sessions.get(stream_id, speaker_ip) {
             self.stop_if_it_comes_back(stream_id, speaker_ip, session.stream_url);
