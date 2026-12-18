@@ -10,6 +10,7 @@ describe('autoStopMessageKey', () => {
   it('should use the cast-ended wording when the last speaker left', () => {
     expect(autoStopMessageKey('speaker_stopped', false)).toBe('auto_stop_speaker_stopped');
     expect(autoStopMessageKey('stream_ended', false)).toBe('auto_stop_stream_ended');
+    expect(autoStopMessageKey('network_lost', false)).toBe('auto_stop_network_lost');
   });
 
   it('should use the carries-on wording when other speakers remain', () => {
