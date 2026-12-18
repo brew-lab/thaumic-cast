@@ -724,6 +724,13 @@ impl StreamCoordinator {
         self.sessions.insert(session);
     }
 
+    /// Ends the session of `speaker_ip` in `stream_id` with nothing sent to
+    /// the speaker, as a removal that holds no lock the caller holds would.
+    #[cfg(test)]
+    pub(crate) fn remove_test_session(&self, stream_id: &str, speaker_ip: &str) {
+        self.sessions.remove(stream_id, speaker_ip);
+    }
+
     /// Creates a new audio stream with the specified output codec.
     ///
     /// # Arguments

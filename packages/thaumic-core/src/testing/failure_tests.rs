@@ -15,14 +15,14 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::events::StreamEvent;
+use crate::events::{SpeakerRemovalReason, StreamEvent};
 use crate::sonos::retry::{run_abandonable, with_retry};
 use crate::sonos::services::SonosService;
 use crate::sonos::soap::{soap_request, SoapError};
 use crate::sonos::types::TransportState;
 use crate::sonos::zone_groups::get_zone_group_state;
 
-use super::fake_sonos::Failure;
+use super::fake_sonos::{Failure, FakeSonosSystem};
 use super::harness::{within, TestSystem};
 
 /// AVTransport SOAP actions the speaker at `ip` received at or after `seq`.
@@ -556,15 +556,6 @@ async fn an_abandoned_grouped_start_joins_no_further_room() {
     .await;
 }
 
-/// How many times the speaker at `ip` was told to join a group.
-fn join_attempts(sys: &TestSystem, ip: &str) -> usize {
-    sys.fake
-        .calls()
-        .iter()
-        .filter(|call| call.sets_uri_starting_with(ip, "x-rincon:"))
-        .count()
-}
-
 /// Records `leader_ip` as reporting PLAYING `delay` after `room_ip` is first
 /// told to join a group, as a leader's GENA NOTIFY would.
 fn play_after_first_join(sys: &TestSystem, leader_ip: &str, room_ip: &str, delay: Duration) {
@@ -602,7 +593,7 @@ async fn a_join_refused_with_1001_is_tried_once_more_when_the_leader_plays() {
         let elapsed = started.elapsed();
 
         assert!(results.iter().all(|result| result.success), "{results:?}");
-        assert_eq!(join_attempts(&sys, &office), 2);
+        assert_eq!(joins_since(&sys, 0, &office), 2);
         assert!(sys.session(&stream, "Office").is_some());
         assert!(
             elapsed < Duration::from_millis(2500),
@@ -649,7 +640,7 @@ async fn a_join_refused_with_1001_twice_fails() {
                 .is_some_and(|error| error.contains("1001")),
             "{results:?}"
         );
-        assert_eq!(join_attempts(&sys, &office), 2);
+        assert_eq!(joins_since(&sys, 0, &office), 2);
         assert!(sys.session(&stream, "Office").is_none());
         assert!(sys.session(&stream, "Kitchen").is_some());
         assert!(
@@ -696,7 +687,7 @@ async fn a_join_refused_with_1001_is_not_retried_once_abandoned() {
             sys.outcome(&results),
             [("Kitchen".to_string(), true), ("Office".to_string(), false)]
         );
-        assert_eq!(join_attempts(&sys, &office), 1);
+        assert_eq!(joins_since(&sys, 0, &office), 1);
         assert!(sys.session(&stream, "Office").is_none());
         assert!(
             elapsed < Duration::from_secs(2),
@@ -733,11 +724,156 @@ async fn a_join_refused_with_1001_waits_for_a_playing_heard_since() {
         let elapsed = started.elapsed();
 
         assert!(results.iter().all(|result| result.success), "{results:?}");
-        assert_eq!(join_attempts(&sys, &office), 2);
+        assert_eq!(joins_since(&sys, 0, &office), 2);
         assert!(
             elapsed >= fresh && elapsed < Duration::from_millis(2500),
             "the retry waits for the PLAYING heard since the join, not the old one \
              or the whole cap: took {elapsed:?}"
+        );
+    })
+    .await;
+}
+
+/// Casts to Office, Kitchen and Bedroom, then makes the next group join of
+/// Kitchen and Bedroom fail with fault 1001. Removing Office, the leader,
+/// promotes one of them, which is never told to join, and re-points the
+/// other to it. Returns the system, the stream and the two followers.
+async fn cast_with_refused_repoints() -> (TestSystem, String, [String; 2]) {
+    let sys = TestSystem::builder()
+        .speakers(["Office", "Kitchen", "Bedroom"])
+        .build()
+        .await;
+    let stream = sys.new_stream();
+    let results = sys
+        .start_rooms(&stream, &["Office", "Kitchen", "Bedroom"], None)
+        .await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    let followers = [sys.ip("Kitchen"), sys.ip("Bedroom")];
+    for ip in &followers {
+        sys.fake.fail_joins(ip, Failure::FaultOnce(1001));
+    }
+    (sys, stream, followers)
+}
+
+/// Waits for the first group join one of `followers` is sent at or after
+/// `from`, and returns the promoted and the re-pointed follower's addresses.
+async fn first_repoint(
+    fake: &FakeSonosSystem,
+    from: usize,
+    followers: &[String; 2],
+) -> (String, String) {
+    let call = fake
+        .wait_for_call(from, |call| {
+            followers
+                .iter()
+                .any(|ip| call.sets_uri_starting_with(ip, "x-rincon:"))
+        })
+        .await;
+    let promoted = followers.iter().find(|ip| **ip != call.speaker_ip).unwrap();
+    (promoted.clone(), call.speaker_ip)
+}
+
+/// Removes the room at `ip` from `stream` and says how long it took.
+async fn timed_removal(sys: &TestSystem, stream: &str, ip: &str) -> Duration {
+    let started = std::time::Instant::now();
+    sys.coordinator()
+        .stop_playback_speaker(stream, ip, Some(SpeakerRemovalReason::UserRemoved))
+        .await;
+    started.elapsed()
+}
+
+/// How many times the speaker at `ip` was told to join a group at or after
+/// `from`.
+fn joins_since(sys: &TestSystem, from: usize, ip: &str) -> usize {
+    sys.fake
+        .calls_since(from)
+        .iter()
+        .filter(|call| call.sets_uri_starting_with(ip, "x-rincon:"))
+        .count()
+}
+
+/// Proves: a room that refuses to follow the room promoted to lead a cast
+/// with fault 1001 is told once more when the new leader plays, and follows
+/// it. A device test saw a room re-pointed just after its new leader was
+/// told to play refused with 1001, then left out of the cast.
+#[tokio::test]
+async fn a_repoint_refused_with_1001_is_tried_once_more_when_the_new_leader_plays() {
+    within("re-point refused once", async {
+        let (sys, stream, followers) = cast_with_refused_repoints().await;
+        let from = sys.fake.next_seq();
+        let fake = sys.fake.clone();
+        let state = sys.services.sonos_state.clone();
+        let watching = tokio::spawn(async move {
+            let (promoted, repointed) = first_repoint(&fake, from, &followers).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            state.record_transport_state(&promoted, TransportState::Playing);
+            (promoted, repointed)
+        });
+
+        let elapsed = timed_removal(&sys, &stream, &sys.ip("Office")).await;
+        let (promoted, repointed) = watching.await.unwrap();
+
+        assert_eq!(joins_since(&sys, from, &promoted), 0);
+        assert_eq!(
+            joins_since(&sys, from, &repointed),
+            2,
+            "{}",
+            sys.fake.format_log()
+        );
+        let session = sys
+            .sessions()
+            .into_iter()
+            .find(|s| s.stream_id == stream && s.speaker_ip == repointed)
+            .expect("the re-pointed room stays in the cast");
+        assert_eq!(session.coordinator_ip.as_deref(), Some(promoted.as_str()));
+        assert_eq!(
+            sys.fake
+                .coordinator_name_of(&sys.fake.speaker_at(&repointed).name),
+            sys.fake.speaker_at(&promoted).name,
+            "{}",
+            sys.fake.format_log()
+        );
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "the retry waits for the new leader to play, not the whole cap: took {elapsed:?}"
+        );
+    })
+    .await;
+}
+
+/// Proves: a room whose session ends while it waits to be told once more to
+/// follow a new leader is not told again, and the wait ends with it.
+#[tokio::test]
+async fn a_repoint_refused_with_1001_is_not_retried_once_the_room_has_left() {
+    within("re-point refused then left", async {
+        let (sys, stream, followers) = cast_with_refused_repoints().await;
+        let from = sys.fake.next_seq();
+        let fake = sys.fake.clone();
+        let coordinator = sys.coordinator().clone();
+        let leaving = stream.clone();
+        let watching = tokio::spawn(async move {
+            let (_, repointed) = first_repoint(&fake, from, &followers).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            coordinator.remove_test_session(&leaving, &repointed);
+            repointed
+        });
+
+        let elapsed = timed_removal(&sys, &stream, &sys.ip("Office")).await;
+        let repointed = watching.await.unwrap();
+
+        assert_eq!(
+            joins_since(&sys, from, &repointed),
+            1,
+            "{}",
+            sys.fake.format_log()
+        );
+        assert!(sys
+            .sessions()
+            .iter()
+            .all(|s| !(s.stream_id == stream && s.speaker_ip == repointed)));
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "the wait ends when the room leaves the cast: took {elapsed:?}"
         );
     })
     .await;
