@@ -23,6 +23,7 @@ import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.leavingRooms
@@ -200,14 +201,14 @@ private fun LiveCast(
 
 /**
  * The NoticeLine about a room of the live cast ([noteTone]), with its X, as the popup's tile note
- * and row lines: its lead names the room and what became of it. Why a room left is not said: the
- * popup keeps that behind Details, and a reason inline made a box of up to three lines that
- * stayed for the rest of the cast. A failure is said at once.
+ * and row lines: its lead names the room and what became of it, and the text after a room left
+ * says why, as the tile note with Details open. A failure is said at once.
  */
 @Composable
 private fun RoomLine(note: CastNote, words: Words, actions: CastActions) {
     val tone = noteTone(note)
-    DsNoticeLine(tone, noteLead(note, words), onDismiss = { actions.dismissNote(note) }, urgent = tone == Tone.DANGER)
+    val text = (note as? CastNote.Left)?.let { leftText(it.reason, words) }
+    DsNoticeLine(tone, noteLead(note, words), text = text, onDismiss = { actions.dismissNote(note) }, urgent = tone == Tone.DANGER)
 }
 
 /** The lead of the line about [note]: "Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast". */
@@ -216,6 +217,20 @@ private fun noteLead(note: CastNote, words: Words): String = when (note) {
     is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
     is CastNote.Left -> words.roomLeftCast(name = note.room.name)
     is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
+}
+
+/**
+ * Why a room left, under the lead that names it: the extension's `speaker_removed_<reason>` less
+ * the room's name and "The cast carries on without it", which the lead already says. Null for
+ * [LeftReason.OTHER], whose extension words name the extension.
+ */
+private fun leftText(reason: LeftReason, words: Words): String? = when (reason) {
+    LeftReason.SOURCE_CHANGED -> words.roomLeftSourceChanged
+    LeftReason.SPEAKER_STOPPED -> words.roomLeftSpeakerStopped
+    LeftReason.TAKEN_OVER -> words.roomLeftSpeakerTakenOver
+    LeftReason.CONTINUATION_FAILED -> words.roomLeftContinuationFailed
+    LeftReason.LOST -> words.roomLeftSpeakerLost
+    LeftReason.OTHER -> null
 }
 
 /**
@@ -315,7 +330,12 @@ private fun waitOf(picker: PickerState, problem: ConnectionProblem?, words: Word
     PickerState.OFFLINE -> PickerWait(EmptyKind.OFFLINE, words.roomsWaiting)
 }
 
-/** Why a cast that played ended ([problem]), naming its rooms, [named]: the Toast's second sentence. */
+/**
+ * Why a cast that played ended ([problem]), naming its rooms, [named]: the Toast's second sentence.
+ * A room's own reason (a source change, another cast, no answer, the Wi-Fi) ends a cast only in
+ * its last room, so [named] is one room there, as the popup names the one speaker; only
+ * [CastProblem.ROOM_STOPPED] (core ending the stream) names several, and its words fit both.
+ */
 private fun endedText(problem: CastProblem, named: String, words: Words): String = when (problem) {
     CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
     CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)

@@ -167,6 +167,16 @@ class Words(private val res: Resources) {
     fun castRoomStopped(name: String): String = res.getString(R.string.cast_room_stopped, name)
     /** `cast_network_lost`: "This phone lost its Wi-Fi, and {{name}} could not be started again. Cast again.". */
     fun castNetworkLost(name: String): String = res.getString(R.string.cast_network_lost, name)
+    /** `room_left_source_changed`: "It started playing something else, and it only plays one thing at a time.". */
+    val roomLeftSourceChanged: String get() = res.getString(R.string.room_left_source_changed)
+    /** `room_left_speaker_stopped`: "It reported that it had stopped, and was taken at its word.". */
+    val roomLeftSpeakerStopped: String get() = res.getString(R.string.room_left_speaker_stopped)
+    /** `room_left_speaker_taken_over`: "Another cast was started on it, and the newer one gets it.". */
+    val roomLeftSpeakerTakenOver: String get() = res.getString(R.string.room_left_speaker_taken_over)
+    /** `room_left_continuation_failed`: "It reached the end of one stretch of the cast and did not take up the next.". */
+    val roomLeftContinuationFailed: String get() = res.getString(R.string.room_left_continuation_failed)
+    /** `room_left_speaker_lost`: "It stopped answering, and another room of the cast took the lead.". */
+    val roomLeftSpeakerLost: String get() = res.getString(R.string.room_left_speaker_lost)
     /** `settings_casting`: "Casting". */
     val settingsCasting: String get() = res.getString(R.string.settings_casting)
     /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */

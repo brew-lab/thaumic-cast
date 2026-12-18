@@ -77,10 +77,12 @@ class CastScreenRulesTest {
     }
 
     @Test
-    fun `a room that did not join or still plays is danger, and one that left is news whatever the reason`() {
+    fun `a room that did not join or still plays is danger, one gone unasked a warning, and the rest news`() {
         assertEquals(Tone.DANGER, noteTone(CastNote.JoinFailed(listOf(kitchen))))
         assertEquals(Tone.DANGER, noteTone(CastNote.StillPlaying(kitchen)))
-        for (reason in LeftReason.entries) assertEquals(Tone.INFO, noteTone(CastNote.Left(kitchen, reason)))
+        val warned = LeftReason.entries.filter { noteTone(CastNote.Left(kitchen, it)) == Tone.WARNING }
+        assertEquals(listOf(LeftReason.SPEAKER_STOPPED, LeftReason.LOST), warned)
+        for (reason in LeftReason.entries - warned) assertEquals(Tone.INFO, noteTone(CastNote.Left(kitchen, reason)))
         assertEquals(Tone.INFO, noteTone(CastNote.Removed(kitchen, null)))
     }
 }
