@@ -3,10 +3,6 @@
 <resources>
     <!-- The ground token, dark. -->
     <color name="ds_ground">#FF0D0913</color>
-    <!-- The primary token, dark: the launcher icon's background. -->
-    <color name="ds_primary">#FFC699F8</color>
-    <!-- The on-primary token, dark: the launcher icon's mark. -->
-    <color name="ds_on_primary">#FF2B0C44</color>
     <!-- Light system bar icons on the dark ground. -->
     <bool name="ds_light_bars">false</bool>
 </resources>

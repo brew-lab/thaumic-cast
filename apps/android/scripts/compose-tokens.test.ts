@@ -70,13 +70,15 @@ describe('colours', () => {
 });
 
 describe('outputs', () => {
-  it('should write the window and launcher colours for each theme', () => {
+  it('should write the window colours for each theme and one launcher icon pair', () => {
     const light = colorsXml('light');
     const dark = colorsXml('dark');
-    for (const name of ['ds_ground', 'ds_primary', 'ds_on_primary']) {
-      expect(light).toContain(`<color name="${name}">#`);
-      expect(dark).toContain(`<color name="${name}">#`);
-    }
+    expect(light).toContain('<color name="ds_ground">#');
+    expect(dark).toContain('<color name="ds_ground">#');
+    // The launcher icon does not follow the theme: its colours are in the default file only.
+    expect(light).toContain('<color name="ds_icon_tile">#FF4B1D6B</color>');
+    expect(light).toContain('<color name="ds_icon_mark">#FFE7D5FF</color>');
+    expect(dark).not.toContain('ds_icon_');
     expect(light).toContain('<bool name="ds_light_bars">true</bool>');
     expect(dark).toContain('<bool name="ds_light_bars">false</bool>');
   });

@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The macOS app icon's tile, as Android also sets every app icon on one (DESIGN.md §11 call
+     95): the mark in purple-90 on brand-ink, the same in light and dark. Themed icons
+     (Android 13+) draw the monochrome layer, the mark's shape, in the wallpaper's colours. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ds_primary" />
+    <background android:drawable="@color/ds_icon_tile" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
     <monochrome android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>

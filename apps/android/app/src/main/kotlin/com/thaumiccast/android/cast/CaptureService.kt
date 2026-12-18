@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.icu.text.ListFormatter
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -454,7 +455,10 @@ class CaptureService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .addAction(Notification.Action.Builder(null, words.stopCast, stop).build())
+            // Android 10 to 12 draw an action's icon in the media card's compact view, so Stop needs
+            // one (the media session's square); the small icon is the white mark, as status bar
+            // icons are alpha only.
+            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stop), words.stopCast, stop).build())
             .apply {
                 media?.let {
                     setStyle(Notification.MediaStyle().setMediaSession(it.token).setShowActionsInCompactView(0))

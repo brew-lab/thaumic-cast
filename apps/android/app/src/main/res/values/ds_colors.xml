@@ -3,10 +3,10 @@
 <resources>
     <!-- The ground token, light. -->
     <color name="ds_ground">#FFEFE8F5</color>
-    <!-- The primary token, light: the launcher icon's background. -->
-    <color name="ds_primary">#FF6D20A8</color>
-    <!-- The on-primary token, light: the launcher icon's mark. -->
-    <color name="ds_on_primary">#FFFFFFFF</color>
+    <!-- The launcher icon's tile, the brand-ink token, in either theme. -->
+    <color name="ds_icon_tile">#FF4B1D6B</color>
+    <!-- The launcher icon's mark, the purple ladder at 90, in either theme. -->
+    <color name="ds_icon_mark">#FFE7D5FF</color>
     <!-- Dark system bar icons on the light ground. -->
     <bool name="ds_light_bars">true</bool>
 </resources>
