@@ -128,7 +128,9 @@ fun buttonPaint(
  * state layer mixes the ink into the fill; focus and press take the bevel, as every control does
  * ([rememberControlState]). Disabled ([enabled] false), the fill is `--on-surface` at
  * `--disabled-fill` (none for quiet and outline), the ink `--on-surface` at `--disabled-ink`,
- * and nothing reacts. The colours are [buttonPaint]'s.
+ * and nothing reacts. The colours are [buttonPaint]'s. A change of words, glyph or status takes
+ * turns and eases the Button's width ([Turns], A-button "Changing state"); a full-width Button
+ * keeps its width, and the line it sits on never moves.
  *
  * @param filledGlyph draws a [glyph] packages/ui fills, such as Stop's square.
  * @param danger tonal danger is Stop (with [DsGlyphs.stop]); filled danger is Stop all.
@@ -190,12 +192,16 @@ fun DsButton(
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (status) {
-            ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }
-            ButtonStatus.FAILED -> Glyph(DsGlyphs.danger, leadInk, iconSize)
-            ButtonStatus.IDLE -> glyph?.let { Glyph(it, leadInk, iconSize, filled = filledGlyph) }
+        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center, clip = true) { face ->
+            Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s2), verticalAlignment = Alignment.CenterVertically) {
+                when (face.status) {
+                    ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }
+                    ButtonStatus.FAILED -> Glyph(DsGlyphs.danger, leadInk, iconSize)
+                    ButtonStatus.IDLE -> face.glyph?.let { Glyph(it, leadInk, iconSize, filled = filledGlyph) }
+                }
+                BasicText(face.label, style = body(if (small) DsType.text3 else DsType.text4Fixed, ink, strong = true))
+            }
         }
-        BasicText(label, style = body(if (small) DsType.text3 else DsType.text4Fixed, ink, strong = true))
         expanded?.let { open ->
             val turn by animateFloatAsState(
                 if (open) 180f else 0f,
@@ -206,6 +212,9 @@ fun DsButton(
         }
     }
 }
+
+/** What a Button shows in its start slot and words: what it takes turns between. */
+internal data class ButtonFace(val label: String, val status: ButtonStatus, val glyph: List<String>?)
 
 /**
  * Reaches back by [pull] at the start (`--btn-pull`): measured [pull] wider than its slot and
