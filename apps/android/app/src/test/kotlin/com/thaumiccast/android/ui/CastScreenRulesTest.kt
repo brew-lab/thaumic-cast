@@ -88,9 +88,9 @@ class CastScreenRulesTest {
     }
 
     @Test
-    fun `the title says Casting once a room plays, and Cast to before`() {
-        assertFalse(titleLive(CastPhase.IDLE))
-        assertFalse(titleLive(CastPhase.STARTING))
-        assertTrue(titleLive(CastPhase.PLAYING))
+    fun `a starting cast keeps the picker with Cast busy, and the live card waits for a room to play`() {
+        assertEquals(CastView.PICKER, castView(CastPhase.IDLE))
+        assertEquals(CastView.STARTING, castView(CastPhase.STARTING))
+        assertEquals(CastView.LIVE, castView(CastPhase.PLAYING))
     }
 }

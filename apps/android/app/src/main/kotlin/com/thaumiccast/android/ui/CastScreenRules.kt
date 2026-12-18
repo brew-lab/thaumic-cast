@@ -99,9 +99,26 @@ internal fun noteTone(note: CastNote): Tone = when (note) {
     is CastNote.Removed -> Tone.INFO
 }
 
+/** What the main screen shows for a cast's phase ([castView]). */
+internal enum class CastView {
+    /** No cast: the room picker, Cast at rest, and "Cast to". */
+    PICKER,
+
+    /** A cast starts: still the picker and "Cast to", with Cast busy ("Starting…"). */
+    STARTING,
+
+    /** A room plays: the live card (Stop, volume, rooms), and "Casting" in the live gradient. */
+    LIVE,
+}
+
 /**
- * Whether the main screen's title says "Casting", in the live gradient, rather than "Cast to":
- * once a room plays, as the extension heads its casts "Casting now" only once there is one.
- * Starting keeps "Cast to", since nothing plays yet and the start may still fail.
+ * What the main screen shows in [phase]. Nothing moves while a cast starts: "Starting…" is Cast's
+ * busy state in the bar, as the popup's Cast takes its `busyLabel` (DESIGN.md F-shift), and the
+ * live card and "Casting" arrive together once a room plays, as the extension heads its casts
+ * "Casting now" only once there is one. The start may still fail, so the picker stays till then.
  */
-internal fun titleLive(phase: CastPhase): Boolean = phase == CastPhase.PLAYING
+internal fun castView(phase: CastPhase): CastView = when (phase) {
+    CastPhase.IDLE -> CastView.PICKER
+    CastPhase.STARTING -> CastView.STARTING
+    CastPhase.PLAYING -> CastView.LIVE
+}
