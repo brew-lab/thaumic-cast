@@ -2,6 +2,7 @@ package com.thaumiccast.android.ui
 
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastProblem
+import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 
 /** What the room picker shows (packages/ui RoomPicker `state`). */
@@ -88,8 +89,11 @@ internal fun endsInToast(problem: CastProblem): Boolean =
 
 /**
  * The tone of the line about a room of the live cast: danger for a room that did not join or
- * still plays (the popup's row line and "Still playing" Badge), else info, as the popup's tile
- * note is for a room that left, whatever the reason.
+ * still plays (the popup's row line and "Still playing" Badge), warning for one that went
+ * without anyone asking (it stopped, or stopped answering), else info, as the popup's tile note.
  */
-internal fun noteTone(note: CastNote): Tone =
-    if (note is CastNote.JoinFailed || note is CastNote.StillPlaying) Tone.DANGER else Tone.INFO
+internal fun noteTone(note: CastNote): Tone = when (note) {
+    is CastNote.JoinFailed, is CastNote.StillPlaying -> Tone.DANGER
+    is CastNote.Left -> if (note.reason == LeftReason.LOST || note.reason == LeftReason.SPEAKER_STOPPED) Tone.WARNING else Tone.INFO
+    is CastNote.Removed -> Tone.INFO
+}

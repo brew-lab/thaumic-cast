@@ -45,8 +45,8 @@ enum class CastProblem {
 }
 
 /**
- * Why a room left a cast that carries on without it: core's `playbackStopped` reason. The
- * screen says only that the room left, as the popup's tile note does until Details is opened.
+ * Why a room left a cast that carries on without it: core's `playbackStopped` reason, which the
+ * screen says under "Kitchen left this cast", as the popup's tile note does with Details open.
  */
 enum class LeftReason {
     /** It started playing something else (`source_changed`). */
