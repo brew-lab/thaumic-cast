@@ -52,7 +52,7 @@ fun DsTextField(
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val style = body(DsType.text3, c.onSurface, tabular = true)
+    val style = body(DsType.text4Fixed, c.onSurface, tabular = true)
     val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, 0f)
     val (width, edge) = when {
         error != null -> DsShape.lineBold to c.dangerInk
@@ -90,7 +90,7 @@ fun DsTextField(
     )
 }
 
-/** The name over a field or a list. */
+/** The name over a field or a list, at the desktop density's `--text-4-fixed` (M-field). */
 @Composable
 internal fun FieldName(text: String) =
-    BasicText(text, style = body(DsType.text3, LocalDsColors.current.onSurface, strong = true))
+    BasicText(text, style = body(DsType.text4Fixed, LocalDsColors.current.onSurface, strong = true))

@@ -28,6 +28,7 @@ import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
+import com.thaumiccast.android.ui.theme.DsTextStep
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
@@ -47,7 +48,8 @@ class NoticeAction(val label: String, val onClick: () -> Unit)
 /**
  * A message bigger than a line (DESIGN.md M-notice): the [tone]'s glyph, the [lead] in 600 and
  * the [text] in 400, on the tone's container at `--radius-notice`. The tone is the container, the
- * glyph and the lead's words together, never colour alone. Under 25rem of its own width the
+ * glyph and the lead's words together, never colour alone. It takes the desktop density's
+ * padding, `--icon-md` glyph and `--text-4-fixed` words. Under 25rem of its own width the
  * [action] goes under the words; from 25rem it sits beside them. The X ([onDismiss]) is only for
  * a dismiss with no consequence (P-x): a danger notice that blocks has none. Its action and X
  * take the on-container ink, and the fill as their ring gap.
@@ -70,7 +72,7 @@ fun DsNotice(
 ) {
     val colors = toneColors(tone, LocalDsColors.current)
     SayOnArrival(noticeSaid(lead, text), urgent)
-    val padStart = DsSpace.s4
+    val padStart = DsSpace.s4 + DsSpace.s2
     // A dismissible notice draws its X in towards the end.
     val padEnd = if (onDismiss != null) DsSpace.s2 else padStart
     BoxWithConstraints(
@@ -78,18 +80,18 @@ fun DsNotice(
             .fillMaxWidth()
             .arrival(rememberArrival())
             .background(colors.container, RoundedCornerShape(DsShape.radiusNotice))
-            .padding(start = padStart, end = padEnd, top = DsSpace.s3, bottom = DsSpace.s3),
+            .padding(start = padStart, end = padEnd, top = DsSpace.s3_5, bottom = DsSpace.s3_5),
     ) {
         val wide = maxWidth >= WIDE
         // The glyph and the X line up on the middle of the words' first line, wherever the words
         // sit: at the top, or (from 25rem, one short line) centred on the taller action.
-        val half = with(LocalDensity.current) { (lineHeight(DsType.text3) / 2).roundToPx() }
+        val half = with(LocalDensity.current) { (lineHeight(DsType.text4Fixed) / 2).roundToPx() }
         Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-            LineGlyph(toneGlyph(tone), colors.glyph, Modifier.alignBy { half })
+            LineGlyph(toneGlyph(tone), colors.glyph, DsType.text4Fixed, DsSize.iconMd, Modifier.alignBy { half })
             val words = @Composable { m: Modifier ->
                 Column(m.firstLineAt(half).clearAndSetSemantics { said(noticeSaid(lead, text)) }) {
-                    lead?.let { BasicText(it, style = body(DsType.text3, colors.onContainer, strong = true)) }
-                    text?.let { BasicText(it, style = body(DsType.text3, colors.onContainer)) }
+                    lead?.let { BasicText(it, style = body(DsType.text4Fixed, colors.onContainer, strong = true)) }
+                    text?.let { BasicText(it, style = body(DsType.text4Fixed, colors.onContainer)) }
                 }
             }
             val button = @Composable {
@@ -146,11 +148,11 @@ private fun Modifier.firstLineAt(px: Int): Modifier = layout { measurable, const
     layout(placeable.width, placeable.height, mapOf(FirstLine to px)) { placeable.place(0, 0) }
 }
 
-/** A message's glyph at `--icon-sm`, centred in a box one `--text-3` line tall, so it sits on the first line. */
+/** A message's glyph at [size], centred in a box one [step] line tall, so it sits on the words' first line. */
 @Composable
-internal fun LineGlyph(glyph: List<String>, color: Color, modifier: Modifier = Modifier) {
-    Box(modifier.height(lineHeight(DsType.text3)), contentAlignment = Alignment.Center) {
-        Glyph(glyph, color, DsSize.iconSm)
+internal fun LineGlyph(glyph: List<String>, color: Color, step: DsTextStep, size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.height(lineHeight(step)), contentAlignment = Alignment.Center) {
+        Glyph(glyph, color, size)
     }
 }
 

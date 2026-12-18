@@ -43,8 +43,8 @@ internal fun clacksOpen(cell: Int, step: Int, reduced: Boolean): Boolean =
  * [color] (the web's `currentcolor`). A shut shutter is dimmed to `--clack-dim` and, at md,
  * squashed about its middle to `--clack-shut`. [small] fits an icon slot (`--space-1 +
  * --line-hair` cells, `--line-hair` gaps: 15 × 7) and only fades, so its footprint holds still in
- * a Badge or a Button; md (`--space-2 + --line-hair` cells, `--space-1` gaps: 26 × 12) stands
- * beside words.
+ * a Badge or a Button; md, at the desktop density (`--space-2 + --line-bold` cells, `--space-1`
+ * gaps: 30 × 14), stands beside words.
  *
  * The web's walk is discrete (`step-end`), so a step counter drives it rather than an animation.
  * With Android's animations removed it does what the web does under `prefers-reduced-motion`: a
@@ -79,7 +79,7 @@ internal fun Clacks(small: Boolean, color: Color, modifier: Modifier = Modifier)
  */
 @Composable
 internal fun ClacksFrame(small: Boolean, color: Color, step: () -> Int, reduced: () -> Boolean, modifier: Modifier = Modifier) {
-    val cellDp = if (small) DsSpace.s1 + DsShape.lineHair else DsSpace.s2 + DsShape.lineHair
+    val cellDp = if (small) DsSpace.s1 + DsShape.lineHair else DsSpace.s2 + DsShape.lineBold
     val gapDp = if (small) DsShape.lineHair else DsSpace.s1
     Canvas(modifier.size(cellDp * 4 + gapDp * 3, cellDp * 2 + gapDp)) {
         val cell = cellDp.toPx()

@@ -241,7 +241,7 @@ fun DsSlider(
                 },
         )
         if (readout != null) {
-            val style = body(DsType.text3, c.onSurface, tabular = true)
+            val style = body(DsType.text4Fixed, c.onSurface, tabular = true)
             BasicText(
                 if (known) shown.toString() else "…",
                 Modifier

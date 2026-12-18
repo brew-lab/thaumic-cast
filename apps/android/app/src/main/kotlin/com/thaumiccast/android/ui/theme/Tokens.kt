@@ -272,7 +272,7 @@ object DsShape {
     val lineBold = 2.dp
 }
 
-/** T-icon, T-size and T-target (popup density with its touch values), in dp. */
+/** T-icon, T-size and T-target (desktop density), in dp. */
 object DsSize {
     /** `--icon-sm`. */
     val iconSm = 16.dp
@@ -303,19 +303,19 @@ object DsSize {
     /** `--control-sm`. */
     val controlSm = 32.dp
     /** `--control-md`. */
-    val controlMd = 36.dp
+    val controlMd = 44.dp
     /** `--target-min`. */
-    val targetMin = 24.dp
+    val targetMin = 44.dp
     /** `--hit-min`. */
     val hitMin = 44.dp
     /** `--size-box`. */
-    val sizeBox = 18.dp
+    val sizeBox = 20.dp
     /** `--size-switch-w`. */
-    val sizeSwitchW = 40.dp
+    val sizeSwitchW = 48.dp
     /** `--size-switch-h`. */
-    val sizeSwitchH = 24.dp
+    val sizeSwitchH = 28.dp
     /** `--shape-bevel-thumb`. */
-    val shapeBevelThumb = 5.dp
+    val shapeBevelThumb = 6.dp
 }
 
 /** T-size's `.num` boxes, in `ch` (the width of that many zeros). */

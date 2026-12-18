@@ -119,7 +119,7 @@ private fun Added(addresses: List<String>, onRemove: (String) -> Unit) {
                     BasicText(
                         address,
                         Modifier.weight(1f),
-                        style = body(DsType.text3, LocalDsColors.current.onSurface, tabular = true),
+                        style = body(DsType.text4Fixed, LocalDsColors.current.onSurface, tabular = true),
                     )
                     DsIconButton(
                         DsGlyphs.x,

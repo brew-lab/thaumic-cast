@@ -91,6 +91,18 @@ describe('outputs', () => {
   });
 });
 
+describe('density', () => {
+  it('should size controls and targets as the desktop density does, every target 44 dp', () => {
+    const kotlin = tokensKotlin();
+    expect(kotlin).toContain('val controlMd = 44.dp');
+    expect(kotlin).toContain('val targetMin = 44.dp');
+    expect(kotlin).toContain('val hitMin = 44.dp');
+    expect(kotlin).toContain('val sizeBox = 20.dp');
+    expect(kotlin).toContain('val sizeSwitchW = 48.dp');
+    expect(kotlin).toContain('val sizeSwitchH = 28.dp');
+  });
+});
+
 describe('glyphs', () => {
   it('should keep a path and draw a line as a path', () => {
     expect(pathData('g', 'path', { d: 'M1 2' })).toBe('M1 2');

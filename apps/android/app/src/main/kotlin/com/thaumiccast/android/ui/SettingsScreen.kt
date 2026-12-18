@@ -59,7 +59,7 @@ fun SettingsScreen(
         DsCard(words.aboutSectionTitle) {
             BasicText(
                 words.aboutVersion(version = version),
-                style = body(DsType.text3, LocalDsColors.current.onSurface),
+                style = body(DsType.text4Fixed, LocalDsColors.current.onSurface),
             )
         }
     }
@@ -90,7 +90,7 @@ private fun HeadStart(headStartMs: Int, onHeadStart: (Int) -> Unit) {
             BasicText(
                 shown(headStartMs),
                 Modifier.clearAndSetSemantics { },
-                style = body(DsType.text3, LocalDsColors.current.onSurfaceVariant, tabular = true),
+                style = body(DsType.text4Fixed, LocalDsColors.current.onSurfaceVariant, tabular = true),
             )
         }
         DsSlider(

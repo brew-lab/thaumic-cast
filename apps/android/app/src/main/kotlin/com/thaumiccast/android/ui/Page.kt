@@ -141,8 +141,8 @@ fun DsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
             .fillMaxWidth()
             .background(c.surface, card)
             .border(DsShape.lineHair, c.cardEdge, card)
-            // The Card's popup padding: --space-4, and --space-1 + --space-3 inline.
-            .padding(horizontal = DsSpace.s1 + DsSpace.s3, vertical = DsSpace.s4)
+            // The Card's desktop padding: --space-5 all round.
+            .padding(DsSpace.s5)
             .padding(horizontal = if (title == null) 0.dp else DsSpace.s3),
         verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
     ) {

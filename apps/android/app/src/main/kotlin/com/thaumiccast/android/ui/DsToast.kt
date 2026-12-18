@@ -28,13 +28,13 @@ import com.thaumiccast.android.words
 /**
  * Says what happened when the control that caused it has gone (DESIGN.md M-toast): "Kitchen left
  * this cast", with Undo after a removal. It has no tones: the inverse surface, the info glyph in
- * `--outline-variant`, the [text] (which wraps, never cut off), a quiet [action] in
- * `--primary-container` and the X; those two tokens read as the other theme's inks on it, and
- * the focus ring takes `--primary-container` too. It lives in flow (a bar, never an overlay), so
- * it has no shadow. One at a time and never on a timer: the caller clears it on the next action,
- * on X ([onDismiss]) or on leaving. It arrives as a Notice does, and TalkBack hears the text once,
- * politely, through the app's announcers; it never takes focus. The action's name carries the text ("Undo: Kitchen left this
- * cast"), so it makes sense on its own.
+ * `--outline-variant`, the [text] at the desktop density's `--text-4-fixed` (which wraps, never
+ * cut off), a quiet [action] in `--primary-container` and the X; those two tokens read as the
+ * other theme's inks on it, and the focus ring takes `--primary-container` too. It lives in flow
+ * (a bar, never an overlay), so it has no shadow. One at a time and never on a timer: the caller
+ * clears it on the next action, on X ([onDismiss]) or on leaving. It arrives as a Notice does, and
+ * TalkBack hears the text once, politely, through the app's announcers; it never takes focus. The
+ * action's name carries the text ("Undo: Kitchen left this cast"), so it makes sense on its own.
  */
 @Composable
 fun DsToast(
@@ -64,7 +64,7 @@ fun DsToast(
                 Modifier
                     .weight(1f)
                     .padding(vertical = DsSpace.s1),
-                style = body(DsType.text3, c.onInverseSurface),
+                style = body(DsType.text4Fixed, c.onInverseSurface),
             )
             action?.let {
                 DsButton(

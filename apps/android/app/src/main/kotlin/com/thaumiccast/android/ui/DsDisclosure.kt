@@ -58,7 +58,8 @@ internal fun SemanticsPropertyReceiver.disclosure(open: Boolean, onOpen: (Boolea
 
 /**
  * Disclosure md (M-disclosure): a quiet trigger, `--control-md` tall, holding a chevron that
- * turns, the [label] in 600 and the [summary], which truncates first; open, the [content] shows
+ * turns, the [label] in 600 and the [summary], which truncates first, at the desktop density
+ * (the chevron at `--icon-md`, the summary at `--text-3`); open, the [content] shows
  * `--space-3` below it, fading and growing over `--dur-change`.
  */
 @Composable
@@ -93,7 +94,7 @@ fun DsDisclosure(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
         ) {
-            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconSm, Modifier.rotate(turn))
+            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconMd, Modifier.rotate(turn))
             // The label and the smaller summary share a baseline. Centring each box apart puts
             // them on one line only in fonts whose metrics happen to agree: on a Pixel's system
             // font the summary rode above the label's line.
@@ -107,7 +108,7 @@ fun DsDisclosure(
                 BasicText(
                     summary,
                     Modifier.weight(1f).alignByBaseline(),
-                    style = body(DsType.text2, c.onSurfaceVariant, tabular = true),
+                    style = body(DsType.text3, c.onSurfaceVariant, tabular = true),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
