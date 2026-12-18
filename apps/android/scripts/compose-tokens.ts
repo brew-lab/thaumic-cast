@@ -346,6 +346,10 @@ object DsMotion {
     const val DUR_CHANGE = ${ms('dur-change')}
     /** \`--dur-stagger\`: the step between rows arriving together, in ms. */
     const val DUR_STAGGER = ${ms('dur-stagger')}
+    /** \`--dur-step\`: one step of the Clacks' walk, in ms. */
+    const val DUR_STEP = ${ms('dur-step')}
+    /** \`--dur-fade-step\`: one step of the Clacks' fade under reduced motion, in ms. */
+    const val DUR_FADE_STEP = ${ms('dur-fade-step')}
     /** \`--ease-effects\`. */
     val easeEffects = ${bezier('ease-effects')}
     /** \`--ease-spatial\`, which overshoots: the Switch thumb's slide. */
@@ -360,6 +364,10 @@ object DsMotion {
     const val DISABLED_INK = ${pct('disabled-ink')}
     /** \`--disabled-fill\`. */
     const val DISABLED_FILL = ${pct('disabled-fill')}
+    /** \`--clack-dim\`: a shut Clacks shutter's opacity. */
+    const val CLACK_DIM = ${pct('clack-dim')}
+    /** \`--clack-shut\`: a shut md shutter's height, as a scale. */
+    const val CLACK_SHUT = ${plainValue('clack-shut')}f
     /** \`--icon-stroke\`, in viewBox units. */
     const val ICON_STROKE = ${plainValue('icon-stroke')}f
 }`;

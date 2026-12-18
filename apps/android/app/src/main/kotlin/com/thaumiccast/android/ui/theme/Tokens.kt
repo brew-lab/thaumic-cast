@@ -359,6 +359,10 @@ object DsMotion {
     const val DUR_CHANGE = 268
     /** `--dur-stagger`: the step between rows arriving together, in ms. */
     const val DUR_STAGGER = 40
+    /** `--dur-step`: one step of the Clacks' walk, in ms. */
+    const val DUR_STEP = 120
+    /** `--dur-fade-step`: one step of the Clacks' fade under reduced motion, in ms. */
+    const val DUR_FADE_STEP = 500
     /** `--ease-effects`. */
     val easeEffects = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
     /** `--ease-spatial`, which overshoots: the Switch thumb's slide. */
@@ -373,6 +377,10 @@ object DsMotion {
     const val DISABLED_INK = 0.38f
     /** `--disabled-fill`. */
     const val DISABLED_FILL = 0.12f
+    /** `--clack-dim`: a shut Clacks shutter's opacity. */
+    const val CLACK_DIM = 0.3f
+    /** `--clack-shut`: a shut md shutter's height, as a scale. */
+    const val CLACK_SHUT = 0.4f
     /** `--icon-stroke`, in viewBox units. */
     const val ICON_STROKE = 1.75f
 }
