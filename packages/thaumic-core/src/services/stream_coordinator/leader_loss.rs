@@ -204,22 +204,40 @@ impl StreamCoordinator {
         )
     }
 
-    /// The speakers to ask alongside `leader_ip`: its cast's `rooms` first,
-    /// then other speakers of the household, in its order, up to
-    /// [`WITNESSES`] in all.
+    /// The speakers to ask alongside `leader_ip`, from the household as it
+    /// is now (see [`pick_witnesses`]).
     pub(super) fn witnesses(&self, leader_ip: &str, rooms: &[String]) -> Vec<String> {
-        let mut witnesses = rooms.to_vec();
-        let groups = self.sonos_state.groups.read();
-        for ip in groups.iter().flat_map(|g| &g.members).map(|m| &m.ip) {
-            if witnesses.len() >= WITNESSES {
-                break;
-            }
-            if ip != leader_ip && !witnesses.contains(ip) {
-                witnesses.push(ip.clone());
-            }
-        }
-        witnesses
+        pick_witnesses(leader_ip, rooms, &self.household())
     }
+
+    /// The speakers of the household, in its order.
+    pub(super) fn household(&self) -> Vec<String> {
+        let groups = self.sonos_state.groups.read();
+        groups
+            .iter()
+            .flat_map(|g| &g.members)
+            .map(|m| m.ip.clone())
+            .collect()
+    }
+}
+
+/// The speakers to ask alongside `leader_ip`: `rooms` first, then the
+/// other speakers of `household`, in its order, up to [`WITNESSES`] in all.
+pub(super) fn pick_witnesses(
+    leader_ip: &str,
+    rooms: &[String],
+    household: &[String],
+) -> Vec<String> {
+    let mut witnesses = rooms.to_vec();
+    for ip in household {
+        if witnesses.len() >= WITNESSES {
+            break;
+        }
+        if ip != leader_ip && !witnesses.contains(ip) {
+            witnesses.push(ip.clone());
+        }
+    }
+    witnesses
 }
 
 /// Whether a leader is lost, by its answer and the witnesses' answers to
