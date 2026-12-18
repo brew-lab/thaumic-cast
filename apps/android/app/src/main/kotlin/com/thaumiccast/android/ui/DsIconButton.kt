@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.ui.theme.ControlState
 import com.thaumiccast.android.ui.theme.DsMotion
@@ -36,12 +37,15 @@ import com.thaumiccast.android.ui.theme.rememberControlState
  * take the bevel. Disabled, the glyph is `--on-surface` at `--disabled-ink` and nothing reacts.
  * Its hit area reaches `--hit-min` under touch (DsTheme).
  *
- * TalkBack hears one name, [label], and the toggle's state carries on or off (`aria-pressed`).
+ * TalkBack hears one name, [label], then [stateText], the words for where it is now ("Muted"):
+ * Compose gives a toggle with a Button role no words of its own, so TalkBack would say
+ * "checked", where the web's `aria-pressed` says "pressed".
  *
  * @param glyph the glyph at rest ([com.thaumiccast.android.ui.theme.DsGlyphs]).
  * @param pressedGlyph the glyph while [pressed].
  * @param label the name, the same in both states ("Mute Kitchen").
  * @param pressed whether it is down.
+ * @param stateText what TalkBack says of it now, down or not ("Muted", "Not muted").
  * @param onPress called on a tap.
  * @param enabled false draws it disabled and ignores taps.
  */
@@ -51,6 +55,7 @@ fun DsToggleIconButton(
     pressedGlyph: List<String>,
     label: String,
     pressed: Boolean,
+    stateText: String,
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -67,7 +72,10 @@ fun DsToggleIconButton(
             .size(DsSize.controlSm)
             .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
             .toggleable(pressed, source, indication = null, enabled = enabled, role = Role.Button) { onPress() }
-            .semantics { contentDescription = label },
+            .semantics {
+                contentDescription = label
+                stateDescription = stateText
+            },
         contentAlignment = Alignment.Center,
     ) {
         Glyph(if (pressed) pressedGlyph else glyph, ink, DsSize.iconMd)

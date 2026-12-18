@@ -82,6 +82,7 @@ fun VolumeLine(
             pressedGlyph = DsGlyphs.volumeOff,
             label = words.muteSpeaker(name = name),
             pressed = muted,
+            stateText = if (muted) words.stateMuted else words.stateNotMuted,
             onPress = control::toggleMute,
             enabled = !fixed && !disabled,
         )
