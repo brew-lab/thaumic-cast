@@ -86,11 +86,11 @@ fun RoomPicker(
     // The fieldset's gap, --space-2, is the only space under the legend.
     Column(modifier, verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         legend?.let {
+            // On the cast rows' text edge, as GroupVolume's add list legend sits (padding 0),
+            // not C-picker's own inset one, which the page's title replaces here.
             BasicText(
                 it,
-                Modifier
-                    .padding(horizontal = DsSpace.s3)
-                    .semantics { heading() },
+                Modifier.semantics { heading() },
                 style = body(DsType.text2, c.onSurfaceVariant, strong = true),
             )
         }
