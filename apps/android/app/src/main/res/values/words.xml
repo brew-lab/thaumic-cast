@@ -65,7 +65,6 @@
     <string name="audio_head_start_value_off">Off</string>
     <string name="about_section_title">About</string>
     <string name="about_version">Version %1$s</string>
-    <string name="onboarding_back">Back</string>
     <string name="onboarding_step_speakers">Speakers</string>
     <string name="start_ceiling_enable">Start no louder than</string>
     <string name="start_ceiling_description">A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.</string>

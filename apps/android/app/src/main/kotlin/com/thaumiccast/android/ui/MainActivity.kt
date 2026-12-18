@@ -208,7 +208,6 @@ class MainActivity : ComponentActivity() {
                         },
                         onAdd = { AddedSpeakers.add(applicationContext, it) },
                         onRemove = { AddedSpeakers.remove(applicationContext, it) },
-                        onBack = { settingsOpen = false },
                     )
                     return@DsTheme
                 }

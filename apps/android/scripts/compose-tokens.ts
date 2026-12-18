@@ -63,7 +63,6 @@ export const APP_GLYPHS = [
   'stop',
   'plus',
   'chevron-down',
-  'chevron-start',
   'settings',
   'x',
   'info',

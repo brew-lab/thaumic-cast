@@ -25,13 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
@@ -44,8 +41,9 @@ import com.thaumiccast.android.words
 
 /**
  * One screen of the app: the ground, and on it a header and [content]'s Cards, which scroll
- * together. The header is the [title], after Back when there is an [onBack] and before Settings
- * (the tonal IconButton, A-iconbtn) when there is an [onSettings]. TalkBack reads the title when
+ * together. The header is the [title], before Settings (the tonal IconButton, A-iconbtn) when
+ * there is an [onSettings]. It draws no Back: Android's own back gesture and button leave a
+ * screen, so a second one on the page would only repeat them. TalkBack reads the title when
  * the screen changes, or [pane] where the title says the screen's state rather than its name.
  * A [live] title is drawn in the live gradient, at the same step, so nothing under it moves when
  * it turns live. A [toast] or [bar] goes in the bar at the end ([ActionBar]), outside the scroll,
@@ -56,7 +54,6 @@ fun Page(
     title: String,
     pane: String = title,
     live: Boolean = false,
-    onBack: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     toast: (@Composable () -> Unit)? = null,
     bar: (@Composable () -> Unit)? = null,
@@ -89,11 +86,6 @@ fun Page(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
             ) {
-                onBack?.let {
-                    // The chevron points back, so it mirrors under right-to-left text.
-                    val mirror = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-                    DsIconButton(DsGlyphs.chevronStart, words.onboardingBack, it, Modifier.scale(mirror, 1f), header = true, ringGap = ground)
-                }
                 Heading(title, DsType.text6, Modifier.weight(1f), live)
                 onSettings?.let { DsIconButton(DsGlyphs.settings, words.settingsTitle, it, kind = IconButtonKind.TONAL, header = true, ringGap = ground) }
             }

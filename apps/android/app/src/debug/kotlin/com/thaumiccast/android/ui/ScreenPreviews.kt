@@ -121,5 +121,5 @@ private fun Show(
 
 /** The settings, with a speaker added by hand. */
 @Screen @Narrow @Composable fun SettingsPage() = DsTheme {
-    SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, {})
+    SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {})
 }

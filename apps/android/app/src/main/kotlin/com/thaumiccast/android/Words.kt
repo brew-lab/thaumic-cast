@@ -115,8 +115,6 @@ class Words(private val res: Resources) {
     val aboutSectionTitle: String get() = res.getString(R.string.about_section_title)
     /** `about_version`: "Version {{version}}". */
     fun aboutVersion(version: String): String = res.getString(R.string.about_version, version)
-    /** `onboarding.back`: "Back". */
-    val onboardingBack: String get() = res.getString(R.string.onboarding_back)
     /** `onboarding.step_speakers`: "Speakers". */
     val onboardingStepSpeakers: String get() = res.getString(R.string.onboarding_step_speakers)
     /** `start_ceiling_enable`: "Start no louder than". */

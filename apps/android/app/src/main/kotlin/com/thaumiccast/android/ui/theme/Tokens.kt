@@ -414,8 +414,6 @@ object DsGlyphs {
     val plus = listOf("M5 12h14", "M12 5v14")
     /** Lucide `chevron-down` (ISC), as packages/ui draws it. */
     val chevronDown = listOf("m6 9 6 6 6-6")
-    /** Lucide `chevron-start` (ISC), as packages/ui draws it. */
-    val chevronStart = listOf("m15 18-6-6 6-6")
     /** Lucide `settings` (ISC), as packages/ui draws it. */
     val settings = listOf("M10 5H3", "M12 19H3", "M14 3v4", "M16 17v4", "M21 12h-9", "M21 19h-5", "M21 5h-7", "M8 10v4", "M8 12H3")
     /** Lucide `x` (ISC), as packages/ui draws it. */
