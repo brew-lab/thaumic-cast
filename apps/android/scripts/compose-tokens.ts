@@ -32,6 +32,7 @@ import { hexToOklchCss, oklchToRgb } from '../../../packages/ui/scripts/oklch';
 import {
   COMPONENT_PAIRS,
   DENSITY,
+  LIVE,
   PLAIN,
   SEMANTIC_COLORS,
   SPACE_STEPS,
@@ -137,6 +138,25 @@ export function resolve(name: string, theme: Theme): string {
 }
 
 /**
+ * The live gradient's OKLCH ends, kept in OKLab: an sRGB literal would clip them before the hue
+ * drift and the OKLCH ramp between them are worked out.
+ */
+const LIVE_ENDS = ['live-from', 'live-to'] as const;
+
+/**
+ * One end of the live gradient for one theme as an OKLab `Color(…)`.
+ * @param name - `live-from` or `live-to`
+ * @param theme - Light or dark
+ * @returns The Kotlin `Color` expression
+ */
+export function oklab(name: (typeof LIVE_ENDS)[number], theme: Theme): string {
+  const [l, c, h] = parseOklch((LIVE.tokens[name] as ThemedToken)[theme]);
+  const rad = (h * Math.PI) / 180;
+  const f = (n: number): string => `${num(n)}f`;
+  return `Color(${f(l)}, ${f(c * Math.cos(rad))}, ${f(c * Math.sin(rad))}, 1f, ColorSpaces.Oklab)`;
+}
+
+/**
  * `on-surface-variant` → `onSurfaceVariant`.
  * @param name - A token name
  * @returns Its Kotlin name
@@ -191,9 +211,18 @@ function plainValue(name: string): string {
  */
 function colorsBlock(): string {
   const names = Object.keys(COLOR_TOKENS);
-  const props = names.map((n) => `    /** \`--${n}\`. */\n    val ${camel(n)}: Color,`).join('\n');
+  const props = [
+    ...names.map((n) => `    /** \`--${n}\`. */\n    val ${camel(n)}: Color,`),
+    ...LIVE_ENDS.map(
+      (n) =>
+        `    /** \`--${n}\`, in OKLab (its chroma may lie outside sRGB). */\n    val ${camel(n)}: Color,`,
+    ),
+  ].join('\n');
   const scheme = (theme: Theme): string =>
-    names.map((n) => `    ${camel(n)} = Color(${resolve(n, theme)}),`).join('\n');
+    [
+      ...names.map((n) => `    ${camel(n)} = Color(${resolve(n, theme)}),`),
+      ...LIVE_ENDS.map((n) => `    ${camel(n)} = ${oklab(n, theme)},`),
+    ].join('\n');
   return `/** One theme's colour roles, named as the CSS tokens are (DESIGN.md T-colour). */
 @Immutable
 data class DsColors(
@@ -322,7 +351,11 @@ ${steps.join('\n')}
  * @returns The Kotlin source
  */
 function motionBlock(): string {
-  const ms = (k: string): number => Number(/^(\d+)ms$/.exec(plainValue(k))?.[1]);
+  const ms = (k: string): number => {
+    const m = /^(\d+)(m?s)$/.exec(plainValue(k));
+    if (!m) throw new Error(`Not a duration: --${k}`);
+    return Number(m[1]) * (m[2] === 's' ? 1000 : 1);
+  };
   const bezier = (k: string): string => {
     const m = /^cubic-bezier\(([^)]+)\)$/.exec(plainValue(k));
     if (!m) throw new Error(`Not a cubic-bezier: --${k}`);
@@ -350,6 +383,10 @@ object DsMotion {
     const val DUR_STEP = ${ms('dur-step')}
     /** \`--dur-fade-step\`: one step of the Clacks' fade under reduced motion, in ms. */
     const val DUR_FADE_STEP = ${ms('dur-fade-step')}
+    /** \`--dur-drift\`: one way of the live gradient's hue drift, in ms. */
+    const val DUR_DRIFT = ${ms('dur-drift')}
+    /** \`--live-drift-from\`: where the live gradient's hue drift starts, in degrees (it ends at 0). */
+    const val LIVE_DRIFT_FROM = ${Number(LIVE.tokens['live-drift-from'])}f
     /** \`--ease-effects\`. */
     val easeEffects = ${bezier('ease-effects')}
     /** \`--ease-spatial\`, which overshoots: the Switch thumb's slide. */
@@ -447,6 +484,7 @@ package com.thaumiccast.android.ui.theme
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em

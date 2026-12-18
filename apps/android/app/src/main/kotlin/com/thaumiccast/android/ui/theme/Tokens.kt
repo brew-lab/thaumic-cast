@@ -5,6 +5,7 @@ package com.thaumiccast.android.ui.theme
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -107,6 +108,10 @@ data class DsColors(
     val infoInk: Color,
     /** `--info-glyph`. */
     val infoGlyph: Color,
+    /** `--live-from`, in OKLab (its chroma may lie outside sRGB). */
+    val liveFrom: Color,
+    /** `--live-to`, in OKLab (its chroma may lie outside sRGB). */
+    val liveTo: Color,
 )
 
 /** The light theme. */
@@ -158,6 +163,8 @@ val LightDsColors = DsColors(
     onInfoContainer = Color(0xFF1B1122),
     infoInk = Color(0xFF4D4356),
     infoGlyph = Color(0xFF1B1122),
+    liveFrom = Color(0.42f, 0.1f, -0.1732f, 1f, ColorSpaces.Oklab),
+    liveTo = Color(0.54f, 0.2167f, -0.0382f, 1f, ColorSpaces.Oklab),
 )
 
 /** The dark theme. */
@@ -209,6 +216,8 @@ val DarkDsColors = DsColors(
     onInfoContainer = Color(0xFFE5EFFF),
     infoInk = Color(0xFF8DB8FF),
     infoGlyph = Color(0xFF8DB8FF),
+    liveFrom = Color(0.72f, 0.075f, -0.1299f, 1f, ColorSpaces.Oklab),
+    liveTo = Color(0.78f, 0.1477f, -0.026f, 1f, ColorSpaces.Oklab),
 )
 
 /** T-space, in dp (fluid steps at their minimum). */
@@ -363,6 +372,10 @@ object DsMotion {
     const val DUR_STEP = 120
     /** `--dur-fade-step`: one step of the Clacks' fade under reduced motion, in ms. */
     const val DUR_FADE_STEP = 500
+    /** `--dur-drift`: one way of the live gradient's hue drift, in ms. */
+    const val DUR_DRIFT = 8000
+    /** `--live-drift-from`: where the live gradient's hue drift starts, in degrees (it ends at 0). */
+    const val LIVE_DRIFT_FROM = -16f
     /** `--ease-effects`. */
     val easeEffects = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
     /** `--ease-spatial`, which overshoots: the Switch thumb's slide. */
