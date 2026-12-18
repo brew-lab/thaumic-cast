@@ -112,7 +112,9 @@ fun RoomPicker(
 /**
  * RoomRow `pick` (M-roomrow): the box, then the room's lines (the name, and a sub line of
  * "Grouped with …", a Badge and "at 32 now") and the level it starts at ("30", "…", "Fixed").
- * The row is the target, a checkbox; it takes the layer, and the bevel on focus and press.
+ * The row is the target, a checkbox; it takes the layer, and the bevel on focus and press. It is
+ * its own hit area, at least `--control-md` (44, `--hit-min`) tall, so rows `--space-1` apart
+ * (C-picker) never share one (T-target).
  */
 @Composable
 private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean, modifier: Modifier, onToggle: () -> Unit) {

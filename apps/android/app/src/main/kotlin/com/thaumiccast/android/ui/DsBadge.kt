@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -61,7 +61,8 @@ fun badgePaint(tone: BadgeTone, c: DsColors): BadgePaint = when (tone) {
 }
 
 /**
- * A status word (A-badge): the [label] in Geist 600 caps at `--text-1`, `--size-badge` tall,
+ * A status word (A-badge): the [label] in Geist 600 caps at `--text-1`, `--size-badge` tall
+ * at the default font size and taller with a larger one (the web's rem-sized Badge grows too),
  * fully round, `--space-3` inline padding inside a `--line-hair` edge (transparent when filled).
  * A leading glyph (`--icon-sm` × .75) sits `--space-2` from the start and from the word; busy's
  * Clacks, which fills its box to the corners, sits `--space-2-5` from both. It is never focusable
@@ -78,11 +79,13 @@ fun DsBadge(label: String, tone: BadgeTone) {
     }
     Row(
         Modifier
-            .height(DsSize.sizeBadge)
+            .heightIn(min = DsSize.sizeBadge)
             .background(paint.fill, shape)
             .border(DsShape.lineHair, paint.edge, shape)
             .padding(horizontal = DsShape.lineHair)
-            .padding(start = lead, end = DsSpace.s3),
+            // `--space-1` over and under the word's 16 sp line makes the 20 dp at 100 %, and
+            // lets the Badge grow with the font rather than clip the word.
+            .padding(start = lead, end = DsSpace.s3, top = DsSpace.s1, bottom = DsSpace.s1),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (tone == BadgeTone.BUSY) DsSpace.s2_5 else DsSpace.s2),
     ) {
