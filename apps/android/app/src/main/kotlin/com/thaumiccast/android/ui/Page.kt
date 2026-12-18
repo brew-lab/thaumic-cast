@@ -46,8 +46,9 @@ import com.thaumiccast.android.words
  * screen, so a second one on the page would only repeat them. TalkBack reads the title when
  * the screen changes, or [pane] where the title says the screen's state rather than its name.
  * A [live] title is drawn in the live gradient, at the same step, so nothing under it moves when
- * it turns live. A [toast] or [bar] goes in the bar at the end ([ActionBar]), outside the scroll,
- * so the action it holds never scrolls out of reach.
+ * it turns live; a new title takes turns with the old ([Turns]), held to the start edge, and the
+ * gradient arrives with the new words. A [toast] or [bar] goes in the bar at the end
+ * ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach.
  */
 @Composable
 fun Page(
@@ -86,7 +87,7 @@ fun Page(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
             ) {
-                Heading(title, DsType.text6, Modifier.weight(1f), live)
+                Turns(PageTitle(title, live), Modifier.weight(1f)) { Heading(it.text, DsType.text6, live = it.live) }
                 onSettings?.let { DsIconButton(DsGlyphs.settings, words.settingsTitle, it, kind = IconButtonKind.TONAL, header = true, ringGap = ground) }
             }
             content()
@@ -94,6 +95,9 @@ fun Page(
         if (pinned) ActionBar(scroll.canScrollForward, toast, bar)
     }
 }
+
+/** A page's title words, and whether they are live: what [Page]'s title takes turns between. */
+internal data class PageTitle(val text: String, val live: Boolean)
 
 /**
  * The StickyActionBar (DESIGN.md L-bar), at the end of the screen: the [toast], then the [bar]'s
