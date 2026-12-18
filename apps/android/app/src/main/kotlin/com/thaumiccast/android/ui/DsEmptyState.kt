@@ -59,7 +59,7 @@ fun DsEmptyState(
         val art = @Composable {
             Box(Modifier.size(if (wide) DsSize.sizeArtLg else DsSize.sizeArtMd), contentAlignment = Alignment.Center) {
                 if (kind == EmptyKind.SEARCHING) {
-                    Clacks(small = false)
+                    Clacks(small = false, ink)
                 } else {
                     Image(painterResource(R.drawable.ic_mark), null, Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(ink))
                 }

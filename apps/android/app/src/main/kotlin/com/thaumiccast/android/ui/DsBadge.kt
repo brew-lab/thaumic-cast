@@ -89,7 +89,7 @@ fun DsBadge(label: String, tone: BadgeTone) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (tone == BadgeTone.BUSY) DsSpace.s2_5 else DsSpace.s2),
     ) {
-        if (tone == BadgeTone.BUSY) Clacks(small = true)
+        if (tone == BadgeTone.BUSY) Clacks(small = true, paint.ink)
         paint.glyph?.let { (glyph, ink) -> Glyph(glyph, ink, DsSize.iconSm * 0.75f) }
         BasicText(
             label.uppercase(LocalLocale.current.platformLocale),
