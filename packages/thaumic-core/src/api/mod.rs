@@ -11,7 +11,8 @@ use parking_lot::RwLock;
 use serde::Serialize;
 use thiserror::Error;
 
-use axum::serve::ListenerExt;
+use axum::extract::connect_info::{ConnectInfo, Connected};
+use axum::serve::IncomingStream;
 
 use crate::artwork::{ArtworkConfig, ArtworkSource};
 use crate::capture::CaptureSourceFactory;
@@ -119,9 +120,6 @@ pub struct AppState {
     pub capture_factory: Option<Arc<dyn CaptureSourceFactory>>,
     /// Version metadata advertised to the extension on handshake.
     pub app_info: AppInfo,
-    /// Sockets of accepted connections, so the stream handler can read TCP
-    /// statistics for the connection a speaker fetches over.
-    pub link_registry: Arc<crate::stream::link::TcpLinkRegistry>,
     /// Per-launch credential for an embedded host (the Android app). `None` on
     /// desktop and server, which keep today's rules. When set: a `/ws` upgrade
     /// must come from loopback with `Authorization: Bearer <token>`, `/api/*`
@@ -158,7 +156,6 @@ impl AppState {
             mdns_advertiser: Arc::clone(&services.mdns_advertiser),
             capture_factory: None,
             app_info,
-            link_registry: crate::stream::link::TcpLinkRegistry::new(),
             access_token: None,
         }
     }
@@ -239,70 +236,84 @@ pub async fn start_server(state: AppState) -> Result<(), ServerError> {
         "{}",
         listening_line(state.app_info.app_type, &state.network.get_local_ip(), port)
     );
-    let link_registry = Arc::clone(&state.link_registry);
-    serve(listener, http::create_router(state), link_registry).await?;
+    serve(listener, http::create_router(state)).await?;
     Ok(())
 }
 
 /// Serves `app` on `listener`, with every accepted connection set up for
-/// streaming to a speaker and registered in `link_registry`: its socket for
-/// TCP statistics (see [`link`]), and the switch that closes it (see
-/// [`crate::stream::cut`]).
-pub async fn serve(
-    listener: tokio::net::TcpListener,
-    app: axum::Router,
-    link_registry: Arc<link::TcpLinkRegistry>,
-) -> std::io::Result<()> {
-    // TCP_NODELAY: Disable Nagle's algorithm on every accepted connection.
-    // Without this, TCP buffers small writes (1920-byte PCM frames) and sends them
-    // in batches, causing uneven delivery timing to Sonos speakers.
-    //
-    // TCP keepalive: Detect dead connections within ~25s (10s idle + 3 × 5s probes)
-    // instead of the default ~2 hours, for a connection with nothing in flight.
-    // One with unacknowledged data waits on retransmissions instead, which is
-    // why a stream to a vanished speaker is closed by core (see `cut`).
-    let listener = CuttableListener(listener).tap_io(move |conn| {
-        let tcp_stream = conn.get_ref();
+/// streaming to a speaker (see [`SpeakerListener`]), and every request
+/// given its connection's [`link::AcceptedSocket`] as an extension beside
+/// the usual `ConnectInfo<SocketAddr>`: so a stream fetch can read its TCP
+/// statistics (see [`link`]) and core can close it (see
+/// [`crate::stream::cut`]), whichever request on the connection it is.
+pub async fn serve(listener: tokio::net::TcpListener, app: axum::Router) -> std::io::Result<()> {
+    let app = app.layer(axum::middleware::map_request(with_connection));
+    axum::serve(
+        SpeakerListener(listener),
+        app.into_make_service_with_connect_info::<AcceptedConnection>(),
+    )
+    .await
+}
+
+/// Gives a request its connection's address and socket as the handlers
+/// take them.
+async fn with_connection(
+    ConnectInfo(conn): ConnectInfo<AcceptedConnection>,
+    mut request: axum::extract::Request,
+) -> axum::extract::Request {
+    request.extensions_mut().insert(ConnectInfo(conn.addr));
+    request.extensions_mut().insert(conn.socket);
+    request
+}
+
+/// What [`serve`] knows of each connection it accepts.
+#[derive(Clone)]
+struct AcceptedConnection {
+    addr: std::net::SocketAddr,
+    socket: link::AcceptedSocket,
+}
+
+impl Connected<IncomingStream<'_, SpeakerListener>> for AcceptedConnection {
+    fn connect_info(stream: IncomingStream<'_, SpeakerListener>) -> Self {
+        let io = stream.io();
+        Self {
+            addr: *stream.remote_addr(),
+            socket: link::AcceptedSocket::new(raw_socket(io.get_ref()), io.cut_handle()),
+        }
+    }
+}
+
+/// A TCP listener whose connections are set up for streaming to a speaker,
+/// and can be closed by core (see [`crate::stream::cut`]).
+struct SpeakerListener(tokio::net::TcpListener);
+
+impl axum::serve::Listener for SpeakerListener {
+    type Io = crate::stream::cut::Cuttable<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (tcp_stream, addr) = axum::serve::Listener::accept(&mut self.0).await;
+        // TCP_NODELAY: Disable Nagle's algorithm on every accepted connection.
+        // Without this, TCP buffers small writes (1920-byte PCM frames) and sends them
+        // in batches, causing uneven delivery timing to Sonos speakers.
         if let Err(err) = tcp_stream.set_nodelay(true) {
             log::warn!("Failed to set TCP_NODELAY on incoming connection: {err:#}");
         }
 
-        let sock_ref = socket2::SockRef::from(tcp_stream);
+        // TCP keepalive: Detect dead connections within ~25s (10s idle + 3 × 5s probes)
+        // instead of the default ~2 hours, for a connection with nothing in flight.
+        // One with unacknowledged data waits on retransmissions instead, which is
+        // why a stream to a vanished speaker is closed by core (see `cut`).
         let keepalive = socket2::TcpKeepalive::new()
             .with_time(Duration::from_secs(10))
             .with_interval(Duration::from_secs(5));
         #[cfg(target_os = "linux")]
         let keepalive = keepalive.with_retries(3);
-        if let Err(err) = sock_ref.set_tcp_keepalive(&keepalive) {
+        if let Err(err) = socket2::SockRef::from(&tcp_stream).set_tcp_keepalive(&keepalive) {
             log::warn!("Failed to set TCP keepalive: {err:#}");
         }
 
-        // Remember the socket so the stream handler can read the connection's
-        // TCP statistics and close it; see `link`.
-        if let Ok(peer) = tcp_stream.peer_addr() {
-            link_registry.register(peer, raw_socket(tcp_stream), Some(conn.cut_handle()));
-        }
-    });
-
-    // Use into_make_service_with_connect_info to enable ConnectInfo<SocketAddr> extraction
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await
-}
-
-/// A TCP listener whose connections core can close (see
-/// [`crate::stream::cut`]).
-struct CuttableListener(tokio::net::TcpListener);
-
-impl axum::serve::Listener for CuttableListener {
-    type Io = crate::stream::cut::Cuttable<tokio::net::TcpStream>;
-    type Addr = std::net::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let (io, addr) = axum::serve::Listener::accept(&mut self.0).await;
-        (crate::stream::cut::Cuttable::new(io), addr)
+        (crate::stream::cut::Cuttable::new(tcp_stream), addr)
     }
 
     fn local_addr(&self) -> std::io::Result<Self::Addr> {

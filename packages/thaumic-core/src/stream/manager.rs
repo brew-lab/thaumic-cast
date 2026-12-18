@@ -302,6 +302,10 @@ pub struct StreamState {
     /// The connections speakers fetch this stream on, to be closed from this
     /// end (see [`crate::stream::cut`]), held weakly: each is its body's.
     deliveries: parking_lot::Mutex<Vec<Weak<LoggingStreamGuard>>>,
+    /// The runtime serving those connections, where the stream's end waits
+    /// out [`STREAM_END_GRACE`] before closing them: whatever thread drops
+    /// the stream may have none.
+    serving: OnceLock<tokio::runtime::Handle>,
 }
 
 /// How long after a stream ends the bodies still sending it are left to
@@ -361,6 +365,7 @@ impl StreamState {
             ingest_gap_notices: super::ingest_gaps::IngestGapLimiter::default(),
             playout: Arc::default(),
             deliveries: parking_lot::Mutex::default(),
+            serving: OnceLock::new(),
         }
     }
 
@@ -369,21 +374,32 @@ impl StreamState {
     /// [`Self::end_deliveries_to`]) or the stream ends under it (see
     /// [`STREAM_END_GRACE`]).
     pub fn track_delivery(&self, guard: &Arc<LoggingStreamGuard>) {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let _ = self.serving.set(runtime);
+        }
         let mut deliveries = self.deliveries.lock();
         deliveries.retain(|delivery| delivery.strong_count() > 0);
         deliveries.push(Arc::downgrade(guard));
     }
 
     /// Ends what this stream still sends to the speaker at `ip`, which core
-    /// has given up on: closes its connections, which a speaker that has
-    /// vanished never closes itself, and drops its playout, which would
-    /// otherwise keep taking audio for it.
-    pub fn end_deliveries_to(&self, ip: IpAddr) {
-        for guard in self.deliveries_to(ip) {
+    /// found lost at `found_lost`: closes the connections it opened before
+    /// then, which a speaker that has vanished never closes itself, and
+    /// drops its playout, which would otherwise keep taking audio for it.
+    /// A fetch since then is the speaker back already, playing on; its
+    /// connection and playout are left alone.
+    pub fn end_deliveries_to(&self, ip: IpAddr, found_lost: Instant) {
+        let (before, since): (Vec<_>, Vec<_>) = self
+            .deliveries_to(ip)
+            .into_iter()
+            .partition(|guard| guard.opened_at() < found_lost);
+        for guard in before {
             guard.close_connection("its speaker is lost");
         }
-        if let Some(chain) = self.playout.get(ip) {
-            chain.retire("speaker_lost");
+        if since.iter().all(|guard| guard.body_closed()) {
+            if let Some(chain) = self.playout.get(ip) {
+                chain.retire("speaker_lost");
+            }
         }
     }
 
@@ -591,14 +607,15 @@ impl Drop for StreamState {
                 guard.close_connection("its stream ended and it did not finish");
             }
         };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => {
+        match self.serving.get() {
+            Some(runtime) => {
                 runtime.spawn(async move {
                     tokio::time::sleep(STREAM_END_GRACE).await;
                     close_stuck();
                 });
             }
-            Err(_) => close_stuck(),
+            // Never served under a runtime: no body is being polled.
+            None => close_stuck(),
         }
     }
 }
