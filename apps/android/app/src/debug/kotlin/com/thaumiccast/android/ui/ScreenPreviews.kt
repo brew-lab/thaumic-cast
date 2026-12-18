@@ -38,7 +38,7 @@ annotation class ShortScreen
 @Preview(name = "narrow large", widthDp = 360, heightDp = 800, fontScale = 1.3f)
 annotation class Narrow
 
-private object None : CastActions {
+internal object None : CastActions {
     override fun toggle(room: Room) = Unit
     override fun cast() = Unit
     override fun stop() = Unit

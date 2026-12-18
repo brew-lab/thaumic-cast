@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -100,6 +101,7 @@ interface CastActions : GroupActions {
  * @param limit the level a room starts no louder than, or null.
  * @param expanded the cast's rooms fold is open.
  * @param add "Add a room" and its list, or null when no room is left to add.
+ * @param arrival takes focus to Settings when the screen comes back from it ([Page]).
  */
 @Composable
 fun CastScreen(
@@ -114,6 +116,7 @@ fun CastScreen(
     expanded: Boolean,
     add: AddRooms?,
     actions: CastActions,
+    arrival: FocusRequester? = null,
 ) {
     val words = words()
     val present = rooms.filter { it.id in chosen }
@@ -168,6 +171,7 @@ fun CastScreen(
         pane = stringResource(R.string.app_name),
         live = playing,
         onSettings = actions::openSettings,
+        arrival = arrival,
         toast = toast,
         bar = bar,
     ) {

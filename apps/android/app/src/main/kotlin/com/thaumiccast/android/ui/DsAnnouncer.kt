@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,14 +94,22 @@ fun DsAnnouncerHost(content: @Composable () -> Unit) {
 }
 
 /**
+ * Whether the screen around is settled on screen, not moving in or out ([ScreenSwap]): its
+ * notices are said only then, so a screen shown for a moment says nothing.
+ */
+internal val LocalOnScreen = compositionLocalOf { true }
+
+/**
  * Has [message] said by the app's announcers when it arrives or changes, politely or, when
- * [urgent], at once, and takes it back when it goes.
+ * [urgent], at once, and takes it back when it goes. A screen still moving ([LocalOnScreen])
+ * says it once it has settled.
  */
 @Composable
 internal fun SayOnArrival(message: String?, urgent: Boolean = false) {
     val announcements = LocalAnnouncements.current
-    DisposableEffect(announcements, message, urgent) {
-        message?.let { announcements.say(it, urgent) }
-        onDispose { message?.let { announcements.unsay(it, urgent) } }
+    val now = message?.takeIf { LocalOnScreen.current }
+    DisposableEffect(announcements, now, urgent) {
+        now?.let { announcements.say(it, urgent) }
+        onDispose { now?.let { announcements.unsay(it, urgent) } }
     }
 }
