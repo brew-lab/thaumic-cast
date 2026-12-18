@@ -15,14 +15,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.min
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
@@ -53,7 +54,8 @@ class NoticeAction(val label: String, val onClick: () -> Unit)
  *
  * It arrives in flow, fading and rising `--space-2`, so nothing around it moves (F-shift).
  * TalkBack hears the lead and the text as one message, politely, or at once when [urgent] (a
- * danger banner): never anything that is only being shown.
+ * danger banner), through the app's announcers (DsAnnouncerHost), since a live region that has
+ * only just appeared is often not read.
  */
 @Composable
 fun DsNotice(
@@ -67,6 +69,7 @@ fun DsNotice(
     dismissLabel: String = words().dismiss,
 ) {
     val colors = toneColors(tone, LocalDsColors.current)
+    SayOnArrival(noticeSaid(lead, text), urgent)
     val padStart = DsSpace.s4
     // A dismissible notice draws its X in towards the end.
     val padEnd = if (onDismiss != null) DsSpace.s2 else padStart
@@ -78,10 +81,13 @@ fun DsNotice(
             .padding(start = padStart, end = padEnd, top = DsSpace.s3, bottom = DsSpace.s3),
     ) {
         val wide = maxWidth >= WIDE
+        // The glyph and the X line up on the middle of the words' first line, wherever the words
+        // sit: at the top, or (from 25rem, one short line) centred on the taller action.
+        val half = with(LocalDensity.current) { (lineHeight(DsType.text3) / 2).roundToPx() }
         Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-            LineGlyph(toneGlyph(tone), colors.glyph)
+            LineGlyph(toneGlyph(tone), colors.glyph, Modifier.alignBy { half })
             val words = @Composable { m: Modifier ->
-                Column(m.clearAndSetSemantics { said(noticeSaid(lead, text), urgent) }) {
+                Column(m.firstLineAt(half).clearAndSetSemantics { said(noticeSaid(lead, text)) }) {
                     lead?.let { BasicText(it, style = body(DsType.text3, colors.onContainer, strong = true)) }
                     text?.let { BasicText(it, style = body(DsType.text3, colors.onContainer)) }
                 }
@@ -100,7 +106,7 @@ fun DsNotice(
             }
             if (wide) {
                 Row(
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).alignBy(FirstLine),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(DsSpace.s4),
                 ) {
@@ -108,7 +114,10 @@ fun DsNotice(
                     button()
                 }
             } else {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
+                Column(
+                    Modifier.weight(1f).alignBy(FirstLine),
+                    verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
+                ) {
                     words(Modifier)
                     button()
                 }
@@ -120,11 +129,21 @@ fun DsNotice(
                     colors.onContainer,
                     colors.container,
                     DsSpace.s3,
-                    Modifier.marginBlock(-DsSpace.s1),
+                    // Its box starts where the first line does, as on the web.
+                    Modifier.marginBlock(-DsSpace.s1).alignBy { half },
                 )
             }
         }
     }
+}
+
+/** The middle of a notice's first line of words, in the words' box and in the boxes around it. */
+private val FirstLine = HorizontalAlignmentLine(::min)
+
+/** Puts [FirstLine] [px] down this box. */
+private fun Modifier.firstLineAt(px: Int): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height, mapOf(FirstLine to px)) { placeable.place(0, 0) }
 }
 
 /** A message's glyph at `--icon-sm`, centred in a box one `--text-3` line tall, so it sits on the first line. */
@@ -153,10 +172,9 @@ internal fun DismissX(onDismiss: () -> Unit, label: String, ink: Color, fill: Co
     )
 }
 
-/** What a message says on arrival ([noticeSaid]), politely or, when [urgent], at once. */
-internal fun SemanticsPropertyReceiver.said(message: String?, urgent: Boolean) {
+/** A message's words as one ([noticeSaid]), for TalkBack's focus; arriving, they are said by [SayOnArrival]. */
+internal fun SemanticsPropertyReceiver.said(message: String?) {
     message?.let { contentDescription = it }
-    liveRegion = if (urgent) LiveRegionMode.Assertive else LiveRegionMode.Polite
 }
 
 /** A block margin of [by] on both sides (negative pulls it into its neighbours' room), as CSS's `margin-block`. */

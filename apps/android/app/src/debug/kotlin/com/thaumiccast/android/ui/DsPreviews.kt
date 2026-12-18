@@ -152,7 +152,15 @@ private fun NoticeStates() = Surface {
 
 @LightDark
 @Composable
-fun NoticeLinePreview() = Surface {
+fun NoticeLinePreview() = NoticeLineStates()
+
+/** At twice the text size, where the first line is taller than the `--control-sm` band. */
+@Preview(name = "large text", widthDp = PHONE, fontScale = 2f)
+@Composable
+fun NoticeLineLargeTextPreview() = NoticeLineStates()
+
+@Composable
+private fun NoticeLineStates() = Surface {
     DsNoticeLine(Tone.DANGER, "The cast did not start", text = "Try again in a moment.", action = NoticeAction("Try again", none), onDismiss = none)
     DsNoticeLine(Tone.WARNING, "Office stopped answering", text = "Kitchen carries on without it.", onDismiss = none)
     DsNoticeLine(Tone.INFO, "Office left this cast")

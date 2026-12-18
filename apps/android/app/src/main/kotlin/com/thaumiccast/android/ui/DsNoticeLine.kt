@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +17,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.max
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -37,7 +37,7 @@ import com.thaumiccast.android.words
  * its action and X take the on-container ink.
  *
  * It arrives in flow as a Notice does. TalkBack hears the lead and the text once, politely, or
- * at once when [urgent] (a room's or the cast's failure).
+ * at once when [urgent] (a room's or the cast's failure), through the app's announcers.
  */
 @Composable
 fun DsNoticeLine(
@@ -51,11 +51,15 @@ fun DsNoticeLine(
     dismissLabel: String = words().dismiss,
 ) {
     val colors = toneColors(tone, LocalDsColors.current)
+    SayOnArrival(noticeSaid(lead, text), urgent)
     val padStart = DsSpace.s3_5
     // With something at its end, the row draws in to it; else both sides match.
     val padEnd = if (action != null || onDismiss != null) DsSpace.s1 else padStart
-    // What centres an item on the words' first line inside the --control-sm band.
-    val band = (DsSize.controlSm - lineHeight(DsType.text3)) / 2
+    // The band the glyph, the action and the X centre in: --control-sm, or the words' first
+    // line when large text makes that taller, so the padding that centres them is never negative.
+    val line = lineHeight(DsType.text3)
+    val bandHeight = max(DsSize.controlSm, line)
+    val band = (bandHeight - line) / 2
     Row(
         modifier
             .fillMaxWidth()
@@ -74,16 +78,16 @@ fun DsNoticeLine(
             Modifier
                 .weight(1f)
                 .padding(vertical = band)
-                .clearAndSetSemantics { said(noticeSaid(lead, text), urgent) },
+                .clearAndSetSemantics { said(noticeSaid(lead, text)) },
             style = body(DsType.text3, colors.onContainer),
         )
         action?.let {
-            Box(Modifier.height(DsSize.controlSm), contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = bandHeight), contentAlignment = Alignment.Center) {
                 DsButton(it.label, it.onClick, kind = ButtonKind.OUTLINE, small = true, onInk = colors.onContainer, ringGap = colors.container)
             }
         }
         onDismiss?.let {
-            Box(Modifier.height(DsSize.controlSm), contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = bandHeight), contentAlignment = Alignment.Center) {
                 DismissX(it, dismissLabel, colors.onContainer, colors.container, DsSpace.s2_5)
             }
         }

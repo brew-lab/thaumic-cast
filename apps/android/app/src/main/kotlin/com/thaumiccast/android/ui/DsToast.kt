@@ -12,9 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
@@ -35,7 +33,7 @@ import com.thaumiccast.android.words
  * the focus ring takes `--primary-container` too. It lives in flow (a bar, never an overlay), so
  * it has no shadow. One at a time and never on a timer: the caller clears it on the next action,
  * on X ([onDismiss]) or on leaving. It arrives as a Notice does, and TalkBack hears the text once,
- * politely; it never takes focus. The action's name carries the text ("Undo: Kitchen left this
+ * politely, through the app's announcers; it never takes focus. The action's name carries the text ("Undo: Kitchen left this
  * cast"), so it makes sense on its own.
  */
 @Composable
@@ -48,6 +46,7 @@ fun DsToast(
 ) {
     val c = LocalDsColors.current
     val bg = c.inverseSurface
+    SayOnArrival(text)
     CompositionLocalProvider(LocalDsColors provides c.copy(focus = c.primaryContainer)) {
         Row(
             modifier
@@ -64,8 +63,7 @@ fun DsToast(
                 text,
                 Modifier
                     .weight(1f)
-                    .padding(vertical = DsSpace.s1)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                    .padding(vertical = DsSpace.s1),
                 style = body(DsType.text3, c.onInverseSurface),
             )
             action?.let {
