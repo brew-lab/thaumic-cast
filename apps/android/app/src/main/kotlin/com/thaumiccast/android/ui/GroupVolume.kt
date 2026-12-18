@@ -248,7 +248,7 @@ private fun CastRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (joining) Box(Modifier.clearAndSetSemantics {}) { DsBadge(words.badgeJoining, BadgeTone.NEUTRAL) }
+            if (joining) Box(Modifier.clearAndSetSemantics {}) { DsBadge(words.badgeJoining, BadgeTone.BUSY) }
         }
         VolumeLine(
             name = name,

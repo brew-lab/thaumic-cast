@@ -188,7 +188,7 @@ fun DsButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (status) {
-            ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true) }
+            ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }
             ButtonStatus.FAILED -> Glyph(DsGlyphs.danger, leadInk, iconSize)
             ButtonStatus.IDLE -> glyph?.let { Glyph(it, leadInk, iconSize) }
         }
