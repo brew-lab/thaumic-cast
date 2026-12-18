@@ -1609,8 +1609,9 @@ impl SyncGroupManager {
     /// leader is removed with `reason` (see
     /// [`Self::stop_speaker_for_stream`]): the cast is handed on to a room
     /// that follows it then, or, with none left, it ends, the leader last,
-    /// so a client's last word on the cast is `reason`. None of the lost speakers is sent anything; each is only
-    /// forgotten here (see [`Self::end_speaker`]).
+    /// so a client's last word on the cast is `reason`. None of the lost
+    /// speakers is sent anything; each is only forgotten here (see
+    /// [`Self::end_speaker`]).
     ///
     /// Under the regroup lock. A cast whose leader is no longer `leader_ip`
     /// is left as it is.
