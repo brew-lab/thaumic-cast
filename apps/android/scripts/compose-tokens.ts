@@ -506,8 +506,9 @@ ${glyphBlock()}
 }
 
 /**
- * The launcher icon's tile and mark, the macOS app icon's (DESIGN.md §11 call 95): Android, as
- * macOS, sets every app icon on a tile, so the mark is `--purple-90` on a `--brand-ink` tile.
+ * The launcher icon's tile and mark. DESIGN.md §11 call 95 keeps a tile on macOS only and the
+ * bare `#a964eb` mark elsewhere, but an Android adaptive icon always sits on a tile, so this
+ * departs from it and takes the macOS tile's colours: `--purple-90` on `--brand-ink`.
  * One pair for both themes, as an app icon does not follow the theme.
  */
 function iconColors(): { tile: string; mark: string } {
