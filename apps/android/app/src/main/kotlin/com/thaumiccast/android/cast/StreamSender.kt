@@ -634,6 +634,7 @@ private fun roomStopOf(ip: String, reason: String, playing: Set<String>): Stream
         when (reason) {
             "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
             "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
+            "speaker_lost" -> CastProblem.ROOM_LOST
             else -> CastProblem.ROOM_STOPPED
         },
         ip,

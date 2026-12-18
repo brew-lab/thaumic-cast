@@ -13,7 +13,7 @@ import { TransportStateSchema, ZoneGroupSchema } from './sonos.js';
  * - `continuation_failed`: A long PCM cast could not be moved on to its next segment
  *   (the speaker would not start it), so it ended there
  * - `speaker_lost`: The cast's leading speaker stopped answering, so another room of the cast
- *   took it on
+ *   took it on, or, with no room of the cast left to take it, the cast ended
  */
 export const SpeakerRemovalReasonSchema = z.enum([
   'source_changed',

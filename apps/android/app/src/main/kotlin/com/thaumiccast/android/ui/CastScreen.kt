@@ -66,10 +66,12 @@ interface CastActions : GroupActions {
  * chosen, as the extension's cast bar does. During a cast it holds "Starting…" until a room
  * plays, Stop, and the cast's [GroupVolume], --space-2 below Stop, as the extension's open
  * CastTile puts its GroupVolume after the head row that holds Stop (DESIGN.md C-casttile,
- * M-groupvol). After it comes the line about what became of a room, as the tile's notes follow
- * its GroupVolume: after a removal it is the extension's Toast, with Undo and Dismiss, which
- * goes on the next action (M-toast). A line on top says why the speakers cannot be used. Without
- * the Local network permission the picker gives way to a note and a button that asks for it.
+ * M-groupvol). Between them, right under Stop, comes the line about what became of a room, so
+ * it is seen above the open room lines. After a removal the line is instead the extension's
+ * Toast, with Undo and Dismiss, which goes on the next action (M-toast): it follows the
+ * GroupVolume, as the tile's notes do, so the room rows do not move under the finger that
+ * removed one. A line on top says why the speakers cannot be used. Without the Local network
+ * permission the picker gives way to a note and a button that asks for it.
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
@@ -119,25 +121,25 @@ fun CastScreen(
                 cast.problem == CastProblem.PLAYBACK_FAILED -> words.errorPlaybackFailed
                 cast.problem == CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
                 cast.problem == CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
+                cast.problem == CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
                 cast.problem == CastProblem.ROOM_STOPPED -> words.castRoomStopped(name = named)
                 noRoomYet && present.isEmpty() -> words.errorNoSpeakersSelected
                 else -> null
             }
-            Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                status?.let { Note(it, cast.problem != null || noRoomYet) }
-            }
+            val polite = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            Box(polite) { status?.let { Note(it, cast.problem != null || noRoomYet) } }
             if (cast.live) {
                 // One group, --space-2 apart, as the open CastTile spaces its head row and its
-                // GroupVolume, inside the card's --space-4 rhythm.
+                // GroupVolume, inside the card's --space-4 rhythm. The line about a room goes
+                // right under Stop, so it is seen and Stop never moves; only while there is one,
+                // as an empty slot would add a gap.
+                val removed = note as? CastNote.Removed
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
                     DsButton(words.stopCast, actions::stop, Modifier.fillMaxWidth())
+                    if (note != null && removed == null) NoteLine(note, words, actions, polite)
                     GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
                 }
-                // A failed join or a room still playing is a warning; a room that left is news.
-                val warning = note is CastNote.JoinFailed || note is CastNote.StillPlaying
-                Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                    note?.let { NoteLine(it, noteText(it, words), warning, actions) }
-                }
+                Box(polite) { removed?.let { NoteLine(it, words, actions) } }
             } else {
                 if (networkAllowed) leavingLine(present.map { it.id }, rooms, words)?.let { Note(it, warning = false) }
                 val label = if (present.isEmpty()) words.startCasting else words.castToNRooms(count = present.size)
@@ -152,10 +154,13 @@ fun CastScreen(
  * words with Undo (A-button quiet sm) and Dismiss (IconButton sm, the x glyph); else the words.
  */
 @Composable
-private fun NoteLine(note: CastNote, text: String, warning: Boolean, actions: CastActions) {
-    val words = words()
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-        Note(text, warning, Modifier.weight(1f))
+private fun NoteLine(note: CastNote, words: Words, actions: CastActions, modifier: Modifier = Modifier) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
+    ) {
+        Note(noteText(note, words), noteWarning(note), Modifier.weight(1f))
         if (note is CastNote.Removed) {
             // --gap-target apart (F-size): max(--space-3, --hit-min - --control-xs).
             Row(
@@ -175,6 +180,16 @@ private fun problemText(problem: ConnectionProblem, words: Words): String = when
     ConnectionProblem.UNREACHABLE -> words.connectionUnreachable
     ConnectionProblem.NOT_RESPONDING -> words.networkSpeakersNotResponding
     ConnectionProblem.UPNP_OFF -> words.networkSpeakersUpnpDisabled
+}
+
+/**
+ * Whether [note] takes the warning glyph: a failed join, a room still playing, or a room that
+ * went without anyone asking (it stopped, or stopped answering); any other room that left is news.
+ */
+internal fun noteWarning(note: CastNote): Boolean = when (note) {
+    is CastNote.JoinFailed, is CastNote.StillPlaying -> true
+    is CastNote.Left -> note.reason == LeftReason.LOST || note.reason == LeftReason.SPEAKER_STOPPED
+    is CastNote.Removed -> false
 }
 
 /** What the screen says about [note]. */

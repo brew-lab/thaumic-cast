@@ -45,6 +45,11 @@ class CastEndTest {
     }
 
     @Test
+    fun `the last room no longer answering ends it with that problem`() {
+        assertEquals(StreamStop.Ended(CastProblem.ROOM_LOST, office), castEndOf(stopped(office, "speaker_lost"), ours, one))
+    }
+
+    @Test
     fun `any other reason, or none, ends it as the room stopping`() {
         for (reason in listOf("playback_stopped", "speaker_stopped", "continuation_failed", "something_new", null)) {
             assertEquals(reason, StreamStop.Ended(CastProblem.ROOM_STOPPED, office), castEndOf(stopped(office, reason), ours, one))
