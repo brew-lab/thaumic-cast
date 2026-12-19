@@ -256,12 +256,17 @@ internal class StreamSender(
     }
 
     /**
-     * Takes core's answer to call [callId]: [played] says whether each room's IP plays, and
-     * [gone] that core no longer has the stream. Answers to no call of this cast are ignored. The
-     * rooms that did not play are failed joins; the cast ends only when no room plays and none
-     * is joining.
+     * Takes core's answer to call [callId]: [played] says whether each room's IP plays, [why]
+     * gives core's reason for a room that did not, and [gone] that core no longer has the stream.
+     * Answers to no call of this cast are ignored. The rooms that did not play are failed joins;
+     * the cast ends only when no room plays and none is joining.
      */
-    private fun answered(callId: String?, played: (String) -> Boolean, gone: Boolean = false) {
+    private fun answered(
+        callId: String?,
+        played: (String) -> Boolean,
+        gone: Boolean = false,
+        why: (String) -> String? = { null },
+    ) {
         val outcome = synchronized(lock) {
             if (stopped) return
             // Core no longer has the stream, so no room can play it: its `ended` was missed.
@@ -271,7 +276,10 @@ internal class StreamSender(
                 return@synchronized Outcome.Gone(set.playing)
             }
             val answer = set.answered(callId, played) ?: return
-            answer.failed.forEach { Log.w(TAG, "cast: ${it.name} did not start playing") }
+            answer.failed.forEach { room ->
+                val reason = why(room.ip)?.let { ": $it" }.orEmpty()
+                Log.w(TAG, "cast: ${room.name} did not start playing$reason")
+            }
             stopRooms(answer.stops)
             if (answer.over) {
                 stopped = true
@@ -530,6 +538,7 @@ internal class StreamSender(
                         payload?.optString("callId"),
                         { ip -> results[ip]?.first == true },
                         gone = results.values.any { (ok, error) -> !ok && streamGone(error, id) },
+                        why = { ip -> results[ip]?.second },
                     )
                 }
                 "PLAYBACK_ERROR" -> {
