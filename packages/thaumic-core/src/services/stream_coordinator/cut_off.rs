@@ -132,6 +132,14 @@ impl CutOffs {
             .map(|(key, _)| key.speaker_ip.clone())
             .collect()
     }
+
+    /// Whether a cut-off watch holds `speaker_ip`.
+    pub(super) fn holds(&self, speaker_ip: &str) -> bool {
+        self.0
+            .lock()
+            .iter()
+            .any(|(key, cut_off)| cut_off.held && key.speaker_ip == speaker_ip)
+    }
 }
 
 /// What a cut-off speaker said once it answered.

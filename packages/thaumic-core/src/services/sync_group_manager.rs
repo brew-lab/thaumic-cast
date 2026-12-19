@@ -8,7 +8,8 @@
 //!   regrouped them since
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -82,7 +83,21 @@ pub(crate) struct SyncGroupManager {
     moved_at: parking_lot::Mutex<HashMap<String, Instant>>,
     /// One sync-session settle at a time (see [`Self::settle_sync_session`]).
     settle_lock: AsyncMutex<()>,
+    /// Rooms whose transport is held while they are promoted to lead a cast.
+    promotions: Arc<PromotionHolds>,
 }
+
+/// How long a promoted room's transport stays held after it is told to
+/// play, if it does not report PLAYING or PAUSED first: as long as a member
+/// is held after a PCM handoff (see
+/// [`super::stream_coordinator::MEMBER_GRACE`]). A promoted room reported
+/// PLAYING 0.6–2.4 s after `Play` (2026-12-19).
+const PROMOTION_GRACE: Duration = super::stream_coordinator::MEMBER_GRACE;
+
+/// Whether a speaker's transport is held by something other than a
+/// promotion: a PCM handoff or a cut-off watch. A hold is one entry per
+/// speaker, so it is released only once none of them holds it.
+pub(crate) type HeldElsewhere = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// How long the household's grouping may still show a room where it was
 /// before a join of ours moved it. A read 0.4 s after one still did
@@ -192,8 +207,6 @@ impl SyncGroupManager {
         Self {
             sessions,
             sonos,
-            sonos_state,
-            emitter,
             arbiter,
             stream_registry,
             network,
@@ -204,7 +217,41 @@ impl SyncGroupManager {
             moves: parking_lot::Mutex::new(HashMap::new()),
             moved_at: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
+            promotions: Arc::new(PromotionHolds {
+                sonos_state: Arc::clone(&sonos_state),
+                emitter: Arc::clone(&emitter),
+                held_elsewhere: OnceLock::new(),
+                held: parking_lot::Mutex::new(HashMap::new()),
+                next_token: AtomicU64::new(0),
+            }),
+            sonos_state,
+            emitter,
         }
+    }
+
+    /// Sets what tells whether another owner holds a speaker's transport
+    /// too, so a promotion's hold ends without ending theirs. Unset, none
+    /// does.
+    pub fn set_held_elsewhere(&self, held_elsewhere: HeldElsewhere) {
+        let _ = self.promotions.held_elsewhere.set(held_elsewhere);
+    }
+
+    /// The speakers a promotion holds (see
+    /// [`Self::promote_slave_to_coordinator`]).
+    pub(crate) fn promotion_holds(&self) -> Vec<String> {
+        self.promotions.held.lock().keys().cloned().collect()
+    }
+
+    /// Ends the hold on a promoted room once it reports PLAYING or PAUSED
+    /// after it was told to play: the state it reports is shown as usual, so
+    /// nothing more is told.
+    pub(crate) fn promotion_reported(&self, speaker_ip: &str) {
+        let promotions = &self.promotions;
+        let token = match promotions.held.lock().get(speaker_ip) {
+            Some(hold) if hold.told_to_play => hold.token,
+            _ => return,
+        };
+        promotions.release(speaker_ip, token, false);
     }
 
     /// Sets where the household's grouping is read fresh before a regroup.
@@ -2399,6 +2446,11 @@ impl SyncGroupManager {
                 promoted_ip
             ));
         }
+        // Leaving its group and taking the stream puts the room through
+        // STOPPED, which a client would take for the room stopping if it
+        // heard it (2026-12-19): it stays held until it plays, or for
+        // PROMOTION_GRACE, and at once if the promotion fails.
+        let hold = PromotionHold::new(&self.promotions, &promoted_ip);
         self.cast_ended(stream_id, promotion)?;
 
         if let Err(e) = self.sonos.leave_group(&promoted_ip).await {
@@ -2411,6 +2463,7 @@ impl SyncGroupManager {
         }
         self.cast_ended(stream_id, promotion)?;
 
+        hold.told_to_play();
         self.sonos
             .play_uri(
                 &promoted_ip,
@@ -2441,6 +2494,7 @@ impl SyncGroupManager {
         });
 
         drop(promoted_start);
+        hold.promoted();
 
         log::info!(
             "[GroupSync] Promoted {} to coordinator successfully",
@@ -2732,6 +2786,141 @@ impl Household {
         super::start_volume::rooms(std::slice::from_ref(group))
             .iter()
             .all(|room| rooms.contains(&room.uuid))
+    }
+}
+
+/// The rooms whose transport is held while they are promoted to lead a
+/// cast (see [`SyncGroupManager::promote_slave_to_coordinator`]).
+struct PromotionHolds {
+    sonos_state: Arc<SonosState>,
+    emitter: Arc<dyn EventEmitter>,
+    /// See [`SyncGroupManager::set_held_elsewhere`].
+    held_elsewhere: OnceLock<HeldElsewhere>,
+    /// Each room held, by IP.
+    held: parking_lot::Mutex<HashMap<String, Held>>,
+    next_token: AtomicU64,
+}
+
+/// One promoted room's hold.
+struct Held {
+    /// Tells the promotion holding it apart from an earlier one.
+    token: u64,
+    /// Whether it has been told to play the stream: only a PLAYING or
+    /// PAUSED it reports from then on ends the hold.
+    told_to_play: bool,
+}
+
+impl PromotionHolds {
+    /// Ends promotion `token`'s hold on `ip`, if it still holds it. With
+    /// `tell`, clients are told the state GENA last recorded for the room if
+    /// they were shown another: a room that never played shows the STOPPED
+    /// it reported. The transport stays held while another owner holds it.
+    fn release(&self, ip: &str, token: u64, tell: bool) -> bool {
+        {
+            let mut held = self.held.lock();
+            if held.get(ip).map(|hold| hold.token) != Some(token) {
+                return false;
+            }
+            held.remove(ip);
+        }
+        let elsewhere = self.held_elsewhere.get().is_some_and(|held| held(ip));
+        if elsewhere {
+            return true;
+        }
+        if tell {
+            tell_released(&self.sonos_state, self.emitter.as_ref(), ip);
+        } else {
+            self.sonos_state.release_transport(ip);
+        }
+        true
+    }
+}
+
+/// One promotion's hold on its room's transport (see
+/// [`SonosState::hold_transport`]). Dropped before [`Self::promoted`], as
+/// on every way a promotion fails, it ends at once.
+struct PromotionHold {
+    holds: Arc<PromotionHolds>,
+    ip: String,
+    token: u64,
+    /// Whether [`Self::promoted`] has handed it to its grace.
+    handed_on: bool,
+}
+
+impl PromotionHold {
+    /// Holds `ip`'s transport for a promotion.
+    fn new(holds: &Arc<PromotionHolds>, ip: &str) -> Self {
+        let token = holds.next_token.fetch_add(1, Ordering::Relaxed);
+        holds.held.lock().insert(
+            ip.to_string(),
+            Held {
+                token,
+                told_to_play: false,
+            },
+        );
+        holds.sonos_state.hold_transport(ip);
+        Self {
+            holds: Arc::clone(holds),
+            ip: ip.to_string(),
+            token,
+            handed_on: false,
+        }
+    }
+
+    /// The room is being told to play the stream.
+    fn told_to_play(&self) {
+        if let Some(hold) = self.holds.held.lock().get_mut(&self.ip) {
+            if hold.token == self.token {
+                hold.told_to_play = true;
+            }
+        }
+    }
+
+    /// The room leads the cast now: it stays held until it reports PLAYING
+    /// or PAUSED (see [`SyncGroupManager::promotion_reported`]), or
+    /// [`PROMOTION_GRACE`] has passed.
+    fn promoted(mut self) {
+        self.handed_on = true;
+        let holds = Arc::clone(&self.holds);
+        let (ip, token) = (self.ip.clone(), self.token);
+        tokio::spawn(async move {
+            tokio::time::sleep(PROMOTION_GRACE).await;
+            let recorded = holds.sonos_state.transport_states.get(&ip).map(|s| *s);
+            if holds.release(&ip, token, true) {
+                log::info!(
+                    "[GroupSync] Promoted {ip} did not report PLAYING within {} ms; showing its \
+                     recorded state ({})",
+                    PROMOTION_GRACE.as_millis(),
+                    recorded.map_or_else(|| "none".to_string(), |s| s.to_string())
+                );
+            }
+        });
+    }
+}
+
+impl Drop for PromotionHold {
+    fn drop(&mut self) {
+        if !self.handed_on {
+            self.holds.release(&self.ip, self.token, true);
+        }
+    }
+}
+
+/// Stops holding `speaker_ip`'s transport state, and tells clients the
+/// state GENA last reported if they were shown another.
+pub(crate) fn tell_released(
+    sonos_state: &SonosState,
+    emitter: &dyn EventEmitter,
+    speaker_ip: &str,
+) {
+    if let Some(state) = sonos_state.release_transport(speaker_ip) {
+        emitter.emit_sonos(SonosEvent::TransportState {
+            speaker_ip: speaker_ip.to_string(),
+            state,
+            current_uri: None,
+            next_uri: None,
+            timestamp: now_millis(),
+        });
     }
 }
 
