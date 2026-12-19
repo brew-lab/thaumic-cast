@@ -71,16 +71,20 @@ internal class HeightGlide {
     }
 }
 
-/** A [HeightGlide] that glides each time [shape] changes. */
+/**
+ * A [HeightGlide] that glides each time [shape] changes, or changes at once while what is
+ * around it moves it ([LocalArrivalsHeld]).
+ */
 @Composable
 internal fun rememberHeightGlide(shape: Any): HeightGlide {
+    val held = LocalArrivalsHeld.current
     val glide = remember { HeightGlide() }
     val last = remember { arrayOf(shape) }
     val scope = rememberCoroutineScope()
     SideEffect {
         if (last[0] == shape) return@SideEffect
         last[0] = shape
-        if (glide.change()) scope.launch(start = CoroutineStart.UNDISPATCHED) { glide.run(ValueAnimator.areAnimatorsEnabled()) }
+        if (glide.change()) scope.launch(start = CoroutineStart.UNDISPATCHED) { glide.run(ValueAnimator.areAnimatorsEnabled() && !held()) }
     }
     return glide
 }
@@ -104,10 +108,12 @@ internal fun Modifier.glides(glide: HeightGlide): Modifier = this
 /**
  * A progress that springs to [target] on [stiffness] (one of DsMotion's `SPRING_*`) each time it
  * changes, from the frame after the composition that changes it; at once with Android's
- * animations removed. Starts at [target]. Read its value in layout or draw only.
+ * animations removed or while what is around it moves it ([LocalArrivalsHeld]). Starts at
+ * [target]. Read its value in layout or draw only.
  */
 @Composable
 internal fun rememberSpringTo(target: Float, stiffness: Float): Animatable<Float, AnimationVector1D> {
+    val held = LocalArrivalsHeld.current
     val anim = remember { Animatable(target, PROGRESS_THRESHOLD) }
     val asked = remember { floatArrayOf(target) }
     val scope = rememberCoroutineScope()
@@ -115,7 +121,7 @@ internal fun rememberSpringTo(target: Float, stiffness: Float): Animatable<Float
         if (asked[0] == target) return@SideEffect
         asked[0] = target
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (ValueAnimator.areAnimatorsEnabled()) anim.animateTo(target, dsSpring(stiffness)) else anim.snapTo(target)
+            if (ValueAnimator.areAnimatorsEnabled() && !held()) anim.animateTo(target, dsSpring(stiffness)) else anim.snapTo(target)
         }
     }
     return anim
