@@ -6,14 +6,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -53,7 +61,10 @@ internal fun settingsShown(p: Float): Float = window(p, SWAP_THROUGH, 1f)
  *
  * The screen being left ([open] says which) is out of the accessibility tree and takes no touch
  * from the start of the swap, and once it has faded it is not placed, so it is not drawn, hit or
- * focused. The one arriving says its arrival notices ([LocalOnScreen]) only once it has
+ * focused; it lets go of any focus it holds from the start of the swap ([letsGoOfFocus]), so a
+ * field left focused in Settings does not bring the keyboard back when the app next comes to
+ * the front. A back gesture given up never leaves Settings, so it keeps its focus. The one
+ * arriving says its arrival notices ([LocalOnScreen]) only once it has
  * [arrived], come to rest, so a back gesture given up, which shows the main screen for a moment,
  * says nothing, and Settings, which stayed, says nothing again. The one covered at rest holds
  * its ambient loops ([LocalCovered]).
@@ -75,13 +86,22 @@ internal fun ScreenSwap(
 
 /**
  * One screen of the swap, [shift] [SWAP_SHIFT]s toward the end at the opacity [alpha], in the
- * accessibility tree while [shown] ([seenOnly]).
+ * accessibility tree while [shown] ([seenOnly]), and holding no focus while not ([letsGoOfFocus]).
  */
 @Composable
 private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, shown: Boolean, arrived: Boolean, content: @Composable () -> Unit) {
+    var hasFocus by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(shown, hasFocus) {
+        if (!letsGoOfFocus(shown, hasFocus)) return@LaunchedEffect
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+    }
     Box(
         Modifier
             .fillMaxSize()
+            .onFocusChanged { hasFocus = it.hasFocus }
             .placedWhile(shown, alpha)
             .graphicsLayer {
                 translationX = shift() * SWAP_SHIFT.toPx() * towardEnd
@@ -97,6 +117,12 @@ private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, show
         )
     }
 }
+
+/**
+ * Whether a screen of the swap that is [shown] or not, and [hasFocus] in it, lets go of that
+ * focus: one that leaves or is covered holds none, so no field in it keeps the keyboard.
+ */
+internal fun letsGoOfFocus(shown: Boolean, hasFocus: Boolean): Boolean = !shown && hasFocus
 
 /**
  * Whether the screen around is covered by another at rest ([ScreenSwap]), or is a face of the

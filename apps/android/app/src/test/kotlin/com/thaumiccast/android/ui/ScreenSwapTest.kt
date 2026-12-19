@@ -1,6 +1,7 @@
 package com.thaumiccast.android.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,5 +31,13 @@ class ScreenSwapTest {
         assertEquals(0f, backEasing.transform(0f), 1e-4f)
         assertEquals(1f, backEasing.transform(1f), 1e-4f)
         assertTrue(backEasing.transform(0.2f) > 0.4f)
+    }
+
+    @Test
+    fun `a screen that leaves or is covered lets go of its focus, and one still shown keeps it`() {
+        assertTrue(letsGoOfFocus(shown = false, hasFocus = true))
+        // A back gesture given up never leaves Settings, so its field keeps the focus.
+        assertFalse(letsGoOfFocus(shown = true, hasFocus = true))
+        assertFalse(letsGoOfFocus(shown = false, hasFocus = false))
     }
 }
