@@ -10,6 +10,8 @@ import androidx.compose.ui.res.stringResource
 import com.thaumiccast.android.R
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.thaumiccast.android.core.AddTry
+import com.thaumiccast.android.rooms.RemovedSet
+import com.thaumiccast.android.rooms.SavedSet
 import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -24,9 +26,25 @@ private const val HEAD_START_MAX_MS = 2000
 private const val HEAD_START_STEP_MS = 250
 
 /**
- * The settings, in three Cards: Casting is the phone's own say in any cast, Speakers belongs to
- * what feeds the speakers, which is the core built into the app, and the app's name with its
- * version under it closes the page.
+ * Settings › Saved sets: the [saved] sets, which [onRename] renames (false for an empty name)
+ * and [onRemove] removes at once; the set [removed] last, if its Toast still shows, which
+ * [onUndo] puts back and [onDismiss] puts away.
+ */
+class SettingsSets(
+    val saved: List<SavedSet>,
+    val removed: RemovedSet?,
+    val onRename: (String, String) -> Boolean,
+    val onRemove: (SavedSet) -> Unit,
+    val onUndo: () -> Unit,
+    val onDismiss: () -> Unit,
+)
+
+/**
+ * The settings, in four Cards: Casting is the phone's own say in any cast, Speakers belongs to
+ * what feeds the speakers, which is the core built into the app, Saved sets lists the sets saved
+ * on the main screen ([SetList]), and the app's name with its version under it closes the page.
+ * A set removed shows the Toast at the page's end, "{{name}} removed." with Undo (M-toast),
+ * until the next action on the list, its X, or leaving the page.
  *
  * @param settings the settings now.
  * @param version the app's version.
@@ -36,6 +54,7 @@ private const val HEAD_START_STEP_MS = 250
  * @param onAdd tries a typed address.
  * @param onRemove takes an added address off the list.
  * @param arrival takes focus to the title when the page arrives ([Page]).
+ * @param sets the saved sets and what can be done to them; without, no Saved sets card.
  */
 @Composable
 fun SettingsScreen(
@@ -47,9 +66,19 @@ fun SettingsScreen(
     onAdd: (String) -> Unit,
     onRemove: (String) -> Unit,
     arrival: FocusRequester? = null,
+    sets: SettingsSets? = null,
 ) {
     val words = words()
-    Page(words.settingsTitle, arrival = arrival) {
+    // The Toast rises in as it opens its room, and stays shown while it leaves.
+    val removed = rememberPresent(sets?.removed, TOAST)
+    val toast: (@Composable () -> Unit)? = removed.value?.let { r ->
+        {
+            Slot(removed, rise = true) {
+                DsToast(words.setRemoved(name = r.set.name), { sets?.onDismiss?.invoke() }, action = NoticeAction(words.undo) { sets?.onUndo?.invoke() })
+            }
+        }
+    }
+    Page(words.settingsTitle, arrival = arrival, toast = toast) {
         CastingCard(
             settings,
             onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },
@@ -59,6 +88,11 @@ fun SettingsScreen(
             HeadStart(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
             DsDivider()
             AddressField(added, lastTry, onAdd, onRemove)
+        }
+        sets?.let {
+            DsCard(words.setsSectionTitle, subtitle = words.savedSetsHint) {
+                SetList(it.saved, it.onRename, it.onRemove, onEdit = it.onDismiss)
+            }
         }
         // The app's name over its version, in place of the extension's "About" (§11 call 109).
         DsCard(stringResource(R.string.app_name), subtitle = words.aboutVersion(version = version))

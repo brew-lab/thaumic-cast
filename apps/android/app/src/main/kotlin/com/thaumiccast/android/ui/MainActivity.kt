@@ -41,6 +41,7 @@ import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.RemovedSet
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.RoomSetStore
@@ -139,6 +140,9 @@ class MainActivity : ComponentActivity() {
                     RoomChoice.set(this@MainActivity, ids.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) })
                     chosen = ids
                 }
+                // The saved set removed in Settings, while its Toast offers Undo; leaving ends it.
+                var removedSet by remember { mutableStateOf<RemovedSet?>(null) }
+                LaunchedEffect(settingsOpen) { if (!settingsOpen) removedSet = null }
                 var noReplyDismissed by remember { mutableStateOf(false) }
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 var addOpen by rememberSaveable { mutableStateOf(false) }
@@ -398,6 +402,17 @@ class MainActivity : ComponentActivity() {
                                 onAdd = { AddedSpeakers.add(applicationContext, it) },
                                 onRemove = { AddedSpeakers.remove(applicationContext, it) },
                                 arrival = titleFocus,
+                                sets = SettingsSets(
+                                    roomSets.saved,
+                                    removedSet,
+                                    onRename = { id, name -> RoomSetStore.rename(this@MainActivity, id, name) },
+                                    onRemove = { removedSet = RoomSetStore.remove(this@MainActivity, it.id) },
+                                    onUndo = {
+                                        removedSet?.let { RoomSetStore.restore(this@MainActivity, it) }
+                                        removedSet = null
+                                    },
+                                    onDismiss = { removedSet = null },
+                                ),
                             )
                         }
                     },

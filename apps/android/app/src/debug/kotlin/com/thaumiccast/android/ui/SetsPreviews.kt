@@ -1,20 +1,25 @@
 package com.thaumiccast.android.ui
 
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.tooling.preview.Preview
 import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.RemovedSet
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomRef
 import com.thaumiccast.android.rooms.RoomSets
 import com.thaumiccast.android.rooms.SavedSet
 import com.thaumiccast.android.rooms.canSaveSet
 import com.thaumiccast.android.rooms.setViews
+import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsTheme
 import com.thaumiccast.android.words
 
 // The picker with its sets (C-picker), light and dark: Last cast, saved sets and Everywhere over
-// 2, 3 and 9 rooms, one set pressed, a set with a room not answering, and the save offer and form.
+// 2, 3 and 9 rooms, one set pressed, a set with a room not answering, and the save offer and form;
+// and Settings › Saved sets (C-setlist), with sets, with none, and with a removed set's Toast.
 
 private val kitchen = Room("K", "Kitchen", "10.0.0.2", volume = 12)
 private val office = Room("O", "Office", "10.0.0.3", volume = 44)
@@ -63,4 +68,33 @@ private fun Sets(rooms: List<Room>, chosen: List<String>, sets: RoomSets) =
             RoomPicker(rooms, chosen, 30, {}, sets = PickerSets(views, canSaveSet(chosen, views), {}, { true }), saveOpen = true)
         }
     }
+}
+
+/** A phone tall enough to show Settings to its end, light and dark. */
+@Preview(name = "tall light", widthDp = 412, heightDp = 1700)
+@Preview(name = "tall dark", widthDp = 412, heightDp = 1700, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "tall narrow large", widthDp = 360, heightDp = 1900, fontScale = 1.3f)
+annotation class TallScreen
+
+private fun settingsSets(saved: List<SavedSet>, removed: RemovedSet? = null) = SettingsSets(saved, removed, { _, _ -> true }, {}, {}, {})
+
+private val savedThree = listOf(
+    saved("a", "Downstairs", kitchen, office),
+    saved("b", "Evenings", kitchen, living),
+    saved("c", "A set with a name long enough to wrap onto a second line", kitchen, office, living),
+)
+
+/** Settings › Saved sets with three sets, one with a long name. */
+@TallScreen @Composable fun SettingsSets3() = DsTheme {
+    SettingsScreen(AppSettings(), "0.1.0", emptyList(), null, {}, {}, {}, sets = settingsSets(savedThree))
+}
+
+/** Settings › Saved sets with none: the EmptyState. */
+@TallScreen @Composable fun SettingsSetsNone() = DsTheme {
+    SettingsScreen(AppSettings(), "0.1.0", emptyList(), null, {}, {}, {}, sets = settingsSets(emptyList()))
+}
+
+/** A set just removed: the Toast with Undo at the page's end. */
+@Screen @Composable fun SettingsSetRemoved() = DsTheme {
+    SettingsScreen(AppSettings(), "0.1.0", emptyList(), null, {}, {}, {}, sets = settingsSets(savedThree.drop(1), RemovedSet(savedThree[0], 0)))
 }

@@ -22,5 +22,7 @@
   "rooms_waiting": "Rooms are listed here once this phone can reach them.",
   "casting": "Casting",
   "state_muted": "Muted",
-  "state_not_muted": "Not muted"
+  "state_not_muted": "Not muted",
+  "saved_sets_hint": "Kept on this phone. Make one on the main screen with Save these rooms as a set.",
+  "saved_sets_empty_body": "Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed."
 }
