@@ -353,7 +353,7 @@ ${steps.join('\n')}
  * are a critically damped step's, at 95% of the way and settled: within 1% of the way, or
  * within 0.4% (`PROGRESS_THRESHOLD`) for a progress, as the swap and the cast change run.
  */
-const SPRINGS = `    /** Every spring's damping ratio but the Switch thumb's: 1, so nothing overshoots (DESIGN.md T-motion). */
+const SPRINGS = `    /** Every spring's damping ratio: 1, so nothing overshoots (DESIGN.md T-motion). */
     const val DAMPING = 1f
     /** A press's layer: 95% at 77 ms, settled about 110 ms. */
     const val SPRING_PRESS = 3800f
