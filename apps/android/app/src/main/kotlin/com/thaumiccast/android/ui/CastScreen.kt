@@ -52,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the screen does when touched, beyond the live cast's volume group. */
 interface CastActions : GroupActions {
@@ -224,10 +225,10 @@ fun CastScreen(
     LaunchedEffect(playing) {
         if (playing == traced[0]) return@LaunchedEffect
         traced[0] = playing
-        if (MotionTrace.ENABLED) launch { traceChange(playing) }
+        if (MotionTrace.ENABLED) launch { traceChange(playing, change) }
         // Once the change has all but arrived: focus to Stop, and the change said once, on a
         // screen that is on screen.
-        snapshotFlow { if (playing) change.p() >= CHANGE_SAID_AT else change.p() <= 1 - CHANGE_SAID_AT }.first { it }
+        snapshotFlow { change.nearlyThere() }.first { it }
         if (!onScreen) return@LaunchedEffect
         if (playing) {
             runCatching { stopFocus.requestFocus() }
@@ -309,11 +310,12 @@ internal const val CAST_WORDS = "cast-words"
 
 /**
  * Debug and benchmark builds time the change to the live card ([playing]) or back
- * (MotionTrace) for [TRACE_WINDOW_MS], or until a change back cuts it short, from the input it
- * answers ([changeAnchor]); the title ([CastTitle]) turns on the same progress, logged by name
- * too.
+ * (MotionTrace) until its [change] comes to rest, marking `p95` where it has all but arrived,
+ * or until a change back cuts it short, from the input it answers ([changeAnchor]); the title
+ * ([CastTitle]) turns on the same progress, logged by name too. A change still moving after
+ * [TRACE_CAP_MS] ends there, marked `cap`.
  */
-private suspend fun traceChange(playing: Boolean) {
+private suspend fun traceChange(playing: Boolean, change: CastChange) {
     val (anchor, maxAgeMs) = changeAnchor(playing)
     val runs = listOf(
         "title" to MotionTrace.begin("title", if (playing) "live" else "idle", anchor, maxAgeMs),
@@ -322,8 +324,17 @@ private suspend fun traceChange(playing: Boolean) {
     currentCoroutineContext().job.invokeOnCompletion { e ->
         runs.forEach { (name, id) -> MotionTrace.end(name, if (e == null) "done" else "cut", id) }
     }
-    delay(TRACE_WINDOW_MS)
+    val end = if (playing) 1f else 0f
+    val mark = { label: String -> runs.forEach { MotionTrace.mark(it.first, label) } }
+    withTimeoutOrNull(TRACE_CAP_MS) {
+        snapshotFlow { change.nearlyThere() }.first { it }
+        mark("p95")
+        snapshotFlow { change.p() == end }.first { it }
+    } ?: mark("cap")
 }
+
+/** The longest debug and benchmark builds time a change that comes to rest by itself (MotionTrace). */
+private const val TRACE_CAP_MS = 1_500L
 
 /** How long after "Starting…" shows the live card is composed: its words' turn has settled (A-button). */
 private const val LIVE_COMPOSED_AFTER_MS = 320L

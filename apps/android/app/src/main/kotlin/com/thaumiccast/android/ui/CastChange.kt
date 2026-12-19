@@ -146,6 +146,9 @@ internal class CastChange(live: Boolean) {
     /** The live side's opacity now ([CastTurn.live]). */
     fun live(): Float = still?.let { liveShown(it.p, it.starting) } ?: turn.live(spring.value)
 
+    /** Whether the change has all but come to the side it goes to ([CHANGE_SAID_AT] of the way). */
+    fun nearlyThere(): Boolean = if (live) p() >= CHANGE_SAID_AT else p() <= 1 - CHANGE_SAID_AT
+
     /** Plans the change to [toLive], in the composition that hears it. */
     fun plan(toLive: Boolean) {
         if (toLive == live) return
