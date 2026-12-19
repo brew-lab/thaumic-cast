@@ -434,4 +434,10 @@ object DsGlyphs {
     val info = listOf("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z", "M12 16v-4", "M12 8h.01")
     /** Lucide `danger` (ISC), as packages/ui draws it. */
     val danger = listOf("M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z", "m15 9-6 6", "m9 9 6 6")
+    /** Lucide `history` (ISC), as packages/ui draws it. */
+    val history = listOf("M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2")
+    /** Lucide `bookmark` (ISC), as packages/ui draws it. */
+    val bookmark = listOf("M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z")
+    /** Lucide `home` (ISC), as packages/ui draws it. */
+    val home = listOf("M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8", "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")
 }

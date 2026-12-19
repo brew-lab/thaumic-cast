@@ -16,6 +16,7 @@
     <string name="stop_cast_named">Stop casting %1$s</string>
     <string name="dismiss">Dismiss</string>
     <string name="undo">Undo</string>
+    <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="error_cast_failed">The cast did not start. Trying again costs nothing and sometimes works.</string>
     <string name="try_again">Try again</string>
@@ -30,6 +31,19 @@
         <item quantity="one">%1$d room</item>
         <item quantity="other">%1$d rooms</item>
     </plurals>
+    <string name="last_cast">Last cast</string>
+    <string name="everywhere">Everywhere</string>
+    <plurals name="set_partial_missing">
+        <item quantity="one">%2$s is not answering,</item>
+        <item quantity="other">%2$s are not answering,</item>
+    </plurals>
+    <plurals name="set_partial">
+        <item quantity="one">%2$s so only %3$s plays.</item>
+        <item quantity="other">%2$s so only %3$s play.</item>
+    </plurals>
+    <string name="save_set">Save these rooms as a set</string>
+    <string name="name_set">Name this set</string>
+    <string name="set_name_required">A set needs a name.</string>
     <string name="room_grouped_with">Grouped with %1$s</string>
     <string name="room_level_now">at %1$s now</string>
     <string name="speaker_availability_in_use">In use</string>

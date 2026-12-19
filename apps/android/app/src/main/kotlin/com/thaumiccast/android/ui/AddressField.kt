@@ -80,6 +80,7 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
                 ),
                 input = addressInput,
                 onDone = add,
+                address = true,
             )
             Present(why) { Note(it, warning = true, inset = 0.dp) }
             DsButton(

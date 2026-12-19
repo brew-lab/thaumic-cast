@@ -34,6 +34,7 @@ import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.rooms.RoomSetStore
 import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.rooms.chosenOf
@@ -61,7 +62,8 @@ import org.json.JSONObject
  * cast's media card ([CastMediaSession]), which also takes the volume keys; the rooms' levels
  * go to [CastVolume]. Rooms join the cast from the screen ([addIntent]) and leave it
  * ([removeIntent]); the output switcher plays it in one room only ([moveIntent]). Each change of
- * the rooms asked for is kept as the [RoomChoice], so the tile casts to them next time. It ends
+ * the rooms asked for is kept as the [RoomChoice], so the tile casts to them next time, and,
+ * once a room plays, as Last cast ([RoomSetStore]). It ends
  * from the card, the tile, the screen or the switcher ([stopIntent]), when the system revokes
  * the projection, or when the sender says it cannot go on: its last room stopped, or no room
  * played. Every method runs on the main thread except the capture loop and the blocking work
@@ -201,8 +203,10 @@ class CaptureService : Service() {
                 if (gen != steps.generation) return@post
                 CastState.rooms(now.playing, now.joining, now.joinLevels)
                 if (failed.isNotEmpty()) CastState.note(CastNote.JoinFailed(failed))
-                // The tile casts to what the user asked for, less the rooms that did not join.
+                // The tile casts to what the user asked for, less the rooms that did not join;
+                // once a room plays, Last cast follows it, so it ends as the rooms the cast ended with.
                 RoomChoice.set(this@CaptureService, now.choice)
+                if (now.playing.isNotEmpty()) RoomSetStore.recordLastCast(this@CaptureService, now.choice)
                 trackLevels()
                 updateNotification()
             }

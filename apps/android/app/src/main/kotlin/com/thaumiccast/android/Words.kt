@@ -29,6 +29,8 @@ class Words(private val res: Resources) {
     val dismiss: String get() = res.getString(R.string.dismiss)
     /** `undo`: "Undo". */
     val undo: String get() = res.getString(R.string.undo)
+    /** `save`: "Save". */
+    val save: String get() = res.getString(R.string.save)
     /** `cancel`: "Cancel". */
     val cancel: String get() = res.getString(R.string.cancel)
     /** `error_cast_failed`: "The cast did not start. Trying again costs nothing and sometimes works.". */
@@ -51,6 +53,20 @@ class Words(private val res: Resources) {
     fun autoStopSpeakerLost(name: String): String = res.getString(R.string.auto_stop_speaker_lost, name)
     /** `rooms_count`: "{{count}} room" / "{{count}} rooms". */
     fun roomsCount(count: Int): String = res.getQuantityString(R.plurals.rooms_count, count, count)
+    /** `last_cast`: "Last cast". */
+    val lastCast: String get() = res.getString(R.string.last_cast)
+    /** `everywhere`: "Everywhere". */
+    val everywhere: String get() = res.getString(R.string.everywhere)
+    /** `set_partial_missing`: "{{names}} is not answering," / "{{names}} are not answering,". */
+    fun setPartialMissing(count: Int, names: String): String = res.getQuantityString(R.plurals.set_partial_missing, count, count, names)
+    /** `set_partial`: "{{missing}} so only {{rest}} plays." / "{{missing}} so only {{rest}} play.". */
+    fun setPartial(count: Int, missing: String, rest: String): String = res.getQuantityString(R.plurals.set_partial, count, count, missing, rest)
+    /** `save_set`: "Save these rooms as a set". */
+    val saveSet: String get() = res.getString(R.string.save_set)
+    /** `name_set`: "Name this set". */
+    val nameSet: String get() = res.getString(R.string.name_set)
+    /** `set_name_required`: "A set needs a name.". */
+    val setNameRequired: String get() = res.getString(R.string.set_name_required)
     /** `room_grouped_with`: "Grouped with {{names}}". */
     fun roomGroupedWith(names: String): String = res.getString(R.string.room_grouped_with, names)
     /** `room_level_now`: "at {{level}} now". */

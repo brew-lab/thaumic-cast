@@ -13,6 +13,7 @@ import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.rooms.SetView
 import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsTheme
 
@@ -40,6 +41,8 @@ annotation class Narrow
 
 internal object None : CastActions {
     override fun toggle(room: Room) = Unit
+    override fun chooseSet(set: SetView) = Unit
+    override fun saveSet(name: String) = true
     override fun cast() = Unit
     override fun stop() = Unit
     override fun undo(removed: CastNote.Removed) = Unit
