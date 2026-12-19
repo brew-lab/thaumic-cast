@@ -4,7 +4,9 @@
    * of eight steps; shut, it is dimmed to --clack-dim and, at md, squashed to --clack-shut
    * (--clack-squash, which the keyframes read).
    * Only opacity and scale animate, so the walk runs off the main thread. The delay puts
-   * each shutter at its place on the snake, so three open shutters walk the path. The place comes from the shutter's index
+   * each shutter at its place on the snake, so three open shutters walk the path, and
+   * Clacks.tsx starts every walk at the document timeline's zero, so every Clacks on the page
+   * steps in phase (§11 call 108). The place comes from the shutter's index
    * (round 7 §7): sibling-index() where the engine has it, the inline --i otherwise, turned
    * into the walk by one formula (1 2 3 4 along the top row, then 8 7 6 5 back along the
    * bottom), so there is no table and no :nth-child list.

@@ -84,7 +84,7 @@ describe('design tokens', () => {
       '--dur-fast: 183ms;',
       '--dur-effects: 268ms;',
       '--dur-spatial: 480ms;',
-      '--dur-step: 120ms;',
+      '--dur-step: 133ms;',
       '--ease-spatial: cubic-bezier(0.34, 1.36, 0.64, 1);',
       '--z-sticky: 2;',
       '--warning-ink: light-dark(oklch(52.5% 0.1135 70.56), oklch(85% 0.145 79.8));',
