@@ -1439,16 +1439,11 @@ impl SyncGroupManager {
             {
                 Ok(()) => {
                     self.note_rejoin(&rejoin.ip, &rejoin.coordinator_uuid);
-                    log::info!(
-                        "[GroupSync] Put {} back into the group of {}",
-                        rejoin.ip,
-                        rejoin.coordinator_uuid
-                    );
+                    log::info!("[GroupSync] Put {} back into its old group", rejoin.ip);
                 }
                 Err(e) => log::warn!(
-                    "[GroupSync] Could not put {} back into the group of {}: {} (left standing alone)",
+                    "[GroupSync] Could not put {} back into its old group: {} (left standing alone)",
                     rejoin.ip,
-                    rejoin.coordinator_uuid,
                     e
                 ),
             }
