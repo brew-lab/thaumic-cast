@@ -9,12 +9,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -41,7 +47,9 @@ import com.thaumiccast.android.words
 import java.util.Locale
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 
 /** What the screen does when touched, beyond the live cast's volume group. */
 interface CastActions : GroupActions {
@@ -132,11 +140,27 @@ fun CastScreen(
     val present = rooms.filter { it.id in chosen }
     val picker = pickerState(networkAllowed, problem, rooms.size)
     val locale = LocalLocale.current.platformLocale
+    val view = castView(cast.phase)
+    val playing = view == CastView.LIVE
+    val change = rememberCastChange(playing)
+    // The face and bar that leave keep what they showed: the live card its cast after it ends,
+    // and the CastBar "Starting…" as it slides away under the live card.
+    // A screen that opens on a live cast had the CastBar busy before it.
+    val held = remember { HeldFaces(LiveInputs(cast, levels, expanded, add), if (playing) CastView.STARTING else view) }
+    if (cast.live) held.live = LiveInputs(cast, levels, expanded, add)
+    if (!playing) held.barView = view
+    val shown = held.live
+    // The rooms the live card names, and those the ended cast's Toast names.
+    val liveNamed = listOfNames((shown.cast.rooms + shown.cast.joining).map { it.name }, locale)
     val named = listOfNames((cast.rooms + cast.joining).map { it.name }, locale)
+    val begun by remember { derivedStateOf { change.p() > 0f } }
+    val settledLive by remember { derivedStateOf { change.p() >= 1f } }
     val ended = cast.problem.takeIf { !cast.live }
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
+    // The CastBar's side of the change: until the live card has fully arrived.
+    val idleSide = !playing || !settledLive
     val toast: (@Composable () -> Unit)? = when {
-        removed != null -> {
+        removed != null && !idleSide -> {
             { DsToast(words.roomLeftCast(name = removed.room.name), actions::dismiss, action = NoticeAction(words.undo) { actions.undo(removed) }) }
         }
         // As the popup says an auto-stop: "Cast to Kitchen ended. Kitchen stopped answering."
@@ -145,14 +169,14 @@ fun CastScreen(
         }
         else -> null
     }
-    val view = castView(cast.phase)
+    val barView = held.barView
     val bar: (@Composable () -> Unit)? = when {
-        view != CastView.LIVE -> {
+        idleSide -> {
             {
                 val ready = castReady(picker, present.size)
-                val starting = view == CastView.STARTING
+                val starting = barView == CastView.STARTING
                 // The rooms joining are said as the cast starts, as the live card says those still to join.
-                if (starting) SayOnArrival(cast.joining.joinToString(" ") { words.roomJoining(name = it.name) })
+                if (starting && !playing) SayOnArrival(cast.joining.joinToString(" ") { words.roomJoining(name = it.name) })
                 CastBar(
                     label = when {
                         // The popup's busyLabel: the shared "Starting…".
@@ -178,34 +202,83 @@ fun CastScreen(
         }
         else -> null
     }
-    val playing = view == CastView.LIVE
     // Debug and benchmark builds count the screen's compositions, and time the change to and
     // from the live card.
     MotionTrace.count("screen")
     val traced = remember { booleanArrayOf(playing) }
+    val announcements = LocalAnnouncements.current
+    val stopFocus = remember { FocusRequester() }
     LaunchedEffect(playing) {
-        if (MotionTrace.ENABLED && playing != traced[0]) {
-            traced[0] = playing
-            traceChange(playing)
-        }
+        if (playing == traced[0]) return@LaunchedEffect
+        traced[0] = playing
+        if (MotionTrace.ENABLED) launch { traceChange(playing) }
+        // Once the change has all but arrived: focus to Stop, and the change said once.
+        snapshotFlow { if (playing) change.p() >= CHANGE_SAID_AT else change.p() <= 1 - CHANGE_SAID_AT }.first { it }
+        if (playing) runCatching { stopFocus.requestFocus() }
+        announcements.say(if (playing) "${words.casting}: $liveNamed" else words.castEnded(name = liveNamed), urgent = false)
     }
     Page(
-        if (playing) words.casting else words.targetSpeaker,
+        words.targetSpeaker,
         pane = stringResource(R.string.app_name),
-        live = playing,
         onSettings = actions::openSettings,
         arrival = arrival,
         toast = toast,
         bar = bar,
+        barShown = if (idleSide) ({ 1 - change.p() }) else null,
+        heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
     ) {
         bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
         DsCard {
-            if (playing) {
-                LiveCast(cast, named, levels, limit, rooms, expanded, add, actions)
-            } else {
+            CardFaces(
+                change,
                 // The cast starting has taken its rooms, so the picker holds still until it plays.
-                RoomPicker(rooms, chosen, limit, actions::toggle, enabled = view == CastView.PICKER, wait = waitOf(picker, problem, words))
-            }
+                idle = { RoomPicker(rooms, chosen, limit, actions::toggle, enabled = view == CastView.PICKER, wait = waitOf(picker, problem, words)) },
+                // Composed from "Starting…", so the frame a room plays only starts the change.
+                live = if (view == CastView.PICKER && !begun) null else {
+                    { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, actions, stopFocus) }
+                },
+            )
+        }
+    }
+}
+
+/** What the live card shows: kept as it was while it leaves after the cast has ended. */
+private class LiveInputs(val cast: CastState, val levels: CastLevels, val expanded: Boolean, val add: AddRooms?)
+
+/** The live card's inputs and the CastBar's view as they last were on their side of the change. */
+private class HeldFaces(var live: LiveInputs, var barView: CastView)
+
+/**
+ * The main screen's title (DESIGN.md D5): [idle] ("Cast to") over the picker, and [liveWords]
+ * ("Casting") in the live gradient once a room plays, each in its window of the cast [change],
+ * so they take turns with the card: the idle words rise away as they fade and the live ones come
+ * up from `--space-1` below, and back down the same way as the cast stops. The live words are
+ * composed only while they may show ([live]), so the gradient's drift runs only then.
+ */
+@Composable
+private fun CastTitle(change: CastChange, idle: String, liveWords: String, live: Boolean, modifier: Modifier) {
+    val gone = Modifier.clearAndSetSemantics { }
+    Box(modifier) {
+        Heading(
+            idle,
+            DsType.text6,
+            (if (change.live) gone else Modifier).graphicsLayer {
+                val a = change.idle()
+                alpha = a
+                translationY = -(1 - a) * DsSpace.s1.toPx()
+            },
+        )
+        if (live) {
+            Heading(
+                liveWords,
+                DsType.text6,
+                (if (change.live) Modifier else gone).graphicsLayer {
+                    val a = change.live()
+                    alpha = a
+                    translationY = (1 - a) * DsSpace.s1.toPx()
+                },
+                live = true,
+            )
         }
     }
 }
@@ -215,15 +288,29 @@ internal const val CAST_WORDS = "cast-words"
 
 /**
  * Debug and benchmark builds time the change to the live card ([playing]) or back
- * (MotionTrace) for [TRACE_WINDOW_MS], or until a change back cuts it short: a start from the
- * consent given, a stop from the tap on Stop.
+ * (MotionTrace) for [TRACE_WINDOW_MS], or until a change back cuts it short, from the input it
+ * answers ([changeAnchor]); the title ([CastTitle]) turns on the same progress, logged by name
+ * too.
  */
 private suspend fun traceChange(playing: Boolean) {
-    val trace = if (playing) "cast-start" else "cast-stop"
-    val id = MotionTrace.begin(trace, anchor = if (playing) "consent" else "tap", maxAgeMs = if (playing) CONSENT_ANCHOR_MS else 3_000L)
-    currentCoroutineContext().job.invokeOnCompletion { MotionTrace.end(trace, if (it == null) "done" else "cut", id) }
+    val (anchor, maxAgeMs) = changeAnchor(playing)
+    val runs = listOf(
+        "title" to MotionTrace.begin("title", if (playing) "live" else "idle", anchor, maxAgeMs),
+        (if (playing) "cast-start" else "cast-stop").let { it to MotionTrace.begin(it, anchor = anchor, maxAgeMs = maxAgeMs) },
+    )
+    currentCoroutineContext().job.invokeOnCompletion { e ->
+        runs.forEach { (name, id) -> MotionTrace.end(name, if (e == null) "done" else "cut", id) }
+    }
     delay(TRACE_WINDOW_MS)
 }
+
+/**
+ * The input the cast change ([playing]) answers, and how old it may be: a start, and its
+ * "Casting" title, answer the consent given, so the time the rooms take to start is not read as
+ * the screen's; a stop answers the tap on Stop.
+ */
+internal fun changeAnchor(playing: Boolean): Pair<String, Long> =
+    if (playing) "consent" to CONSENT_ANCHOR_MS else "tap" to 3_000L
 
 /**
  * The Card once a room plays: one group
@@ -241,6 +328,7 @@ private fun LiveCast(
     expanded: Boolean,
     add: AddRooms?,
     actions: CastActions,
+    stopFocus: FocusRequester,
 ) {
     val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
@@ -248,7 +336,7 @@ private fun LiveCast(
         DsButton(
             words.stopCast,
             actions::stop,
-            Modifier.fillMaxWidth().semantics { contentDescription = stopName },
+            Modifier.fillMaxWidth().focusRequester(stopFocus).semantics { contentDescription = stopName },
             kind = ButtonKind.TONAL,
             danger = true,
             glyph = DsGlyphs.stop,

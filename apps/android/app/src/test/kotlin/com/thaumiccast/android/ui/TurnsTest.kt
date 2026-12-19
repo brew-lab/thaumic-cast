@@ -64,11 +64,11 @@ class TurnsTest {
     }
 
     @Test
-    fun `the Casting title and the Cast button's Starting are timed from the consent, as the cast's start is`() {
-        assertEquals("consent" to CONSENT_ANCHOR_MS, turnAnchor(PageTitle("Casting", live = true), "title"))
+    fun `the Cast button's Starting, the cast's start and its Casting title are timed from the consent`() {
         assertEquals("consent" to CONSENT_ANCHOR_MS, turnAnchor(ButtonFace("Starting…", ButtonStatus.BUSY, null), CAST_WORDS))
-        assertEquals("tap", turnAnchor(PageTitle("Cast to", live = false), "title").first)
+        assertEquals("consent" to CONSENT_ANCHOR_MS, changeAnchor(playing = true))
         assertEquals("tap", turnAnchor(ButtonFace("Cast to 2 rooms", ButtonStatus.IDLE, null), CAST_WORDS).first)
+        assertEquals("tap", changeAnchor(playing = false).first)
     }
 
     @Test

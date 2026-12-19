@@ -37,10 +37,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
@@ -49,6 +54,7 @@ import com.thaumiccast.android.ui.theme.DsTextStep
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
+import kotlin.math.roundToInt
 
 /**
  * One screen of the app: the ground, and on it a header and [content]'s Cards, which scroll
@@ -56,10 +62,11 @@ import com.thaumiccast.android.words
  * there is an [onSettings]. It draws no Back: Android's own back gesture and button leave a
  * screen, so a second one on the page would only repeat them. TalkBack reads the title when
  * the screen changes, or [pane] where the title says the screen's state rather than its name.
- * A [live] title is drawn in the live gradient, at the same step, so nothing under it moves when
- * it turns live; a new title takes turns with the old ([Turns]), held to the start edge, and the
- * gradient arrives with the new words. A [toast] or [bar] goes in the bar at the end
- * ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach.
+ * [heading] draws the title in place of [title]'s words, given the title's modifier: the main
+ * screen's, whose words change with the cast ([CastTitle]). A [toast] or [bar] goes in the bar
+ * at the end ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach;
+ * [barShown] is how much of it shows (1 by default) while it slides away or back with the cast
+ * change, fading in step, and the scroll gives up or takes back its room with it.
  *
  * The app draws edge to edge, under transparent system bars. The status bar's inset (and a
  * cutout's) is kept outside the scroll, so the page scrolls away below the status bar on the
@@ -76,17 +83,22 @@ import com.thaumiccast.android.words
 fun Page(
     title: String,
     pane: String = title,
-    live: Boolean = false,
     onSettings: (() -> Unit)? = null,
     arrival: FocusRequester? = null,
     toast: (@Composable () -> Unit)? = null,
     bar: (@Composable () -> Unit)? = null,
+    barShown: (() -> Float)? = null,
+    heading: (@Composable (Modifier) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val words = words()
     val ground = LocalDsColors.current.ground
     val scroll = rememberScrollState()
     val pinned = toast != null || bar != null
+    // The navigation bar's inset is the bar's while there is one, else the scroll's; while the
+    // bar slides away or back ([barShown]) the scroll takes it in step.
+    val navigation = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+    val shown = { if (!pinned) 0f else barShown?.invoke() ?: 1f }
     Column(
         Modifier
             .fillMaxSize()
@@ -98,61 +110,91 @@ fun Page(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(scroll)
-                // The bar takes the navigation bar's inset while there is one; else the scroll does.
-                .windowInsetsPadding(if (pinned) WindowInsets(0) else WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                .padding(DsSpace.s5),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
+        Layout(
+            content = {
+                Column(
+                    Modifier
+                        .layoutId(SCROLL)
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .layout { measurable, constraints ->
+                            val inset = (navigation.getBottom(this) * (1 - shown())).roundToInt()
+                            val placeable = measurable.measure(constraints.offset(vertical = -inset))
+                            layout(placeable.width, placeable.height + inset) { placeable.place(0, 0) }
+                        }
+                        .padding(DsSpace.s5),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // The title takes focus on arrival until focus leaves it once.
-                    val titleSource = remember { MutableInteractionSource() }
-                    var titleHolds by remember { mutableStateOf(true) }
-                    LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
-                    val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
-                        ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
-                    Turns(PageTitle(title, live), Modifier.weight(1f)) { Heading(it.text, DsType.text6, titleFocus, it.live) }
-                    onSettings?.let {
-                        val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
-                        DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                    Column(Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
+                        ) {
+                            // The title takes focus on arrival until focus leaves it once.
+                            val titleSource = remember { MutableInteractionSource() }
+                            var titleHolds by remember { mutableStateOf(true) }
+                            LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
+                            val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
+                                ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
+                            heading?.invoke(Modifier.weight(1f).then(titleFocus)) ?: Heading(title, DsType.text6, Modifier.weight(1f).then(titleFocus))
+                            onSettings?.let {
+                                val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
+                                DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                            }
+                        }
+                        content()
                     }
                 }
-                content()
+                if (pinned) {
+                    ActionBar(
+                        { scroll.canScrollForward },
+                        toast,
+                        bar,
+                        Modifier.layoutId(BAR).graphicsLayer {
+                            val p = shown()
+                            translationY = (1 - p) * size.height
+                            alpha = barAlpha(1 - p)
+                        },
+                    )
+                }
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minHeight = 0)
+            val barPlaceable = measurables.firstOrNull { it.layoutId == BAR }?.measure(loose)
+            val barHeight = barPlaceable?.height ?: 0
+            val taken = (barHeight * shown()).roundToInt()
+            val page = measurables.first { it.layoutId == SCROLL }
+                .measure(constraints.copy(minHeight = constraints.maxHeight - taken, maxHeight = constraints.maxHeight - taken))
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                page.place(0, 0)
+                barPlaceable?.place(0, constraints.maxHeight - barHeight)
             }
         }
-        if (pinned) ActionBar(scroll.canScrollForward, toast, bar)
     }
 }
 
-/** A page's title words, and whether they are live: what [Page]'s title takes turns between. */
-internal data class PageTitle(val text: String, val live: Boolean)
+private const val SCROLL = "scroll"
+private const val BAR = "bar"
 
 /**
  * The StickyActionBar (DESIGN.md L-bar), at the end of the screen: the [toast], then the [bar]'s
  * actions, `--space-2` apart, padded `--space-3` in the block and on the page's inline edges.
  * With actions it is on `--surface`; holding only a Toast it draws no surface, and the Toast sits
  * on the ground. Its `--line-hair` `--divider` hairline shows only while content runs on past it
- * ([under]). It takes the navigation bar's inset, so its actions sit above it, and its actions
- * keep to the page's `--page-max` column while its surface spans the screen.
+ * ([under], read in the draw). It takes the navigation bar's inset, so its actions sit above it,
+ * and its actions keep to the page's `--page-max` column while its surface spans the screen.
  */
 @Composable
-private fun ActionBar(under: Boolean, toast: (@Composable () -> Unit)?, bar: (@Composable () -> Unit)?) {
+private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, bar: (@Composable () -> Unit)?, modifier: Modifier) {
     val c = LocalDsColors.current
     val rule = c.divider
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .background(if (bar != null) c.surface else c.ground)
-            .drawBehind { if (under) drawRect(rule, size = Size(size.width, DsShape.lineHair.toPx())) }
+            .drawBehind { if (under()) drawRect(rule, size = Size(size.width, DsShape.lineHair.toPx())) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(horizontal = DsSpace.s5, vertical = DsSpace.s3),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -192,7 +234,7 @@ fun DsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
  * (they sit in a box that takes [modifier]), so a short title still runs from purple to pink.
  */
 @Composable
-private fun Heading(text: String, step: DsTextStep, modifier: Modifier = Modifier, live: Boolean = false) {
+internal fun Heading(text: String, step: DsTextStep, modifier: Modifier = Modifier, live: Boolean = false) {
     if (!live) {
         BasicText(text, modifier.semantics { heading() }, style = heading(step))
         return

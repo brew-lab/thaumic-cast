@@ -87,7 +87,7 @@ private fun Posed(towardEnd: Float, shift: () -> Float, shown: Boolean, settled:
 }
 
 /** Takes every touch before what is inside sees it. */
-private suspend fun PointerInputScope.swallowTouches() {
+internal suspend fun PointerInputScope.swallowTouches() {
     awaitPointerEventScope {
         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }

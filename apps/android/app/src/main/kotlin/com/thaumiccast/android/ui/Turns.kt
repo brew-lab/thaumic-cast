@@ -251,12 +251,11 @@ private const val TO = "to"
 
 /**
  * Debug and benchmark builds time a change to [words] (MotionTrace) until its effect ends,
- * from the input it answers ([turnAnchor]): under [trace], or by default the title and button
- * words by kind; and what they turn to. Returns the name and the run's id, to end it.
+ * from the input it answers ([turnAnchor]): under [trace], or by default the button words by
+ * kind; and what they turn to. Returns the name and the run's id, to end it.
  */
 private fun traceTurn(words: Any, trace: String?): Pair<String, Int> {
     val (kind, detail) = when (words) {
-        is PageTitle -> "title" to if (words.live) "live" else "idle"
         is ButtonFace -> "button-words" to words.status.name.lowercase(java.util.Locale.ROOT)
         else -> "words" to null
     }
@@ -267,13 +266,8 @@ private fun traceTurn(words: Any, trace: String?): Pair<String, Int> {
 
 /**
  * The input a change to [words] timed as [trace] answers, and how old it may be: the Cast
- * button's "Starting…" ([CAST_WORDS]) and the "Casting" title answer the consent given, as the
- * cast's start does (CastScreen), so the time the rooms take to start is not read as the
- * screen's; the rest, such as another Button turning busy, answer a tap.
+ * button's "Starting…" ([CAST_WORDS]) answers the consent given, as the cast's start does
+ * ([changeAnchor]); the rest, such as another Button turning busy, answer a tap.
  */
 internal fun turnAnchor(words: Any, trace: String): Pair<String, Long> =
-    if (trace == CAST_WORDS && words is ButtonFace && words.status == ButtonStatus.BUSY || words is PageTitle && words.live) {
-        "consent" to CONSENT_ANCHOR_MS
-    } else {
-        "tap" to 3_000L
-    }
+    changeAnchor(trace == CAST_WORDS && words is ButtonFace && words.status == ButtonStatus.BUSY)
