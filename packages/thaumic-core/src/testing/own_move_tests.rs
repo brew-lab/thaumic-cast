@@ -191,3 +191,29 @@ async fn a_room_left_alone_by_a_stop_just_after_its_join_is_subscribed() {
     })
     .await;
 }
+
+/// Proves: a follower a cast drops just after a join of ours moved it into
+/// the cast's group, before any read showed the join, stands alone and is
+/// subscribed as the coordinator it now is.
+#[tokio::test]
+async fn a_follower_dropped_just_after_its_join_is_subscribed() {
+    within("join, then follower dropped", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+
+        let office = sys.ip("Office");
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &office, None)
+            .await;
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+        sys.refresh_topology().await;
+
+        assert!(av_subscribed(&sys, "Office"), "{}", sys.fake.format_log());
+    })
+    .await;
+}
