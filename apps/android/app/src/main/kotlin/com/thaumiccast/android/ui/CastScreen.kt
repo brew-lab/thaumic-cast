@@ -210,6 +210,9 @@ fun CastScreen(
     }
 }
 
+/** The name debug and benchmark builds time the Cast button's change of words under (MotionTrace). */
+internal const val CAST_WORDS = "cast-words"
+
 /**
  * Debug and benchmark builds time the change to the live card ([playing]) or back
  * (MotionTrace) for [TRACE_WINDOW_MS], or until a change back cuts it short: a start from the
@@ -321,7 +324,14 @@ private fun CastBar(
                 )
             }
             line?.let { BarLine(it) }
-            DsButton(label, onCast, Modifier.fillMaxWidth(), enabled = enabled, status = if (busy) ButtonStatus.BUSY else ButtonStatus.IDLE)
+            DsButton(
+                label,
+                onCast,
+                Modifier.fillMaxWidth(),
+                enabled = enabled,
+                status = if (busy) ButtonStatus.BUSY else ButtonStatus.IDLE,
+                trace = CAST_WORDS,
+            )
         }
     }
 }
