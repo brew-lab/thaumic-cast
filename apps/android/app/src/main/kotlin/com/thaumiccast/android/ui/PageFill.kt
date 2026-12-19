@@ -21,15 +21,18 @@ import kotlinx.coroutines.launch
 
 /**
  * The Card's least height at [p] of the change between fitting its content (0) and filling the
- * page's room down to the bar (1), [filled] being the side it goes to: [space] is that room, [fit]
- * the height the Card fitted, and [natural] its content's height now. At rest it is the room
- * while filled, and nothing while not, so the content alone sizes it; on the way it runs from the
- * fitted height to the room, so the Card neither snaps to its new content nor stops short of it.
+ * page's room down to the bar (1), [filled] being the side it goes to: [space] is that room and
+ * [natural] the content's height now. At rest it is the room while filled, and nothing while not,
+ * so the content alone sizes it. On the way it runs from [from], the height the Card showed when
+ * the change began or turned back at [turnedAt], to where it goes, so the Card neither snaps nor
+ * stops short, and a change that turns back part way runs on from the height it had, at its speed.
  */
-internal fun fillHeight(p: Float, filled: Boolean, fit: Int, natural: Int, space: Int): Int = when {
-    filled && p >= 1f -> space
-    !filled && p <= 0f -> 0
-    else -> lerp(fit, maxOf(space, natural), p)
+internal fun fillHeight(p: Float, filled: Boolean, from: Int, turnedAt: Float, natural: Int, space: Int): Int {
+    val end = if (filled) 1f else 0f
+    if (filled && p >= 1f || !filled && p <= 0f || turnedAt == end) return if (filled) space else 0
+    // Past 1 while the spring's speed still carries it on from the turn, so the height does too.
+    val left = ((p - end) / (turnedAt - end)).coerceAtLeast(0f)
+    return lerp(if (filled) maxOf(space, natural) else natural, from, left)
 }
 
 /**
@@ -37,36 +40,53 @@ internal fun fillHeight(p: Float, filled: Boolean, fit: Int, natural: Int, space
  * page's column ([Page]) gives it that room as its least height, and it centres its content in it
  * ([fillCentre]). Its height eases between fitting and filling on one `SPRING_CHANGE` progress,
  * the cast change's spring, so a fill that changes with a cast stopping moves with it as one.
- * The Card measures its content each frame of the way, and the column reads that height the frame
+ * The Card notes its height each frame of the way ([measured]), and the column reads it the frame
  * after ([fillHeight]).
  */
 @Stable
 class PageFill internal constructor(filled: Boolean) {
     private val spring = Animatable(if (filled) 1f else 0f, PROGRESS_THRESHOLD)
 
-    /** Filling, or going to: state, so the column measures again when it flips. */
-    var filled by mutableStateOf(filled)
-        internal set
+    /** Filling, or going to: state the column reads, so it measures again when it flips. */
+    private var filled by mutableStateOf(filled)
 
-    /** The Card's height with its content alone, as last measured. */
-    internal var natural = 0
-    private var fit = 0
+    /** The side last asked for, kept out of state so the composition that asks never reads it. */
+    private var asked = filled
     private var heard = filled
+    private var natural = 0
+    private var shown = 0
+    private var from = 0
+    private var turnedAt = if (filled) 1f else 0f
 
-    /** The Card's least height in a page with [space] left for it: read it in layout. */
-    internal fun minHeight(space: Int): Int {
-        // Going to fill, the height it fitted is the content it had before: the frame that
-        // swaps the content measures the Card after this.
+    /** Goes to the side [filled] names: true if that is a change, for the caller to [run]. */
+    internal fun ask(filled: Boolean): Boolean {
+        if (filled == asked) return false
+        asked = filled
+        this.filled = filled
+        return true
+    }
+
+    /** The Card's height with its content alone ([natural]) and as it was laid out ([height]). */
+    internal fun measured(natural: Int, height: Int) {
+        this.natural = natural
+        shown = height
+    }
+
+    /** The Card's least height in a page with [space] left for it, at progress [p]: read in layout. */
+    internal fun minHeight(space: Int, p: Float = spring.value): Int {
+        // The change starts, or turns back, from the height the Card showed last frame: the
+        // frame that swaps the content measures the Card after this.
         if (filled != heard) {
             heard = filled
-            if (filled) fit = natural
+            from = shown
+            turnedAt = p
         }
-        return fillHeight(spring.value, filled, if (filled) fit else natural, natural, space)
+        return fillHeight(p, filled, from, turnedAt, natural, space)
     }
 
     /** Runs to the side [filled] names, or goes there at once with Android's animations removed. */
     internal suspend fun run(animate: Boolean) {
-        val to = if (filled) 1f else 0f
+        val to = if (asked) 1f else 0f
         if (animate) spring.animateTo(to, dsSpring(DsMotion.SPRING_CHANGE)) else spring.snapTo(to)
     }
 }
@@ -75,8 +95,7 @@ class PageFill internal constructor(filled: Boolean) {
 @Composable
 internal fun rememberPageFill(filled: Boolean): PageFill {
     val fill = remember { PageFill(filled) }
-    val changed = fill.filled != filled
-    fill.filled = filled
+    val changed = fill.ask(filled)
     val scope = rememberCoroutineScope()
     SideEffect { if (changed) scope.launch { fill.run(ValueAnimator.areAnimatorsEnabled()) } }
     return fill
@@ -89,7 +108,7 @@ internal fun rememberPageFill(filled: Boolean): PageFill {
  */
 internal fun Modifier.fillCentre(fill: PageFill, padding: Dp): Modifier = layout { measurable, constraints ->
     val content = measurable.measure(constraints.copy(minHeight = 0))
-    fill.natural = content.height + padding.roundToPx()
     val height = maxOf(content.height, constraints.minHeight)
+    fill.measured(content.height + padding.roundToPx(), height + padding.roundToPx())
     layout(content.width, height) { content.place(0, (height - content.height) / 2) }
 }
