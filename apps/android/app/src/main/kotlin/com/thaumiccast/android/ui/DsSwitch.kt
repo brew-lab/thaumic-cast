@@ -2,7 +2,8 @@ package com.thaumiccast.android.ui
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -50,8 +51,9 @@ fun DsSwitch(label: String, description: String, checked: Boolean, onChange: (Bo
 }
 
 /**
- * The track: an outline while off, `--primary` while on. The thumb moves to the end, takes the
- * bevel on focus and press, and stretches by `--space-2` towards the middle while pressed.
+ * The track: an outline while off, `--primary` while on. The thumb slides to the end on a spring
+ * that overshoots a little, takes the bevel on focus and press, and stretches by `--space-2`
+ * towards the middle while pressed, on `SPRING_FAST`.
  */
 @Composable
 private fun Track(checked: Boolean, state: ControlState) {
@@ -64,14 +66,15 @@ private fun Track(checked: Boolean, state: ControlState) {
     val layerInk = if (checked) c.onPrimary else c.onSurfaceVariant
     // With animations off a press only darkens.
     val pressed = state.pressed && ValueAnimator.areAnimatorsEnabled()
-    val quick = tween<Dp>(DsMotion.DUR_FAST, easing = DsMotion.easeEffects)
+    val quick = spring(DsMotion.DAMPING, DsMotion.SPRING_FAST, Dp.VisibilityThreshold)
     val stretch by animateDpAsState(if (pressed) DsSpace.s2 else 0.dp, quick, label = "stretch")
     // At the end the stretch grows back towards the start. Its own value, so a release that also
     // flips the switch does not make the thumb jump.
     val back by animateDpAsState(if (pressed && checked) DsSpace.s2 else 0.dp, quick, label = "back")
     val travel by animateDpAsState(
         if (checked) DsSize.sizeSwitchW - DsSize.sizeSwitchH else 0.dp,
-        tween(DsMotion.DUR_SPATIAL, easing = DsMotion.easeSpatial),
+        // The one spring that overshoots, by about 1.5 % of the slide (A-switch).
+        spring(DsMotion.DAMPING_THUMB, DsMotion.SPRING_FAST, Dp.VisibilityThreshold),
         label = "travel",
     )
     val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, 0f)
