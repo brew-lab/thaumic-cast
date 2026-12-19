@@ -113,6 +113,71 @@ async fn an_added_room_fails_when_the_leader_cannot_be_found() {
     .await;
 }
 
+/// Proves: a room added to a cast whose leader has just left the room's
+/// group joins the leader, though the room itself still shows the leader in
+/// its group: the leader's own view decides whether it leads one
+/// (2026-12-19).
+#[tokio::test]
+async fn an_added_room_joins_a_leader_that_just_left_its_group() {
+    within("leader just left the added room's group", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .groups(&[&["Office", "Kitchen"]])
+            .build()
+            .await;
+        sys.fake.hold_grouping_on("Office");
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Kitchen");
+
+        let added = sys.start_rooms(&stream, &["Office"], None).await;
+
+        assert_eq!(
+            sys.outcome(&added),
+            [("Office".to_string(), true)],
+            "{added:?}\n{}",
+            sys.fake.format_log()
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
+        assert_eq!(
+            given_the_stream(&sys, &stream, &["Kitchen", "Office"]),
+            ["Kitchen"],
+            "{}",
+            sys.fake.format_log()
+        );
+        sys.fake.assert_no_grouped_coordinator_joined();
+    })
+    .await;
+}
+
+/// Proves: a room added to a cast whose leader was moved into another group
+/// in the Sonos app fails, as the leader itself reports the move.
+#[tokio::test]
+async fn an_added_room_fails_when_the_leader_joined_another_group() {
+    within("leader regrouped", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        sys.fake.regroup_externally("Kitchen", "Den");
+
+        let added = sys.start_rooms(&stream, &["Office"], None).await;
+
+        assert_eq!(sys.outcome(&added), [("Office".to_string(), false)]);
+        assert_eq!(
+            added[0].error.as_deref(),
+            Some("The cast's group has changed")
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+        assert!(sys.session(&stream, "Office").is_none());
+    })
+    .await;
+}
+
 /// Proves: a cast started the older way, by speaker IP, while the cache had
 /// lost its speaker, is found by that IP in the fresh grouping when a room is
 /// added, and the room joins it.
