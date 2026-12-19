@@ -397,3 +397,9 @@ class MainActivity : ComponentActivity() {
 
 /** How long debug and benchmark builds time a change that has no clock of its own (MotionTrace). */
 internal const val TRACE_WINDOW_MS = DsMotion.DUR_CHANGE + 200L
+
+/**
+ * How long after the consent given debug and benchmark builds still time a cast's start from
+ * it (MotionTrace): the start includes the rooms' own start, so it can take seconds.
+ */
+internal const val CONSENT_ANCHOR_MS = 60_000L

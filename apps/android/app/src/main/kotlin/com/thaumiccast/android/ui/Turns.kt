@@ -179,7 +179,8 @@ internal fun <T : Any> Turns(
 
 /**
  * Debug and benchmark builds time a change to [words] (MotionTrace) until its effect ends,
- * from the input it answers: the title and button words by name, and what they turn to.
+ * from the input it answers ([turnAnchor]): the title and button words by name, and what they
+ * turn to.
  */
 private suspend fun traceTurn(words: Any) {
     val (name, detail) = when (words) {
@@ -187,6 +188,19 @@ private suspend fun traceTurn(words: Any) {
         is ButtonFace -> "button-words" to words.status.name.lowercase(java.util.Locale.ROOT)
         else -> "words" to null
     }
-    val id = MotionTrace.begin(name, detail, if (words is ButtonFace && words.status == ButtonStatus.BUSY) "consent" else "tap")
+    val (anchor, maxAgeMs) = turnAnchor(words)
+    val id = MotionTrace.begin(name, detail, anchor, maxAgeMs)
     currentCoroutineContext().job.invokeOnCompletion { MotionTrace.end(name, if (it == null) "done" else "cut", id) }
 }
+
+/**
+ * The input a change to [words] answers, and how old it may be: "Starting…" and the "Casting"
+ * title answer the consent given, as the cast's start does (CastScreen), so the time the rooms
+ * take to start is not read as the screen's; the rest answer a tap.
+ */
+internal fun turnAnchor(words: Any): Pair<String, Long> =
+    if (words is ButtonFace && words.status == ButtonStatus.BUSY || words is PageTitle && words.live) {
+        "consent" to CONSENT_ANCHOR_MS
+    } else {
+        "tap" to 3_000L
+    }
