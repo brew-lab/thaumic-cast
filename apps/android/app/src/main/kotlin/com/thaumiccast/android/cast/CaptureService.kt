@@ -119,6 +119,7 @@ class CaptureService : Service() {
         val rooms = intent.rooms()
         val consent = intent.consent()?.takeIf { rooms.isNotEmpty() }
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        media?.release() // A start that had no consent left its session behind.
         val token = CastMediaSession(this) { stop("stopped from the media card", null) }.also { media = it }.token
         if (consent != null) {
             live = true
@@ -127,9 +128,10 @@ class CaptureService : Service() {
         }
         steps.start { gen ->
             // Android 14 and up need the foreground service before getMediaProjection.
+            // The rooms may have changed while this waited behind a teardown.
             startForeground(
                 NOTIFICATION_ID,
-                notification(rooms, token),
+                notification(castRooms().ifEmpty { rooms }, token),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
             )
             if (consent == null) return@start { stop("no room or consent", null) }
@@ -451,10 +453,11 @@ class CaptureService : Service() {
 
     /** Names the cast's rooms now in its notification. */
     private fun updateNotification() {
-        val cast = CastState.flow.value
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(cast.rooms.ifEmpty { cast.joining }))
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(castRooms()))
     }
+
+    /** The cast's rooms as the screen has them: those playing, else those it is joining. */
+    private fun castRooms(): List<ChosenRoom> = CastState.flow.value.let { it.rooms.ifEmpty { it.joining } }
 
     /**
      * The cast's ongoing notification: what it does, the [rooms] by name, and a Stop action.
