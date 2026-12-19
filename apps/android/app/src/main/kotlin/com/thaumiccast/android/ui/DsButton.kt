@@ -144,6 +144,8 @@ fun buttonPaint(
  *   lines up with the text column above it.
  * @param onInk re-points an outline or quiet Button's ink to what it sits on (a notice's).
  * @param ringGap what it sits on, which the gap of its focus ring shows.
+ * @param trace the name debug and benchmark builds time its change of words under, if not
+ *   "button-words" (MotionTrace): two Buttons changing at once under one name cut each other.
  */
 @Composable
 fun DsButton(
@@ -161,6 +163,7 @@ fun DsButton(
     flush: Boolean = false,
     onInk: Color? = null,
     ringGap: Color = LocalDsColors.current.surface,
+    trace: String? = null,
 ) {
     val c = LocalDsColors.current
     val busy = status == ButtonStatus.BUSY
@@ -195,7 +198,7 @@ fun DsButton(
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center) { face ->
+        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center, trace = trace) { face ->
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                 when (face.status) {
                     ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }

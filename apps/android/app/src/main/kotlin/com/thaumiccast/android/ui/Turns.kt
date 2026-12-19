@@ -90,13 +90,14 @@ internal val LocalTurnStill = staticCompositionLocalOf<TurnStill?> { null }
  * the new words', so the line it sits on never moves. A change that cuts into another starts from
  * the live width and opacity ([turnRestart]). Neither is clipped to the box: a Button clips them
  * at its own edge. With Android's animations removed the change is instant. [content] draws
- * [words].
+ * [words]. Debug and benchmark builds time a change under [trace] ([traceTurn]).
  */
 @Composable
 internal fun <T : Any> Turns(
     words: T,
     modifier: Modifier = Modifier,
     alignment: Alignment = Alignment.CenterStart,
+    trace: String? = null,
     content: @Composable (T) -> Unit,
 ) {
     var shown by remember { mutableStateOf(words) }
@@ -114,7 +115,7 @@ internal fun <T : Any> Turns(
             return@LaunchedEffect
         }
         if (words != shown) {
-            traceTurn(words)
+            traceTurn(words, trace)
             val restart = turnRestart(clock.value, leaving != null)
             startWidth = laidOut[0]
             startAt = restart ?: clock.value
@@ -179,27 +180,29 @@ internal fun <T : Any> Turns(
 
 /**
  * Debug and benchmark builds time a change to [words] (MotionTrace) until its effect ends,
- * from the input it answers ([turnAnchor]): the title and button words by name, and what they
- * turn to.
+ * from the input it answers ([turnAnchor]): under [trace], or by default the title and button
+ * words by kind; and what they turn to.
  */
-private suspend fun traceTurn(words: Any) {
-    val (name, detail) = when (words) {
+private suspend fun traceTurn(words: Any, trace: String?) {
+    val (kind, detail) = when (words) {
         is PageTitle -> "title" to if (words.live) "live" else "idle"
         is ButtonFace -> "button-words" to words.status.name.lowercase(java.util.Locale.ROOT)
         else -> "words" to null
     }
-    val (anchor, maxAgeMs) = turnAnchor(words)
+    val name = trace ?: kind
+    val (anchor, maxAgeMs) = turnAnchor(words, name)
     val id = MotionTrace.begin(name, detail, anchor, maxAgeMs)
     currentCoroutineContext().job.invokeOnCompletion { MotionTrace.end(name, if (it == null) "done" else "cut", id) }
 }
 
 /**
- * The input a change to [words] answers, and how old it may be: "Starting…" and the "Casting"
- * title answer the consent given, as the cast's start does (CastScreen), so the time the rooms
- * take to start is not read as the screen's; the rest answer a tap.
+ * The input a change to [words] timed as [trace] answers, and how old it may be: the Cast
+ * button's "Starting…" ([CAST_WORDS]) and the "Casting" title answer the consent given, as the
+ * cast's start does (CastScreen), so the time the rooms take to start is not read as the
+ * screen's; the rest, such as another Button turning busy, answer a tap.
  */
-internal fun turnAnchor(words: Any): Pair<String, Long> =
-    if (words is ButtonFace && words.status == ButtonStatus.BUSY || words is PageTitle && words.live) {
+internal fun turnAnchor(words: Any, trace: String): Pair<String, Long> =
+    if (trace == CAST_WORDS && words is ButtonFace && words.status == ButtonStatus.BUSY || words is PageTitle && words.live) {
         "consent" to CONSENT_ANCHOR_MS
     } else {
         "tap" to 3_000L
