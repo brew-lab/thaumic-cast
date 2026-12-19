@@ -142,4 +142,23 @@ class PresenceTest {
         val back = mergePresent(leaving, listOf("K", "O", "L", "B"), key)
         assertTrue(back.all { it.shown })
     }
+
+    @Test
+    fun `a room that finishes leaving in the apply that last showed it is still dropped`() {
+        // Held or with animations removed, a leave ends at once, in the item's side effect,
+        // which runs before the list's own.
+        val list = PresentList<String>()
+        val (shown, took) = list.merge(listOf("K", "O"), key)
+        list.applied(shown, took)
+        val (leaving, tookNone) = list.merge(listOf("K"), key)
+        assertEquals(listOf(true, false), leaving.map { it.shown })
+        list.left("O")
+        list.applied(leaving, tookNone)
+        val (next, tookO) = list.merge(listOf("K"), key)
+        assertEquals(listOf("K"), next.map { it.key })
+        list.applied(next, tookO)
+        // Forgotten once dropped, so it can come and go again.
+        assertEquals(listOf("K", "O"), list.merge(listOf("K", "O"), key).first.map { it.key })
+        assertTrue(list.merge(listOf("K"), key).second.isEmpty())
+    }
 }
