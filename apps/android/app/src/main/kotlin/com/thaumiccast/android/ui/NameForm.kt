@@ -55,8 +55,9 @@ internal fun NameForm(initial: String, onSave: (String) -> Boolean, onClose: () 
     }
     val error = words.setNameRequired.takeIf { refused }
     Column(
+        // Both halves of Escape are taken, so neither its fallback Back nor anything else sees it.
         modifier.onPreviewKeyEvent { event ->
-            (event.key == Key.Escape && event.type == KeyEventType.KeyUp).also { if (it) onClose() }
+            (event.key == Key.Escape).also { if (it && event.type == KeyEventType.KeyUp) onClose() }
         },
         verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
     ) {
