@@ -44,10 +44,10 @@ import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.rooms.RoomSetStore
-import com.thaumiccast.android.rooms.RoomSets
 import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.rooms.SetView
 import com.thaumiccast.android.rooms.choiceOnOpen
+import com.thaumiccast.android.rooms.choiceOnceFound
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.refOf
 import com.thaumiccast.android.settings.Settings
@@ -124,16 +124,20 @@ class MainActivity : ComponentActivity() {
                 val settings by remember { Settings.flow(this) }.collectAsState()
                 val roomSets by remember { RoomSetStore.flow(this) }.collectAsState()
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this).map { it.id }) }
-                // Opened with nothing to choose from Last cast: once the rooms are found, the
-                // first free one (P-picker), unless a room has been chosen by then.
-                var seeded by rememberSaveable { mutableStateOf(chosen.isNotEmpty()) }
-                LaunchedEffect(rooms.isNotEmpty()) {
-                    if (seeded || rooms.isEmpty() || cast.live) return@LaunchedEffect
+                // Opened on no room found yet (no Last cast, or its rooms gone for good): once
+                // the rooms found have settled, the first free one (P-picker, choiceOnceFound).
+                // Settled, as play states come a moment after the rooms, and a new room restarts
+                // the wait; a room chosen meanwhile, or a cast, is left alone.
+                var seeded by rememberSaveable { mutableStateOf(false) }
+                val roomIds = rooms.map { it.id }
+                LaunchedEffect(seeded, roomIds) {
+                    if (seeded || roomIds.isEmpty()) return@LaunchedEffect
+                    delay(SEED_SETTLE_MS)
                     seeded = true
-                    if (chosen.isNotEmpty()) return@LaunchedEffect
-                    val first = choiceOnOpen(RoomSets(), rooms).mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) }
-                    RoomChoice.set(this@MainActivity, first)
-                    chosen = first.map { it.id }
+                    if (cast.live) return@LaunchedEffect
+                    val ids = choiceOnceFound(chosen, rooms) ?: return@LaunchedEffect
+                    RoomChoice.set(this@MainActivity, ids.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) })
+                    chosen = ids
                 }
                 var noReplyDismissed by remember { mutableStateOf(false) }
                 var expanded by rememberSaveable { mutableStateOf(false) }
@@ -476,6 +480,9 @@ class MainActivity : ComponentActivity() {
 
         /** How long a connection problem has to last before the screen says so. */
         const val PROBLEM_DELAY_MS = 1_500L
+
+        /** How long the rooms found must hold still before the choice falls back to a free one. */
+        const val SEED_SETTLE_MS = 1_500L
         const val ASKED_FOR_NETWORK = "askedForNetwork"
         const val SETTINGS_OPEN = "settingsOpen"
     }
