@@ -382,6 +382,18 @@ object DsMotion {
     val easeEffects = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
     /** `--ease-spatial`, which overshoots: the Switch thumb's slide. */
     val easeSpatial = CubicBezierEasing(0.34f, 1.36f, 0.64f, 1f)
+    /** Every spring's damping ratio: 1, so nothing overshoots (Android, awaiting DESIGN.md D1). */
+    const val DAMPING = 1f
+    /** A press's layer: 95% at 77 ms, settled about 110 ms (Android, awaiting D1). */
+    const val SPRING_PRESS = 3800f
+    /** The bevel morph and a gesture given up: 95% at 127 ms, settled about 180 ms (Android, awaiting D1). */
+    const val SPRING_FAST = 1400f
+    /** A Button's change of state and the swap to Settings: 95% at 180 ms, settled about 250 ms (Android, awaiting D1). */
+    const val SPRING_SPATIAL = 700f
+    /** A cast starting or stopping: 95% at 237 ms, settled about 330 ms (Android, awaiting D1). */
+    const val SPRING_CHANGE = 400f
+    /** Colour changes: 95% at 119 ms, settled about 165 ms (Android, awaiting D1). */
+    const val SPRING_EFFECTS = 1600f
     /** `--layer-hover`. */
     const val LAYER_HOVER = 0.08f
     /** `--layer-focus`. */
