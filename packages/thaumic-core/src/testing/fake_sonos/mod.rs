@@ -1113,6 +1113,12 @@ impl FakeSonosSystem {
         *self.held_grouping.lock() = Some(self.zone_group_state_xml());
     }
 
+    /// Has every speaker answer `GetZoneGroupState` with the grouping as it
+    /// is again (see [`Self::hold_grouping`]).
+    pub fn release_grouping(&self) {
+        *self.held_grouping.lock() = None;
+    }
+
     /// Drops `name` out of the household's topology, as a speaker that was
     /// unplugged: it is no longer listed in any group. Its HTTP server keeps
     /// answering, so a test can still tell what it was sent.
