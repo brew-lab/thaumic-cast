@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,8 @@ private sealed interface SetListItem {
  * the hairline; with none, an EmptyState saying where sets come from. Last cast and Everywhere
  * are not listed. Rename opens the name field in place ([NameForm]), the name selected, and the
  * row's height glides to the form's; Cancel and Save give focus back to Rename. One set is
- * renamed at a time. Remove takes effect at once, with no confirm: the page's Toast offers Undo.
+ * renamed at a time. Remove takes effect at once, with no confirm: the page's Toast offers Undo,
+ * and focus moves to the next row's Rename, else the one before's.
  * Rows that come and go, and the EmptyState, arrive and leave on Presence.
  *
  * @param sets the saved sets.
@@ -63,6 +65,8 @@ fun SetList(sets: List<SavedSet>, onRename: (String, String) -> Boolean, onRemov
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val items = if (sets.isEmpty()) listOf(SetListItem.Empty) else sets.map(SetListItem::Row)
     val first = sets.firstOrNull()?.id
+    // Each row's Rename, by set, for focus after a Remove (WCAG 2.4.3, the web's focus keeper).
+    val renameFocus = remember { mutableMapOf<String, FocusRequester>() }
     // Each row keeps `--space-3` above and below it, inside the dividers; the list's own ends
     // take that back, so the first and last rows sit on the Card's rhythm.
     PresentColumn(0.dp, Modifier.fillMaxWidth().trimBlock(DsSpace.s3)) {
@@ -72,6 +76,7 @@ fun SetList(sets: List<SavedSet>, onRename: (String, String) -> Boolean, onRemov
                     DsEmptyState(words.savedSetsEmptyBody, Modifier.padding(vertical = DsSpace.s3), title = words.setsEmptyTitle)
                 is SetListItem.Row -> SetRow(
                     item.set,
+                    renameFocus,
                     divided = item.set.id != first,
                     editing = editing == item.set.id,
                     onEdit = {
@@ -80,7 +85,12 @@ fun SetList(sets: List<SavedSet>, onRename: (String, String) -> Boolean, onRemov
                     },
                     onClose = { editing = null },
                     onRename = { onRename(item.set.id, it) },
-                    onRemove = { onRemove(item.set) },
+                    onRemove = {
+                        val at = sets.indexOf(item.set)
+                        val neighbour = sets.getOrNull(at + 1) ?: sets.getOrNull(at - 1)
+                        neighbour?.let { n -> runCatching { renameFocus[n.id]?.requestFocus() } }
+                        onRemove(item.set)
+                    },
                 )
             }
         }
@@ -94,6 +104,7 @@ fun SetList(sets: List<SavedSet>, onRename: (String, String) -> Boolean, onRemov
 @Composable
 private fun SetRow(
     set: SavedSet,
+    renameFocuses: MutableMap<String, FocusRequester>,
     divided: Boolean,
     editing: Boolean,
     onEdit: () -> Unit,
@@ -104,6 +115,10 @@ private fun SetRow(
     val c = LocalDsColors.current
     val words = words()
     val renameFocus = remember { FocusRequester() }
+    DisposableEffect(set.id) {
+        renameFocuses[set.id] = renameFocus
+        onDispose { renameFocuses.remove(set.id, renameFocus) }
+    }
     // A rename that shuts gives focus back to Rename (WCAG 2.4.3, P-forms).
     val wasEditing = remember { booleanArrayOf(editing) }
     LaunchedEffect(editing) {
