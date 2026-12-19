@@ -25,6 +25,9 @@ object MotionTrace {
     fun mark(name: String, label: String) = Unit
 
     /** Nothing in a release build. */
+    fun release(name: String, outcome: String, detail: String? = null) = Unit
+
+    /** Nothing in a release build. */
     fun end(name: String, outcome: String = "done", id: Int = 0) = Unit
 
     /** Nothing in a release build. */
