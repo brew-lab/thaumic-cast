@@ -382,7 +382,7 @@ object DsMotion {
     val easeEffects = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
     /** `--ease-spatial`, which overshoots: the Switch thumb's slide. */
     val easeSpatial = CubicBezierEasing(0.34f, 1.36f, 0.64f, 1f)
-    /** Every spring's damping ratio but the Switch thumb's: 1, so nothing overshoots (DESIGN.md T-motion). */
+    /** Every spring's damping ratio: 1, so nothing overshoots (DESIGN.md T-motion). */
     const val DAMPING = 1f
     /** A press's layer: 95% at 77 ms, settled about 110 ms. */
     const val SPRING_PRESS = 3800f
