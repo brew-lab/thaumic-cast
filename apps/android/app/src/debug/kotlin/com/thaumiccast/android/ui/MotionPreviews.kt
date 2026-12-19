@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastState
@@ -118,3 +119,50 @@ annotation class Still
 @Still @Composable fun CastStop60() = Change(0.60f, starting = false)
 @Still @Composable fun CastStop35() = Change(0.35f, starting = false)
 @Still @Composable fun CastStop10() = Change(0.10f, starting = false)
+
+private val more = rooms + listOf("Bathroom", "Bedroom", "Patio").mapIndexed { i, name -> Room("R$i", name, "10.0.1.$i", volume = 20 + i * 5) }
+private val kitchen = ChosenRoom("K", "Kitchen", "10.0.0.2")
+private val office = ChosenRoom("O", "Office", "10.0.0.3")
+
+/**
+ * The live card with one room, its add list [p] of the way open ([open]) or shut: the list, the
+ * chevron and the bar at the end move on the one progress.
+ */
+@Composable
+private fun AddFold(p: Float, open: Boolean = true) = DsTheme {
+    CompositionLocalProvider(LocalFoldStill provides FoldStill(ADD_FOLD, p)) {
+        CastScreen(
+            more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen)),
+            CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
+            true, null, false, 30, false, AddRooms(open, more.drop(1), if (open) listOf("O") else emptyList(), null), None,
+        )
+    }
+}
+
+@Still @Composable fun AddOpen00() = AddFold(0f)
+@Still @Composable fun AddOpen25() = AddFold(0.25f)
+@Still @Composable fun AddOpen50() = AddFold(0.5f)
+@Still @Composable fun AddOpen75() = AddFold(0.75f)
+@Still @Composable fun AddOpen100() = AddFold(1f)
+@Still @Composable fun AddShut85() = AddFold(0.85f, open = false)
+@Still @Composable fun AddShut50() = AddFold(0.5f, open = false)
+
+/** The live card with two rooms, its rooms fold [p] of the way open ([open]) or shut. */
+@Composable
+private fun RoomsFold(p: Float, open: Boolean = true) = DsTheme {
+    CompositionLocalProvider(LocalFoldStill provides FoldStill(ROOMS_FOLD, p)) {
+        CastScreen(
+            more, listOf("K", "O"), CastState(CastPhase.PLAYING, listOf(kitchen, office)),
+            CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.0.0.3", 44)), CastLevel(volume = 28)),
+            true, null, false, 30, open, AddRooms(false, more.drop(2), emptyList(), null), None,
+        )
+    }
+}
+
+@Still @Composable fun RoomsOpen00() = RoomsFold(0f)
+@Still @Composable fun RoomsOpen25() = RoomsFold(0.25f)
+@Still @Composable fun RoomsOpen50() = RoomsFold(0.5f)
+@Still @Composable fun RoomsOpen75() = RoomsFold(0.75f)
+@Still @Composable fun RoomsOpen100() = RoomsFold(1f)
+@Still @Composable fun RoomsShut85() = RoomsFold(0.85f, open = false)
+@Still @Composable fun RoomsShut50() = RoomsFold(0.5f, open = false)

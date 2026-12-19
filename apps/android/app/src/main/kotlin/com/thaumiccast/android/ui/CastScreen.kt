@@ -112,7 +112,8 @@ interface CastActions : GroupActions {
  * right under Stop so it is seen above the open room lines, and the cast's [GroupVolume],
  * `--space-2` below Stop, as the extension's open CastTile puts its GroupVolume after the head
  * row that holds Stop. The bar holds the Toast after a removal, with Undo (M-toast), and, while
- * the add list is open, the CastBar's add mode: Cancel and "Add {{count}} rooms".
+ * the add list is open, the CastBar's add mode: Cancel and "Add {{count}} rooms", which slides in
+ * and out with the list.
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
@@ -175,6 +176,8 @@ fun CastScreen(
     val playingNow by rememberUpdatedState(playing)
     val liveWanted by remember { derivedStateOf { playingNow || begun || liveComposed.value } }
     val settledLive by remember { derivedStateOf { change.p() >= 1f } }
+    // The add list and its bar open and shut together, on one progress.
+    val addFold = rememberFold(shown.add?.open == true, ADD_FOLD)
     val ended = cast.problem.takeIf { !cast.live }
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
     // The CastBar's side of the change: until the live card has fully arrived.
@@ -217,8 +220,11 @@ fun CastScreen(
                 )
             }
         }
-        add?.open == true -> {
-            { AddBar(add, actions) }
+        // Built hidden while rooms can be added, so opening the add list builds nothing: it
+        // slides in on the add list's progress. A Toast keeps its place, so beside one the bar
+        // shows only while the add list is open.
+        add != null && (add.open || toast == null) -> {
+            { AddBar(add, actions, Modifier.seenOnly(add.open, addFold::p)) }
         }
         else -> null
     }
@@ -253,7 +259,11 @@ fun CastScreen(
         arrival = arrival,
         toast = toast,
         bar = bar,
-        barShown = if (idleSide) ({ 1 - change.p() }) else null,
+        barShown = when {
+            idleSide -> ({ 1 - change.p() })
+            add != null && toast == null -> addFold::p
+            else -> null
+        },
         heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
     ) {
         bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
@@ -274,7 +284,7 @@ fun CastScreen(
                 },
                 // Composed during "Starting…", so the frame a room plays only starts the change.
                 live = if (liveWanted) {
-                    { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, actions, stopFocus) }
+                    { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, addFold, settledLive, actions, stopFocus) }
                 } else {
                     null
                 },
@@ -370,7 +380,8 @@ internal fun changeAnchor(playing: Boolean): Pair<String, Long> =
  * The Card once a room plays: one group
  * `--space-2` apart, as the open CastTile spaces its head row and its GroupVolume inside the
  * card's `--space-4` rhythm: Stop, the line about a room (only while there is one, as an empty
- * slot would add a gap) and the [GroupVolume]. [named] names the cast's rooms for Stop.
+ * slot would add a gap) and the [GroupVolume], with its add list's [addFold], built once the
+ * change has settled ([settled]). [named] names the cast's rooms for Stop.
  */
 @Composable
 private fun LiveCast(
@@ -381,6 +392,8 @@ private fun LiveCast(
     rooms: List<Room>,
     expanded: Boolean,
     add: AddRooms?,
+    addFold: Fold,
+    settled: Boolean,
     actions: CastActions,
     stopFocus: FocusRequester,
 ) {
@@ -397,7 +410,7 @@ private fun LiveCast(
             filledGlyph = true,
         )
         cast.note?.takeIf { it !is CastNote.Removed }?.let { RoomLine(it, words, actions) }
-        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, actions)
+        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, addFold, settled, actions)
     }
 }
 
@@ -484,9 +497,9 @@ private fun CastBar(
  * is "Add a room" and disabled until a room is chosen.
  */
 @Composable
-private fun AddBar(add: AddRooms, actions: CastActions) {
+private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
     val words = words()
-    Box {
+    Box(modifier) {
         DsAnnouncer(add.leaving.orEmpty())
         Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
             add.leaving?.let { BarLine(it) }

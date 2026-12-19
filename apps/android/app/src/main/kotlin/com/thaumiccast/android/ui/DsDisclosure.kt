@@ -1,13 +1,5 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +22,6 @@ import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.ui.theme.DsGlyphs
-import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -41,8 +31,6 @@ import com.thaumiccast.android.ui.theme.LocalDsColors
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import com.thaumiccast.android.ui.theme.MorphShape
-import com.thaumiccast.android.ui.theme.animateDsColor
 import com.thaumiccast.android.ui.theme.pressFeedback
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
@@ -61,7 +49,9 @@ internal fun SemanticsPropertyReceiver.disclosure(open: Boolean, onOpen: (Boolea
  * Disclosure md (M-disclosure): a quiet trigger, `--control-md` tall, holding a chevron that
  * turns, the [label] in 600 and the [summary], which truncates first, at the desktop density
  * (the chevron at `--icon-md`, the summary at `--text-3`); open, the [content] shows
- * `--space-3` below it, fading and growing over `--dur-change`.
+ * `--space-3` below it. The fold's height, the content's fade and the chevron's turn are one
+ * `SPRING_SPATIAL` movement ([Fold], [folded]); the content stays composed while shut, so opening
+ * builds nothing. [trace] names the fold for debug and benchmark builds (MotionTrace).
  */
 @Composable
 fun DsDisclosure(
@@ -70,12 +60,13 @@ fun DsDisclosure(
     open: Boolean,
     onOpen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    trace: String? = null,
     content: @Composable () -> Unit,
 ) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
-    val turn = animateFloatAsState(if (open) 180f else 0f, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST), label = "chevron")
+    val fold = rememberFold(open, trace)
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier
@@ -90,7 +81,7 @@ fun DsDisclosure(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
         ) {
-            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconMd, Modifier.graphicsLayer { rotationZ = turn.value })
+            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconMd, Modifier.graphicsLayer { rotationZ = chevronTurn(fold.p()) })
             // The label and the smaller summary share a baseline. Centring each box apart puts
             // them on one line only in fonts whose metrics happen to agree: on a Pixel's system
             // font the summary rode above the label's line.
@@ -110,20 +101,13 @@ fun DsDisclosure(
                 )
             }
         }
-        AnimatedVisibility(
-            open,
-            enter = fadeIn(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)) +
-                expandVertically(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)),
-            exit = fadeOut(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)) +
-                shrinkVertically(tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects)),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = DsSpace.s3),
-                verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
-            ) { content() }
-        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .folded(fold, open)
+                .padding(top = DsSpace.s3),
+            verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
+        ) { content() }
     }
 }
 

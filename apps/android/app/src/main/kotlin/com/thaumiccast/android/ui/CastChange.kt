@@ -72,46 +72,55 @@ internal fun barAlpha(p: Float): Float = 1 - window(p, 0f, BAR_FADE_END)
 internal fun cardHeight(idle: Int, live: Int, p: Float): Int = lerp(idle, live, p)
 
 /**
- * The direction of the cast change and, after a change that turned back part way, what the two
- * sides showed then, so their opacity runs on from there to the end rather than jumping to the
- * other direction's windows.
+ * An opacity that is a window of a change's progress, one window each way ([shown], given the
+ * progress and whether the change goes [forward], to 1). After a change that turned back part
+ * way it runs on from what it showed then to the end, rather than jumping to the other
+ * direction's window.
  */
-internal class CastTurn(starting: Boolean) {
-    /** Going to live, or back. */
-    var starting = starting
+internal class RunOn(forward: Boolean, private val shown: (p: Float, forward: Boolean) -> Float) {
+    /** Going to 1, or back to 0. */
+    var forward = forward
         private set
     private var turnedAt = Float.NaN
-    private var idleThen = 0f
-    private var liveThen = 0f
+    private var then = 0f
+
+    /** The change goes forward ([toForward]) or back, from [p]. */
+    fun turn(toForward: Boolean, p: Float) {
+        if (toForward == forward) return
+        then = at(p)
+        forward = toForward
+        turnedAt = if (p > 0f && p < 1f) p else Float.NaN
+    }
+
+    /**
+     * The opacity at [p]: this direction's, less the step at the turn (what showed then, less
+     * this direction's there), which shrinks to nothing at the end the change goes to.
+     */
+    fun at(p: Float): Float {
+        val now = shown(p, forward)
+        if (turnedAt.isNaN()) return now
+        val end = if (forward) 1f else 0f
+        val left = ((p - end) / (turnedAt - end)).coerceIn(0f, 1f)
+        return (now + (then - shown(turnedAt, forward)) * left).coerceIn(0f, 1f)
+    }
+}
+
+/** The direction of the cast change, and its two sides' opacity, each run on from a turn ([RunOn]). */
+internal class CastTurn(starting: Boolean) {
+    private val idleSide = RunOn(starting, ::idleShown)
+    private val liveSide = RunOn(starting, ::liveShown)
 
     /** The change goes to live ([toLive]) or back, from [p]. */
     fun turn(toLive: Boolean, p: Float) {
-        if (toLive == starting) return
-        val idle = idle(p)
-        val live = live(p)
-        starting = toLive
-        val mid = p > 0f && p < 1f
-        turnedAt = if (mid) p else Float.NaN
-        idleThen = idle
-        liveThen = live
+        idleSide.turn(toLive, p)
+        liveSide.turn(toLive, p)
     }
 
     /** The idle side's opacity at [p]. */
-    fun idle(p: Float): Float = runOn(idleShown(p, starting), idleThen, idleShown(turnedAt, starting), p)
+    fun idle(p: Float): Float = idleSide.at(p)
 
     /** The live side's opacity at [p]. */
-    fun live(p: Float): Float = runOn(liveShown(p, starting), liveThen, liveShown(turnedAt, starting), p)
-
-    /**
-     * [now] (this direction's opacity) less the step at the turn ([then] shown, [would] this
-     * direction's there), which shrinks to nothing at the end the change goes to.
-     */
-    private fun runOn(now: Float, then: Float, would: Float, p: Float): Float {
-        if (turnedAt.isNaN()) return now
-        val end = if (starting) 1f else 0f
-        val left = ((p - end) / (turnedAt - end)).coerceIn(0f, 1f)
-        return (now + (then - would) * left).coerceIn(0f, 1f)
-    }
+    fun live(p: Float): Float = liveSide.at(p)
 }
 
 /** A still frame of the cast change, for previews: at [p], [starting] or stopping. */

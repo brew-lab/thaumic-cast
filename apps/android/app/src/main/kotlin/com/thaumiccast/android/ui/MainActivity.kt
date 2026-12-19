@@ -205,13 +205,11 @@ class MainActivity : ComponentActivity() {
 
                         override fun fold(open: Boolean) {
                             CastState.dismissRemoved()
-                            MotionTrace.window("rooms-fold", TRACE_WINDOW_MS, if (open) "open" else "shut", anchor = "tap")
                             expanded = open
                         }
 
                         override fun openAdd(open: Boolean) {
                             CastState.dismissRemoved()
-                            MotionTrace.window("add-fold", TRACE_WINDOW_MS, if (open) "open" else "shut", anchor = "tap")
                             addOpen = open
                             toAdd = emptyList()
                         }
@@ -439,9 +437,6 @@ class MainActivity : ComponentActivity() {
         const val SETTINGS_OPEN = "settingsOpen"
     }
 }
-
-/** How long debug and benchmark builds time a fold, which has no clock of its own yet (MotionTrace). */
-internal const val TRACE_WINDOW_MS = DsMotion.DUR_CHANGE + 200L
 
 /**
  * How long after the consent given debug and benchmark builds still time a cast's start from

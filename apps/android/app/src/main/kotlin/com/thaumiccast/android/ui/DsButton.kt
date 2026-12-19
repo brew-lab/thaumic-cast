@@ -1,7 +1,5 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -136,8 +134,10 @@ fun buttonPaint(
  * @param status busy shows the Clacks in the glyph slot and keeps the colours and the focus,
  *   but a press does nothing and TalkBack hears it disabled (`aria-busy`, `aria-disabled`);
  *   failed shows the danger glyph on the danger container. The words for each are the caller's.
- * @param expanded set for a disclosure trigger ("Add a room"): a trailing chevron that turns
- *   when open, the end padding drawn in for it, and TalkBack's expand or collapse.
+ * @param expanded set for a disclosure trigger ("Add a room"): a trailing chevron, the end
+ *   padding drawn in for it, and TalkBack's expand or collapse.
+ * @param opened how far open the fold it triggers is, 0 to 1, read in the draw: its chevron
+ *   turns with it ([Fold]). Without it, the chevron shows [expanded] as it is.
  * @param flush pulls a quiet Button back by its start padding, so its glyph (or first letter)
  *   lines up with the text column above it.
  * @param onInk re-points an outline or quiet Button's ink to what it sits on (a notice's).
@@ -158,6 +158,7 @@ fun DsButton(
     danger: Boolean = false,
     status: ButtonStatus = ButtonStatus.IDLE,
     expanded: Boolean? = null,
+    opened: (() -> Float)? = null,
     flush: Boolean = false,
     onInk: Color? = null,
     ringGap: Color = LocalDsColors.current.surface,
@@ -216,8 +217,7 @@ fun DsButton(
             }
         }
         expanded?.let { open ->
-            val turn = animateFloatAsState(if (open) 180f else 0f, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST), label = "chevron")
-            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.graphicsLayer { rotationZ = turn.value })
+            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.graphicsLayer { rotationZ = chevronTurn(opened?.invoke() ?: if (open) 1f else 0f) })
         }
     }
 }

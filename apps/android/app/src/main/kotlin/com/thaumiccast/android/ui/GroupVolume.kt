@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -98,6 +100,8 @@ interface GroupActions {
  * @param levels the cast's levels.
  * @param expanded the rooms fold is open.
  * @param add "Add a room" and its list; null when no room is left to add.
+ * @param addFold the add list's fold, which the screen's bar moves with.
+ * @param addReady the cast's change has settled: the add list is built, hidden, from then on.
  */
 @Composable
 fun GroupVolume(
@@ -109,6 +113,8 @@ fun GroupVolume(
     levels: CastLevels,
     expanded: Boolean,
     add: AddRooms?,
+    addFold: Fold,
+    addReady: Boolean,
     actions: GroupActions,
 ) {
     val words = words()
@@ -142,7 +148,8 @@ fun GroupVolume(
     // Over the group, so it takes no room of its own.
     Box(Modifier.fillMaxWidth()) {
         DsAnnouncer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
-        Parts(playing, joining, levels, limit, several, count, expanded, add, actions, rows, addFocus, foldFocus)
+        val addPart = @Composable { it: AddRooms -> AddPart(it, limit, actions, addFocus, addFold, addReady) }
+        Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addPart, foldFocus)
     }
 }
 
@@ -152,21 +159,20 @@ private fun Parts(
     playing: List<ChosenRoom>,
     joining: List<ChosenRoom>,
     levels: CastLevels,
-    limit: Int?,
     several: Boolean,
     count: Int,
     expanded: Boolean,
     add: AddRooms?,
     actions: GroupActions,
     rows: @Composable () -> Unit,
-    addFocus: FocusRequester,
+    addPart: @Composable (AddRooms) -> Unit,
     foldFocus: FocusRequester,
 ) {
     val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         if (!several) {
             rows()
-            add?.let { AddPart(it, limit, actions, addFocus) }
+            add?.let { addPart(it) }
             return@Column
         }
         val cast = levels.cast
@@ -185,11 +191,12 @@ private fun Parts(
             expanded,
             actions::fold,
             Modifier.focusRequester(foldFocus),
+            trace = ROOMS_FOLD,
         ) {
             rows()
             if (add != null) {
                 DsDivider()
-                AddPart(add, limit, actions, addFocus)
+                addPart(add)
             }
         }
     }
@@ -273,11 +280,19 @@ private fun CastRow(
  * its glyph lines up with the room rows' text), which opens the add list: the rooms to add, as
  * the picker's checkbox rows under "Add to this cast". The bar at the end of the screen holds the
  * rest of the add mode (CastScreen's AddBar), as the extension's CastBar does.
+ *
+ * The list, its chevron and the bar open and shut as one movement on [fold]. The list is built
+ * once the cast's change has settled ([ready]), or when first opened before that, and stays
+ * built, hidden while shut ([folded]) and kept up to date, so opening it only lays it out and
+ * draws it.
  */
 @Composable
-private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: FocusRequester) {
+private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: FocusRequester, fold: Fold, ready: Boolean) {
     val words = words()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
+    var built by remember { mutableStateOf(false) }
+    // After the frame that settles, so building it adds to no frame of the change.
+    LaunchedEffect(ready, add.open) { if (ready || add.open) built = true }
+    Column(Modifier.fillMaxWidth()) {
         DsButton(
             words.addRoom,
             { actions.openAdd(!add.open) },
@@ -285,8 +300,18 @@ private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: Fo
             kind = ButtonKind.QUIET,
             glyph = DsGlyphs.plus,
             expanded = add.open,
+            opened = fold::p,
             flush = true,
         )
-        if (add.open) RoomPicker(add.rooms, add.chosen, limit, actions::toggleAdd, legend = words.addToCast)
+        if (built || add.open || LocalInspectionMode.current) {
+            RoomPicker(
+                add.rooms,
+                add.chosen,
+                limit,
+                actions::toggleAdd,
+                Modifier.folded(fold, add.open).padding(top = DsSpace.s1),
+                legend = words.addToCast,
+            )
+        }
     }
 }
