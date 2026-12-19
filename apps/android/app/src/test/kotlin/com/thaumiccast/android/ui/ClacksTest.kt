@@ -1,7 +1,9 @@
 package com.thaumiccast.android.ui
 
 import com.thaumiccast.android.ui.theme.DsMotion
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The walk against packages/ui snake.ts and the `clack` / `clack-fade` keyframes. */
@@ -54,22 +56,24 @@ class ClacksTest {
 
     @Test
     fun `the clock steps on the process's epoch, so a Clacks that appears joins mid-walk`() {
-        val stepNanos = DsMotion.DUR_STEP * 1_000_000L
-        // Shown at an uptime that is not a step boundary: the step is where the walk is, not 0.
+        val step = 133
+        val stepNanos = step * 1_000_000L
+        // Shown 9 s after the epoch, not on a step boundary: 9 s is 67 whole 133 ms steps, and
+        // 67 mod 8 is 3, so the walk is at step 3, not 0.
         val shown = 9_000_000_000L
-        val first = clacksStepAt(shown, DsMotion.DUR_STEP)
-        assertEquals(Math.floorMod(shown / stepNanos, 8L).toInt(), first)
+        assertEquals(3, clacksStepAt(shown, step))
         // It changes exactly on each step boundary of the clock, and wraps after eight.
-        val boundary = (shown / stepNanos + 1) * stepNanos
-        assertEquals(first, clacksStepAt(boundary - 1, DsMotion.DUR_STEP))
-        assertEquals((first + 1) % 8, clacksStepAt(boundary, DsMotion.DUR_STEP))
-        assertEquals(first, clacksStepAt(boundary - 1 + 8 * stepNanos, DsMotion.DUR_STEP))
+        val boundary = 68 * stepNanos
+        assertEquals(3, clacksStepAt(boundary - 1, step))
+        assertEquals(4, clacksStepAt(boundary, step))
+        assertEquals(3, clacksStepAt(boundary - 1 + 8 * stepNanos, step))
     }
 
     @Test
-    fun `a step is whole frames at 60, 90 and 120 Hz`() {
+    fun `a step is within a twentieth of 8, 12 and 16 frames at 60, 90 and 120 Hz`() {
         for ((hz, frames) in listOf(60 to 8, 90 to 12, 120 to 16)) {
-            assertEquals("$hz Hz", frames, Math.round(DsMotion.DUR_STEP * hz / 1000.0).toInt())
+            val exact = DsMotion.DUR_STEP * hz / 1000.0
+            assertTrue("$hz Hz: $exact frames", abs(exact - frames) < 0.05)
         }
     }
 }
