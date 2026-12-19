@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
@@ -33,6 +34,7 @@ import com.thaumiccast.android.core.Connection
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
+import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
@@ -40,10 +42,13 @@ import com.thaumiccast.android.rooms.Rooms
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.words
+import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * The app's main screen ([CastScreen]), and the settings ([SettingsScreen]) in its place once
@@ -186,11 +191,13 @@ class MainActivity : ComponentActivity() {
 
                         override fun fold(open: Boolean) {
                             CastState.dismissRemoved()
+                            MotionTrace.window("rooms-fold", TRACE_WINDOW_MS, if (open) "open" else "shut", anchor = "tap")
                             expanded = open
                         }
 
                         override fun openAdd(open: Boolean) {
                             CastState.dismissRemoved()
+                            MotionTrace.window("add-fold", TRACE_WINDOW_MS, if (open) "open" else "shut", anchor = "tap")
                             addOpen = open
                             toAdd = emptyList()
                         }
@@ -217,8 +224,21 @@ class MainActivity : ComponentActivity() {
                 // 0 shows the main screen, 1 Settings; between, the swap (ScreenSwap).
                 val swap = remember { Animatable(if (settingsOpen) 1f else 0f) }
                 val scope = rememberCoroutineScope()
+                // Whether a back gesture closed Settings, so the close it starts answers no tap (MotionTrace).
+                val backed = remember { booleanArrayOf(false) }
                 LaunchedEffect(settingsOpen) {
                     val to = if (settingsOpen) 1f else 0f
+                    // Debug and benchmark builds time it (MotionTrace); after a back gesture let go,
+                    // it ends that too.
+                    val trace = if (settingsOpen) "settings-open" else "settings-close"
+                    val anchor = if (backed[0]) null else "tap"
+                    backed[0] = false
+                    val id = MotionTrace.begin(trace, "from${(swap.value * 100).roundToInt()}", anchor)
+                    val open = settingsOpen
+                    coroutineContext.job.invokeOnCompletion {
+                        MotionTrace.end(trace, if (it == null) "done" else "cut", id)
+                        if (!open) MotionTrace.end("settings-back", "commit")
+                    }
                     if (ValueAnimator.areAnimatorsEnabled()) swap.animateTo(to, swapSpec) else swap.snapTo(to)
                 }
                 // Android 14's predictive back: Settings follows the finger, with the main screen
@@ -226,12 +246,24 @@ class MainActivity : ComponentActivity() {
                 PredictiveBackHandler(enabled = settingsOpen) { gesture ->
                     // From where Settings is, so a swipe while it still slides in does not jump.
                     val from = swap.value
+                    MotionTrace.begin("settings-back")
                     try {
-                        gesture.collect { if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(from * (1f - it.progress)) }
+                        var first = true
+                        gesture.collect {
+                            if (first) MotionTrace.mark("settings-back", "first")
+                            first = false
+                            if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(from * (1f - it.progress))
+                        }
+                        MotionTrace.mark("settings-back", "release")
+                        backed[0] = true
                         settingsOpen = false
                     } catch (e: CancellationException) {
+                        MotionTrace.mark("settings-back", "release")
                         // Unless Settings was closed meanwhile (a new intent), which takes the swap home.
-                        scope.launch { if (settingsOpen) swap.animateTo(1f, swapSpec) }
+                        scope.launch {
+                            if (settingsOpen) swap.animateTo(1f, swapSpec)
+                            MotionTrace.end("settings-back", "cancel")
+                        }
                         throw e
                     }
                 }
@@ -295,6 +327,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        MotionTrace.install(this)
+    }
+
+    /** Debug and benchmark builds note each touch, to time what it starts from its input (MotionTrace). */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        MotionTrace.touch(ev)
+        return super.dispatchTouchEvent(ev)
     }
 
     /** The tile, the notification and the media controls open the rooms or the cast, not the settings. */
@@ -355,3 +394,6 @@ class MainActivity : ComponentActivity() {
         const val SETTINGS_OPEN = "settingsOpen"
     }
 }
+
+/** How long debug and benchmark builds time a change that has no clock of its own (MotionTrace). */
+internal const val TRACE_WINDOW_MS = DsMotion.DUR_CHANGE + 200L

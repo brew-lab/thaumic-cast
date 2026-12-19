@@ -21,9 +21,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
+import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
 import kotlin.math.roundToInt
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 
 /** The share of `--dur-change` over which the words being left fade out (packages/ui morph.ts `OUT_END`). */
 internal const val TURN_OUT_END = 0.4f
@@ -111,6 +114,7 @@ internal fun <T : Any> Turns(
             return@LaunchedEffect
         }
         if (words != shown) {
+            traceTurn(words)
             val restart = turnRestart(clock.value, leaving != null)
             startWidth = laidOut[0]
             startAt = restart ?: clock.value
@@ -154,6 +158,7 @@ internal fun <T : Any> Turns(
         },
         modifier = modifier,
     ) { measurables, constraints ->
+        MotionTrace.count("turn")
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val arriving = measurables[0].measure(loose)
         val left = measurables.getOrNull(1)?.measure(loose)
@@ -170,4 +175,18 @@ internal fun <T : Any> Turns(
             left?.place(alignment.align(IntSize(left.width, left.height), box, layoutDirection))
         }
     }
+}
+
+/**
+ * Debug and benchmark builds time a change to [words] (MotionTrace) until its effect ends,
+ * from the input it answers: the title and button words by name, and what they turn to.
+ */
+private suspend fun traceTurn(words: Any) {
+    val (name, detail) = when (words) {
+        is PageTitle -> "title" to if (words.live) "live" else "idle"
+        is ButtonFace -> "button-words" to words.status.name.lowercase(java.util.Locale.ROOT)
+        else -> "words" to null
+    }
+    val id = MotionTrace.begin(name, detail, if (words is ButtonFace && words.status == ButtonStatus.BUSY) "consent" else "tap")
+    currentCoroutineContext().job.invokeOnCompletion { MotionTrace.end(name, if (it == null) "done" else "cut", id) }
 }

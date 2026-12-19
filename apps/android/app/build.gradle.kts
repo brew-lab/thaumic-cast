@@ -36,6 +36,29 @@ android {
         }
     }
 
+    buildTypes {
+        // The release build as shipped, but minified with R8, signed with the debug key and with
+        // the motion probe (src/probe), for measuring motion on a phone. It installs beside the
+        // debug app.
+        create("benchmark") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".benchmark"
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+            // Perfetto and simpleperf can trace it, as they can a Play build; still not debuggable.
+            isProfileable = true
+            matchingFallbacks += "release"
+        }
+    }
+
+    sourceSets {
+        // The motion probe (MotionTrace with JankStats); a release build has a no-op in src/release.
+        named("debug") { kotlin.srcDir("src/probe/kotlin") }
+        named("benchmark") { kotlin.srcDir("src/probe/kotlin") }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -77,6 +100,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     // @Preview and its renderer, for the atoms' previews in src/debug; never in a release.
     debugImplementation("androidx.compose.ui:ui-tooling")
+    // JankStats, for the motion probe (src/probe MotionTrace) in debug and benchmark builds;
+    // never in a release.
+    debugImplementation("androidx.metrics:metrics-performance:1.0.0")
+    "benchmarkImplementation"("androidx.metrics:metrics-performance:1.0.0")
 
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is a stub in local unit tests; this is the real one.
@@ -93,7 +120,7 @@ abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : 
     /** Where cargo-ndk writes `<abi>/libthaumic_android.so`. */
     @get:OutputDirectory abstract val outDir: DirectoryProperty
 
-    /** The Cargo profile: `android` (LTO) for release, `android-dev` for debug. */
+    /** The Cargo profile: `android` (LTO) for release and benchmark, `android-dev` for debug. */
     @get:Input abstract val profile: Property<String>
 
     /** The Android ABIs to build. */
@@ -132,7 +159,7 @@ androidComponents.onVariants { variant ->
     val cargo = tasks.register<CargoNdk>("cargoNdk$name") {
         cargoDir.set(rootProject.layout.projectDirectory.dir("../.."))
         ndkDir.set(androidComponents.sdkComponents.ndkDirectory)
-        profile.set(if (variant.buildType == "release") "android" else "android-dev")
+        profile.set(if (variant.buildType == "debug") "android-dev" else "android")
         abis.set(rustAbis)
     }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(cargo, CargoNdk::outDir)
