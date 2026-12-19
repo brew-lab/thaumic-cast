@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -161,7 +162,8 @@ internal class CastChange(live: Boolean) {
     /** Plans the change to [toLive], in the composition that hears it. */
     fun plan(toLive: Boolean) {
         if (toLive == live) return
-        turn.turn(toLive, spring.value)
+        // Read unobserved: a read here would recompose the screen again on the spring's first frame.
+        turn.turn(toLive, Snapshot.withoutReadObservation { spring.value })
         live = toLive
         pending = true
     }

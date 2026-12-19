@@ -73,7 +73,11 @@ class Fold internal constructor(open: Boolean, private val trace: String?) {
     /** The content's opacity now: read it in the draw. */
     fun shown(): Float = still?.let { foldShown(it, content.forward) } ?: content.at(spring.value)
 
-    /** Goes [open] or shut: true if that is a change, for the caller to [run]. */
+    /**
+     * Goes [open] or shut: true if that is a change, for the caller to [run]. Called once a
+     * composition is applied, never in it: it reads the spring, which would tie the composition
+     * to the spring's frames, and turns the fold, which a composition thrown away would not undo.
+     */
     internal fun ask(open: Boolean): Boolean {
         if (open == content.forward) return false
         content.turn(open, spring.value)
@@ -117,9 +121,8 @@ class Fold internal constructor(open: Boolean, private val trace: String?) {
 internal fun rememberFold(open: Boolean, trace: String? = null): Fold {
     val fold = remember { Fold(open, trace) }
     fold.still = LocalFoldStill.current?.takeIf { it.name == trace }?.p
-    val changed = fold.ask(open)
     val scope = rememberCoroutineScope()
-    SideEffect { if (changed) scope.launch { fold.run(ValueAnimator.areAnimatorsEnabled()) } }
+    SideEffect { if (fold.ask(open)) scope.launch { fold.run(ValueAnimator.areAnimatorsEnabled()) } }
     return fold
 }
 
