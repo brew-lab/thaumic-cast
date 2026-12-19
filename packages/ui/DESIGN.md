@@ -208,7 +208,7 @@ The audits are in the palette accessibility audit (F-a11y) and in the Badge and 
 - **Timings in script** (`tokens.ts`, not CSS): `TOOLTIP_DELAY_MS` 500, `ANNOUNCE_GAP_MS` 150, `ANNOUNCE_HOLD_MS` 7000 (how long a said message stays in its live region), `BUSY_MIN_MS` 600 (a busy state shows at least this long, so it never flickers), `COPY_CONFIRM_MS` 2000 (how long "Copied" shows; P-copy).
 - **Easings:** `--ease-effects` is `cubic-bezier(.3, 0, .1, 1)`; press in and out use it, with no overshoot. `--ease-spatial` is `cubic-bezier(.34, 1.36, .64, 1)`, kept only for the Switch thumb's slide and the StepIndicator pill. The fold uses `--ease-effects` over `--dur-change`, with its content fade and the chevron's turn: an overshoot on a height would push everything below it past its place and back (§11 calls 34, 62).
 - **Keyframes** live in `packages/ui/src/motion.css`, inside `@layer base`, and nowhere else: `clack`, `clack-fade` and `drift`. `clack` animates only opacity and scale, so it runs off the main thread; nothing animates a custom property for long (`drift` is once per screen). Entrances use `@starting-style`: Notice, NoticeLine and Toast arrive from opacity 0 and `translate: 0 var(--space-2)` over `--dur-effects` (nothing around them moves), notices in a list of notices (a parent marked `data-notices`, such as the NoticeSlot) staggered by `--dur-stagger` and capped at the third, from `sibling-index()` there or the `index` prop (the inline `--i`; round 7 §7, §11 call 45); none under reduced motion. RoomRow (Phase 3) takes the same entrance with a cap of six. On Android an arriving item opens its own space: its slot's height glides open, so what is around it glides too, a batch arrives together with no stagger, and only the Toast rises (§11 call 108; Android follows in a later change).
-- **Android moves by springs** (§11 call 108). Five critically damped springs replace the durations and easings there, so nothing overshoots: `SPRING_PRESS` (a press's layer and ink; 95 % at about 77 ms), `SPRING_FAST` (the bevel morph, the chevron, a back gesture given up; 127 ms), `SPRING_SPATIAL` (a Button's change of state, the Settings swap, and later folds and arrivals; 180 ms), `SPRING_CHANGE` (a cast starting or stopping; 240 ms) and `SPRING_EFFECTS` (colour; 119 ms). Each change has one progress, 0 to 1, on one spring, and each of its parts is a window of that progress, so the parts start and end together. A change that turns back keeps its value and speed. Only the Switch thumb overshoots there (A-switch). Today the springs carry the press, the Button's words, the cast change and the screen swap. The Switch thumb's spring, the folds, arrivals and the check mark move to springs in a later change, and keep their tweens until then: the thumb's slide `--dur-spatial` and `--ease-spatial`, its stretch and the Slider's handle `--dur-fast`, the fold and the check `--dur-change`, arrivals `--dur-effects`, and the room list's stagger `--dur-stagger` (§12). `--dur-shape` is not used on Android; `BUSY_MIN_MS`, `--dur-drift` and the announce timings are. The web keeps its tweens.
+- **Android moves by springs** (§11 call 108). Five critically damped springs replace the durations and easings there, so nothing overshoots: `SPRING_PRESS` (a press's layer and ink; 95 % at about 77 ms), `SPRING_FAST` (the bevel morph, the chevron, a back gesture given up; 127 ms), `SPRING_SPATIAL` (a Button's change of state, the Settings swap, and later folds and arrivals; 180 ms), `SPRING_CHANGE` (a cast starting or stopping; 240 ms) and `SPRING_EFFECTS` (colour; 119 ms). Each change has one progress, 0 to 1, on one spring, and each of its parts is a window of that progress, so the parts start and end together. A change that turns back keeps its value and speed. Only the Switch thumb overshoots there (A-switch). Today the springs carry the press, the Button's words, the cast change, the screen swap and the picker Card's fill (`SPRING_CHANGE`, §11 call 109). The Switch thumb's spring, the folds, arrivals and the check mark move to springs in a later change, and keep their tweens until then: the thumb's slide `--dur-spatial` and `--ease-spatial`, its stretch and the Slider's handle `--dur-fast`, the fold and the check `--dur-change`, arrivals `--dur-effects`, and the room list's stagger `--dur-stagger` (§12). `--dur-shape` is not used on Android; `BUSY_MIN_MS`, `--dur-drift` and the announce timings are. The web keeps its tweens.
 - **Reduced motion:** shapes swap without morphing (the press hold ends with the release), a press darkens without stretching, a change of state (`--dur-change`) is instant, `drift` holds, `clack` becomes `clack-fade`, entrances do not run, and the theme swaps without its cross-fade. On Android the springs snap, and a back gesture still follows the finger.
 
 ### T-stack: stacking
@@ -610,6 +610,7 @@ Each entry gives the API, then kinds and states, sizes, tokens and a11y. The ful
 
 - **API:** `kind: 'empty'|'searching'|'offline', title?, body, action?, link?`.
 - **Look:** the idle mark, replaced by Clacks while searching. Under 25rem the art sits beside the words; from 25rem they stack and centre. The dashed border is retired.
+- **Android's picker:** on the main screen the picker's Card reaches down to the bar while it holds an EmptyState, and the EmptyState stacks and centres in it at any width: the fill chooses the stacked form there, not the 25rem rule (§11 call 109).
 
 ### M-notice · Notice: FINAL
 
@@ -1288,6 +1289,13 @@ Where the packets disagreed with canon or with each other, these are the calls m
     - **Checked** on the benchmark build (Pixel 6a, 60 Hz): a tap shows in 29 ms at the median and 48 at p90, from the finger's down; Stop's change starts in 39 ms and runs at 60 fps; Settings opens in 38 ms and settles by 310. The owner saw the card, title and bar move as one, and the words change in step with the resize.
     - **Rejected:** a 150 ms wait before the live card, because it adds delay; a full-width slide for Settings; the predictive back's scale preview, as the gesture and a tap now share one movement.
 
+109. **Android's empty picker fills the screen, and Settings closes on the app's name** (owner, 2026-12-19: "yes option A and "Thaumic Cast" with the version under it"). Two Android choices, after the motion demo; the extension and the desktop are unchanged.
+
+
+    - **The empty picker fills (option A).** While the main screen's picker shows an EmptyState (searching, none found, offline or no permission), its Card's least height is the room left down to the bar, under the banner when there is one, and the EmptyState stacks and centres in it (M-empty). It is a least height, not a weight, so content taller than the room still scrolls. With rooms listed, and while casting, the Card fits its content as before. Rooms arriving, or the list emptying, ease the Card's height on one `SPRING_CHANGE` progress, the cast change's spring, so a cast that stops onto an empty picker (the Wi-Fi lost) grows the Card to the bar as one movement with the change. A half-empty phone screen read as broken; a filled Card says the list lives there and is waiting.
+    - **Settings ends with "Thaumic Cast" and its version under it,** in place of the extension's "About" heading over a "Version" row. The heading is the app's name (the launcher's label, never "Sonos"), and "Version 0.1.0" sits `--space-1` under it in `--text-2` `--on-surface-variant`, as a line of the heading, not a row. The phone has no companion, updates or introduction for an About section to hold, so the name and version are all of it. The extension's options and the desktop's Settings keep About, with the app named in its rows.
+    - **Rejected:** a weighted Card (it would cut off long content), and filling the Card when it lists rooms (a short list would float in a tall Card).
+
 ## 12. Still open
 
 **Owner calls.** Only real decisions; each has a default applied, so none blocks the build.
@@ -1301,7 +1309,7 @@ Where the packets disagreed with canon or with each other, these are the calls m
 
 **Open from the Phase 4 review** (low; each has a default applied):
 
-- **About** reads as a readout of ruled rows ("Companion | Server · Version 0.12.0", §11 call 96); the drawings set a bold product name over small version lines. Default: as built.
+- **About** reads as a readout of ruled rows ("Companion | Server · Version 0.12.0", §11 call 96); the drawings set a bold product name over small version lines. Default: as built. Android, with no companion to name, closes its Settings with the app's name over its version (§11 call 109).
 - **Settings and Server cap at 40rem against the start** while Rooms runs the full width, so the end edge moves between views in a wide window. Default: as built; the alternative is centring the capped column, as OptionsShell does.
 - **Hover on a Radio option and the Advanced summary** bleeds about 8px past the text column (the controls' own padding). Default: accepted.
 - **Help wraps differently in Chromium and WebKit** (`text-wrap: pretty` and the stable scrollbar gutter). By design.
@@ -1480,6 +1488,10 @@ Owner decisions only, in order. Rounds 6 to 12 are copied from the round 12 note
 **Android motion (2026-12-19)**
 
 - **Android moves by springs, and a change is one movement** ("yes agree"): springs with no overshoot but the Switch thumb, a press on the finger's down, a Button's words on its spring, arrivals that open their space, the cast change and the screen swap as patterns, and one Clacks clock at 133ms on both platforms (§11 call 108).
+
+**Android's empty picker and Settings (2026-12-19)**
+
+- **The empty picker's Card fills the room down to the bar, its EmptyState stacked and centred, and Settings ends with "Thaumic Cast" and the version under it** ("yes option A and "Thaumic Cast" with the version under it") (§11 call 109).
 
 **Standing**
 
