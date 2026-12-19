@@ -17,7 +17,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.cast.CastLevels
+import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -50,19 +52,6 @@ private fun Frames(frame: @Composable (Float) -> Unit) = DsTheme {
         }
     }
 }
-
-/** The main screen's header [at] of the change from [from] to [to]. */
-@Composable
-private fun Header(from: PageTitle, to: PageTitle, at: Float) =
-    CompositionLocalProvider(LocalTurnStill provides TurnStill(from, at)) {
-        Box(Modifier.fillMaxWidth().height(88.dp)) { Page(to.text, live = to.live, onSettings = {}) { } }
-    }
-
-private val castTo = PageTitle("Cast to", live = false)
-private val casting = PageTitle("Casting", live = true)
-
-@Strip @Composable fun TitleToCasting() = Frames { Header(castTo, casting, it) }
-@Strip @Composable fun TitleToCastTo() = Frames { Header(casting, castTo, it) }
 
 /** Cast going busy as a cast starts: its words take turns, and it keeps its size. */
 @Strip @Composable fun CastGoesBusy() = Frames { t ->
@@ -100,3 +89,32 @@ private fun Swap(p: Float, open: Boolean = true, rtl: Boolean = false) = DsTheme
 
 /** A back gesture 30 % of the way: Settings follows the finger, the main screen shows behind. */
 @Phone @Composable fun SwapBack30() = Swap(0.7f)
+
+private val playing = CastState(
+    CastPhase.PLAYING,
+    listOf(ChosenRoom("K", "Kitchen", "10.0.0.2"), ChosenRoom("O", "Office", "10.0.0.3")),
+)
+
+/** The main screen [p] of the way through the cast change, [starting] or stopping (one light phone). */
+@Composable
+private fun Change(p: Float, starting: Boolean = true) = DsTheme {
+    CompositionLocalProvider(LocalCastStill provides CastStill(p, starting)) {
+        CastScreen(rooms, listOf("K", "O"), playing, CastLevels(), true, null, false, 30, false, null, None)
+    }
+}
+
+/** One phone, light. */
+@Preview(name = "light", widthDp = 412, heightDp = 760)
+annotation class Still
+
+@Still @Composable fun CastStart00() = Change(0f)
+@Still @Composable fun CastStart15() = Change(0.15f)
+@Still @Composable fun CastStart30() = Change(0.30f)
+@Still @Composable fun CastStart50() = Change(0.50f)
+@Still @Composable fun CastStart70() = Change(0.70f)
+@Still @Composable fun CastStart90() = Change(0.90f)
+@Still @Composable fun CastStart100() = Change(1f)
+@Still @Composable fun CastStop85() = Change(0.85f, starting = false)
+@Still @Composable fun CastStop60() = Change(0.60f, starting = false)
+@Still @Composable fun CastStop35() = Change(0.35f, starting = false)
+@Still @Composable fun CastStop10() = Change(0.10f, starting = false)

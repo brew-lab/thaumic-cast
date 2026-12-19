@@ -152,6 +152,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         override fun stop() {
+                            // The screen hears the cast has ended in this tap's snapshot, so the
+                            // change starts on the next frame; the service then lets the capture go.
+                            CastState.ended(null, emptyList())
+                            chosen = RoomChoice.get(this@MainActivity).map { it.id }
                             startService(CaptureService.stopIntent(this@MainActivity, "app"))
                         }
 
