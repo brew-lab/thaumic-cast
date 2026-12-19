@@ -17,6 +17,7 @@ mod leader_loss_tests;
 mod listen_tests;
 mod one_leader_tests;
 mod playback_tests;
+mod promotion_tests;
 mod queue_tests;
 mod real_desktop;
 mod real_ext_companion;

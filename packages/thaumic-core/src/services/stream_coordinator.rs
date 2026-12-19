@@ -47,6 +47,8 @@ mod continuation;
 mod cut_off;
 mod leader_loss;
 
+pub(crate) use continuation::MEMBER_GRACE;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // StreamSinkBridge — Float32 → PCM16 conversion for capture sources
 // ─────────────────────────────────────────────────────────────────────────────
@@ -458,10 +460,10 @@ pub struct StreamCoordinator {
     /// Sync group lifecycle manager.
     sync_group: SyncGroupManager,
     /// Speakers being moved on from one PCM segment to the next.
-    continuations: continuation::Continuations,
+    continuations: Arc<continuation::Continuations>,
     /// Cast leaders whose fetch closed part way, watched in case the
     /// companion was cut off from them.
-    cut_offs: cut_off::CutOffs,
+    cut_offs: Arc<cut_off::CutOffs>,
     /// Where a PCM handoff's watch runs, off the streaming runtime (see
     /// [`Self::set_control_runtime`]); the current runtime when unset.
     control_runtime: Option<tokio::runtime::Handle>,
@@ -504,6 +506,13 @@ impl StreamCoordinator {
             Arc::clone(&stream_registry),
             network.clone(),
         );
+        let continuations = Arc::new(continuation::Continuations::default());
+        let cut_offs = Arc::new(cut_off::CutOffs::default());
+        sync_group.set_held_elsewhere({
+            let continuations = Arc::clone(&continuations);
+            let cut_offs = Arc::clone(&cut_offs);
+            Arc::new(move |ip: &str| continuations.holds(ip) || cut_offs.holds(ip))
+        });
         Self {
             sonos,
             sonos_state,
@@ -512,8 +521,8 @@ impl StreamCoordinator {
             sessions,
             emitter,
             sync_group,
-            continuations: continuation::Continuations::default(),
-            cut_offs: cut_off::CutOffs::default(),
+            continuations,
+            cut_offs,
             control_runtime: None,
             legacy_extras: Mutex::new(HashMap::new()),
             household_look: Mutex::new(None),
