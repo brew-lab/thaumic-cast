@@ -3,7 +3,6 @@ package com.thaumiccast.android.ui
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -28,7 +29,7 @@ import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
-import com.thaumiccast.android.ui.theme.animateShape
+import com.thaumiccast.android.ui.theme.pressFeedback
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
 import com.thaumiccast.android.ui.theme.rememberControlState
@@ -40,11 +41,12 @@ import com.thaumiccast.android.ui.theme.rememberControlState
 @Composable
 fun DsSwitch(label: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
+    val state = rememberControlState(source)
     SettingRow(
         label,
         description,
-        Modifier.toggleable(checked, source, indication = null, role = Role.Switch, onValueChange = onChange),
-    ) { Track(checked, rememberControlState(source)) }
+        Modifier.pressFeedback(state).toggleable(checked, source, indication = null, role = Role.Switch, onValueChange = onChange),
+    ) { Track(checked, state) }
 }
 
 /**
@@ -56,13 +58,12 @@ private fun Track(checked: Boolean, state: ControlState) {
     val c = LocalDsColors.current
     val inset = DsSpace.s2 + DsShape.lineHair
     val rest = DsSize.sizeSwitchH - inset * 2
-    val t by animateShape(state)
-    val ink by animateDsColor(if (checked) c.onPrimary else c.onSurfaceVariant)
+    val ink = animateDsColor(if (checked) c.onPrimary else c.onSurfaceVariant)
     val edge by animateDsColor(if (checked) c.primary else c.outline)
-    val base = if (checked) c.primary else Color.Transparent
-    val fill by animateDsColor(mixOklch(if (checked) c.onPrimary else c.onSurfaceVariant, state.layer, base))
+    val base = animateDsColor(if (checked) c.primary else Color.Transparent)
+    val layerInk = if (checked) c.onPrimary else c.onSurfaceVariant
     // With animations off a press only darkens.
-    val pressed = state.layer == DsMotion.LAYER_PRESS && ValueAnimator.areAnimatorsEnabled()
+    val pressed = state.pressed && ValueAnimator.areAnimatorsEnabled()
     val quick = tween<Dp>(DsMotion.DUR_FAST, easing = DsMotion.easeEffects)
     val stretch by animateDpAsState(if (pressed) DsSpace.s2 else 0.dp, quick, label = "stretch")
     // At the end the stretch grows back towards the start. Its own value, so a release that also
@@ -77,7 +78,7 @@ private fun Track(checked: Boolean, state: ControlState) {
     Box(
         Modifier
             .size(DsSize.sizeSwitchW, DsSize.sizeSwitchH)
-            .controlSurface(shape, fill, state.focused, c.surface, c.focus)
+            .controlSurface(state, DsShape.radiusControl, DsShape.shapeBevel, { mixOklch(layerInk, state.layer, base.value) }, c.surface, c.focus, morphs = false)
             .border(DsShape.lineHair, edge, shape),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -85,7 +86,9 @@ private fun Track(checked: Boolean, state: ControlState) {
             Modifier
                 .offset { IntOffset((inset + travel - back).roundToPx(), 0) }
                 .size(rest + stretch, rest)
-                .background(ink, MorphShape(DsShape.radiusThumb, DsSize.shapeBevelThumb, t)),
+                .drawBehind {
+                    drawOutline(MorphShape(DsShape.radiusThumb, DsSize.shapeBevelThumb, state.morph).createOutline(size, layoutDirection, this), ink.value)
+                },
         )
     }
 }

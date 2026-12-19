@@ -3,9 +3,12 @@ package com.thaumiccast.android.ui.theme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
@@ -20,12 +23,10 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -37,12 +38,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isOutOfBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -56,7 +62,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.R
 import com.thaumiccast.android.ui.DsAnnouncerHost
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -168,89 +176,158 @@ class MorphShape(
     }
 }
 
-/**
- * What a pressable control is showing.
- *
- * @property layer the state layer: hover, focus or press (T-state), or 0.
- * @property shaped focus-visible or the press hold: the control takes the bevel.
- * @property focused focus-visible: the ring is drawn.
- * @property hovered a pointer is over it, whatever else it shows (a Checkbox's ring darkens).
- */
-class ControlState(val layer: Float, val shaped: Boolean, val focused: Boolean, val hovered: Boolean = false)
+/** How near its end a spring's progress counts as there: a step too small to see on a card. */
+const val PROGRESS_THRESHOLD = 0.004f
+
+/** A critically damped spring of [stiffness] (one of DsMotion's `SPRING_*`) for a progress, 0 to 1. */
+fun dsSpring(stiffness: Float): SpringSpec<Float> = spring(DsMotion.DAMPING, stiffness, PROGRESS_THRESHOLD)
+
+/** How far the bevel morph has come when a press let go early lets it go (DESIGN.md D2). */
+internal const val HOLD_END = 0.95f
 
 /**
- * Follows [source] as F-grammar does: hover is colour only; focus (Compose focuses a control
- * only from a keyboard or D-pad, never from a touch, so this is focus-visible) and press take
- * the bevel. A press holds the bevel until the later of its release and the end of the morph
- * (`--dur-shape` from the first frame drawn with it, then one finished frame), so a quick tap
- * plays the whole morph (DESIGN.md T-state, the press hold). A cancelled press (a touch that
- * became a scroll) drops it. The hold follows the system's animation scale, so with animations
- * off it ends with the release.
+ * What a pressable control is showing, as springs read in the draw, so a frame of a press
+ * recomposes nothing: the state [layer] (hover, focus or press, T-state) on `SPRING_PRESS`, and
+ * the bevel [morph] (focus-visible or the press hold) on `SPRING_FAST`.
  *
- * [ignorePress] (a busy Button) takes no new press, so it stays as it was under the finger; the
- * hold of the press that made it busy plays out (A-button, §11 call 78).
+ * A press shows from the finger's down ([pressFeedback]), not from the scroll's tap timeout, and
+ * lets go when the finger moves into a scroll. A press let go early holds the bevel until the
+ * morph has come [HOLD_END] of the way, so a quick tap plays the whole morph (DESIGN.md T-state,
+ * the press hold, here ended by value: D2). Keys and TalkBack press through the control's
+ * [InteractionSource] as before.
+ */
+@Stable
+class ControlState internal constructor() {
+    private val layerSpring = Animatable(0f)
+    private val morphSpring = Animatable(0f)
+    private var holding by mutableStateOf(false)
+    private var touchDown = false
+    private var keyDown = false
+    internal var hoveredNow by mutableStateOf(false)
+    internal var focusedNow by mutableStateOf(false)
+
+    /** A busy Button: it takes no new press, and the hold of the one that made it busy plays out. */
+    internal var ignoring = false
+
+    /** The state layer now, 0 at rest. Read it in the draw. */
+    val layer: Float get() = layerSpring.value
+
+    /** The bevel morph now: 0 the rest corner, 1 the bevel. Read it in the draw. */
+    val morph: Float get() = morphSpring.value
+
+    /** Focus-visible: the ring is drawn. */
+    val focused: Boolean get() = focusedNow
+
+    /** A pointer is over it, whatever else it shows (a Checkbox's ring darkens). */
+    val hovered: Boolean get() = hoveredNow
+
+    /** Pressed, or still holding the bevel of a press let go. */
+    val pressed: Boolean get() = holding
+
+    internal fun press(touch: Boolean) {
+        if (ignoring) return
+        if (touch) touchDown = true else keyDown = true
+        holding = true
+    }
+
+    /** The touch or key press let go, or [cancelled] (a touch that became a scroll). */
+    internal fun release(touch: Boolean, cancelled: Boolean, scope: CoroutineScope) {
+        if (touch) touchDown = false else keyDown = false
+        if (touchDown || keyDown || !holding) return
+        if (cancelled) {
+            holding = false
+            return
+        }
+        scope.launch {
+            snapshotFlow { morphSpring.value >= HOLD_END }.first { it }
+            if (!touchDown && !keyDown) holding = false
+        }
+    }
+
+    internal suspend fun drive() = coroutineScope {
+        launch {
+            snapshotFlow { if (holding || focusedNow) 1f else 0f }
+                .collect { launch { morphSpring.animateTo(it, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST)) } }
+        }
+        snapshotFlow {
+            when {
+                holding -> DsMotion.LAYER_PRESS
+                focusedNow -> DsMotion.LAYER_FOCUS
+                hoveredNow -> DsMotion.LAYER_HOVER
+                else -> 0f
+            }
+        }.collect { launch { layerSpring.animateTo(it, spring(DsMotion.DAMPING, DsMotion.SPRING_PRESS)) } }
+    }
+
+    companion object {
+        /** A disabled control: at rest, and never moves. */
+        val Rest = ControlState()
+    }
+}
+
+/**
+ * Follows [source] (hover, focus, and presses by key or TalkBack) and drives the springs of the
+ * returned [ControlState]; touches come through [pressFeedback]. Compose focuses a control only
+ * from a keyboard or D-pad, never from a touch, so its focus is focus-visible. [ignorePress] (a
+ * busy Button) takes no new press (A-button, §11 call 78).
  */
 @Composable
 fun rememberControlState(source: InteractionSource, ignorePress: Boolean = false): ControlState {
-    val ignoring by rememberUpdatedState(ignorePress)
-    var hovered by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
-    var holding by remember { mutableStateOf(false) }
+    val state = remember { ControlState() }
+    state.ignoring = ignorePress
+    LaunchedEffect(state) { state.drive() }
     LaunchedEffect(source) {
-        var down = false
-        var morphed = false
+        val presses = mutableListOf<PressInteraction.Press>()
         source.interactions.collect { i ->
             when (i) {
-                is HoverInteraction.Enter -> hovered = true
-                is HoverInteraction.Exit -> hovered = false
-                is FocusInteraction.Focus -> focused = true
-                is FocusInteraction.Unfocus -> focused = false
-                is PressInteraction.Press -> if (!ignoring) {
-                    down = true
-                    morphed = false
-                    holding = true
-                    launch {
-                        val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-                        withFrame()
-                        delay((DsMotion.DUR_SHAPE * scale).toLong())
-                        withFrame()
-                        morphed = true
-                        if (!down) holding = false
+                is HoverInteraction.Enter -> state.hoveredNow = true
+                is HoverInteraction.Exit -> state.hoveredNow = false
+                is FocusInteraction.Focus -> state.focusedNow = true
+                is FocusInteraction.Unfocus -> state.focusedNow = false
+                is PressInteraction.Press -> {
+                    presses += i
+                    state.press(touch = false)
+                }
+                is PressInteraction.Release -> if (presses.remove(i.press)) state.release(touch = false, cancelled = false, this)
+                is PressInteraction.Cancel -> if (presses.remove(i.press)) state.release(touch = false, cancelled = true, this)
+            }
+        }
+    }
+    return state
+}
+
+/**
+ * Shows a touch on [state] from the finger's down, without waiting for the scroll around to
+ * rule out a scroll (Compose holds a clickable's press back 100 ms inside one): it looks on the
+ * Initial pass and consumes nothing, so the click, the scroll and TalkBack act as before. The
+ * press lets go when the finger lifts, and is cancelled when it leaves the control or a parent
+ * takes its movement (the scroll, past its slop). Off while not [enabled].
+ */
+fun Modifier.pressFeedback(state: ControlState, enabled: Boolean = true): Modifier =
+    if (!enabled) this else pointerInput(state) {
+        coroutineScope {
+            val scope = this
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                state.press(touch = true)
+                var cancelled = true
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            cancelled = false
+                            break
+                        }
+                        if ((change.isConsumed && change.positionChanged()) || change.isOutOfBounds(size, extendedTouchPadding)) break
                     }
-                }
-                is PressInteraction.Release -> {
-                    down = false
-                    if (morphed) holding = false
-                }
-                is PressInteraction.Cancel -> {
-                    down = false
-                    holding = false
+                } finally {
+                    state.release(touch = true, cancelled = cancelled, scope)
                 }
             }
         }
     }
-    val layer = when {
-        holding -> DsMotion.LAYER_PRESS
-        focused -> DsMotion.LAYER_FOCUS
-        hovered -> DsMotion.LAYER_HOVER
-        else -> 0f
-    }
-    return ControlState(layer, holding || focused, focused, hovered)
-}
-
-private suspend fun withFrame() {
-    withFrameMillis { }
-}
 
 private fun lerp(from: Float, to: Float, t: Float): Float = from + (to - from) * t
-
-/** The bevel morph's progress for [state], animated over `--dur-shape` with `--ease-effects`. */
-@Composable
-fun animateShape(state: ControlState): State<Float> = animateFloatAsState(
-    targetValue = if (state.shaped) 1f else 0f,
-    animationSpec = tween(DsMotion.DUR_SHAPE, easing = DsMotion.easeEffects),
-    label = "shape",
-)
 
 /**
  * An arrival's progress, 0 to 1 (F-shift, T-motion): what arrives in flow fades in and rises
@@ -273,11 +350,11 @@ fun Modifier.arrival(progress: Animatable<Float, AnimationVector1D>): Modifier =
     translationY = (1 - progress.value) * DsSpace.s2.toPx()
 }
 
-/** [target] eased over `--dur-effects` (a layer or a change of state's colour). */
+/** [target] on `SPRING_EFFECTS` (a change of state's colour). */
 @Composable
 fun animateDsColor(target: Color): State<Color> = animateColorAsState(
     targetValue = target,
-    animationSpec = tween(DsMotion.DUR_EFFECTS, easing = DsMotion.easeEffects),
+    animationSpec = spring(DsMotion.DAMPING, DsMotion.SPRING_EFFECTS),
     label = "colour",
 )
 
@@ -291,9 +368,35 @@ fun Modifier.controlSurface(
     focused: Boolean,
     ringGap: Color,
     focus: Color,
+): Modifier = drawBehind { drawControl(shape, fill, focused, ringGap, focus) }
+
+/**
+ * A pressable control's surface ([controlSurface]) from its [state], read in the draw: its shape
+ * between [rest] and [bevel] at the morph, its [fill] (which may mix in the layer), the ring on
+ * focus, and an [edge] of `--line-hair` inside it when not transparent (an outline Button's).
+ * A control that keeps its shape ([morphs] false: the Switch's track) stays at [rest].
+ */
+fun Modifier.controlSurface(
+    state: ControlState,
+    rest: Dp,
+    bevel: Dp,
+    fill: () -> Color,
+    ringGap: Color,
+    focus: Color,
+    edge: Color = Color.Transparent,
+    morphs: Boolean = true,
 ): Modifier = drawBehind {
+    val shape = MorphShape(rest, bevel, if (morphs) state.morph else 0f)
+    drawControl(shape, fill(), state.focused, ringGap, focus)
+    if (edge.alpha == 0f) return@drawBehind
+    val w = DsShape.lineHair.toPx()
+    val inner = shape.createOutline(Size(size.width - w, size.height - w), layoutDirection, this)
+    translate(w / 2, w / 2) { drawOutline(inner, edge, style = Stroke(w)) }
+}
+
+private fun DrawScope.drawControl(shape: MorphShape, fill: Color, focused: Boolean, ringGap: Color, focus: Color) {
     drawOutline(shape.createOutline(size, layoutDirection, this), fill)
-    if (!focused) return@drawBehind
+    if (!focused) return
     val bold = DsShape.lineBold
     for ((at, color) in listOf(bold / 2 to ringGap, bold * 1.5f to focus)) {
         val s = at.toPx()
