@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,7 +90,7 @@ fun Page(
     bar: (@Composable () -> Unit)? = null,
     barShown: (() -> Float)? = null,
     heading: (@Composable (Modifier) -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val words = words()
     val ground = LocalDsColors.current.ground
@@ -112,7 +113,7 @@ fun Page(
     ) {
         Layout(
             content = {
-                Column(
+                PageColumn(
                     Modifier
                         .layoutId(SCROLL)
                         .fillMaxWidth()
@@ -122,29 +123,29 @@ fun Page(
                             val placeable = measurable.measure(constraints.offset(vertical = -inset))
                             layout(placeable.width, placeable.height + inset) { placeable.place(0, 0) }
                         }
-                        .padding(DsSpace.s5),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .padding(DsSpace.s5)
+                        .wrapContentWidth()
+                        .widthIn(max = DsSize.pageMax)
+                        .fillMaxWidth(),
                 ) {
-                    Column(Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
-                        ) {
-                            // The title takes focus on arrival until focus leaves it once.
-                            val titleSource = remember { MutableInteractionSource() }
-                            var titleHolds by remember { mutableStateOf(true) }
-                            LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
-                            val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
-                                ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
-                            heading?.invoke(Modifier.weight(1f).then(titleFocus)) ?: Heading(title, DsType.text6, Modifier.weight(1f).then(titleFocus))
-                            onSettings?.let {
-                                val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
-                                DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
-                            }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
+                    ) {
+                        // The title takes focus on arrival until focus leaves it once.
+                        val titleSource = remember { MutableInteractionSource() }
+                        var titleHolds by remember { mutableStateOf(true) }
+                        LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
+                        val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
+                            ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
+                        heading?.invoke(Modifier.weight(1f).then(titleFocus)) ?: Heading(title, DsType.text6, Modifier.weight(1f).then(titleFocus))
+                        onSettings?.let {
+                            val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
+                            DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
                         }
-                        content()
                     }
+                    content()
                 }
                 if (pinned) {
                     ActionBar(
@@ -179,6 +180,37 @@ private const val SCROLL = "scroll"
 private const val BAR = "bar"
 
 /**
+ * The page's column: the header and the Cards, `--space-4` apart, at least as tall as the room
+ * the scroll shows. A Card with a [PageFill] ([DsCard]'s `fill`) is measured last and given what
+ * room the others leave as its least height, so it reaches down to the bar and still grows past
+ * it, the page scrolling, when its content is taller.
+ */
+@Composable
+private fun PageColumn(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val gap = DsSpace.s4.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val fillAt = measurables.indexOfFirst { it.layoutId is PageFill }
+        val placeables = measurables.mapIndexed { i, m -> if (i == fillAt) null else m.measure(loose) }.toMutableList()
+        if (fillAt >= 0) {
+            val taken = placeables.sumOf { it?.height ?: 0 } + gap * (measurables.size - 1)
+            val space = (constraints.minHeight - taken).coerceAtLeast(0)
+            val min = (measurables[fillAt].layoutId as PageFill).minHeight(space)
+            placeables[fillAt] = measurables[fillAt].measure(loose.copy(minHeight = min))
+        }
+        val all = placeables.requireNoNulls()
+        val height = all.sumOf { it.height } + gap * (all.size - 1)
+        layout(constraints.maxWidth, height.coerceAtLeast(constraints.minHeight)) {
+            var y = 0
+            all.forEach {
+                it.place(0, y)
+                y += it.height + gap
+            }
+        }
+    }
+}
+
+/**
  * The StickyActionBar (DESIGN.md L-bar), at the end of the screen: the [toast], then the [bar]'s
  * actions, `--space-2` apart, padded `--space-3` in the block and on the page's inline edges.
  * With actions it is on `--surface`; holding only a Toast it draws no surface, and the Toast sits
@@ -208,20 +240,27 @@ private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, ba
 
 /**
  * A Card on the ground (C-card), its [content] `--space-4` apart. With a [title] (C-section) the
- * heading and the content share the text edge of the room rows.
+ * heading and the content share the text edge of the room rows. With a [fill] it
+ * reaches down to the page's bar while that fills, its content centred in it ([PageColumn]).
  */
 @Composable
-fun DsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun DsCard(
+    title: String? = null,
+    fill: PageFill? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val c = LocalDsColors.current
     val card = RoundedCornerShape(DsShape.radiusCard)
+    // The Card's desktop padding: --space-5 all round.
+    val padding = DsSpace.s5
     Column(
-        Modifier
+        (fill?.let { Modifier.layoutId(it) } ?: Modifier)
             .fillMaxWidth()
             .background(c.surface, card)
             .border(DsShape.lineHair, c.cardEdge, card)
-            // The Card's desktop padding: --space-5 all round.
-            .padding(DsSpace.s5)
-            .padding(horizontal = if (title == null) 0.dp else DsSpace.s3),
+            .padding(padding)
+            .padding(horizontal = if (title == null) 0.dp else DsSpace.s3)
+            .then(fill?.let { Modifier.fillCentre(it, padding * 2) } ?: Modifier),
         verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
     ) {
         title?.let { Heading(it, DsType.text5) }

@@ -42,8 +42,9 @@ enum class EmptyKind {
  * [title] (Geist, `--text-5`) and the [body], then the [action]. Under 25rem of its own width the
  * art sits beside the words at `--size-art-md`, start-aligned, in `--text-3`; from 25rem art,
  * words and action stack and centre, the art at `--size-art-lg` and the body at `--text-4` on
- * the `--track-card` measure. It takes no focus when it appears, and its words are never a live
- * region: what changed is said by what changed it.
+ * the `--track-card` measure. [stacked] stacks and centres it at any width: in a Card that fills
+ * the room down to the bar (§11 call 109). It takes no focus when it appears, and its words are
+ * never a live region: what changed is said by what changed it.
  */
 @Composable
 fun DsEmptyState(
@@ -51,11 +52,12 @@ fun DsEmptyState(
     modifier: Modifier = Modifier,
     kind: EmptyKind = EmptyKind.EMPTY,
     title: String? = null,
+    stacked: Boolean = false,
     action: (@Composable () -> Unit)? = null,
 ) {
     val ink = LocalDsColors.current.onSurfaceVariant
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val wide = maxWidth >= WIDE
+        val wide = stacked || maxWidth >= WIDE
         val art = @Composable {
             Box(Modifier.size(if (wide) DsSize.sizeArtLg else DsSize.sizeArtMd), contentAlignment = Alignment.Center) {
                 if (kind == EmptyKind.SEARCHING) {
