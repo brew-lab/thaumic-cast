@@ -131,6 +131,17 @@ class RoomSetsTest {
     }
 
     @Test
+    fun `once rooms are found a choice none of which is found falls back to a free room`() {
+        val grouped = kitchen.copy(groupedWith = listOf("Patio"))
+        // Last cast's rooms gone for good (replaced, or on another network).
+        assertEquals(listOf(study.id), choiceOnceFound(listOf("gone"), listOf(grouped, study)))
+        assertEquals(listOf(study.id), choiceOnceFound(emptyList(), listOf(grouped, study)))
+        // A chosen room that is found, or no room found yet, leaves the choice alone.
+        assertNull(choiceOnceFound(listOf("gone", grouped.id), listOf(grouped, study)))
+        assertNull(choiceOnceFound(listOf("gone"), emptyList()))
+    }
+
+    @Test
     fun `the picker offers Last cast, the saved sets, then Everywhere from three rooms`() {
         val sets = RoomSets(last(kitchen), listOf(set("evenings", "Evenings", kitchen, study)))
         val views = setViews(sets, rooms, listOf(kitchen.id))

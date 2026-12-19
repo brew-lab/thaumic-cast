@@ -142,6 +142,15 @@ fun choiceOnOpen(sets: RoomSets, rooms: List<Room>): List<String> {
     return listOfNotNull(first?.id)
 }
 
+/**
+ * What the screen's choice [chosen] becomes once [rooms] are found and have settled (P-picker):
+ * null, leaving it, while a chosen room is found or no room is; else [choiceOnOpen]'s pick with
+ * no Last cast. So a Last cast whose rooms are gone for good (replaced, or on another network)
+ * does not open the screen on nothing chosen, launch after launch.
+ */
+fun choiceOnceFound(chosen: Collection<String>, rooms: List<Room>): List<String>? =
+    if (rooms.isEmpty() || rooms.any { it.id in chosen }) null else choiceOnOpen(RoomSets(), rooms)
+
 /** [sets] with [lastCast] as Last cast; an empty cast records nothing. */
 fun withLastCast(sets: RoomSets, lastCast: List<ChosenRoom>): RoomSets =
     if (lastCast.isEmpty()) sets else sets.copy(lastCast = lastCast)
@@ -229,7 +238,8 @@ object RoomSetStore {
 
     /**
      * The sets now, and each change. The first time nothing is kept, the rooms the tile casts
-     * to ([RoomChoice]), which an older version kept as the last cast's, become Last cast.
+     * to ([RoomChoice]), which an older version kept as the last cast's, become Last cast. Sets
+     * kept but unreadable read as none, and stay kept until a change writes over them.
      */
     fun flow(context: Context): StateFlow<RoomSets> = state(context)
 
@@ -280,8 +290,12 @@ object RoomSetStore {
     @Synchronized
     private fun state(context: Context): MutableStateFlow<RoomSets> = current ?: run {
         val prefs = prefs(context)
-        val kept = decodeSets(prefs.getString(SETS, null))
-        val sets = kept ?: RoomSets(lastCast = RoomChoice.get(context)).also { prefs.edit { putString(SETS, encodeSets(it)) } }
+        // Unreadable sets (a later version's, after a downgrade) are not written over here.
+        val sets = if (prefs.contains(SETS)) {
+            decodeSets(prefs.getString(SETS, null)) ?: RoomSets()
+        } else {
+            RoomSets(lastCast = RoomChoice.get(context)).also { prefs.edit { putString(SETS, encodeSets(it)) } }
+        }
         MutableStateFlow(sets).also { current = it }
     }
 
