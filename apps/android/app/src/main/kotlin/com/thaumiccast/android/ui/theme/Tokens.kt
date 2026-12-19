@@ -386,14 +386,16 @@ object DsMotion {
     const val DAMPING = 1f
     /** A press's layer: 95% at 77 ms, settled about 110 ms. */
     const val SPRING_PRESS = 3800f
-    /** The bevel morph and a gesture given up: 95% at 127 ms, settled about 180 ms, 205 ms to 0.4%. */
+    /** The bevel morph, a gesture given up, the Switch thumb and the Slider's handle: 95% at 127 ms, settled about 180 ms, 205 ms to 0.4%. */
     const val SPRING_FAST = 1400f
-    /** A Button's change of state and the swap to Settings: 95% at 180 ms, settled to 0.4% about 290 ms. */
+    /** A Button's change of state, the swap to Settings and the folds: 95% at 180 ms, settled to 0.4% about 290 ms. */
     const val SPRING_SPATIAL = 700f
     /** A cast starting or stopping: 95% at 237 ms, settled to 0.4% about 385 ms. */
     const val SPRING_CHANGE = 400f
-    /** Colour changes: 95% at 119 ms, settled about 165 ms. */
+    /** Colour changes and the check: 95% at 119 ms, settled about 165 ms. */
     const val SPRING_EFFECTS = 1600f
+    /** The Switch thumb's damping ratio, with SPRING_FAST: the one spring that overshoots, by about 1.5% (A-switch). */
+    const val DAMPING_THUMB = 0.8f
     /** `--layer-hover`. */
     const val LAYER_HOVER = 0.08f
     /** `--layer-focus`. */

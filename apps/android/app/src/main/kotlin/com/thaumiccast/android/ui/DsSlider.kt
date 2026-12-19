@@ -1,7 +1,8 @@
 package com.thaumiccast.android.ui
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -71,7 +72,7 @@ import kotlin.math.roundToInt
  * is a `--size-handle-w` × `--size-handle-h` bar in `--primary` with `--space-2` gaps painted in
  * the Card's `--ring-gap` (`--surface`). Hover rings the gaps with `--primary` at
  * `--layer-press`, focus with the `--focus` ring, and a press narrows the handle to
- * `--line-bold` over `--dur-fast`. [readout] shows the value after the track in a box that many
+ * `--line-bold` on `SPRING_FAST`. [readout] shows the value after the track in a box that many
  * `ch` wide, "…" while unknown, hidden from TalkBack as the value is read already.
  *
  * A tap anywhere on the track sets the value, so no drag is needed (WCAG 2.5.7); a drag starts
@@ -126,7 +127,7 @@ fun DsSlider(
 
     val handleW by animateDpAsState(
         if (pressed && live) DsShape.lineBold else DsSize.sizeHandleW,
-        tween(DsMotion.DUR_FAST, easing = DsMotion.easeEffects),
+        spring(DsMotion.DAMPING, DsMotion.SPRING_FAST, Dp.VisibilityThreshold),
         label = "handle",
     )
     val disabledInk = mixOklch(c.onSurface, DsMotion.DISABLED_INK, Color.Transparent)
