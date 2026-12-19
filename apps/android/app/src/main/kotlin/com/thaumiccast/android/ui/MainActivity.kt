@@ -22,7 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.util.VelocityTracker1D
 import androidx.compose.ui.platform.LocalLocale
 import androidx.core.view.WindowCompat
 import com.thaumiccast.android.cast.CaptureService
@@ -45,6 +47,8 @@ import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsTheme
+import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
+import com.thaumiccast.android.ui.theme.dsSpring
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
@@ -53,7 +57,8 @@ import kotlin.math.roundToInt
 
 /**
  * The app's main screen ([CastScreen]), and the settings ([SettingsScreen]) in its place once
- * opened, sliding in over it from the end edge and back out on Android's back ([ScreenSwap]). On
+ * opened, a short slide from the end edge that fades through, and back on Android's back, which
+ * the back gesture scrubs ([ScreenSwap]). On
  * the main one, choose rooms, then cast the phone's audio to them; during the cast, change each
  * room's level and the cast's, add rooms, remove them (with Undo), or stop.
  *
@@ -226,16 +231,21 @@ class MainActivity : ComponentActivity() {
                         private fun from(ip: String?): String = if (ip == null) "the app" else "the app's room line"
                     }
                 }
-                // 0 shows the main screen, 1 Settings; between, the swap (ScreenSwap).
-                val swap = remember { Animatable(if (settingsOpen) 1f else 0f) }
+                // 0 shows the main screen, 1 Settings; between, the swap (ScreenSwap), on one
+                // SPRING_SPATIAL progress that a back gesture scrubs.
+                val swap = remember { Animatable(if (settingsOpen) 1f else 0f, PROGRESS_THRESHOLD) }
                 val scope = rememberCoroutineScope()
-                // Whether a back gesture closed Settings, so the close it starts answers no tap (MotionTrace).
+                // A back gesture let go: it closes Settings answering no tap (MotionTrace), and hands
+                // the finger's speed to the spring.
+                val handoff = remember { floatArrayOf(0f) }
                 val backed = remember { booleanArrayOf(false) }
                 LaunchedEffect(settingsOpen) {
                     val to = if (settingsOpen) 1f else 0f
+                    if (settingsOpen) AddedSpeakers.open(applicationContext)
                     // Debug and benchmark builds time it (MotionTrace), unless it is already at
                     // rest (the app starting); after a back gesture let go, it ends that too.
                     val anchor = if (backed[0]) null else "tap"
+                    val velocity = if (backed[0]) handoff[0] else swap.velocity
                     backed[0] = false
                     if (MotionTrace.ENABLED) {
                         val trace = if (settingsOpen) "settings-open" else "settings-close"
@@ -246,41 +256,58 @@ class MainActivity : ComponentActivity() {
                             if (!open) MotionTrace.end("settings-back", "commit")
                         }
                     }
-                    if (ValueAnimator.areAnimatorsEnabled()) swap.animateTo(to, swapSpec) else swap.snapTo(to)
+                    if (ValueAnimator.areAnimatorsEnabled()) {
+                        swap.animateTo(to, dsSpring(DsMotion.SPRING_SPATIAL), initialVelocity = velocity)
+                    } else {
+                        swap.snapTo(to)
+                    }
                 }
-                // Android 14's predictive back: Settings follows the finger, with the main screen
-                // behind it; letting go leaves Settings, giving up puts it back.
+                // Android 14's predictive back: the swap follows the finger, with the main screen
+                // behind; letting go hands its speed to the close, giving up returns swiftly. The
+                // back button sends no progress, so it closes as a tap on Back would.
                 PredictiveBackHandler(enabled = settingsOpen) { gesture ->
                     // From where Settings is, so a swipe while it still slides in does not jump.
                     val from = swap.value
+                    val speed = VelocityTracker1D(isDataDifferential = false)
+                    var moved = false
                     val traced = MotionTrace.begin("settings-back")
                     // Three-button navigation's Back comes with no edge, or before Android 16 with
                     // no events at all: debug and benchmark builds log it apart from a swipe.
                     var swipe = false
                     val kind = { if (swipe) "swipe" else "button" }
                     try {
-                        var first = true
                         gesture.collect {
-                            if (first) MotionTrace.mark("settings-back", "first")
-                            first = false
+                            if (!moved) MotionTrace.mark("settings-back", "first")
+                            moved = true
                             if (it.swipeEdge != BackEventCompat.EDGE_NONE) swipe = true
-                            if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(from * (1f - it.progress))
+                            val at = from * (1f - backEasing.transform(it.progress))
+                            speed.addDataPoint(it.frameTimeMillis, at)
+                            if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(at)
                         }
                         MotionTrace.release("settings-back", "commit", kind())
-                        backed[0] = true
+                        backed[0] = moved
+                        handoff[0] = if (moved) speed.calculateVelocity() else 0f
                         settingsOpen = false
                     } catch (e: CancellationException) {
                         MotionTrace.release("settings-back", "cancel", kind())
+                        val velocity = if (moved) speed.calculateVelocity() else 0f
                         // Unless Settings was closed meanwhile (a new intent), which takes the swap home.
                         scope.launch {
-                            if (settingsOpen) swap.animateTo(1f, swapSpec)
+                            if (settingsOpen) {
+                                swap.animateTo(1f, dsSpring(DsMotion.SPRING_FAST), initialVelocity = velocity)
+                            }
                             MotionTrace.end("settings-back", "cancel", traced)
                         }
                         throw e
                     }
                 }
-                val showMain by remember { derivedStateOf { mainComposed(swap.value) } }
-                val showSettings by remember { derivedStateOf { settingsComposed(swap.value, settingsOpen) } }
+                // Settings is composed once the first frame is up, so opening it builds nothing;
+                // after that both screens stay composed.
+                var settingsComposed by remember { mutableStateOf(settingsOpen) }
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    settingsComposed = true
+                }
                 val settled by remember { derivedStateOf { swap.value == if (settingsOpen) 1f else 0f } }
                 // The screen the swap last came to rest on (true: Settings). It stays on screen
                 // through a back gesture given up, so nothing on it is said twice.
@@ -297,8 +324,7 @@ class MainActivity : ComponentActivity() {
                     progress = { swap.value },
                     open = settingsOpen,
                     arrived = restsOn == settingsOpen,
-                    main = if (!showMain) null else {
-                        {
+                    main = {
                             CastScreen(
                                 rooms = rooms,
                                 chosen = chosen,
@@ -313,13 +339,11 @@ class MainActivity : ComponentActivity() {
                                 actions = actions,
                                 arrival = settingsFocus,
                             )
-                        }
                     },
-                    settings = if (!showSettings) null else {
+                    settings = if (!settingsComposed) null else {
                         {
                             val added by AddedSpeakers.list.collectAsState()
                             val lastTry by AddedSpeakers.lastTry.collectAsState()
-                            LaunchedEffect(Unit) { AddedSpeakers.open(applicationContext) }
                             SettingsScreen(
                                 settings,
                                 version,
