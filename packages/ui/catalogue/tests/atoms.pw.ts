@@ -442,6 +442,30 @@ test('the rail BrandBlock centres its mark on the name, not on the name and vers
   expect(Math.abs(mark - name)).toBeLessThan(0.5);
 });
 
+test('every Clacks steps on the document clock, one shown later too', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  // A Button that turns busy well after the page's Clacks started walking.
+  await page.waitForTimeout(500);
+  const cycle = light(page, 'button').locator('button[data-cycle]').first();
+  await cycle.click();
+  await expect(cycle).toHaveAttribute('aria-busy', 'true');
+  const starts = await page.evaluate(() =>
+    document
+      .getAnimations()
+      .filter((a): a is CSSAnimation => a instanceof CSSAnimation && a.animationName === 'clack')
+      .map((a) => a.startTime),
+  );
+  const late = await cycle.evaluate(
+    (el) =>
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a instanceof CSSAnimation && a.animationName === 'clack').length,
+  );
+  expect(late).toBe(8);
+  expect(starts.length).toBeGreaterThan(8);
+  expect([...new Set(starts)]).toEqual([0]);
+});
+
 test('the Clacks animate only opacity and scale, never a custom property', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const animated = await page.evaluate(() =>

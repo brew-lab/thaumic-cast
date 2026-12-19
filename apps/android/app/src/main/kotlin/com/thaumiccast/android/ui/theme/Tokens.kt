@@ -367,7 +367,7 @@ object DsMotion {
     /** `--dur-change`: a change of state that fades (a check), in ms. */
     const val DUR_CHANGE = 268
     /** `--dur-step`: one step of the Clacks' walk, in ms. */
-    const val DUR_STEP = 120
+    const val DUR_STEP = 133
     /** `--dur-fade-step`: one step of the Clacks' fade under reduced motion, in ms. */
     const val DUR_FADE_STEP = 500
     /** `--dur-drift`: one way of the live gradient's hue drift, in ms. */

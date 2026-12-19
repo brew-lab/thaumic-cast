@@ -269,7 +269,7 @@ export const PLAIN: TokenGroup[] = [
       'dur-fast': '183ms',
       'dur-effects': '268ms',
       'dur-spatial': '480ms',
-      'dur-step': '120ms',
+      'dur-step': '133ms',
       'dur-stagger': '40ms',
       'dur-shape': 'var(--dur-effects)',
       /* A change of state that fades or folds: a fold, a Button's state, a choice, a check. */

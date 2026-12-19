@@ -220,7 +220,7 @@
     --dur-fast: 183ms;
     --dur-effects: 268ms;
     --dur-spatial: 480ms;
-    --dur-step: 120ms;
+    --dur-step: 133ms;
     --dur-stagger: 40ms;
     --dur-shape: var(--dur-effects);
     --dur-change: var(--dur-effects);
