@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.LocalNetwork
 import com.thaumiccast.android.core.TAG
+import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.RoomChoice
 
 /**
@@ -35,6 +36,8 @@ class ConsentActivity : ComponentActivity() {
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null && rooms.isNotEmpty()) {
             Log.i(TAG, "consent: given for ${rooms.joinToString { it.name }}")
+            // Debug and benchmark builds time "Starting…" and the cast's start from here (MotionTrace).
+            MotionTrace.anchor("consent")
             startForegroundService(CaptureService.startIntent(this, rooms, result.resultCode, data))
         } else {
             Log.i(TAG, "consent: not given for ${rooms.joinToString { it.name }}")

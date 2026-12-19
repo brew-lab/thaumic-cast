@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -25,6 +27,7 @@ import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
+import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.leavingRooms
 import com.thaumiccast.android.rooms.listOfNames
@@ -36,6 +39,9 @@ import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
 import java.util.Locale
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 
 /** What the screen does when touched, beyond the live cast's volume group. */
 interface CastActions : GroupActions {
@@ -173,6 +179,16 @@ fun CastScreen(
         else -> null
     }
     val playing = view == CastView.LIVE
+    // Debug and benchmark builds count the screen's compositions, and time the change to and
+    // from the live card.
+    MotionTrace.count("screen")
+    val traced = remember { booleanArrayOf(playing) }
+    LaunchedEffect(playing) {
+        if (playing != traced[0]) {
+            traced[0] = playing
+            traceChange(playing)
+        }
+    }
     Page(
         if (playing) words.casting else words.targetSpeaker,
         pane = stringResource(R.string.app_name),
@@ -192,6 +208,18 @@ fun CastScreen(
             }
         }
     }
+}
+
+/**
+ * Debug and benchmark builds time the change to the live card ([playing]) or back
+ * (MotionTrace) for [TRACE_WINDOW_MS], or until a change back cuts it short: a start from the
+ * consent given, a stop from the tap on Stop.
+ */
+private suspend fun traceChange(playing: Boolean) {
+    val trace = if (playing) "cast-start" else "cast-stop"
+    val id = MotionTrace.begin(trace, anchor = if (playing) "consent" else "tap", maxAgeMs = if (playing) 60_000L else 3_000L)
+    currentCoroutineContext().job.invokeOnCompletion { MotionTrace.end(trace, if (it == null) "done" else "cut", id) }
+    delay(TRACE_WINDOW_MS)
 }
 
 /**
