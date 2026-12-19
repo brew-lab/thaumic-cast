@@ -378,9 +378,10 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
-  # The Android app: its generated theme and words are current, the debug APK builds for
-  # arm64 (Gradle runs cargo-ndk for the embedded core), and its unit tests, lint and the
-  # native crate's Clippy for Android pass.
+  # The Android app: its generated theme and words are current, the debug APK and the unsigned
+  # release APK build for arm64 (Gradle runs cargo-ndk for the embedded core; the release one
+  # runs R8, so a missing keep rule fails here), and its unit tests, lint and the native
+  # crate's Clippy for Android pass.
   android:
     name: Android
     needs: changes
@@ -421,6 +422,8 @@ jobs:
           targets: aarch64-linux-android
           components: clippy
 
+      # The key names the release build since it joined: the cache holds both Cargo profiles,
+      # android-dev (debug) and android (release), and a saved key is never updated.
       - name: Cache Cargo
         uses: actions/cache@v4
         with:
@@ -430,7 +433,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-android-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-android-cargo-release-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-android-cargo-
 
       - name: Install cargo-ndk
@@ -448,9 +451,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build the debug APK, run the unit tests and lint
+      - name: Build the debug and release APKs, run the unit tests and lint
         working-directory: apps/android
-        run: ./gradlew --max-workers=4 assembleDebug testDebugUnitTest lint
+        run: ./gradlew --max-workers=4 assembleDebug assembleRelease testDebugUnitTest lint
 
       - name: Run Clippy for Android
         run: >-
