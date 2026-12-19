@@ -43,8 +43,13 @@ import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.rooms.RoomSetStore
+import com.thaumiccast.android.rooms.RoomSets
 import com.thaumiccast.android.rooms.Rooms
+import com.thaumiccast.android.rooms.SetView
+import com.thaumiccast.android.rooms.choiceOnOpen
 import com.thaumiccast.android.rooms.chosenOf
+import com.thaumiccast.android.rooms.refOf
 import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsMotion
@@ -103,6 +108,7 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = true
         askedForNetwork = savedInstanceState?.getBoolean(ASKED_FOR_NETWORK) ?: false
         settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
+        if (savedInstanceState == null) chooseOnOpen()
         setContent {
             DsTheme {
                 val rooms by Rooms.list.collectAsState()
@@ -116,7 +122,19 @@ class MainActivity : ComponentActivity() {
                 val cast by CastState.flow.collectAsState()
                 val levels by CastVolume.flow.collectAsState()
                 val settings by remember { Settings.flow(this) }.collectAsState()
+                val roomSets by remember { RoomSetStore.flow(this) }.collectAsState()
                 var chosen by rememberSaveable { mutableStateOf(RoomChoice.get(this).map { it.id }) }
+                // Opened with nothing to choose from Last cast: once the rooms are found, the
+                // first free one (P-picker), unless a room has been chosen by then.
+                var seeded by rememberSaveable { mutableStateOf(chosen.isNotEmpty()) }
+                LaunchedEffect(rooms.isNotEmpty()) {
+                    if (seeded || rooms.isEmpty() || cast.live) return@LaunchedEffect
+                    seeded = true
+                    if (chosen.isNotEmpty()) return@LaunchedEffect
+                    val first = choiceOnOpen(RoomSets(), rooms).mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) }
+                    RoomChoice.set(this@MainActivity, first)
+                    chosen = first.map { it.id }
+                }
                 var noReplyDismissed by remember { mutableStateOf(false) }
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 var addOpen by rememberSaveable { mutableStateOf(false) }
@@ -145,11 +163,22 @@ class MainActivity : ComponentActivity() {
                     object : CastActions {
                         override fun toggle(room: Room) {
                             val now = RoomChoice.get(this@MainActivity)
-                            val next = if (now.any { it.id == room.id }) now.filter { it.id != room.id } else now + chosenOf(room)
+                            choose(if (now.any { it.id == room.id }) now.filter { it.id != room.id } else now + chosenOf(room))
+                        }
+
+                        override fun chooseSet(set: SetView) = choose(set.present.map(::chosenOf))
+
+                        /** Chooses [next] for the next cast, which the tile casts to too. */
+                        private fun choose(next: List<ChosenRoom>) {
                             RoomChoice.set(this@MainActivity, next)
                             chosen = next.map { it.id }
                             // The Toast saying why the last cast ended goes on the next action (M-toast).
                             if (cast.problem?.let(::endsInToast) == true) CastState.dismissEnded()
+                        }
+
+                        override fun saveSet(name: String): Boolean {
+                            val present = chosen.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::refOf) }
+                            return RoomSetStore.save(this@MainActivity, name, present) != null
                         }
 
                         override fun cast() {
@@ -345,6 +374,7 @@ class MainActivity : ComponentActivity() {
                                 add = add,
                                 actions = actions,
                                 arrival = settingsFocus,
+                                roomSets = roomSets,
                             )
                     },
                     settings = if (!settingsComposed) null else {
@@ -408,6 +438,19 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKED_FOR_NETWORK, askedForNetwork)
         outState.putBoolean(SETTINGS_OPEN, settingsOpen)
+    }
+
+    /**
+     * The rooms chosen as the screen opens (P-picker, [choiceOnOpen]): Last cast's, which the
+     * tile then casts to too, as it casts to what the screen shows. During a cast the choice is
+     * the cast's own, which the screen shows again once it ends, so it is left alone.
+     */
+    private fun chooseOnOpen() {
+        if (CastState.flow.value.live) return
+        val sets = RoomSetStore.flow(this).value
+        val rooms = Rooms.list.value
+        val ids = choiceOnOpen(sets, rooms)
+        RoomChoice.set(this, ids.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) ?: sets.lastCast.firstOrNull { it.id == id } })
     }
 
     /** Holds core for this screen, once: a second hold would outlive [onStop]. */

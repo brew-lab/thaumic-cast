@@ -36,7 +36,11 @@ import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.rooms.RoomSets
+import com.thaumiccast.android.rooms.SetView
+import com.thaumiccast.android.rooms.canSaveSet
 import com.thaumiccast.android.rooms.leavingRooms
+import com.thaumiccast.android.rooms.setViews
 import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsSize
@@ -57,6 +61,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 interface CastActions : GroupActions {
     /** Chooses [room] for the next cast, or lets it go. */
     fun toggle(room: Room)
+
+    /** Chooses the rooms of [set] that are here for the next cast, in place of the choice. */
+    fun chooseSet(set: SetView)
+
+    /** Saves the chosen rooms as a set named [name]; false when the name is empty. */
+    fun saveSet(name: String): Boolean
 
     /** Starts a cast to the chosen rooms. */
     fun cast()
@@ -95,7 +105,8 @@ interface CastActions : GroupActions {
  * notification and Settings carry the app's name; TalkBack still names the screen by it, so a
  * cast starting changes the title's words without announcing a new screen.
  *
- * Before a cast the Card holds the room picker, or its EmptyState while it searches, found
+ * Before a cast the Card holds the room picker, its sets (Last cast, the saved sets and
+ * Everywhere) above its rooms, or its EmptyState while it searches, found
  * nothing, or cannot reach the speakers ([PickerState]); then the Card reaches down to the bar,
  * the EmptyState stacked and centred in it, and eases back to the rooms' height as they arrive
  * ([PageFill], §11 call 109). The bar holds why the last cast failed
@@ -125,6 +136,7 @@ interface CastActions : GroupActions {
  * @param expanded the cast's rooms fold is open.
  * @param add "Add a room" and its list, or null when no room is left to add.
  * @param arrival takes focus to Settings when the screen comes back from it ([Page]).
+ * @param roomSets Last cast and the saved sets, which the picker offers above its rooms.
  */
 @Composable
 fun CastScreen(
@@ -140,9 +152,12 @@ fun CastScreen(
     add: AddRooms?,
     actions: CastActions,
     arrival: FocusRequester? = null,
+    roomSets: RoomSets = RoomSets(),
 ) {
     val words = words()
     val present = rooms.filter { it.id in chosen }
+    val presentIds = present.map { it.id }
+    val views = remember(roomSets, rooms, presentIds) { setViews(roomSets, rooms, presentIds) }
     val picker = pickerState(networkAllowed, problem, rooms.size)
     val locale = LocalLocale.current.platformLocale
     val view = castView(cast.phase)
@@ -283,6 +298,7 @@ fun CastScreen(
                         enabled = view == CastView.PICKER,
                         wait = waitOf(picker, problem, words),
                         stacked = true,
+                        sets = PickerSets(views, canSaveSet(presentIds, views), actions::chooseSet, actions::saveSet),
                     )
                 },
                 // Composed during "Starting…", so the frame a room plays only starts the change.

@@ -40,25 +40,29 @@ import com.thaumiccast.android.ui.theme.controlSurface
  * Its edge is `--line-hair` `--outline`; `--line-bold` `--primary` with the ring on focus;
  * `--line-bold` `--danger-ink` while there is an [error]. The label is part of the field, so a
  * press on it starts the typing, and TalkBack reads it with the text and the error. The
- * [placeholder] shows while the field is empty. It holds an address (its only use), so the
- * text, the placeholder and the caret run left to right even in a right-to-left language.
+ * [placeholder] shows while the field is empty. An [address] (A-text `address`) takes tabular
+ * figures, and its text, placeholder and caret run left to right even in a right-to-left
+ * language; any other text (a set's name) runs in the language's direction.
  */
 @Composable
 fun DsTextField(
     label: String,
     state: TextFieldState,
-    placeholder: String,
-    readOnly: Boolean,
     error: String?,
     keyboard: KeyboardOptions,
-    input: InputTransformation,
     onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    readOnly: Boolean = false,
+    input: InputTransformation? = null,
+    address: Boolean = false,
 ) {
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     // An address reads left to right in every language (A-text `address`, `dir="ltr"`).
-    val style = body(DsType.text4Fixed, c.onSurface, tabular = true).copy(textDirection = TextDirection.Ltr)
+    val plain = body(DsType.text4Fixed, c.onSurface, tabular = address)
+    val style = if (address) plain.copy(textDirection = TextDirection.Ltr) else plain
     val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, 0f)
     val (width, edge) = when {
         error != null -> DsShape.lineBold to c.dangerInk
@@ -67,7 +71,7 @@ fun DsTextField(
     }
     BasicTextField(
         state,
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { error?.let { error(it) } },
+        modifier.fillMaxWidth().semantics(mergeDescendants = true) { error?.let { error(it) } },
         readOnly = readOnly,
         inputTransformation = input,
         textStyle = style,
@@ -79,8 +83,8 @@ fun DsTextField(
         decorator = { text ->
             Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
                 FieldName(label)
-                // The box is laid out left to right too, so the address starts at its left.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                // An address's box is laid out left to right too, so it starts at its left.
+                CompositionLocalProvider(LocalLayoutDirection provides if (address) LayoutDirection.Ltr else LocalLayoutDirection.current) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -90,7 +94,7 @@ fun DsTextField(
                             .padding(horizontal = DsSpace.s4),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (state.text.isEmpty()) BasicText(placeholder, style = style.copy(color = c.onSurfaceVariant))
+                        if (placeholder != null && state.text.isEmpty()) BasicText(placeholder, style = style.copy(color = c.onSurfaceVariant))
                         text()
                     }
                 }

@@ -67,6 +67,9 @@ export const APP_GLYPHS = [
   'x',
   'info',
   'danger',
+  'history',
+  'bookmark',
+  'home',
 ] as const;
 
 /** A colour scheme. */

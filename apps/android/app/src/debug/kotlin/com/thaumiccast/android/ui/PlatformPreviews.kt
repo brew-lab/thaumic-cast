@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -121,12 +120,11 @@ fun RtlAddressTyped() = Rtl {
         DsTextField(
             "Add speaker",
             rememberTextFieldState("192.168.1.40"),
-            "192.168.1.100",
-            readOnly = false,
+            placeholder = "192.168.1.100",
             error = null,
             keyboard = KeyboardOptions.Default,
-            input = InputTransformation { },
             onDone = {},
+            address = true,
         )
     }
 }
