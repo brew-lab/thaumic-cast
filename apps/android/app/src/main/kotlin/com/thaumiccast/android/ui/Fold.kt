@@ -66,7 +66,7 @@ internal val LocalFoldStill = staticCompositionLocalOf<FoldStill?> { null }
 @Stable
 class Fold internal constructor(
     open: Boolean,
-    private val trace: String?,
+    private val trace: FoldTrace?,
     private val shownAt: (p: Float, opening: Boolean) -> Float = ::foldShown,
 ) {
     private val spring = Animatable(if (open) 1f else 0f, PROGRESS_THRESHOLD)
@@ -97,25 +97,59 @@ class Fold internal constructor(
      */
     internal suspend fun run(animate: Boolean) {
         val to = if (content.forward) 1f else 0f
-        val name = trace?.takeIf { MotionTrace.ENABLED }
-        val id = name?.let { MotionTrace.begin(it, if (to == 1f) "open" else "shut", anchor = "tap") } ?: 0
+        val t = trace?.takeIf { MotionTrace.ENABLED }
+        val id = t?.begin(to == 1f) ?: 0
         var marked = false
         try {
             if (!animate) {
                 spring.snapTo(to)
             } else {
                 spring.animateTo(to, dsSpring(DsMotion.SPRING_SPATIAL)) {
-                    if (name != null && !marked && abs(value - to) <= 1 - CHANGE_SAID_AT) {
+                    if (t != null && !marked && abs(value - to) <= 1 - CHANGE_SAID_AT) {
                         marked = true
-                        MotionTrace.mark(name, "p95")
+                        t.near()
                     }
                 }
             }
-            name?.let { MotionTrace.end(it, "done", id) }
+            t?.end("done", id)
         } catch (e: CancellationException) {
-            name?.let { MotionTrace.end(it, "cut", id) }
+            t?.end("cut", id)
             throw e
         }
+    }
+}
+
+/**
+ * How debug and benchmark builds time a fold's runs under [name] (MotionTrace), from the last
+ * tap if [anchor] names it (null for a change nothing tapped). A [shared] one times every fold
+ * given it as one run, from the first to start until the last comes to rest, so a list's items
+ * moving together read as one change rather than each cutting the last; otherwise each run is
+ * its own, and a turn back cuts the one before.
+ */
+internal class FoldTrace(private val name: String, private val anchor: String? = "tap", private val shared: Boolean = false) {
+    private var id = 0
+    private var running = 0
+    private var marked = false
+
+    /** A run starts, [opening] or shutting: returns its id, for [end]. */
+    fun begin(opening: Boolean): Int {
+        if (shared && running++ > 0) return id
+        id = MotionTrace.begin(name, if (opening) "open" else "shut", anchor = anchor)
+        marked = false
+        return id
+    }
+
+    /** A run has all but arrived (`p95`); shared, only the first to get there says so. */
+    fun near() {
+        if (marked) return
+        marked = shared
+        MotionTrace.mark(name, "p95")
+    }
+
+    /** The run [id] ends as [outcome]; shared, the timing ends with the last. */
+    fun end(outcome: String, id: Int) {
+        if (shared && --running > 0) return
+        MotionTrace.end(name, outcome, id)
     }
 }
 
@@ -125,7 +159,7 @@ class Fold internal constructor(
  */
 @Composable
 internal fun rememberFold(open: Boolean, trace: String? = null): Fold {
-    val fold = remember { Fold(open, trace) }
+    val fold = remember { Fold(open, trace?.let(::FoldTrace)) }
     fold.still = LocalFoldStill.current?.takeIf { it.name == trace }?.p
     val scope = rememberCoroutineScope()
     SideEffect { if (fold.ask(open)) scope.launch(start = CoroutineStart.UNDISPATCHED) { fold.run(ValueAnimator.areAnimatorsEnabled()) } }
