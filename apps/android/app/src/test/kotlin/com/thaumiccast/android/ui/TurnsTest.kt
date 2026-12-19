@@ -61,4 +61,12 @@ class TurnsTest {
             assertEquals(turnIn(t), 1 - turnOut(start), 1e-3f)
         }
     }
+
+    @Test
+    fun `the Casting title and Starting are timed from the consent, as the cast's start is`() {
+        assertEquals("consent" to CONSENT_ANCHOR_MS, turnAnchor(PageTitle("Casting", live = true)))
+        assertEquals("consent" to CONSENT_ANCHOR_MS, turnAnchor(ButtonFace("Starting…", ButtonStatus.BUSY, null)))
+        assertEquals("tap", turnAnchor(PageTitle("Cast to", live = false)).first)
+        assertEquals("tap", turnAnchor(ButtonFace("Cast to 2 rooms", ButtonStatus.IDLE, null)).first)
+    }
 }

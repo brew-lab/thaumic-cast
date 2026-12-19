@@ -217,7 +217,7 @@ fun CastScreen(
  */
 private suspend fun traceChange(playing: Boolean) {
     val trace = if (playing) "cast-start" else "cast-stop"
-    val id = MotionTrace.begin(trace, anchor = if (playing) "consent" else "tap", maxAgeMs = if (playing) 60_000L else 3_000L)
+    val id = MotionTrace.begin(trace, anchor = if (playing) "consent" else "tap", maxAgeMs = if (playing) CONSENT_ANCHOR_MS else 3_000L)
     currentCoroutineContext().job.invokeOnCompletion { MotionTrace.end(trace, if (it == null) "done" else "cut", id) }
     delay(TRACE_WINDOW_MS)
 }
