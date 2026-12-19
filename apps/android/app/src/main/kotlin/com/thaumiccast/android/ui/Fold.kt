@@ -21,6 +21,7 @@ import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /** Where on the way open a fold's content starts to show (DESIGN.md M-disclosure). */
@@ -122,7 +123,7 @@ internal fun rememberFold(open: Boolean, trace: String? = null): Fold {
     val fold = remember { Fold(open, trace) }
     fold.still = LocalFoldStill.current?.takeIf { it.name == trace }?.p
     val scope = rememberCoroutineScope()
-    SideEffect { if (fold.ask(open)) scope.launch { fold.run(ValueAnimator.areAnimatorsEnabled()) } }
+    SideEffect { if (fold.ask(open)) scope.launch(start = CoroutineStart.UNDISPATCHED) { fold.run(ValueAnimator.areAnimatorsEnabled()) } }
     return fold
 }
 
