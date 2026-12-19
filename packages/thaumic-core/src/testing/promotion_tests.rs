@@ -107,6 +107,33 @@ async fn a_promoted_room_that_never_plays_is_shown_stopped_after_the_grace() {
     .await;
 }
 
+/// Proves: a promoted room that reports nothing in the grace is not shown
+/// the STOPPED it last reported before the promotion: a room not yet
+/// subscribed can play with that old record standing (2026-12-19), and
+/// telling it would end the cast.
+#[tokio::test]
+async fn a_promoted_room_is_not_shown_a_stop_from_before_the_promotion() {
+    within("promotion's grace on an old record", async {
+        let (sys, stream) = cast_in_kitchen_and_office().await;
+        let office = sys.ip("Office");
+        sys.services
+            .sonos_state
+            .record_transport_state(&office, TransportState::Stopped);
+
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+        let session = sys.session(&stream, "Office").expect("Office plays on");
+        assert_eq!(session.role, GroupRole::Coordinator);
+
+        while sys.services.sonos_state.is_transport_held(&office) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!told(&sys, &office, TransportState::Stopped));
+    })
+    .await;
+}
+
 /// Proves: a promotion that fails holds nothing afterwards, so what the room
 /// reports is shown at once.
 #[tokio::test]

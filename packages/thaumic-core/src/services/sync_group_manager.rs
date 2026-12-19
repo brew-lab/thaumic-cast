@@ -2808,31 +2808,47 @@ struct Held {
     /// Whether it has been told to play the stream: only a PLAYING or
     /// PAUSED it reports from then on ends the hold.
     told_to_play: bool,
+    /// When it was held, or told to play once it was. Only a state the
+    /// room reported after this is told as the hold ends.
+    since: Instant,
 }
 
 impl PromotionHolds {
     /// Ends promotion `token`'s hold on `ip`, if it still holds it. With
     /// `tell`, clients are told the state GENA last recorded for the room if
-    /// they were shown another: a room that never played shows the STOPPED
-    /// it reported. The transport stays held while another owner holds it.
-    fn release(&self, ip: &str, token: u64, tell: bool) -> bool {
-        {
+    /// they were shown another and the room reported it since it was held,
+    /// or told to play: a room that never played shows the STOPPED it
+    /// reported. An older record says nothing of the promotion: a promoted
+    /// room is often not subscribed yet, and its record can be a STOPPED
+    /// from before it joined the cast, while it plays. The transport stays
+    /// held while another owner holds it.
+    ///
+    /// `None` if the hold was not this promotion's; else whether clients
+    /// could be told the recorded state.
+    fn release(&self, ip: &str, token: u64, tell: bool) -> Option<bool> {
+        let since = {
             let mut held = self.held.lock();
             if held.get(ip).map(|hold| hold.token) != Some(token) {
-                return false;
+                return None;
             }
-            held.remove(ip);
-        }
+            held.remove(ip)?.since
+        };
         let elsewhere = self.held_elsewhere.get().is_some_and(|held| held(ip));
         if elsewhere {
-            return true;
+            return Some(false);
         }
-        if tell {
+        let told = tell
+            && self
+                .sonos_state
+                .transport_state_received
+                .get(ip)
+                .is_some_and(|heard| *heard > since);
+        if told {
             tell_released(&self.sonos_state, self.emitter.as_ref(), ip);
         } else {
             self.sonos_state.release_transport(ip);
         }
-        true
+        Some(told)
     }
 }
 
@@ -2856,6 +2872,7 @@ impl PromotionHold {
             Held {
                 token,
                 told_to_play: false,
+                since: Instant::now(),
             },
         );
         holds.sonos_state.hold_transport(ip);
@@ -2872,6 +2889,7 @@ impl PromotionHold {
         if let Some(hold) = self.holds.held.lock().get_mut(&self.ip) {
             if hold.token == self.token {
                 hold.told_to_play = true;
+                hold.since = Instant::now();
             }
         }
     }
@@ -2886,14 +2904,20 @@ impl PromotionHold {
         tokio::spawn(async move {
             tokio::time::sleep(PROMOTION_GRACE).await;
             let recorded = holds.sonos_state.transport_states.get(&ip).map(|s| *s);
-            if holds.release(&ip, token, true) {
-                log::info!(
-                    "[GroupSync] Promoted {ip} did not report PLAYING within {} ms; showing its \
-                     recorded state ({})",
-                    PROMOTION_GRACE.as_millis(),
-                    recorded.map_or_else(|| "none".to_string(), |s| s.to_string())
-                );
-            }
+            let Some(told) = holds.release(&ip, token, true) else {
+                return;
+            };
+            log::info!(
+                "[GroupSync] Promoted {ip} did not report PLAYING within {} ms; its recorded \
+                 state ({}) {}",
+                PROMOTION_GRACE.as_millis(),
+                recorded.map_or_else(|| "none".to_string(), |s| s.to_string()),
+                if told {
+                    "is shown"
+                } else {
+                    "is from before, or the room is held elsewhere, so is not told"
+                }
+            );
         });
     }
 }
