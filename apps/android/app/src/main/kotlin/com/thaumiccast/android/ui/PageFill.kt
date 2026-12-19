@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
@@ -17,6 +18,7 @@ import androidx.compose.ui.util.lerp
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -72,8 +74,12 @@ class PageFill internal constructor(filled: Boolean) {
         shown = height
     }
 
+    /** A preview's frame of the change to the side asked for, from rest on the other. */
+    internal var still: Float? = null
+
     /** The Card's least height in a page with [space] left for it, at progress [p]: read in layout. */
     internal fun minHeight(space: Int, p: Float = spring.value): Int {
+        still?.let { return fillHeight(it, filled, if (filled) natural else space, if (filled) 0f else 1f, natural, space) }
         // The change starts, or turns back, from the height the Card showed last frame: the
         // frame that swaps the content measures the Card after this.
         if (filled != heard) {
@@ -91,13 +97,17 @@ class PageFill internal constructor(filled: Boolean) {
     }
 }
 
-/** A [PageFill] that fills while [filled], easing when that changes. */
+/** Holds a [PageFill] at a frame of its change (previews only). */
+internal val LocalFillStill = staticCompositionLocalOf<Float?> { null }
+
+/** A [PageFill] that fills while [filled], easing when that changes, from the next frame. */
 @Composable
 internal fun rememberPageFill(filled: Boolean): PageFill {
     val fill = remember { PageFill(filled) }
+    fill.still = LocalFillStill.current
     val changed = fill.ask(filled)
     val scope = rememberCoroutineScope()
-    SideEffect { if (changed) scope.launch { fill.run(ValueAnimator.areAnimatorsEnabled()) } }
+    SideEffect { if (changed) scope.launch(start = CoroutineStart.UNDISPATCHED) { fill.run(ValueAnimator.areAnimatorsEnabled()) } }
     return fill
 }
 

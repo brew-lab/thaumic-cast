@@ -359,11 +359,11 @@ const SPRINGS = `    /** Every spring's damping ratio: 1, so nothing overshoots 
     const val SPRING_PRESS = 3800f
     /** The bevel morph, a gesture given up, the Switch thumb and the Slider's handle: 95% at 127 ms, settled about 180 ms, 205 ms to 0.4%. */
     const val SPRING_FAST = 1400f
-    /** A Button's change of state, the swap to Settings and the folds: 95% at 180 ms, settled to 0.4% about 290 ms. */
+    /** A Button's change of state, the swap to Settings, the folds and arrivals: 95% at 180 ms, settled to 0.4% about 290 ms. */
     const val SPRING_SPATIAL = 700f
     /** A cast starting or stopping: 95% at 237 ms, settled to 0.4% about 385 ms. */
     const val SPRING_CHANGE = 400f
-    /** Colour changes and the check: 95% at 119 ms, settled about 165 ms. */
+    /** Colour changes, the check and a slider's level arriving: 95% at 119 ms, settled about 165 ms. */
     const val SPRING_EFFECTS = 1600f
     /** The Switch thumb's damping ratio, with SPRING_FAST: the one spring that overshoots, by about 1.5% (A-switch). */
     const val DAMPING_THUMB = 0.8f`;
@@ -391,16 +391,12 @@ function motionBlock(): string {
 object DsMotion {
     /** \`--dur-fast\`: a quick change of size (the Slider's handle narrowing), in ms. */
     const val DUR_FAST = ${ms('dur-fast')}
-    /** \`--dur-effects\`: colour and layer changes, in ms. */
-    const val DUR_EFFECTS = ${ms('dur-effects')}
     /** \`--dur-spatial\`: the Switch thumb's slide, in ms. */
     const val DUR_SPATIAL = ${ms('dur-spatial')}
     /** \`--dur-shape\`: the bevel morph, in ms. */
     const val DUR_SHAPE = ${ms('dur-shape')}
     /** \`--dur-change\`: a change of state that fades (a check), in ms. */
     const val DUR_CHANGE = ${ms('dur-change')}
-    /** \`--dur-stagger\`: the step between rows arriving together, in ms. */
-    const val DUR_STAGGER = ${ms('dur-stagger')}
     /** \`--dur-step\`: one step of the Clacks' walk, in ms. */
     const val DUR_STEP = ${ms('dur-step')}
     /** \`--dur-fade-step\`: one step of the Clacks' fade under reduced motion, in ms. */

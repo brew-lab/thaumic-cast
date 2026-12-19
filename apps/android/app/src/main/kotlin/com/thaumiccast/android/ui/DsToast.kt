@@ -21,8 +21,6 @@ import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
-import com.thaumiccast.android.ui.theme.arrival
-import com.thaumiccast.android.ui.theme.rememberArrival
 import com.thaumiccast.android.words
 
 /**
@@ -32,9 +30,10 @@ import com.thaumiccast.android.words
  * cut off), a quiet [action] in `--primary-container` and the X; those two tokens read as the
  * other theme's inks on it, and the focus ring takes `--primary-container` too. It lives in flow
  * (a bar, never an overlay), so it has no shadow. One at a time and never on a timer: the caller
- * clears it on the next action, on X ([onDismiss]) or on leaving. It arrives as a Notice does, and
- * TalkBack hears the text once, politely, through the app's announcers; it never takes focus. The
- * action's name carries the text ("Undo: Kitchen left this cast"), so it makes sense on its own.
+ * clears it on the next action, on X ([onDismiss]) or on leaving. It comes and goes in its
+ * caller's [Present] slot, the only arrival that also rises (T-motion). TalkBack hears the text
+ * once, politely, through the app's announcers; it never takes focus. The action's name
+ * carries the text ("Undo: Kitchen left this cast"), so it makes sense on its own.
  */
 @Composable
 fun DsToast(
@@ -51,7 +50,6 @@ fun DsToast(
         Row(
             modifier
                 .fillMaxWidth()
-                .arrival(rememberArrival())
                 .background(bg, RoundedCornerShape(DsShape.radiusNotice))
                 .heightIn(min = DsSize.controlSm)
                 .padding(start = DsSpace.s4, end = DsSpace.s1, top = DsSpace.s1, bottom = DsSpace.s1),

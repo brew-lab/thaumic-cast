@@ -70,11 +70,10 @@ fun SettingsScreen(
 private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onLimit: (Int) -> Unit) {
     val words = words()
     DsCard(words.settingsCasting) {
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+        PresentColumn(DsSpace.s2) {
             DsSwitch(words.startCeilingEnable, words.startCeilingDescription, settings.startLimitOn, onLimitOn)
-            if (settings.startLimitOn) {
-                DsSlider(words.startCeilingEnable, settings.startLimit, onLimit, readout = DsCh.CH_VOLUME)
-            }
+            // The Slider opens its room as the Switch turns on, and closes it as it turns off.
+            Present(settings.startLimit.takeIf { settings.startLimitOn }) { DsSlider(words.startCeilingEnable, it, onLimit, readout = DsCh.CH_VOLUME) }
         }
     }
 }

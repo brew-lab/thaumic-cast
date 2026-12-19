@@ -32,8 +32,6 @@ import com.thaumiccast.android.ui.theme.DsTextStep
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
-import com.thaumiccast.android.ui.theme.arrival
-import com.thaumiccast.android.ui.theme.rememberArrival
 import com.thaumiccast.android.words
 
 /** `25rem`: from this width of its own, a Notice puts its action beside its words and an EmptyState stacks. */
@@ -54,8 +52,8 @@ class NoticeAction(val label: String, val onClick: () -> Unit)
  * a dismiss with no consequence (P-x): a danger notice that blocks has none. Its action and X
  * take the on-container ink, and the fill as their ring gap.
  *
- * It arrives in flow, fading and rising `--space-2`, so nothing around it moves (F-shift).
- * TalkBack hears the lead and the text as one message, politely, or at once when [urgent] (a
+ * It has no entrance of its own: where it comes and goes, its caller holds it in a [Present]
+ * slot, which opens its room as it fades in (T-motion). TalkBack hears the lead and the text as one message, politely, or at once when [urgent] (a
  * danger banner), through the app's announcers (DsAnnouncerHost), since a live region that has
  * only just appeared is often not read.
  */
@@ -78,7 +76,6 @@ fun DsNotice(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .arrival(rememberArrival())
             .background(colors.container, RoundedCornerShape(DsShape.radiusNotice))
             .padding(start = padStart, end = padEnd, top = DsSpace.s3_5, bottom = DsSpace.s3_5),
     ) {

@@ -149,16 +149,19 @@ fun Page(
                     content()
                 }
                 if (pinned) {
-                    ActionBar(
-                        { scroll.canScrollForward },
-                        toast,
-                        bar,
-                        Modifier.layoutId(BAR).graphicsLayer {
-                            val p = shown()
-                            translationY = (1 - p) * size.height
-                            alpha = barAlpha(1 - p)
-                        },
-                    )
+                    // While the bar slides, what arrives in it rides with it.
+                    HoldArrivals({ shown() < 1f }) {
+                        ActionBar(
+                            { scroll.canScrollForward },
+                            toast,
+                            bar,
+                            Modifier.layoutId(BAR).graphicsLayer {
+                                val p = shown()
+                                translationY = (1 - p) * size.height
+                                alpha = barAlpha(1 - p)
+                            },
+                        )
+                    }
                 }
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -183,30 +186,31 @@ private const val BAR = "bar"
 
 /**
  * The page's column: the header and the Cards, `--space-4` apart, at least as tall as the room
- * the scroll shows. A Card with a [PageFill] ([DsCard]'s `fill`) is measured last and given what
+ * the scroll shows. One that arrives or leaves ([present], the banner) takes its gap with it. A Card with a [PageFill] ([DsCard]'s `fill`) is measured last and given what
  * room the others leave as its least height, so it reaches down to the bar and still grows past
  * it, the page scrolling, when its content is taller.
  */
 @Composable
 private fun PageColumn(modifier: Modifier, content: @Composable () -> Unit) {
     Layout(content, modifier) { measurables, constraints ->
-        val gap = DsSpace.s4.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val gaps = stackGaps(measurables.map(::presenceOf), DsSpace.s4.roundToPx())
         val fillAt = measurables.indexOfFirst { it.layoutId is PageFill }
         val placeables = measurables.mapIndexed { i, m -> if (i == fillAt) null else m.measure(loose) }.toMutableList()
         if (fillAt >= 0) {
-            val taken = placeables.sumOf { it?.height ?: 0 } + gap * (measurables.size - 1)
+            val taken = placeables.sumOf { it?.height ?: 0 } + gaps.sum()
             val space = (constraints.minHeight - taken).coerceAtLeast(0)
             val min = (measurables[fillAt].layoutId as PageFill).minHeight(space)
             placeables[fillAt] = measurables[fillAt].measure(loose.copy(minHeight = min))
         }
         val all = placeables.requireNoNulls()
-        val height = all.sumOf { it.height } + gap * (all.size - 1)
+        val height = all.sumOf { it.height } + gaps.sum()
         layout(constraints.maxWidth, height.coerceAtLeast(constraints.minHeight)) {
             var y = 0
-            all.forEach {
-                it.place(0, y)
-                y += it.height + gap
+            all.forEachIndexed { i, placeable ->
+                y += gaps[i]
+                placeable.place(0, y)
+                y += placeable.height
             }
         }
     }
@@ -233,7 +237,7 @@ private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, ba
             .padding(horizontal = DsSpace.s5, vertical = DsSpace.s3),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+        PresentColumn(DsSpace.s2, Modifier.widthIn(max = DsSize.pageMax).fillMaxWidth()) {
             toast?.invoke()
             bar?.invoke()
         }

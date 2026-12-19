@@ -14,7 +14,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.ui.theme.DsCh
-import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -43,19 +41,28 @@ import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
 import com.thaumiccast.android.ui.theme.pressFeedback
-import com.thaumiccast.android.ui.theme.arrival
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
-import com.thaumiccast.android.ui.theme.rememberArrival
 import com.thaumiccast.android.ui.theme.rememberControlState
 import com.thaumiccast.android.words
-import kotlin.math.min
 
 /** What a RoomPicker shows in place of its rows: an EmptyState of [kind] saying [body]. */
 class PickerWait(val kind: EmptyKind, val body: String)
 
-/** Rows after the sixth arrive with it (`min(var(--row-idx) - 1, 5)`). */
-private const val STAGGER_CAP = 5
+/** One item of a RoomPicker's list: the EmptyState in place of the rows, or a room's row. */
+internal sealed interface PickerItem {
+    /** The EmptyState that [wait] names. */
+    class Wait(val wait: PickerWait) : PickerItem
+
+    /** The row of [room]. */
+    class Row(val room: Room) : PickerItem
+}
+
+/** The key a picker's item arrives and leaves by: one for the EmptyState, whatever it says, and the room's id for a row. */
+internal fun pickerKey(item: PickerItem): Any = when (item) {
+    is PickerItem.Wait -> PickerItem.Wait::class
+    is PickerItem.Row -> item.room.id
+}
 
 /**
  * RoomPicker (DESIGN.md C-picker), drawn natively: the [legend] ("Add to this cast" for the add
@@ -68,8 +75,10 @@ private const val STAGGER_CAP = 5
  * web's RoomPicker `state` does), or with no rooms yet the searching one; [stacked] stacks and
  * centres it, in a Card that fills the page ([DsEmptyState]).
  *
- * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
- * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
+ * Rows found later arrive, and a room that goes leaves, each opening or closing its own room
+ * so the rows around it glide (T-motion, D4): a batch arrives together, with no stagger. The
+ * EmptyState gives way to the rows, and back, the same way, in step with the Card's fill
+ * ([PageFill]). Those already shown never arrive again.
  */
 @Composable
 fun RoomPicker(
@@ -97,15 +106,12 @@ fun RoomPicker(
             )
         }
         val empty = wait ?: PickerWait(EmptyKind.SEARCHING, words.roomsLooking).takeIf { rooms.isEmpty() }
-        if (empty != null) {
-            DsEmptyState(empty.body, kind = empty.kind, stacked = stacked)
-            return@Column
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
-            rooms.forEachIndexed { i, room ->
-                key(room.id) {
-                    val entrance = rememberArrival(min(i, STAGGER_CAP) * DsMotion.DUR_STAGGER)
-                    PickRow(room, room.id in chosen, limit, enabled, Modifier.arrival(entrance)) { onToggle(room) }
+        val items = empty?.let { listOf(PickerItem.Wait(it)) } ?: rooms.map(PickerItem::Row)
+        PresentColumn(DsSpace.s1) {
+            Presences(items, ::pickerKey, ROOM_ROWS) { item ->
+                when (item) {
+                    is PickerItem.Wait -> DsEmptyState(item.wait.body, kind = item.wait.kind, stacked = stacked)
+                    is PickerItem.Row -> PickRow(item.room, item.room.id in chosen, limit, enabled) { onToggle(item.room) }
                 }
             }
         }
@@ -120,7 +126,7 @@ fun RoomPicker(
  * (C-picker) never share one (T-target).
  */
 @Composable
-private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean, modifier: Modifier, onToggle: () -> Unit) {
+private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean, onToggle: () -> Unit) {
     val c = LocalDsColors.current
     val words = words()
     val start = startWords(room, limit)
@@ -135,7 +141,7 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean
     val state = rememberControlState(source)
     val rowMin = if (hasSub) DsSize.controlMd + DsSpace.s3 else DsSize.controlMd
     Row(
-        modifier
+        Modifier
             .fillMaxWidth()
             .heightIn(min = rowMin)
             .controlSurface(state, DsShape.radiusControl, DsShape.shapeBevel, { mixOklch(c.onSurface, state.layer, Color.Transparent) }, c.surface, c.focus)
