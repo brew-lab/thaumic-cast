@@ -13,6 +13,7 @@ class TurnsTest {
         assertEquals(0f, turnOut(0f), 0f)
         assertEquals(1f, turnOut(TURN_OUT_END), 1e-4f)
         assertEquals(0f, turnIn(TURN_IN_START), 0f)
+        assertEquals(1f, turnIn(TURN_IN_END), 1e-4f)
         assertEquals(1f, turnIn(1f), 1e-4f)
     }
 
@@ -31,10 +32,10 @@ class TurnsTest {
     }
 
     @Test
-    fun `the width eases from the old words to the new, and a full-width box keeps its width`() {
+    fun `the width goes from the old words to the new in step with the progress, and a full-width box keeps its width`() {
         assertEquals(100, turnWidth(100, 160, 0f))
         assertEquals(160, turnWidth(100, 160, 1f))
-        assertTrue(turnWidth(100, 160, 0.5f) > 130) // --ease-effects is well past half way at half time
+        assertEquals(130, turnWidth(100, 160, 0.5f))
         for (t in steps) assertEquals(300, turnWidth(300, 300, t))
     }
 
