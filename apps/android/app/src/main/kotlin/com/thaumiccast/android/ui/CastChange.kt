@@ -28,6 +28,7 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /** Where on the way to live the picker and "Cast to" have gone, starting (DESIGN.md P-cast-change). */
@@ -185,7 +186,7 @@ internal fun rememberCastChange(live: Boolean): CastChange {
     SideEffect {
         if (!change.pending) return@SideEffect
         change.pending = false
-        scope.launch { change.run(ValueAnimator.areAnimatorsEnabled()) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { change.run(ValueAnimator.areAnimatorsEnabled()) }
     }
     return change
 }

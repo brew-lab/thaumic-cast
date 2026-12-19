@@ -26,6 +26,7 @@ import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /** How far through a change's progress the words being left have faded (packages/ui morph.ts `OUT_END`). */
@@ -188,7 +189,7 @@ internal fun <T : Any> Turns(
         if (!plan.pending) return@SideEffect
         plan.pending = false
         // Launched beside the run it replaces, so the spring keeps its velocity.
-        scope.launch { plan.run(ValueAnimator.areAnimatorsEnabled(), trace) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { plan.run(ValueAnimator.areAnimatorsEnabled(), trace) }
     }
     @Suppress("UNCHECKED_CAST")
     val from = still?.from as T? ?: plan.from
