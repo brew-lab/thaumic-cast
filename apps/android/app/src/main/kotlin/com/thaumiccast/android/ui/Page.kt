@@ -67,7 +67,8 @@ import kotlin.math.roundToInt
  * screen's, whose words change with the cast ([CastTitle]). A [toast] or [bar] goes in the bar
  * at the end ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach;
  * [barShown] is how much of it shows (1 by default) while it slides away or back with the cast
- * change, fading in step, and the scroll gives up or takes back its room with it.
+ * change or the add list, fading in step, and the scroll gives up or takes back its room with it;
+ * at 0 it is not placed.
  *
  * The app draws edge to edge, under transparent system bars. The status bar's inset (and a
  * cutout's) is kept outside the scroll, so the page scrolls away below the status bar on the
@@ -170,7 +171,8 @@ fun Page(
                 .measure(constraints.copy(minHeight = constraints.maxHeight - taken, maxHeight = constraints.maxHeight - taken))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 page.place(0, 0)
-                barPlaceable?.place(0, constraints.maxHeight - barHeight)
+                // Wholly away, it is not placed, so it is not drawn, hit or focused.
+                if (shown() > 0f) barPlaceable?.place(0, constraints.maxHeight - barHeight)
             }
         }
     }
