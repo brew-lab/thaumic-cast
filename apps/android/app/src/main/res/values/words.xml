@@ -44,6 +44,13 @@
     <string name="save_set">Save these rooms as a set</string>
     <string name="name_set">Name this set</string>
     <string name="set_name_required">A set needs a name.</string>
+    <string name="sets_section_title">Saved sets</string>
+    <string name="sets_empty_title">No sets yet</string>
+    <string name="set_rename">Rename</string>
+    <string name="set_rename_named">Rename %1$s</string>
+    <string name="set_remove">Remove</string>
+    <string name="set_remove_named">Remove %1$s</string>
+    <string name="set_removed">%1$s removed.</string>
     <string name="room_grouped_with">Grouped with %1$s</string>
     <string name="room_level_now">at %1$s now</string>
     <string name="speaker_availability_in_use">In use</string>
@@ -116,4 +123,6 @@
     <string name="casting">Casting</string>
     <string name="state_muted">Muted</string>
     <string name="state_not_muted">Not muted</string>
+    <string name="saved_sets_hint">Kept on this phone. Make one on the main screen with Save these rooms as a set.</string>
+    <string name="saved_sets_empty_body">Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.</string>
 </resources>

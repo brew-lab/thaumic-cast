@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,13 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -39,11 +33,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.SetKind
 import com.thaumiccast.android.rooms.SetView
@@ -193,7 +184,8 @@ fun RoomPicker(
                     PickerItem.SaveOffer -> Box(Modifier.padding(start = DsSpace.s3, top = DsSpace.s1)) {
                         DsButton(words.saveSet, { saving = true }, kind = ButtonKind.QUIET, enabled = enabled, flush = true)
                     }
-                    PickerItem.SaveForm -> SaveForm(
+                    PickerItem.SaveForm -> NameForm(
+                        "",
                         onSave = { name -> sets?.onSave?.invoke(name) == true },
                         onClose = { saving = false },
                         Modifier.padding(horizontal = DsSpace.s3).padding(top = DsSpace.s1),
@@ -349,43 +341,4 @@ private fun SetRow(view: SetView, enabled: Boolean, onClick: () -> Unit) {
     }
     // Every set's label is its room count (owner), a saved set's too.
     DsSetButton(name, glyphOf(view.kind), words.roomsCount(view.present.size), view.pressed, onClick, description = partial, enabled = enabled)
-}
-
-/**
- * "Save these rooms as a set", open: the name field, which takes focus as the form opens, the
- * error under it after a save with no name until the name is valid again (P-forms), then Cancel
- * and Save, `--gap-target` apart at the end. Save, or the keyboard's Done, saves the chosen rooms
- * under the name and shuts the form ([onSave], false when the name is empty); Cancel shuts it
- * ([onClose]).
- */
-@Composable
-private fun SaveForm(onSave: (String) -> Boolean, onClose: () -> Unit, modifier: Modifier) {
-    val words = words()
-    val name = rememberTextFieldState()
-    var refused by rememberSaveable { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
-    // Not in a preview, which has no keyboard to open.
-    val preview = LocalInspectionMode.current
-    LaunchedEffect(Unit) { if (!preview) runCatching { focus.requestFocus() } }
-    // The error clears as soon as the name is valid.
-    LaunchedEffect(name) { snapshotFlow { name.text.isNotBlank() }.collect { if (it) refused = false } }
-    val save = {
-        if (onSave(name.text.toString())) onClose() else refused = true
-    }
-    val error = words.setNameRequired.takeIf { refused }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-        DsTextField(
-            words.nameSet,
-            name,
-            error,
-            KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-            save,
-            Modifier.focusRequester(focus),
-        )
-        Present(error) { Note(it, warning = true, inset = 0.dp) }
-        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(gapTarget)) {
-            DsButton(words.cancel, onClose, kind = ButtonKind.QUIET)
-            DsButton(words.save, save, kind = ButtonKind.TONAL)
-        }
-    }
 }

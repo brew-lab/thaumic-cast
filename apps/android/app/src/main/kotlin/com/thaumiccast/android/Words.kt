@@ -67,6 +67,20 @@ class Words(private val res: Resources) {
     val nameSet: String get() = res.getString(R.string.name_set)
     /** `set_name_required`: "A set needs a name.". */
     val setNameRequired: String get() = res.getString(R.string.set_name_required)
+    /** `sets_section_title`: "Saved sets". */
+    val setsSectionTitle: String get() = res.getString(R.string.sets_section_title)
+    /** `sets_empty_title`: "No sets yet". */
+    val setsEmptyTitle: String get() = res.getString(R.string.sets_empty_title)
+    /** `set_rename`: "Rename". */
+    val setRename: String get() = res.getString(R.string.set_rename)
+    /** `set_rename_named`: "Rename {{name}}". */
+    fun setRenameNamed(name: String): String = res.getString(R.string.set_rename_named, name)
+    /** `set_remove`: "Remove". */
+    val setRemove: String get() = res.getString(R.string.set_remove)
+    /** `set_remove_named`: "Remove {{name}}". */
+    fun setRemoveNamed(name: String): String = res.getString(R.string.set_remove_named, name)
+    /** `set_removed`: "{{name}} removed.". */
+    fun setRemoved(name: String): String = res.getString(R.string.set_removed, name)
     /** `room_grouped_with`: "Grouped with {{names}}". */
     fun roomGroupedWith(names: String): String = res.getString(R.string.room_grouped_with, names)
     /** `room_level_now`: "at {{level}} now". */
@@ -205,6 +219,10 @@ class Words(private val res: Resources) {
     val stateMuted: String get() = res.getString(R.string.state_muted)
     /** `state_not_muted`: "Not muted". */
     val stateNotMuted: String get() = res.getString(R.string.state_not_muted)
+    /** `saved_sets_hint`: "Kept on this phone. Make one on the main screen with Save these rooms as a set.". */
+    val savedSetsHint: String get() = res.getString(R.string.saved_sets_hint)
+    /** `saved_sets_empty_body`: "Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.". */
+    val savedSetsEmptyBody: String get() = res.getString(R.string.saved_sets_empty_body)
 }
 
 /** The words for the current configuration. */
