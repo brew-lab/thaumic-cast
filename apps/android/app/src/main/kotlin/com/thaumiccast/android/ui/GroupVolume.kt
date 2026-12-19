@@ -156,7 +156,10 @@ fun GroupVolume(
     Box(Modifier.fillMaxWidth()) {
         DsAnnouncer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
         val addPart = @Composable { it: AddRooms -> AddPart(it, limit, actions, addFocus, addFold, addReady) }
-        Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addPart, foldFocus)
+        // A room joining, playing or leaving changes the group's shape, often after the live
+        // card has arrived (a second room's answer lands late): its height glides to the new one.
+        val glide = rememberHeightGlide(several to count)
+        Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addPart, foldFocus, Modifier.glides(glide))
     }
 }
 
@@ -174,9 +177,10 @@ private fun Parts(
     rows: @Composable () -> Unit,
     addPart: @Composable (AddRooms) -> Unit,
     foldFocus: FocusRequester,
+    modifier: Modifier,
 ) {
     val words = words()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         if (!several) {
             rows()
             add?.let { addPart(it) }
