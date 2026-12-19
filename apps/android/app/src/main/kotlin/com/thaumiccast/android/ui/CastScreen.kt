@@ -158,13 +158,18 @@ fun CastScreen(
     val named = listOfNames((cast.rooms + cast.joining).map { it.name }, locale)
     val begun by remember { derivedStateOf { change.p() > 0f } }
     // The live card is composed while "Starting…" shows, once its words have turned, so neither
-    // the frame that turns them nor the frame a room plays has to build it.
-    val liveComposed by produceState(false, view) {
+    // the frame that turns them nor the frame a room plays has to build it (a cast that plays
+    // within about 320 ms builds it then).
+    val liveComposed = produceState(false, view) {
         value = false
         if (view != CastView.STARTING) return@produceState
         delay(LIVE_COMPOSED_AFTER_MS)
         value = true
     }
+    // Read through derivedStateOf, so the screen hears only when the answer changes, not when
+    // the producer resets as the view leaves "Starting…".
+    val playingNow by rememberUpdatedState(playing)
+    val liveWanted by remember { derivedStateOf { playingNow || begun || liveComposed.value } }
     val settledLive by remember { derivedStateOf { change.p() >= 1f } }
     val ended = cast.problem.takeIf { !cast.live }
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
@@ -254,7 +259,7 @@ fun CastScreen(
                 // The cast starting has taken its rooms, so the picker holds still until it plays.
                 idle = { RoomPicker(rooms, chosen, limit, actions::toggle, enabled = view == CastView.PICKER, wait = waitOf(picker, problem, words)) },
                 // Composed during "Starting…", so the frame a room plays only starts the change.
-                live = if (playing || begun || liveComposed) {
+                live = if (liveWanted) {
                     { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, actions, stopFocus) }
                 } else {
                     null
