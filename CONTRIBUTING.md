@@ -38,6 +38,19 @@ For debug builds (with debug symbols, no optimization), append `-- --debug`:
 bun run build:desktop:windows -- --debug
 ```
 
+The Android app's release build (`./gradlew assembleRelease` or `bundleRelease` in
+`apps/android`; its README lists the toolchain) is minified with R8 and signed with the key
+these name, each read from an environment variable or a Gradle property of the same name (for
+example in `~/.gradle/gradle.properties`, never in the repository):
+
+- `THAUMIC_ANDROID_KEYSTORE`: the keystore's path (absolute, or relative to `apps/android/app`).
+- `THAUMIC_ANDROID_KEYSTORE_PASSWORD`: the keystore's password.
+- `THAUMIC_ANDROID_KEY_ALIAS`: the key's alias.
+- `THAUMIC_ANDROID_KEY_PASSWORD`: the key's password.
+
+With no keystore set, the release build is made unsigned
+(`app/build/outputs/apk/release/app-release-unsigned.apk`), as it is in CI.
+
 ## Monorepo Structure
 
 - `apps/desktop`: Rust (Tauri) backend + Preact frontend.

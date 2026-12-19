@@ -67,6 +67,7 @@ export ANDROID_HOME=~/Android/Sdk   # or put sdk.dir in apps/android/local.prope
 cd apps/android
 ./gradlew assembleDebug             # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew lint testDebugUnitTest
+./gradlew assembleRelease           # minified with R8; signing: CONTRIBUTING.md, Building
 ```
 
 The Gradle build runs cargo-ndk itself, with the workspace's `android-dev` profile (debug) or

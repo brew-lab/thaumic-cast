@@ -11,6 +11,13 @@ plugins {
 val rustAbis: List<String> = providers.gradleProperty("thaumic.abis").getOrElse("arm64-v8a")
     .split(',').map(String::trim).filter(String::isNotEmpty)
 
+// The release signing key, from an environment variable or a Gradle property of the same name
+// (say in ~/.gradle/gradle.properties), never from the repository. Without a keystore the release
+// build is still made, unsigned.
+fun secret(name: String): String? =
+    providers.environmentVariable(name).orElse(providers.gradleProperty(name)).orNull?.ifEmpty { null }
+val releaseKeystore: String? = secret("THAUMIC_ANDROID_KEYSTORE")
+
 android {
     namespace = "com.thaumiccast.android"
     // 37.1: Compose 1.13 needs it.
@@ -36,16 +43,33 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = secret("THAUMIC_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = secret("THAUMIC_ANDROID_KEY_ALIAS")
+                keyPassword = secret("THAUMIC_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
-        // The release build as shipped, but minified with R8, signed with the debug key and with
-        // the motion probe (src/probe), for measuring motion on a phone. It installs beside the
-        // debug app.
-        create("benchmark") {
-            initWith(getByName("release"))
-            applicationIdSuffix = ".benchmark"
+        // Minified and resource-shrunk with R8; signed only when a keystore is given (above). No
+        // ndk.debugSymbolLevel: the android Cargo profile strips the library (strip = true), so
+        // there is no symbol table to hand Play.
+        getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+        // The release build as shipped (R8 and all), but signed with the debug key and with the
+        // motion probe (src/probe), for measuring motion on a phone. It installs beside the debug
+        // app.
+        create("benchmark") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".benchmark"
             signingConfig = signingConfigs.getByName("debug")
             // Perfetto and simpleperf can trace it, as they can a Play build; still not debuggable.
             isProfileable = true
