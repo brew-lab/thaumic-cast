@@ -617,7 +617,8 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::ZoneGroupTopology, "GetZoneGroupState") => {
-                let held = system.held_grouping.lock().clone();
+                let own = system.held_views.lock().get(&self.uuid).cloned();
+                let held = own.or_else(|| system.held_grouping.lock().clone());
                 let state = held.unwrap_or_else(|| system.zone_group_state_xml());
                 pairs(&[("ZoneGroupState", &state)])
             }
@@ -678,6 +679,10 @@ pub(crate) struct FakeSonosSystem {
     /// While set, the grouping `GetZoneGroupState` answers with in place of
     /// the current one (see [`FakeSonosSystem::hold_grouping`]).
     held_grouping: Mutex<Option<String>>,
+    /// Speakers (by UUID) that answer `GetZoneGroupState` with a grouping of
+    /// their own, ahead of [`Self::held_grouping`] (see
+    /// [`FakeSonosSystem::hold_grouping_on`]).
+    held_views: Mutex<HashMap<String, String>>,
     /// Client used to push NOTIFYs to the recorded callback URLs.
     notifier: reqwest::Client,
     /// Holds the household's port on `127.0.0.1` so no other test is handed it.
@@ -779,6 +784,7 @@ impl FakeSonosSystem {
             refused_joins: Mutex::new(Vec::new()),
             vanished: Mutex::new(std::collections::HashSet::new()),
             held_grouping: Mutex::new(None),
+            held_views: Mutex::new(HashMap::new()),
             notifier: reqwest::Client::builder()
                 .no_proxy()
                 .build()
@@ -1113,10 +1119,22 @@ impl FakeSonosSystem {
         *self.held_grouping.lock() = Some(self.zone_group_state_xml());
     }
 
+    /// Has `name` alone go on answering `GetZoneGroupState` with the
+    /// grouping as it is now, as a speaker that trails a change made
+    /// elsewhere in the household does while others already show it.
+    pub fn hold_grouping_on(&self, name: &str) {
+        let uuid = self.speaker_named(name).uuid.clone();
+        self.held_views
+            .lock()
+            .insert(uuid, self.zone_group_state_xml());
+    }
+
     /// Has every speaker answer `GetZoneGroupState` with the grouping as it
-    /// is again (see [`Self::hold_grouping`]).
+    /// is again (see [`Self::hold_grouping`] and
+    /// [`Self::hold_grouping_on`]).
     pub fn release_grouping(&self) {
         *self.held_grouping.lock() = None;
+        self.held_views.lock().clear();
     }
 
     /// Drops `name` out of the household's topology, as a speaker that was
