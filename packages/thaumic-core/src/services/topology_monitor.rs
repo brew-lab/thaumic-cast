@@ -11,7 +11,7 @@
 //!   devices and membership changes are logged, sent to clients and added to
 //!   the timeline of any speaker fetching one of our streams they concern
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,10 +92,30 @@ pub struct TopologyMonitorConfig {
     pub member_changes: Option<MemberChangeSink>,
     /// Called each time the household's groups have been read and stored.
     pub on_groups: Option<GroupsHook>,
+    /// The rooms a regroup of ours has just moved into a group (see
+    /// [`OwnMovesHook`]).
+    pub own_moves: Option<OwnMovesHook>,
 }
 
 /// What to call when the household's groups have been read.
 pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
+
+/// Each room a regroup of ours has just moved into another room's group, to
+/// the UUID of that group's coordinator and when it was moved. A read of the
+/// groups can trail such a move by seconds, more so one from another speaker,
+/// and still show the room leading a group of its own.
+pub type OwnMoves = HashMap<String, (String, Instant)>;
+
+/// Where the topology monitor takes [`OwnMoves`] from.
+pub type OwnMovesHook = Arc<dyn Fn() -> OwnMoves + Send + Sync>;
+
+/// Whether `groups` shows the speaker at `ip` in the group led by
+/// `coordinator_uuid`.
+fn follows(groups: &[ZoneGroup], ip: &str, coordinator_uuid: &str) -> bool {
+    groups
+        .iter()
+        .any(|g| g.coordinator_uuid == coordinator_uuid && g.members.iter().any(|m| m.ip == ip))
+}
 
 /// The room to hear about regroups from, or `None` when one of the
 /// `subscribed` speakers is a room that can be heard already. Chosen from the
@@ -364,6 +384,13 @@ pub struct TopologyMonitor {
     member_changes: Option<MemberChangeSink>,
     /// Called each time the household's groups have been read and stored.
     on_groups: Option<GroupsHook>,
+    /// See [`TopologyMonitorConfig::own_moves`].
+    own_moves: Option<OwnMovesHook>,
+    /// Each move of [`Self::own_moves`] a read has shown, by room, to when
+    /// the room was moved: reads from then on are trusted over it. One from a
+    /// speaker further behind can still subscribe the room; the next read
+    /// that shows the move drops that subscription.
+    shown_moves: Mutex<HashMap<String, Instant>>,
     /// The address mDNS was last registered at, to tell when it must move.
     advertised_ip: Mutex<String>,
     /// The last detection failure reported, so it is logged on change only.
@@ -410,6 +437,8 @@ impl TopologyMonitor {
             topology_diff: Mutex::new(TopologyDiff::new()),
             member_changes: config.member_changes,
             on_groups: config.on_groups,
+            own_moves: config.own_moves,
+            shown_moves: Mutex::new(HashMap::new()),
             advertised_ip,
             detection_failure: Mutex::new(None),
         }
@@ -1424,8 +1453,7 @@ impl TopologyMonitor {
         heard: &HashSet<String>,
         callback_url: &str,
     ) {
-        let coordinator_ips: HashSet<String> =
-            groups.iter().map(|g| g.coordinator_ip.clone()).collect();
+        let coordinator_ips = self.coordinator_ips(groups);
 
         self.keep_remembered_speakers(groups);
 
@@ -1451,6 +1479,45 @@ impl TopologyMonitor {
         self.cleanup_stale_subscriptions(&coordinator_ips).await;
 
         self.arbiter.ensure_sync_sessions(callback_url).await;
+    }
+
+    /// The coordinators of `groups`, but for a room a regroup of ours has just
+    /// moved into another group (see [`OwnMoves`]) while no read has shown
+    /// the move yet: `groups` trails it. Such a room is not subscribed as a
+    /// coordinator, and loses the subscriptions it had as one. Once a read
+    /// has shown the move, or the move is no longer trusted over a read, a
+    /// room that `groups` shows leading a group is subscribed: someone may
+    /// have taken it out in the Sonos app.
+    fn coordinator_ips(&self, groups: &[ZoneGroup]) -> HashSet<String> {
+        let moves = self
+            .own_moves
+            .as_ref()
+            .map(|own_moves| own_moves())
+            .unwrap_or_default();
+        let mut shown = self.shown_moves.lock();
+        shown.retain(|ip, at| moves.get(ip).is_some_and(|(_, moved)| moved == at));
+        for (ip, (uuid, at)) in &moves {
+            if follows(groups, ip, uuid) {
+                shown.insert(ip.clone(), *at);
+            }
+        }
+        groups
+            .iter()
+            .map(|g| &g.coordinator_ip)
+            .filter(|ip| {
+                let trails = moves
+                    .get(*ip)
+                    .is_some_and(|(_, at)| shown.get(*ip) != Some(at));
+                if trails {
+                    log::info!(
+                        "[TopologyMonitor] {ip} leads a group in this read, which trails our \
+                         move of it into another; not taken for a coordinator"
+                    );
+                }
+                !trails
+            })
+            .cloned()
+            .collect()
     }
 
     /// Keeps the addresses of the speakers in `groups` on disk for the next
@@ -1904,6 +1971,7 @@ mod tests {
                 mdns_advertiser: crate::mdns_advertise::advertiser_handle(),
                 member_changes: None,
                 on_groups: None,
+                own_moves: None,
             },
             arbiter,
         )

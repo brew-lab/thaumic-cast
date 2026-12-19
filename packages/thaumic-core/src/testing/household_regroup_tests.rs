@@ -141,6 +141,9 @@ async fn wait_for_own_level_followed(sys: &TestSystem, ip: &str) {
 async fn cast(sys: &TestSystem, stream: &str, rooms: &[&str]) -> (String, Vec<String>) {
     let results = sys.start_rooms(stream, rooms, None).await;
     assert!(results.iter().all(|r| r.success), "{results:?}");
+    // The refresh a cast's start asks for: it shows the joins, so a regroup
+    // in the Sonos app read after it is followed at once.
+    sys.refresh_topology().await;
     leader_and_followers(sys, stream)
 }
 
@@ -343,7 +346,11 @@ async fn a_follower_joining_a_room_outside_the_cast_changes_source() {
             .build()
             .await;
         let stream = sys.new_stream();
-        let (leader, followers) = cast(&sys, &stream, &["Kitchen", "Office"]).await;
+        // No refresh after the start: the follower's subscription from
+        // before it joined is still open, and it reports the change.
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        let (leader, followers) = leader_and_followers(&sys, &stream);
         let follower = followers[0].clone();
 
         sys.fake
