@@ -46,6 +46,16 @@ class MotionStatsTest {
     }
 
     @Test
+    fun `lastFrame reads when the motion settled inside a longer window`() {
+        // 22 frames from vsync 0, the last ending 10 ms into vsync 21, in a 468 ms window.
+        val frames = (0 until 22).map { frame(it) }
+        val stats = motionStats(frames, begin = 0, from = 0, end = 468 * ms, anchor = null, hz = 60f)
+        assertEquals("468.0", stats["durMs"])
+        assertEquals("360.0", stats["lastFrameMs"])
+        assertEquals("-", motionStats(emptyList(), begin = 0, from = 0, end = 468 * ms, anchor = null, hz = 60f)["lastFrameMs"])
+    }
+
+    @Test
     fun `latency runs from the anchor, toFrame from the begin, to the first frame's end`() {
         val frames = listOf(frame(0), frame(3, total = 40), frame(4))
         val stats = motionStats(frames, begin = 2 * period, from = 2 * period, end = 5 * period, anchor = period, hz = 60f)
