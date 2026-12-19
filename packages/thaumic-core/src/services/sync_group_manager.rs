@@ -241,9 +241,20 @@ impl SyncGroupManager {
         &self,
         ask_first: &[String],
     ) -> Result<Vec<ZoneGroup>, GroupsUnread> {
+        self.read_groups_answered(ask_first)
+            .await
+            .map(|(groups, _)| groups)
+    }
+
+    /// [`Self::read_groups`], with the speaker that answered: `None` for
+    /// the cache.
+    pub(crate) async fn read_groups_answered(
+        &self,
+        ask_first: &[String],
+    ) -> Result<(Vec<ZoneGroup>, Option<String>), GroupsUnread> {
         let cached = self.sonos_state.groups.read().clone();
         let Some(topology) = &self.topology else {
-            return Ok(cached);
+            return Ok((cached, None));
         };
         let mut ips: Vec<String> = Vec::new();
         for ip in ask_first
@@ -265,7 +276,9 @@ impl SyncGroupManager {
             .collect();
         while let Some((ip, answer)) = answers.next().await {
             match answer {
-                Ok(Ok(snapshot)) if !snapshot.groups.is_empty() => return Ok(snapshot.groups),
+                Ok(Ok(snapshot)) if !snapshot.groups.is_empty() => {
+                    return Ok((snapshot.groups, Some(ip.clone())))
+                }
                 Ok(Ok(_)) => log::debug!("[Regroup] {ip} reported no groups"),
                 Ok(Err(SoapError::UpnpDisabled)) => {
                     log::warn!("[Regroup] {ip} refused control: Sonos UPnP is switched off");
@@ -276,6 +289,26 @@ impl SyncGroupManager {
             }
         }
         Err(GroupsUnread::NoAnswer)
+    }
+
+    /// The household's grouping as the speaker at `ip` itself reports it
+    /// now, if it answers within [`FRESH_TOPOLOGY_TIMEOUT`]; no one else is
+    /// asked. With no topology source set, nothing.
+    pub(crate) async fn read_groups_from(&self, ip: &str) -> Option<Vec<ZoneGroup>> {
+        let topology = self.topology.as_ref()?;
+        match tokio::time::timeout(FRESH_TOPOLOGY_TIMEOUT, topology.get_zone_group_state(ip)).await
+        {
+            Ok(Ok(snapshot)) if !snapshot.groups.is_empty() => Some(snapshot.groups),
+            Ok(Ok(_)) => None,
+            Ok(Err(e)) => {
+                log::debug!("[Regroup] {ip} could not report the groups: {e}");
+                None
+            }
+            Err(_) => {
+                log::debug!("[Regroup] {ip} did not report the groups in time");
+                None
+            }
+        }
     }
 
     /// [`Self::read_groups`], falling back to the cache when no speaker
