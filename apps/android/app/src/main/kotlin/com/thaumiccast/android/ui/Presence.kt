@@ -115,15 +115,17 @@ internal fun HoldArrivals(held: () -> Boolean, content: @Composable () -> Unit) 
 
 /**
  * The [Fold] an arriving or leaving item moves on ([presenceShown]): starting [startShown],
- * then going to [shown] whenever that changes, once the composition is applied. It goes at once
- * while [held] says so ([LocalArrivalsHeld]) or Android's animations are removed, and [onGone]
- * is called once it has finished leaving. A preview's [still] holds it there and runs nothing.
+ * then going to [shown] whenever that changes, once the composition is applied; timed by
+ * [trace], from no tap, as arrivals come from discovery and replies. It goes at once while
+ * [held] says so ([LocalArrivalsHeld]) or Android's animations are removed, and [onGone] is
+ * called once it has finished leaving, which may be within this apply. A preview's [still]
+ * holds it there and runs nothing.
  */
 @Composable
 private fun rememberPresence(
     shown: Boolean,
     startShown: Boolean,
-    trace: String?,
+    trace: FoldTrace?,
     still: Float?,
     held: () -> Boolean = LocalArrivalsHeld.current,
     onGone: () -> Unit,
@@ -172,7 +174,8 @@ internal fun <T : Any> rememberPresent(value: T?, trace: String? = null, held: (
     val moving = still != null && (value != null) != still.before.isNotEmpty()
     // Read only when there is no value, so a frame that has one hears nothing of the leaving.
     val shownValue = value ?: last.value.takeUnless { last.gone }
-    val fold = rememberPresence(value != null, startShown, trace, still?.p?.takeIf { moving }?.let { if (value != null) it else 1 - it }, held) {
+    val traced = remember { trace?.let { FoldTrace(it, anchor = null) } }
+    val fold = rememberPresence(value != null, startShown, traced, still?.p?.takeIf { moving }?.let { if (value != null) it else 1 - it }, held) {
         last.gone = true
         last.value = null
     }
@@ -218,11 +221,37 @@ private fun Slot(fold: Fold, shown: Boolean, rise: Boolean, content: @Composable
     }
 }
 
-/** What a [Presences] list showed, the items that have since finished leaving, and whether it has been composed yet. */
-private class PresentList<T> {
-    var shown: List<PresentItem<T>> = emptyList()
-    var gone by mutableStateOf(emptySet<Any>())
+/**
+ * What a [Presences] list showed, the items that have since finished leaving ([left]), and
+ * whether it has been composed yet. An item can finish leaving within the apply of the
+ * composition that last showed it (held, or with animations removed), before [applied]; so
+ * [applied] forgets only the gone items that composition had already dropped, and the rest are
+ * dropped by the next.
+ */
+internal class PresentList<T>(shown: List<PresentItem<T>> = emptyList()) {
+    var shown = shown
+        private set
+    private var gone by mutableStateOf(emptySet<Any>())
     var composed = false
+        private set
+
+    /** The items to compose for [items] ([mergePresent]), and the gone keys that dropped. */
+    fun merge(items: List<T>, keyOf: (T) -> Any): Pair<List<PresentItem<T>>, Set<Any>> {
+        val dropped = gone
+        return mergePresent(shown, items, keyOf, dropped) to dropped
+    }
+
+    /** The item [key] has finished leaving: the next composition drops it. */
+    fun left(key: Any) {
+        gone = gone + key
+    }
+
+    /** A composition of [merged], which took in [dropped], has been applied. */
+    fun applied(merged: List<PresentItem<T>>, dropped: Set<Any>) {
+        composed = true
+        shown = merged
+        if (dropped.isNotEmpty()) gone = gone - dropped
+    }
 }
 
 /**
@@ -237,12 +266,11 @@ private class PresentList<T> {
 internal fun <T : Any> Presences(items: List<T>, keyOf: (T) -> Any, trace: String? = null, content: @Composable (T) -> Unit) {
     val still = LocalPresenceStill.current?.takeIf { it.name == trace }
     val list = remember {
-        PresentList<T>().apply {
-            @Suppress("UNCHECKED_CAST")
-            still?.let { s -> shown = (s.before as List<T>).map { PresentItem(keyOf(it), it, true) } }
-        }
+        @Suppress("UNCHECKED_CAST")
+        PresentList(still?.let { s -> (s.before as List<T>).map { PresentItem(keyOf(it), it, true) } }.orEmpty())
     }
-    val merged = mergePresent(list.shown, items, keyOf, list.gone)
+    val traced = remember { trace?.let { FoldTrace(it, anchor = null, shared = true) } }
+    val (merged, dropped) = list.merge(items, keyOf)
     val firstPass = !list.composed
     val before = still?.let { s -> s.before.mapTo(HashSet()) { @Suppress("UNCHECKED_CAST") keyOf(it as T) } }
     for (item in merged) {
@@ -252,17 +280,11 @@ internal fun <T : Any> Presences(items: List<T>, keyOf: (T) -> Any, trace: Strin
             val new = !firstPass || (before != null && item.key !in before)
             val moving = before != null && (item.key !in before || !item.shown)
             val at = still?.p?.takeIf { moving }?.let { if (item.shown) it else 1 - it }
-            val fold = rememberPresence(item.shown, !new, trace, at) {
-                list.gone += item.key
-            }
+            val fold = rememberPresence(item.shown, !new, traced, at) { list.left(item.key) }
             Slot(fold, item.shown, rise = false) { content(item.value) }
         }
     }
-    SideEffect {
-        list.composed = true
-        list.shown = merged
-        if (list.gone.isNotEmpty()) list.gone = emptySet()
-    }
+    SideEffect { list.applied(merged, dropped) }
 }
 
 /**
