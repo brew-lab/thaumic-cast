@@ -6,6 +6,8 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.res.stringResource
+import com.thaumiccast.android.R
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.thaumiccast.android.core.AddTry
 import com.thaumiccast.android.settings.AppSettings
@@ -23,7 +25,8 @@ private const val HEAD_START_STEP_MS = 250
 
 /**
  * The settings, in three Cards: Casting is the phone's own say in any cast, Speakers belongs to
- * what feeds the speakers, which is the core built into the app, and About closes the page.
+ * what feeds the speakers, which is the core built into the app, and the app's name with its
+ * version under it closes the page.
  *
  * @param settings the settings now.
  * @param version the app's version.
@@ -57,12 +60,8 @@ fun SettingsScreen(
             DsDivider()
             AddressField(added, lastTry, onAdd, onRemove)
         }
-        DsCard(words.aboutSectionTitle) {
-            BasicText(
-                words.aboutVersion(version = version),
-                style = body(DsType.text4Fixed, LocalDsColors.current.onSurface),
-            )
-        }
+        // The app's name over its version, in place of the extension's "About" (§11 call 109).
+        DsCard(stringResource(R.string.app_name), subtitle = words.aboutVersion(version = version))
     }
 }
 

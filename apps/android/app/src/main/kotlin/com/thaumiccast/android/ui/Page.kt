@@ -240,14 +240,16 @@ private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, ba
 
 /**
  * A Card on the ground (C-card), its [content] `--space-4` apart. With a [title] (C-section) the
- * heading and the content share the text edge of the room rows. With a [fill] it
+ * heading and the content share the text edge of the room rows; a [subtitle] sits right under
+ * the heading, `--space-1` below, in `--text-2` and `--on-surface-variant`. With a [fill] it
  * reaches down to the page's bar while that fills, its content centred in it ([PageColumn]).
  */
 @Composable
 fun DsCard(
     title: String? = null,
+    subtitle: String? = null,
     fill: PageFill? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = LocalDsColors.current
     val card = RoundedCornerShape(DsShape.radiusCard)
@@ -263,7 +265,12 @@ fun DsCard(
             .then(fill?.let { Modifier.fillCentre(it, padding * 2) } ?: Modifier),
         verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
     ) {
-        title?.let { Heading(it, DsType.text5) }
+        title?.let {
+            Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
+                Heading(it, DsType.text5)
+                subtitle?.let { line -> BasicText(line, style = body(DsType.text2, c.onSurfaceVariant)) }
+            }
+        }
         content()
     }
 }

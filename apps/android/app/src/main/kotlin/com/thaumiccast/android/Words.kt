@@ -111,8 +111,6 @@ class Words(private val res: Resources) {
     val audioHeadStart: String get() = res.getString(R.string.audio_head_start)
     /** `audio_head_start_value_off`: "Off". */
     val audioHeadStartValueOff: String get() = res.getString(R.string.audio_head_start_value_off)
-    /** `about_section_title`: "About". */
-    val aboutSectionTitle: String get() = res.getString(R.string.about_section_title)
     /** `about_version`: "Version {{version}}". */
     fun aboutVersion(version: String): String = res.getString(R.string.about_version, version)
     /** `onboarding.step_speakers`: "Speakers". */
