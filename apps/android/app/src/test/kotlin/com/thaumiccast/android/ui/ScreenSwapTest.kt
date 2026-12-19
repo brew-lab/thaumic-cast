@@ -1,37 +1,34 @@
 package com.thaumiccast.android.ui
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenSwapTest {
+    private val steps = (0..100).map { it / 100f }
+
     @Test
-    fun `Settings comes in whole from the end edge while the main screen moves a little toward the start`() {
+    fun `each screen slides one shift on the axis, Settings in from the end and the main screen toward the start`() {
         assertEquals(0f, mainShift(0f), 1e-6f)
+        assertEquals(-1f, mainShift(1f), 1e-6f)
         assertEquals(1f, settingsShift(0f), 1e-6f)
-        assertEquals(-SWAP_PARALLAX, mainShift(1f), 1e-6f)
         assertEquals(0f, settingsShift(1f), 1e-6f)
-        assertEquals(-SWAP_PARALLAX / 2, mainShift(0.5f), 1e-6f)
-        assertEquals(0.5f, settingsShift(0.5f), 1e-6f)
+        assertEquals(-0.5f, mainShift(0.5f), 1e-6f)
     }
 
     @Test
-    fun `only the main screen is composed at rest on it, and only Settings at rest on Settings`() {
-        assertTrue(mainComposed(0f))
-        assertFalse(settingsComposed(0f, open = false))
-        assertFalse(mainComposed(1f))
-        assertTrue(settingsComposed(1f, open = true))
+    fun `the screens fade through, so the two never show at once`() {
+        assertEquals(1f, mainShown(0f), 0f)
+        assertEquals(0f, mainShown(SWAP_THROUGH), 0f)
+        assertEquals(0f, settingsShown(SWAP_THROUGH), 0f)
+        assertEquals(1f, settingsShown(1f), 0f)
+        for (p in steps) assertTrue("at $p", mainShown(p) == 0f || settingsShown(p) == 0f)
     }
 
     @Test
-    fun `both are composed while the swap runs, and Settings from the moment it is opened`() {
-        assertTrue(settingsComposed(0f, open = true))
-        for (p in listOf(0.01f, 0.5f, 0.99f)) {
-            assertTrue(mainComposed(p))
-            assertTrue(settingsComposed(p, open = true))
-            // Closing, or a back gesture let go: Settings stays until it has gone.
-            assertTrue(settingsComposed(p, open = false))
-        }
+    fun `a back gesture moves the swap most at its start and ends where it began`() {
+        assertEquals(0f, backEasing.transform(0f), 1e-4f)
+        assertEquals(1f, backEasing.transform(1f), 1e-4f)
+        assertTrue(backEasing.transform(0.2f) > 0.4f)
     }
 }

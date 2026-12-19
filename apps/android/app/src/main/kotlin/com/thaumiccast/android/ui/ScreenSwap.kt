@@ -1,6 +1,6 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,40 +14,40 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
-import com.thaumiccast.android.ui.theme.DsMotion
+import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.LocalDsColors
 
-/**
- * The swap's timing when it runs by itself (opening, closing, a back gesture let go or given up):
- * `--dur-spatial`, as it moves a whole screen, on `--ease-effects`, with no overshoot.
- */
-internal val swapSpec = tween<Float>(DsMotion.DUR_SPATIAL, easing = DsMotion.easeEffects)
+/** How far each screen slides on the swap's axis (M3 shared axis X, DESIGN.md D5 P-swap). */
+internal val SWAP_SHIFT = 30.dp
 
-/** How far the main screen moves toward the start as Settings covers it: a share of the width. */
-internal const val SWAP_PARALLAX = 0.25f
+/** Where on the swap the screen being left has faded and the one arriving starts (M3 fade through). */
+internal const val SWAP_THROUGH = 0.35f
 
 /**
- * How far the main screen is moved toward the end at [p] of the way to Settings (0 shows it, 1
- * Settings), as a share of the width: it slides [SWAP_PARALLAX] of it toward the start, staying
- * whole, so the back gesture's peek shows it clearly (the slide with parallax Android uses
- * between activities).
+ * The back gesture's progress as the swap's: decelerated, so the screen moves most at the start
+ * of the drag and the fade through lands near M3's back threshold.
  */
-internal fun mainShift(p: Float): Float = -SWAP_PARALLAX * p
+internal val backEasing = CubicBezierEasing(0f, 0f, 0f, 1f)
 
-/** How far Settings is moved toward the end at [p] of the way to it: in from the end edge, over the main screen. */
+/** How far the main screen is moved toward the end at [p] of the way to Settings (0 shows it, 1 Settings), in [SWAP_SHIFT]s. */
+internal fun mainShift(p: Float): Float = -p
+
+/** The main screen's opacity at [p]: it fades over the first [SWAP_THROUGH]. */
+internal fun mainShown(p: Float): Float = 1 - window(p, 0f, SWAP_THROUGH)
+
+/** How far Settings is moved toward the end at [p], in [SWAP_SHIFT]s: it comes in from the end. */
 internal fun settingsShift(p: Float): Float = 1 - p
 
-/** Whether the main screen is composed at [p]: until Settings covers it. */
-internal fun mainComposed(p: Float): Boolean = p < 1f
-
-/** Whether Settings is composed at [p] while it is [open] or not: from when it is opened until it has gone. */
-internal fun settingsComposed(p: Float, open: Boolean): Boolean = open || p > 0f
+/** Settings' opacity at [p]: it fades in after [SWAP_THROUGH]. */
+internal fun settingsShown(p: Float): Float = window(p, SWAP_THROUGH, 1f)
 
 /**
- * The main screen and Settings, [progress] of the way from one to the other ([mainShift],
- * [settingsShift]); each is composed only while it shows ([mainComposed], [settingsComposed]), so
- * both are only during the swap. [progress] is read in the draw only, so a frame of the swap
- * recomposes nothing. In right-to-left, the end edge is the left, so it all mirrors.
+ * The main screen and Settings, [progress] of the way from one to the other, as M3's shared axis
+ * X: each slides [SWAP_SHIFT] on the axis, the one being left fading over the first
+ * [SWAP_THROUGH] and the one arriving after, so the two never show at once. Both stay composed,
+ * so neither is built mid-swap and coming back replays nothing; the covered one is not drawn.
+ * [settings] is null until it is first composed. [progress] is read in the draw only, so a frame
+ * of the swap recomposes nothing. In right-to-left, the end edge is the left, so it all mirrors.
  *
  * The screen being left ([open] says which) is out of the accessibility tree and takes no touch
  * from the start of the swap, and the one arriving says its arrival notices ([LocalOnScreen])
@@ -58,27 +58,30 @@ internal fun settingsComposed(p: Float, open: Boolean): Boolean = open || p > 0f
 internal fun ScreenSwap(
     progress: () -> Float,
     open: Boolean,
-    main: (@Composable () -> Unit)?,
+    main: @Composable () -> Unit,
     settings: (@Composable () -> Unit)?,
     arrived: Boolean,
 ) {
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     Box(Modifier.fillMaxSize().background(LocalDsColors.current.ground)) {
-        main?.let { Posed(towardEnd, { mainShift(progress()) }, shown = !open, settled = arrived && !open, it) }
-        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, shown = open, settled = arrived && open, it) }
+        Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, settled = arrived && !open, main)
+        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, settled = arrived && open, it) }
     }
 }
 
 /**
- * One screen of the swap, [shift] of the width toward the end, in the accessibility tree and
- * touchable while [shown].
+ * One screen of the swap, [shift] [SWAP_SHIFT]s toward the end at the opacity [alpha], in the
+ * accessibility tree and touchable while [shown].
  */
 @Composable
-private fun Posed(towardEnd: Float, shift: () -> Float, shown: Boolean, settled: Boolean, content: @Composable () -> Unit) {
+private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, shown: Boolean, settled: Boolean, content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { translationX = shift() * size.width * towardEnd }
+            .graphicsLayer {
+                translationX = shift() * SWAP_SHIFT.toPx() * towardEnd
+                this.alpha = alpha()
+            }
             // Inside the layer, so only where the screen is drawn takes the touch.
             .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) { swallowTouches() }),
     ) {
