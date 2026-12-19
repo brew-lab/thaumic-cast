@@ -7,18 +7,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.util.lerp
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.ui.theme.DsMotion
@@ -129,8 +131,8 @@ internal class CastChange(live: Boolean) {
     private val spring = Animatable(if (live) 1f else 0f, PROGRESS_THRESHOLD)
     val turn = CastTurn(live)
 
-    /** Live, or going to it. */
-    var live = live
+    /** Live, or going to it: state, so every reader in a composition hears it flip. */
+    var live by mutableStateOf(live)
         private set
     internal var still: CastStill? = null
     internal var pending = false
@@ -180,18 +182,22 @@ internal fun rememberCastChange(live: Boolean): CastChange {
  * there, mid-press and all. The Card's height is between the two faces' at the change's
  * progress, and each face fades in its window of it, clipped by the Card ([CastChange]). The face
  * not being gone to is out of the accessibility tree and takes no touch from the change's first
- * frame, and its notices say nothing ([LocalOnScreen]); at rest it is not placed, so it is not
- * drawn. The picker stays composed under the live card, so coming back to it replays nothing.
+ * frame, and its notices say nothing ([LocalOnScreen]); once it has faded it is not placed, so it
+ * is not drawn, hit or focused, and at rest its loops hold ([LocalCovered]). The face gone to
+ * takes no touch until it shows. The picker stays composed under the live card, so coming back
+ * to it replays nothing.
  */
 @Composable
 internal fun CardFaces(change: CastChange, idle: @Composable () -> Unit, live: (@Composable () -> Unit)?) {
     val onScreen = LocalOnScreen.current
+    val covered = LocalCovered.current
+    val atRest by remember(change) { derivedStateOf { change.p() == if (change.live) 1f else 0f } }
     // The Card's padding, which a focus ring or the bevel may reach into.
     val bleed = DsSpace.s5
     Layout(
         content = {
-            key(IDLE) { Face(IDLE, shown = !change.live, onScreen, { change.idle() }, idle) }
-            live?.let { key(LIVE) { Face(LIVE, shown = change.live, onScreen, { change.live() }, it) } }
+            key(IDLE) { Face(IDLE, shown = !change.live, onScreen, covered || (change.live && atRest), { change.idle() }, idle) }
+            live?.let { key(LIVE) { Face(LIVE, shown = change.live, onScreen, covered || (!change.live && atRest), { change.live() }, it) } }
         },
         modifier = Modifier.drawWithContent {
             val b = bleed.toPx()
@@ -202,25 +208,25 @@ internal fun CardFaces(change: CastChange, idle: @Composable () -> Unit, live: (
         val loose = constraints.copy(minHeight = 0)
         val picker = measurables.first { it.layoutId == IDLE }.measure(loose)
         val card = measurables.firstOrNull { it.layoutId == LIVE }?.measure(loose)
-        val p = change.p()
-        val height = cardHeight(picker.height, card?.height ?: picker.height, p).coerceIn(constraints.minHeight, constraints.maxHeight)
+        val height = cardHeight(picker.height, card?.height ?: picker.height, change.p()).coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(constraints.maxWidth, height) {
-            if (!change.live || p < 1f) picker.place(0, 0)
-            if (card != null && (change.live || p > 0f)) card.place(0, 0)
+            picker.place(0, 0)
+            card?.place(0, 0)
         }
     }
 }
 
-/** One face of the Card: [shown] (the one gone to) or not, at the opacity [alpha]. */
+/** One face of the Card: [shown] (the one gone to) or not, at the opacity [alpha] ([placedWhile], [seenOnly]). */
 @Composable
-private fun Face(id: String, shown: Boolean, onScreen: Boolean, alpha: () -> Float, content: @Composable () -> Unit) {
+private fun Face(id: String, shown: Boolean, onScreen: Boolean, covered: Boolean, alpha: () -> Float, content: @Composable () -> Unit) {
     Box(
         Modifier
             .layoutId(id)
+            .placedWhile(shown, alpha)
             .graphicsLayer { this.alpha = alpha() }
-            .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) { swallowTouches() }),
+            .seenOnly(shown, alpha),
     ) {
-        CompositionLocalProvider(LocalOnScreen provides (onScreen && shown), content = content)
+        CompositionLocalProvider(LocalOnScreen provides (onScreen && shown), LocalCovered provides covered, content = content)
     }
 }
 

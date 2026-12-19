@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
+import android.os.MessageQueue
 import android.provider.Settings as SystemSettings
 import android.view.MotionEvent
 import androidx.activity.BackEventCompat
@@ -53,6 +55,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 /**
@@ -159,7 +163,7 @@ class MainActivity : ComponentActivity() {
                         override fun stop() {
                             // The screen hears the cast has ended in this tap's snapshot, so the
                             // change starts on the next frame; the service then lets the capture go.
-                            CastState.ended(null, emptyList())
+                            CastState.stopped()
                             chosen = RoomChoice.get(this@MainActivity).map { it.id }
                             startService(CaptureService.stopIntent(this@MainActivity, "app"))
                         }
@@ -282,7 +286,8 @@ class MainActivity : ComponentActivity() {
                             if (it.swipeEdge != BackEventCompat.EDGE_NONE) swipe = true
                             val at = from * (1f - backEasing.transform(it.progress))
                             speed.addDataPoint(it.frameTimeMillis, at)
-                            if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(at)
+                            // Direct manipulation: it follows the finger even with animations removed.
+                            swap.snapTo(at)
                         }
                         MotionTrace.release("settings-back", "commit", kind())
                         backed[0] = moved
@@ -293,19 +298,23 @@ class MainActivity : ComponentActivity() {
                         val velocity = if (moved) speed.calculateVelocity() else 0f
                         // Unless Settings was closed meanwhile (a new intent), which takes the swap home.
                         scope.launch {
-                            if (settingsOpen) {
-                                swap.animateTo(1f, dsSpring(DsMotion.SPRING_FAST), initialVelocity = velocity)
+                            when {
+                                !settingsOpen -> {}
+                                ValueAnimator.areAnimatorsEnabled() -> swap.animateTo(1f, dsSpring(DsMotion.SPRING_FAST), initialVelocity = velocity)
+                                else -> swap.snapTo(1f)
                             }
                             MotionTrace.end("settings-back", "cancel", traced)
                         }
                         throw e
                     }
                 }
-                // Settings is composed once the first frame is up, so opening it builds nothing;
-                // after that both screens stay composed.
+                // Settings is composed once the first frame is up and the main thread is idle, so
+                // opening it builds nothing and launch's frames are not slowed; after that both
+                // screens stay composed.
                 var settingsComposed by remember { mutableStateOf(settingsOpen) }
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
+                    awaitIdle()
                     settingsComposed = true
                 }
                 val settled by remember { derivedStateOf { swap.value == if (settingsOpen) 1f else 0f } }
@@ -439,3 +448,14 @@ internal const val TRACE_WINDOW_MS = DsMotion.DUR_CHANGE + 200L
  * it (MotionTrace): the start includes the rooms' own start, so it can take seconds.
  */
 internal const val CONSENT_ANCHOR_MS = 60_000L
+
+/** Waits until the main thread's queue next runs dry, so work after it lands between frames. */
+private suspend fun awaitIdle() = suspendCancellableCoroutine { done ->
+    val queue = Looper.myQueue()
+    val idle = MessageQueue.IdleHandler {
+        done.resume(Unit)
+        false
+    }
+    queue.addIdleHandler(idle)
+    done.invokeOnCancellation { queue.removeIdleHandler(idle) }
+}

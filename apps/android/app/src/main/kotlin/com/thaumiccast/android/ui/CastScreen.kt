@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,14 +209,23 @@ fun CastScreen(
     val traced = remember { booleanArrayOf(playing) }
     val announcements = LocalAnnouncements.current
     val stopFocus = remember { FocusRequester() }
+    val onScreen by rememberUpdatedState(LocalOnScreen.current)
+    // An auto-stop's Toast says the cast ended, with why, so the change says nothing more.
+    val toastSays by rememberUpdatedState(ended?.let(::endsInToast) == true)
     LaunchedEffect(playing) {
         if (playing == traced[0]) return@LaunchedEffect
         traced[0] = playing
         if (MotionTrace.ENABLED) launch { traceChange(playing) }
-        // Once the change has all but arrived: focus to Stop, and the change said once.
+        // Once the change has all but arrived: focus to Stop, and the change said once, on a
+        // screen that is on screen.
         snapshotFlow { if (playing) change.p() >= CHANGE_SAID_AT else change.p() <= 1 - CHANGE_SAID_AT }.first { it }
-        if (playing) runCatching { stopFocus.requestFocus() }
-        announcements.say(if (playing) "${words.casting}: $liveNamed" else words.castEnded(name = liveNamed), urgent = false)
+        if (!onScreen) return@LaunchedEffect
+        if (playing) {
+            runCatching { stopFocus.requestFocus() }
+            announcements.say("${words.casting}: $liveNamed", urgent = false)
+        } else if (!toastSays) {
+            announcements.say(words.castEnded(name = liveNamed), urgent = false)
+        }
     }
     Page(
         words.targetSpeaker,
