@@ -42,7 +42,7 @@ import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
-import com.thaumiccast.android.ui.theme.animateShape
+import com.thaumiccast.android.ui.theme.pressFeedback
 import com.thaumiccast.android.ui.theme.arrival
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
@@ -131,14 +131,13 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean
 
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
-    val t by animateShape(state)
-    val fill by animateDsColor(mixOklch(c.onSurface, state.layer, Color.Transparent))
     val rowMin = if (hasSub) DsSize.controlMd + DsSpace.s3 else DsSize.controlMd
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = rowMin)
-            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
+            .controlSurface(state, DsShape.radiusControl, DsShape.shapeBevel, { mixOklch(c.onSurface, state.layer, Color.Transparent) }, c.surface, c.focus)
+            .pressFeedback(state, enabled)
             .toggleable(selected, source, indication = null, enabled = enabled, role = Role.Checkbox) { onToggle() }
             .clearAndSetSemantics {
                 contentDescription = spoken
@@ -150,7 +149,7 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s3_5),
     ) {
-        DsCheckbox(selected, state.hovered, t)
+        DsCheckbox(selected, state.hovered, state::morph)
         Row(
             Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,

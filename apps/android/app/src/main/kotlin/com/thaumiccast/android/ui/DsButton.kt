@@ -1,8 +1,7 @@
 package com.thaumiccast.android.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -17,9 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -38,9 +36,9 @@ import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
-import com.thaumiccast.android.ui.theme.animateShape
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
+import com.thaumiccast.android.ui.theme.pressFeedback
 import com.thaumiccast.android.ui.theme.rememberControlState
 
 /** A Button's kind (A-button): which tokens it paints with. */
@@ -170,13 +168,11 @@ fun DsButton(
     val press = { if (!busy) onClick() }
     val source = remember { MutableInteractionSource() }
     val live = rememberControlState(source, ignorePress = busy)
-    val state = if (enabled) live else ControlState(0f, shaped = false, focused = false)
-    val t by animateShape(state)
+    val state = if (enabled) live else ControlState.Rest
     val paint = buttonPaint(kind, danger, status, enabled, c, onInk)
-    val fill by animateDsColor(mixOklch(paint.ink, state.layer, paint.fill))
+    val base = animateDsColor(paint.fill)
     val ink by animateDsColor(paint.ink)
     val leadInk by animateDsColor(paint.lead)
-    val shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t)
     val pad = if (small) DsSpace.s4 else DsSpace.s4 + DsSpace.s3
     // --btn-pad-icon: the padding on the side of a trailing chevron, drawn in towards it.
     val padIcon = if (small) DsSpace.s4 - DsSpace.s1 else pad - DsSpace.s2
@@ -185,15 +181,26 @@ fun DsButton(
         modifier
             .then(if (flush) Modifier.pullStart(pad) else Modifier)
             .heightIn(min = if (small) DsSize.controlSm else DsSize.controlMd)
-            .controlSurface(shape, fill, state.focused, ringGap, c.focus)
-            .then(if (paint.edge.alpha > 0f) Modifier.border(DsShape.lineHair, paint.edge, shape) else Modifier)
+            .controlSurface(
+                state,
+                DsShape.radiusControl,
+                DsShape.shapeBevel,
+                { mixOklch(paint.ink, state.layer, base.value) },
+                ringGap,
+                c.focus,
+                edge = paint.edge,
+            )
+            .pressFeedback(live, enabled)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = press)
             .semantics {
                 if (busy) disabled()
                 expanded?.let { disclosure(it) { press() } }
             }
             // The words that take turns are cut at the Button's own edge, not at their box.
-            .clip(shape)
+            .graphicsLayer {
+                shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, state.morph)
+                clip = true
+            }
             .padding(start = pad, end = if (expanded != null) padIcon else pad),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -209,12 +216,8 @@ fun DsButton(
             }
         }
         expanded?.let { open ->
-            val turn by animateFloatAsState(
-                if (open) 180f else 0f,
-                tween(DsMotion.DUR_EFFECTS, easing = DsMotion.easeEffects),
-                label = "chevron",
-            )
-            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.rotate(turn))
+            val turn = animateFloatAsState(if (open) 180f else 0f, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST), label = "chevron")
+            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.graphicsLayer { rotationZ = turn.value })
         }
     }
 }

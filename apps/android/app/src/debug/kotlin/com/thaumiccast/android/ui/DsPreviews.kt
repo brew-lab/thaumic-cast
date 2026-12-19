@@ -131,10 +131,10 @@ fun BadgePreview() = Surface {
 fun CheckboxDisclosureDividerPreview() = Surface {
     Caption("checkbox: off, hovered, on, focused or pressed (bevel)")
     Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
-        DsCheckbox(checked = false, hovered = false, t = 0f)
-        DsCheckbox(checked = false, hovered = true, t = 0f)
-        DsCheckbox(checked = true, hovered = false, t = 0f)
-        DsCheckbox(checked = true, hovered = false, t = 1f)
+        DsCheckbox(checked = false, hovered = false, t = { 0f })
+        DsCheckbox(checked = false, hovered = true, t = { 0f })
+        DsCheckbox(checked = true, hovered = false, t = { 0f })
+        DsCheckbox(checked = true, hovered = false, t = { 1f })
     }
     Caption("disclosure: shut, then open over a divider")
     DsDisclosure("3 rooms", "Kitchen 30 · Office 44 · Study muted", open = false, onOpen = {}) {}

@@ -25,7 +25,7 @@ import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
-import com.thaumiccast.android.ui.theme.animateShape
+import com.thaumiccast.android.ui.theme.pressFeedback
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
 import com.thaumiccast.android.ui.theme.rememberControlState
@@ -63,14 +63,13 @@ fun DsToggleIconButton(
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val live = rememberControlState(source)
-    val state = if (enabled) live else ControlState(0f, shaped = false, focused = false)
-    val t by animateShape(state)
+    val state = if (enabled) live else ControlState.Rest
     val ink = if (enabled) c.onSurfaceVariant else mixOklch(c.onSurface, DsMotion.DISABLED_INK, Color.Transparent)
-    val fill by animateDsColor(mixOklch(ink, state.layer, Color.Transparent))
     Box(
         modifier
             .size(DsSize.controlSm)
-            .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
+            .controlSurface(state, DsShape.radiusControl, DsShape.shapeBevel, { mixOklch(ink, state.layer, Color.Transparent) }, c.surface, c.focus)
+            .pressFeedback(live, enabled)
             .toggleable(pressed, source, indication = null, enabled = enabled, role = Role.Button) { onPress() }
             .semantics {
                 contentDescription = label
@@ -125,15 +124,14 @@ fun DsIconButton(
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
-    val t by animateShape(state)
     val ink = onInk ?: c.onSurfaceVariant
     val bg = if (kind == IconButtonKind.TONAL) c.containerHigh else Color.Transparent
-    val fill by animateDsColor(mixOklch(ink, state.layer, bg))
     val bevel = if (small) DsShape.shapeBevelShort else DsShape.shapeBevel
     Box(
         modifier
             .size(if (header) DsSize.controlMd else if (small) DsSize.controlXs else DsSize.controlSm)
-            .controlSurface(MorphShape(DsShape.radiusControl, bevel, t), fill, state.focused, ringGap, c.focus)
+            .controlSurface(state, DsShape.radiusControl, bevel, { mixOklch(ink, state.layer, bg) }, ringGap, c.focus)
+            .pressFeedback(state)
             .clickable(source, indication = null, role = Role.Button, onClick = onPress)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

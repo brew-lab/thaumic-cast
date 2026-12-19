@@ -2,6 +2,7 @@ package com.thaumiccast.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,8 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.collapse
@@ -42,7 +43,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
-import com.thaumiccast.android.ui.theme.animateShape
+import com.thaumiccast.android.ui.theme.pressFeedback
 import com.thaumiccast.android.ui.theme.controlSurface
 import com.thaumiccast.android.ui.theme.mixOklch
 import com.thaumiccast.android.ui.theme.rememberControlState
@@ -74,27 +75,22 @@ fun DsDisclosure(
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
-    val t by animateShape(state)
-    val fill by animateDsColor(mixOklch(c.onSurface, state.layer, Color.Transparent))
-    val turn by animateFloatAsState(
-        if (open) 180f else 0f,
-        tween(DsMotion.DUR_CHANGE, easing = DsMotion.easeEffects),
-        label = "chevron",
-    )
+    val turn = animateFloatAsState(if (open) 180f else 0f, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST), label = "chevron")
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier
                 .bleedInline(DsSpace.s3)
                 .fillMaxWidth()
                 .heightIn(min = DsSize.controlMd)
-                .controlSurface(MorphShape(DsShape.radiusControl, DsShape.shapeBevel, t), fill, state.focused, c.surface, c.focus)
+                .controlSurface(state, DsShape.radiusControl, DsShape.shapeBevel, { mixOklch(c.onSurface, state.layer, Color.Transparent) }, c.surface, c.focus)
+                .pressFeedback(state)
                 .clickable(source, indication = null, role = Role.Button) { onOpen(!open) }
                 .semantics { disclosure(open, onOpen) }
                 .padding(horizontal = DsSpace.s3),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
         ) {
-            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconMd, Modifier.rotate(turn))
+            Glyph(DsGlyphs.chevronDown, c.onSurfaceVariant, DsSize.iconMd, Modifier.graphicsLayer { rotationZ = turn.value })
             // The label and the smaller summary share a baseline. Centring each box apart puts
             // them on one line only in fonts whose metrics happen to agree: on a Pixel's system
             // font the summary rode above the label's line.
