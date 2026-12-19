@@ -184,7 +184,7 @@ fun CastScreen(
     MotionTrace.count("screen")
     val traced = remember { booleanArrayOf(playing) }
     LaunchedEffect(playing) {
-        if (playing != traced[0]) {
+        if (MotionTrace.ENABLED && playing != traced[0]) {
             traced[0] = playing
             traceChange(playing)
         }

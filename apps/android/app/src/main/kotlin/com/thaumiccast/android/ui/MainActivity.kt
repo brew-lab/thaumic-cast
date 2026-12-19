@@ -231,14 +231,16 @@ class MainActivity : ComponentActivity() {
                     val to = if (settingsOpen) 1f else 0f
                     // Debug and benchmark builds time it (MotionTrace), unless it is already at
                     // rest (the app starting); after a back gesture let go, it ends that too.
-                    val trace = if (settingsOpen) "settings-open" else "settings-close"
                     val anchor = if (backed[0]) null else "tap"
                     backed[0] = false
-                    val id = if (swap.value == to) 0 else MotionTrace.begin(trace, "from${(swap.value * 100).roundToInt()}", anchor)
-                    val open = settingsOpen
-                    coroutineContext.job.invokeOnCompletion {
-                        if (id != 0) MotionTrace.end(trace, if (it == null) "done" else "cut", id)
-                        if (!open) MotionTrace.end("settings-back", "commit")
+                    if (MotionTrace.ENABLED) {
+                        val trace = if (settingsOpen) "settings-open" else "settings-close"
+                        val id = if (swap.value == to) 0 else MotionTrace.begin(trace, "from${(swap.value * 100).roundToInt()}", anchor)
+                        val open = settingsOpen
+                        coroutineContext.job.invokeOnCompletion {
+                            if (id != 0) MotionTrace.end(trace, if (it == null) "done" else "cut", id)
+                            if (!open) MotionTrace.end("settings-back", "commit")
+                        }
                     }
                     if (ValueAnimator.areAnimatorsEnabled()) swap.animateTo(to, swapSpec) else swap.snapTo(to)
                 }
@@ -338,7 +340,7 @@ class MainActivity : ComponentActivity() {
 
     /** Debug and benchmark builds note each touch, to time what it starts from its input (MotionTrace). */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        MotionTrace.touch(ev)
+        if (MotionTrace.ENABLED) MotionTrace.touch(ev)
         return super.dispatchTouchEvent(ev)
     }
 

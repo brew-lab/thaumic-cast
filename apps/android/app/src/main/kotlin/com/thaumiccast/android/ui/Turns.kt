@@ -115,7 +115,7 @@ internal fun <T : Any> Turns(
             return@LaunchedEffect
         }
         if (words != shown) {
-            traceTurn(words, trace)
+            if (MotionTrace.ENABLED) traceTurn(words, trace)
             val restart = turnRestart(clock.value, leaving != null)
             startWidth = laidOut[0]
             startAt = restart ?: clock.value

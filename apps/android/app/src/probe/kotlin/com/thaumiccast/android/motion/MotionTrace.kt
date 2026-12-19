@@ -27,6 +27,9 @@ import kotlin.math.hypot
  * Main thread only, but for the frame listener.
  */
 object MotionTrace {
+    /** True: debug and benchmark builds time transitions (a release build's no-op is false). */
+    const val ENABLED = true
+
     private const val TAG = "ThaumicMotion"
     private const val SETTLE_MS = 1_000L
     private const val KEEP_NS = 30_000_000_000L

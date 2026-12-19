@@ -6,9 +6,13 @@ import android.view.MotionEvent
 /**
  * The motion probe's no-op: debug and benchmark builds' MotionTrace (src/probe) times
  * transitions with JankStats; a release build measures nothing and carries no JankStats.
+ * Callers guard their own bookkeeping with [ENABLED], which the compiler drops here.
  */
 @Suppress("UNUSED_PARAMETER", "unused")
 object MotionTrace {
+    /** False: a release build times nothing. */
+    const val ENABLED = false
+
     /** Nothing in a release build. */
     fun install(activity: Activity) = Unit
 
