@@ -39,7 +39,7 @@ use crate::utils::now_millis;
 use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionStore,
 };
-use super::regroup::{plan_regroup, OldGroup, RoomRef};
+use super::regroup::{plan_regroup, with_group, OldGroup, RoomRef};
 use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager};
 use super::volume_router::VolumeRouter;
 
@@ -1048,6 +1048,55 @@ impl StreamCoordinator {
             .ok_or(())
     }
 
+    /// `groups`, read from `answered` (`None` for the cache), in which
+    /// `stream_id`'s leader leads no group, put right by the leader's own
+    /// view, with the leader's UUID. The room a leader has just left can go
+    /// on showing it in its group for many seconds (20 s, 2026-12-19) while
+    /// the leader knows it leads its own. Only the leader's group is taken
+    /// from its view: every other room stays as `groups` has it, since the
+    /// leader's view of rooms joining or leaving others can trail too, and
+    /// each room is placed as it reports itself.
+    ///
+    /// # Errors
+    /// The speaker whose view has the leader leading no group: the leader
+    /// itself, or, when it does not answer, the one `groups` came from.
+    async fn as_the_leader_sees_it(
+        &self,
+        stream_id: &str,
+        groups: Vec<ZoneGroup>,
+        answered: Option<String>,
+    ) -> Result<(Vec<ZoneGroup>, Option<String>), String> {
+        let first = answered.unwrap_or_else(|| "the cached grouping".to_string());
+        let leader_ip = self
+            .sessions
+            .all_sessions()
+            .into_iter()
+            .find(|s| s.stream_id == stream_id && s.role == GroupRole::Coordinator)
+            .map(|s| s.speaker_ip)
+            .ok_or_else(|| first.clone())?;
+        if first == leader_ip {
+            return Err(first);
+        }
+        let own = self
+            .sync_group
+            .read_groups_from(&leader_ip)
+            .await
+            .ok_or_else(|| first.clone())?;
+        let Ok(Some(uuid)) = self.cast_coordinator_uuid(stream_id, &own) else {
+            return Err(leader_ip);
+        };
+        let led = own
+            .into_iter()
+            .find(|g| g.coordinator_uuid == uuid)
+            .ok_or_else(|| leader_ip.clone())?;
+        let merged = with_group(groups, led).ok_or_else(|| first.clone())?;
+        log::info!(
+            "[Regroup] {first} has the leader of stream {stream_id} in another group; \
+             {leader_ip} reports it leads its own, so the cast goes by that"
+        );
+        Ok((merged, Some(uuid)))
+    }
+
     /// Sets where the household's grouping is read fresh before a regroup.
     pub fn set_topology_source(&mut self, topology: Arc<dyn crate::sonos::traits::SonosTopology>) {
         self.sync_group.set_topology_source(topology);
@@ -1126,8 +1175,8 @@ impl StreamCoordinator {
         self.sync_group.hand_on_taken(stream_id, room_ips).await;
         // A plan made from a stale cache could tell a room that now leads
         // others to join, so with no fresh grouping nothing moves.
-        let groups = match self.sync_group.read_groups(room_ips).await {
-            Ok(groups) => groups,
+        let (groups, answered) = match self.sync_group.read_groups_answered(room_ips).await {
+            Ok(read) => read,
             Err(unread) => {
                 log::warn!("[Regroup] No speaker reported the grouping; not casting {stream_id}");
                 let error = match unread {
@@ -1142,13 +1191,27 @@ impl StreamCoordinator {
         };
         // A running cast whose coordinator no longer leads a group has been
         // regrouped by someone else: nothing joins it, and no second
-        // coordinator is made for the stream.
-        let Ok(cast) = self.cast_coordinator_uuid(stream_id, &groups) else {
-            log::warn!("[Regroup] The coordinator of stream {stream_id} leads no group");
-            return rooms
-                .iter()
-                .map(|uuid| failed(&named(uuid), "The cast's group has changed"))
-                .collect();
+        // coordinator is made for the stream. A room asked first can still
+        // show a leader that has just left its group in it, so the leader's
+        // own view decides.
+        let (groups, cast) = match self.cast_coordinator_uuid(stream_id, &groups) {
+            Ok(cast) => (groups, cast),
+            Err(()) => match self
+                .as_the_leader_sees_it(stream_id, groups, answered)
+                .await
+            {
+                Ok(read) => read,
+                Err(by) => {
+                    log::warn!(
+                        "[Regroup] The coordinator of stream {stream_id} leads no group, as {by} \
+                         reports it"
+                    );
+                    return rooms
+                        .iter()
+                        .map(|uuid| failed(&named(uuid), "The cast's group has changed"))
+                        .collect();
+                }
+            },
         };
         let plan = match plan_regroup(rooms, &groups, cast.as_deref()) {
             Ok(plan) => plan,
