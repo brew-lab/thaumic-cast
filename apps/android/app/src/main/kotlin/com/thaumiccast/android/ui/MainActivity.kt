@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
 import android.view.MotionEvent
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
@@ -228,15 +229,15 @@ class MainActivity : ComponentActivity() {
                 val backed = remember { booleanArrayOf(false) }
                 LaunchedEffect(settingsOpen) {
                     val to = if (settingsOpen) 1f else 0f
-                    // Debug and benchmark builds time it (MotionTrace); after a back gesture let go,
-                    // it ends that too.
+                    // Debug and benchmark builds time it (MotionTrace), unless it is already at
+                    // rest (the app starting); after a back gesture let go, it ends that too.
                     val trace = if (settingsOpen) "settings-open" else "settings-close"
                     val anchor = if (backed[0]) null else "tap"
                     backed[0] = false
-                    val id = MotionTrace.begin(trace, "from${(swap.value * 100).roundToInt()}", anchor)
+                    val id = if (swap.value == to) 0 else MotionTrace.begin(trace, "from${(swap.value * 100).roundToInt()}", anchor)
                     val open = settingsOpen
                     coroutineContext.job.invokeOnCompletion {
-                        MotionTrace.end(trace, if (it == null) "done" else "cut", id)
+                        if (id != 0) MotionTrace.end(trace, if (it == null) "done" else "cut", id)
                         if (!open) MotionTrace.end("settings-back", "commit")
                     }
                     if (ValueAnimator.areAnimatorsEnabled()) swap.animateTo(to, swapSpec) else swap.snapTo(to)
@@ -246,23 +247,28 @@ class MainActivity : ComponentActivity() {
                 PredictiveBackHandler(enabled = settingsOpen) { gesture ->
                     // From where Settings is, so a swipe while it still slides in does not jump.
                     val from = swap.value
-                    MotionTrace.begin("settings-back")
+                    val traced = MotionTrace.begin("settings-back")
+                    // Three-button navigation's Back comes with no edge, or before Android 16 with
+                    // no events at all: debug and benchmark builds log it apart from a swipe.
+                    var swipe = false
+                    val kind = { if (swipe) "swipe" else "button" }
                     try {
                         var first = true
                         gesture.collect {
                             if (first) MotionTrace.mark("settings-back", "first")
                             first = false
+                            if (it.swipeEdge != BackEventCompat.EDGE_NONE) swipe = true
                             if (ValueAnimator.areAnimatorsEnabled()) swap.snapTo(from * (1f - it.progress))
                         }
-                        MotionTrace.mark("settings-back", "release")
+                        MotionTrace.release("settings-back", "commit", kind())
                         backed[0] = true
                         settingsOpen = false
                     } catch (e: CancellationException) {
-                        MotionTrace.mark("settings-back", "release")
+                        MotionTrace.release("settings-back", "cancel", kind())
                         // Unless Settings was closed meanwhile (a new intent), which takes the swap home.
                         scope.launch {
                             if (settingsOpen) swap.animateTo(1f, swapSpec)
-                            MotionTrace.end("settings-back", "cancel")
+                            MotionTrace.end("settings-back", "cancel", traced)
                         }
                         throw e
                     }
