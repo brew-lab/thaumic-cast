@@ -129,7 +129,7 @@
   "error.page_not_found": "There is no page here",
   "error.go_home": "Back to Rooms",
   "engine_floor.title": "This window needs a newer engine",
-  "engine_floor.body_macos": "Thaumic Cast draws its window with Safari's engine, and this Mac's is older than Safari 16.4. Open Software Update, install what it lists under More info (Safari, and any macOS update Safari needs first), then open Thaumic Cast again.",
+  "engine_floor.body_macos": "Thaumic Cast draws its window with Safari's engine, and this Mac's is older than Safari 16.4. Install the macOS and Safari updates Software Update offers, then open Thaumic Cast again.",
   "engine_floor.body_windows": "Thaumic Cast draws its window with Microsoft Edge WebView2, and this one is too old for it. Update WebView2, then open Thaumic Cast again.",
   "engine_floor.body_linux": "Thaumic Cast draws its window with WebKitGTK, and this one is too old for it. Update WebKitGTK through your package manager, then open Thaumic Cast again.",
 
