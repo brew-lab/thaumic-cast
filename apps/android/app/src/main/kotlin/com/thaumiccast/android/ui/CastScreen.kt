@@ -271,8 +271,8 @@ private class LiveInputs(val cast: CastState, val levels: CastLevels, val expand
 private class HeldFaces(var live: LiveInputs, var barView: CastView)
 
 /**
- * The main screen's title (DESIGN.md D5): [idle] ("Cast to") over the picker, and [liveWords]
- * ("Casting") in the live gradient once a room plays, each in its window of the cast [change],
+ * The main screen's title (DESIGN.md P-cast-change): [idle] ("Cast to") over the picker, and
+ * [liveWords] ("Casting") in the live gradient once a room plays, each in its window of the cast [change],
  * so they take turns with the card: the idle words rise away as they fade and the live ones come
  * up from `--space-1` below, and back down the same way as the cast stops. The live words are
  * composed only while they may show ([live]), so the gradient's drift runs only then.

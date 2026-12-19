@@ -348,22 +348,22 @@ ${steps.join('\n')}
 }
 
 /**
- * The springs Android moves by, critically damped (`DAMPING`), as stiffnesses: Android's own
- * until DESIGN.md D1 brings them into the token table, which the web would ignore. The times
+ * The springs Android moves by, critically damped (`DAMPING`), as stiffnesses (DESIGN.md
+ * T-motion, §11 call 108): Android's own, as the web keeps its tweens. The times
  * are a critically damped step's, at 95% of the way and settled: within 1% of the way, or
  * within 0.4% (`PROGRESS_THRESHOLD`) for a progress, as the swap and the cast change run.
  */
-const SPRINGS = `    /** Every spring's damping ratio: 1, so nothing overshoots (Android, awaiting DESIGN.md D1). */
+const SPRINGS = `    /** Every spring's damping ratio but the Switch thumb's: 1, so nothing overshoots (DESIGN.md T-motion). */
     const val DAMPING = 1f
-    /** A press's layer: 95% at 77 ms, settled about 110 ms (Android, awaiting D1). */
+    /** A press's layer: 95% at 77 ms, settled about 110 ms. */
     const val SPRING_PRESS = 3800f
-    /** The bevel morph and a gesture given up: 95% at 127 ms, settled about 180 ms, 205 ms to 0.4% (Android, awaiting D1). */
+    /** The bevel morph and a gesture given up: 95% at 127 ms, settled about 180 ms, 205 ms to 0.4%. */
     const val SPRING_FAST = 1400f
-    /** A Button's change of state and the swap to Settings: 95% at 180 ms, settled to 0.4% about 290 ms (Android, awaiting D1). */
+    /** A Button's change of state and the swap to Settings: 95% at 180 ms, settled to 0.4% about 290 ms. */
     const val SPRING_SPATIAL = 700f
-    /** A cast starting or stopping: 95% at 237 ms, settled to 0.4% about 385 ms (Android, awaiting D1). */
+    /** A cast starting or stopping: 95% at 237 ms, settled to 0.4% about 385 ms. */
     const val SPRING_CHANGE = 400f
-    /** Colour changes: 95% at 119 ms, settled about 165 ms (Android, awaiting D1). */
+    /** Colour changes: 95% at 119 ms, settled about 165 ms. */
     const val SPRING_EFFECTS = 1600f`;
 
 /**

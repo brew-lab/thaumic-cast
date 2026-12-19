@@ -160,7 +160,7 @@ private class TurnPlan<T : Any>(var to: T) {
 
 /**
  * Words that take turns when they change (DESIGN.md A-button "Changing state", §11 call 75), on
- * one progress, a `SPRING_SPATIAL` spring (D3): the words being left fade out with a `--space-1`
+ * one progress, a `SPRING_SPATIAL` spring (§11 call 108): the words being left fade out with a `--space-1`
  * rise by [TURN_OUT_END] of it, held where they were at [alignment], out of the flow and the
  * accessibility tree; the new ones fade in from `--space-1` below from [TURN_IN_START] to
  * [TURN_IN_END], so the two never show at once. The box takes its inline size from the old words

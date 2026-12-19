@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.LocalDsColors
 
-/** How far each screen slides on the swap's axis (M3 shared axis X, DESIGN.md D5 P-swap). */
+/** How far each screen slides on the swap's axis (M3 shared axis X, DESIGN.md P-swap). */
 internal val SWAP_SHIFT = 30.dp
 
 /** Where on the swap the screen being left has faded and the one arriving starts (M3 fade through). */

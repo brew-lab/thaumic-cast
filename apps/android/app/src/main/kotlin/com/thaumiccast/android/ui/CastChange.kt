@@ -29,7 +29,7 @@ import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
 import kotlinx.coroutines.launch
 
-/** Where on the way to live the picker and "Cast to" have gone, starting (DESIGN.md D5, P-cast-change). */
+/** Where on the way to live the picker and "Cast to" have gone, starting (DESIGN.md P-cast-change). */
 internal const val START_IDLE_OUT = 0.30f
 
 /** Where on the way to live the live card and "Casting" start to arrive, starting. */
@@ -121,7 +121,7 @@ internal class CastStill(val p: Float, val starting: Boolean)
 internal val LocalCastStill = staticCompositionLocalOf<CastStill?> { null }
 
 /**
- * The cast change (DESIGN.md D5, P-cast-change): one progress, 0 idle and 1 live, on a
+ * The cast change (DESIGN.md P-cast-change): one progress, 0 idle and 1 live, on a
  * `SPRING_CHANGE` spring, that the card's height, the faces, the title and the CastBar all read,
  * so they start and end together. A change that turns back retargets the spring from where it is,
  * velocity and all; with Android's animations removed it is instant.
