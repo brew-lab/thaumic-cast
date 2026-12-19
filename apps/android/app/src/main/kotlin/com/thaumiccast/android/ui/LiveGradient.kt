@@ -64,10 +64,11 @@ internal fun driftShift(elapsed: Long): Float {
 
 /**
  * The live gradient's hue drift, as a State only a draw should read, so a frame redraws the
- * gradient without recomposing anything. It runs only while the app is started, and resumes
- * where it paused. With Android's animations removed it holds at 0, as the web's drift holds
- * under `prefers-reduced-motion`; that is checked each time the app starts, since the setting
- * is changed outside it. Previews hold the same still frame.
+ * gradient without recomposing anything. It runs only while the app is started and its screen
+ * is not covered ([LocalCovered]), and resumes where it paused. With Android's animations
+ * removed it holds at 0, as the web's drift holds under `prefers-reduced-motion`; that is
+ * checked each time the app starts, since the setting is changed outside it. Previews hold the
+ * same still frame.
  */
 @Composable
 internal fun rememberDrift(): State<Float> {
@@ -75,8 +76,10 @@ internal fun rememberDrift(): State<Float> {
     val shift = remember { mutableFloatStateOf(if (still) 0f else driftShift(0)) }
     if (!LocalInspectionMode.current) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
-        LaunchedEffect(lifecycle) {
-            var elapsed = 0L
+        val covered = LocalCovered.current
+        val elapsed = remember { longArrayOf(0L) }
+        LaunchedEffect(lifecycle, covered) {
+            if (covered) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 if (!ValueAnimator.areAnimatorsEnabled()) {
                     shift.floatValue = 0f
@@ -85,9 +88,9 @@ internal fun rememberDrift(): State<Float> {
                 var last = withFrameMillis { it }
                 while (true) {
                     withFrameMillis { now ->
-                        elapsed += now - last
+                        elapsed[0] += now - last
                         last = now
-                        shift.floatValue = driftShift(elapsed)
+                        shift.floatValue = driftShift(elapsed[0])
                     }
                 }
             }

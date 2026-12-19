@@ -51,8 +51,9 @@ internal fun clacksOpen(cell: Int, step: Int, reduced: Boolean): Boolean =
  * step per `--dur-fade-step`, four open, no squash. That is checked every step, so a change in
  * Settings lands on the next one. The walk only runs while the app is started: a composition
  * outlives onStop, and a searching screen can sit in the background for hours, so without the
- * gate it would wake the phone eight times a second to draw nothing. Previews hold the first
- * frame. It has no semantics: it is always shown with words, which say what is busy.
+ * gate it would wake the phone eight times a second to draw nothing; for the same reason it
+ * holds while its screen or face is covered ([LocalCovered]). Previews hold the first frame. It
+ * has no semantics: it is always shown with words, which say what is busy.
  */
 @Composable
 internal fun Clacks(small: Boolean, color: Color, modifier: Modifier = Modifier) {
@@ -60,7 +61,9 @@ internal fun Clacks(small: Boolean, color: Color, modifier: Modifier = Modifier)
     var reduced by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
     if (!LocalInspectionMode.current) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
-        LaunchedEffect(lifecycle) {
+        val covered = LocalCovered.current
+        LaunchedEffect(lifecycle, covered) {
+            if (covered) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     reduced = !ValueAnimator.areAnimatorsEnabled()

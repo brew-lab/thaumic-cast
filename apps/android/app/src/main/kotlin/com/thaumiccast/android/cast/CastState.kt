@@ -192,6 +192,14 @@ data class CastState(
         }
 
         /**
+         * The screen's Stop: the cast has ended, if it is still live, so an end the service has
+         * just published with a problem keeps its problem for the screen to say.
+         */
+        fun stopped() {
+            current.update { if (it.live) CastState() else it }
+        }
+
+        /**
          * The cast ended, because of [problem] or (null) because it was stopped. [rooms], the
          * rooms that stopped playing it, are kept only with a problem, for the screen to name.
          */

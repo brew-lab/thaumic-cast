@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -45,14 +47,16 @@ internal fun settingsShown(p: Float): Float = window(p, SWAP_THROUGH, 1f)
  * The main screen and Settings, [progress] of the way from one to the other, as M3's shared axis
  * X: each slides [SWAP_SHIFT] on the axis, the one being left fading over the first
  * [SWAP_THROUGH] and the one arriving after, so the two never show at once. Both stay composed,
- * so neither is built mid-swap and coming back replays nothing; the covered one is not drawn.
- * [settings] is null until it is first composed. [progress] is read in the draw only, so a frame
- * of the swap recomposes nothing. In right-to-left, the end edge is the left, so it all mirrors.
+ * so neither is built mid-swap and coming back replays nothing. [settings] is null until it is
+ * first composed. [progress] is read in placement and draw only, so a frame of the swap
+ * recomposes nothing. In right-to-left, the end edge is the left, so it all mirrors.
  *
  * The screen being left ([open] says which) is out of the accessibility tree and takes no touch
- * from the start of the swap, and the one arriving says its arrival notices ([LocalOnScreen])
- * only once it has [arrived], come to rest, so a back gesture given up, which shows the main screen for a moment,
- * says nothing, and Settings, which stayed, says nothing again.
+ * from the start of the swap, and once it has faded it is not placed, so it is not drawn, hit or
+ * focused. The one arriving says its arrival notices ([LocalOnScreen]) only once it has
+ * [arrived], come to rest, so a back gesture given up, which shows the main screen for a moment,
+ * says nothing, and Settings, which stayed, says nothing again. The one covered at rest holds
+ * its ambient loops ([LocalCovered]).
  */
 @Composable
 internal fun ScreenSwap(
@@ -64,34 +68,66 @@ internal fun ScreenSwap(
 ) {
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     Box(Modifier.fillMaxSize().background(LocalDsColors.current.ground)) {
-        Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, settled = arrived && !open, main)
-        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, settled = arrived && open, it) }
+        Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, main)
+        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, it) }
     }
 }
 
 /**
  * One screen of the swap, [shift] [SWAP_SHIFT]s toward the end at the opacity [alpha], in the
- * accessibility tree and touchable while [shown].
+ * accessibility tree while [shown] ([seenOnly]).
  */
 @Composable
-private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, shown: Boolean, settled: Boolean, content: @Composable () -> Unit) {
+private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, shown: Boolean, arrived: Boolean, content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
+            .placedWhile(shown, alpha)
             .graphicsLayer {
                 translationX = shift() * SWAP_SHIFT.toPx() * towardEnd
                 this.alpha = alpha()
             }
             // Inside the layer, so only where the screen is drawn takes the touch.
-            .then(if (shown) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) { swallowTouches() }),
+            .seenOnly(shown, alpha),
     ) {
-        CompositionLocalProvider(LocalOnScreen provides settled, content = content)
+        CompositionLocalProvider(
+            LocalOnScreen provides (arrived && shown),
+            LocalCovered provides (arrived && !shown),
+            content = content,
+        )
     }
 }
 
-/** Takes every touch before what is inside sees it. */
-internal suspend fun PointerInputScope.swallowTouches() {
+/**
+ * Whether the screen around is covered by another at rest ([ScreenSwap]), or is a face of the
+ * Card that is not shown ([CardFaces]): its ambient loops (the live gradient's drift, the
+ * Clacks) hold where they are, so a screen no one sees asks for no frames.
+ */
+internal val LocalCovered = compositionLocalOf { false }
+
+/**
+ * Places the content only while it is [shown] or still seen ([alpha] above 0), so once one
+ * that leaves has faded it is not drawn, hit or focused. [alpha] is read in placement only.
+ */
+internal fun Modifier.placedWhile(shown: Boolean, alpha: () -> Float): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) { if (shown || alpha() > 0f) placeable.place(0, 0) }
+}
+
+/**
+ * Out of the accessibility tree unless [shown], and taking every touch before the content sees
+ * it unless it is shown and seen ([alpha] above 0), so neither the side leaving nor one not yet
+ * visible can be pressed.
+ */
+internal fun Modifier.seenOnly(shown: Boolean, alpha: () -> Float): Modifier =
+    (if (shown) this else clearAndSetSemantics { }).pointerInput(shown) { swallowTouches { !shown || alpha() <= 0f } }
+
+/** Takes every touch before what is inside sees it, while [take] says so. */
+internal suspend fun PointerInputScope.swallowTouches(take: () -> Boolean) {
     awaitPointerEventScope {
-        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (take()) event.changes.forEach { it.consume() }
+        }
     }
 }
