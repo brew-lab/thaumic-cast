@@ -452,14 +452,24 @@ fn follow_moving_anchors(rejoins: Vec<Rejoin>, leaving: &[Leaving]) -> Vec<Rejoi
         .collect()
 }
 
-/// `groups` with `led` in place of what they say of its rooms: each of
-/// `led`'s members is taken out of the group `groups` has it in, and `led`
-/// is added whole. For a grouping read from one speaker, put right by
-/// another that knows its own group better (see
-/// `StreamCoordinator::start_rooms`). `None` when `groups` has one of
-/// `led`'s members leading other rooms: the two disagree too far to be put
-/// together.
-pub(crate) fn with_group(groups: Vec<ZoneGroup>, led: ZoneGroup) -> Option<Vec<ZoneGroup>> {
+/// `groups` with the leader of `led` placed as `led` reports it: for a
+/// grouping read from one speaker, put right by the leader, which knows
+/// better that it leads (see `StreamCoordinator::start_rooms`). Of `led`'s
+/// other members, only those `groups` also has with the leader go with it:
+/// the leader's view of rooms joining or leaving it can trail too, and a
+/// room the two disagree on stays where `groups` has it, so one that has
+/// left is still planned to join. `None` when that would take the
+/// coordinator of a group of others in `groups` away from them: the two
+/// disagree too far to be put together.
+pub(crate) fn with_group(groups: Vec<ZoneGroup>, mut led: ZoneGroup) -> Option<Vec<ZoneGroup>> {
+    let leader = led.coordinator_uuid.clone();
+    let beside_leader: HashSet<String> = groups
+        .iter()
+        .find(|g| g.members.iter().any(|m| m.uuid == leader))
+        .map(|g| g.members.iter().map(|m| m.uuid.clone()).collect())
+        .unwrap_or_default();
+    led.members
+        .retain(|m| m.uuid == leader || beside_leader.contains(&m.uuid));
     let in_led = |uuid: &str| led.members.iter().any(|m| m.uuid == uuid);
     let mut merged = Vec::with_capacity(groups.len() + 1);
     for mut group in groups {
@@ -856,17 +866,8 @@ mod tests {
         let stale = household(&[&["Office", "Kitchen"], &["Den"]]);
         let own = household(&[&["Kitchen"], &["Office"], &["Den"]]);
         let merged = with_group(stale, own[0].clone()).expect("merged");
-        let shape: Vec<(String, Vec<String>)> = merged
-            .iter()
-            .map(|g| {
-                (
-                    g.coordinator_uuid.clone(),
-                    g.members.iter().map(|m| m.uuid.clone()).collect(),
-                )
-            })
-            .collect();
         assert_eq!(
-            shape,
+            shape(&merged),
             [
                 ("RINCON_Office".to_string(), ids(&["Office"])),
                 ("RINCON_Den".to_string(), ids(&["Den"])),
@@ -878,10 +879,63 @@ mod tests {
         assert_eq!(joins(&p), [("Office".to_string(), false)]);
     }
 
+    fn shape(groups: &[ZoneGroup]) -> Vec<(String, Vec<String>)> {
+        groups
+            .iter()
+            .map(|g| {
+                (
+                    g.coordinator_uuid.clone(),
+                    g.members.iter().map(|m| m.uuid.clone()).collect(),
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn a_group_whose_room_leads_others_elsewhere_is_not_put_in() {
-        let stale = household(&[&["Office", "Den"], &["Kitchen"]]);
+        let stale = household(&[&["Office", "Kitchen", "Den"]]);
         let own = household(&[&["Kitchen", "Office"], &["Den"]]);
         assert!(with_group(stale, own[0].clone()).is_none());
+    }
+
+    #[test]
+    fn a_room_the_leader_still_shows_with_it_but_that_stands_alone_is_planned_to_join() {
+        // Kitchen has just left Den's group, and Office has left Kitchen's,
+        // which Kitchen does not show yet: Office stays where it reports
+        // itself, and joins.
+        let stale = household(&[&["Den", "Kitchen"], &["Office"]]);
+        let own = household(&[&["Kitchen", "Office"], &["Den"]]);
+        let merged = with_group(stale, own[0].clone()).expect("merged");
+        assert_eq!(
+            shape(&merged),
+            [
+                ("RINCON_Den".to_string(), ids(&["Den"])),
+                ("RINCON_Office".to_string(), ids(&["Office"])),
+                ("RINCON_Kitchen".to_string(), ids(&["Kitchen"])),
+            ]
+        );
+        let p = plan_regroup(
+            &ids(&["Kitchen", "Office"]),
+            &merged,
+            Some("RINCON_Kitchen"),
+        )
+        .expect("a plan");
+        assert_eq!(p.coordinator.uuid, "RINCON_Kitchen");
+        assert!(p.stay.is_empty(), "{:?}", p.stay);
+        assert_eq!(joins(&p), [("Office".to_string(), false)]);
+    }
+
+    #[test]
+    fn a_member_both_views_have_with_the_leader_stays_with_it() {
+        let stale = household(&[&["Den", "Kitchen", "Office"]]);
+        let own = household(&[&["Kitchen", "Office"], &["Den"]]);
+        let merged = with_group(stale, own[0].clone()).expect("merged");
+        assert_eq!(
+            shape(&merged),
+            [
+                ("RINCON_Den".to_string(), ids(&["Den"])),
+                ("RINCON_Kitchen".to_string(), ids(&["Kitchen", "Office"])),
+            ]
+        );
     }
 }

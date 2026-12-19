@@ -1061,14 +1061,16 @@ impl StreamCoordinator {
     /// `stream_id`'s leader leads no group, put right by the leader's own
     /// view, with the leader's UUID. The room a leader has just left can go
     /// on showing it in its group for many seconds (20 s, 2026-12-19) while
-    /// the leader knows it leads its own. Only the leader's group is taken
-    /// from its view: every other room stays as `groups` has it, since the
-    /// leader's view of rooms joining or leaving others can trail too, and
-    /// each room is placed as it reports itself.
+    /// the leader knows it leads its own. Only that the leader leads, and
+    /// the members both views have with it, are taken from the leader's
+    /// view (see [`with_group`]): its view of rooms joining or leaving it
+    /// can trail too, and every other room is placed as `groups` has it.
     ///
     /// # Errors
-    /// The speaker whose view has the leader leading no group: the leader
-    /// itself, or, when it does not answer, the one `groups` came from.
+    /// Why the cast's group is taken to have changed: the speaker whose view
+    /// has the leader leading no group (the leader itself, or, when it does
+    /// not answer, the one `groups` came from), or the two views disagreeing
+    /// too far to be put together.
     async fn as_the_leader_sees_it(
         &self,
         stream_id: &str,
@@ -1076,29 +1078,35 @@ impl StreamCoordinator {
         answered: Option<String>,
     ) -> Result<(Vec<ZoneGroup>, Option<String>), String> {
         let first = answered.unwrap_or_else(|| "the cached grouping".to_string());
+        let leads_none = |by: &str| format!("it leads no group, as {by} reports it");
         let leader_ip = self
             .sessions
             .all_sessions()
             .into_iter()
             .find(|s| s.stream_id == stream_id && s.role == GroupRole::Coordinator)
             .map(|s| s.speaker_ip)
-            .ok_or_else(|| first.clone())?;
+            .ok_or_else(|| leads_none(&first))?;
         if first == leader_ip {
-            return Err(first);
+            return Err(leads_none(&first));
         }
         let own = self
             .sync_group
             .read_groups_from(&leader_ip)
             .await
-            .ok_or_else(|| first.clone())?;
+            .ok_or_else(|| leads_none(&first))?;
         let Ok(Some(uuid)) = self.cast_coordinator_uuid(stream_id, &own) else {
-            return Err(leader_ip);
+            return Err(leads_none(&leader_ip));
         };
         let led = own
             .into_iter()
             .find(|g| g.coordinator_uuid == uuid)
-            .ok_or_else(|| leader_ip.clone())?;
-        let merged = with_group(groups, led).ok_or_else(|| first.clone())?;
+            .ok_or_else(|| leads_none(&leader_ip))?;
+        let merged = with_group(groups, led).ok_or_else(|| {
+            format!(
+                "{leader_ip} reports it leads its own group, but {first} has one of its rooms \
+                 leading others; not putting the two together"
+            )
+        })?;
         log::info!(
             "[Regroup] {first} has the leader of stream {stream_id} in another group; \
              {leader_ip} reports it leads its own, so the cast goes by that"
@@ -1210,11 +1218,8 @@ impl StreamCoordinator {
                 .await
             {
                 Ok(read) => read,
-                Err(by) => {
-                    log::warn!(
-                        "[Regroup] The coordinator of stream {stream_id} leads no group, as {by} \
-                         reports it"
-                    );
+                Err(why) => {
+                    log::warn!("[Regroup] The coordinator of stream {stream_id}: {why}");
                     return rooms
                         .iter()
                         .map(|uuid| failed(&named(uuid), "The cast's group has changed"))
