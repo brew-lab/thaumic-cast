@@ -2,10 +2,8 @@ package com.thaumiccast.android.ui.theme
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -43,13 +41,11 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.Font
@@ -328,27 +324,6 @@ fun Modifier.pressFeedback(state: ControlState, enabled: Boolean = true): Modifi
     }
 
 private fun lerp(from: Float, to: Float, t: Float): Float = from + (to - from) * t
-
-/**
- * An arrival's progress, 0 to 1 (F-shift, T-motion): what arrives in flow fades in and rises
- * `--space-2` over `--dur-effects`, after [delayMillis], moving nothing around it ([arrival]).
- * A preview draws it arrived.
- */
-@Composable
-fun rememberArrival(delayMillis: Int = 0): Animatable<Float, AnimationVector1D> {
-    val still = LocalInspectionMode.current
-    val entrance = remember { Animatable(if (still) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        entrance.animateTo(1f, tween(DsMotion.DUR_EFFECTS, delayMillis = delayMillis, easing = DsMotion.easeEffects))
-    }
-    return entrance
-}
-
-/** Draws [progress] of an arrival ([rememberArrival]): opacity and a rise only, so layout holds. */
-fun Modifier.arrival(progress: Animatable<Float, AnimationVector1D>): Modifier = graphicsLayer {
-    alpha = progress.value
-    translationY = (1 - progress.value) * DsSpace.s2.toPx()
-}
 
 /** [target] on `SPRING_EFFECTS` (a change of state's colour). */
 @Composable

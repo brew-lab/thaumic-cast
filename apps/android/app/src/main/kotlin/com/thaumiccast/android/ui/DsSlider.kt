@@ -86,11 +86,13 @@ import kotlin.math.roundToInt
  *
  * @param label the name, e.g. "Kitchen volume".
  * @param description what the setting does, where no switch above it has said so.
- * @param value the value, or null while it is not known: no handle and no fill, and inert.
+ * @param value the value, or null while it is not known: no handle and no fill, and inert. When
+ *   it arrives, the fill and the handle fade in on `SPRING_EFFECTS`.
  * @param onChange called with each new value, on every step of a drag, a tap or a key.
  * @param valueText the words read for a value; its number by default.
  * @param unknownText read while the value is not known ("Not known yet").
- * @param enabled false draws it disabled and ignores input; the value stays readable.
+ * @param enabled false draws it disabled, its inks changing on `SPRING_EFFECTS`, and ignores
+ *   input; the value stays readable.
  * @param readout the readout box's width in `ch`, or null for none.
  * @param onPointerDown called when a finger goes down on it.
  * @param onPointerUp called when that finger lifts or the gesture is cancelled.
@@ -131,8 +133,10 @@ fun DsSlider(
         label = "handle",
     )
     val disabledInk = mixOklch(c.onSurface, DsMotion.DISABLED_INK, Color.Transparent)
-    val fillInk = if (live || !known) c.primary else disabledInk
-    val trackInk = if (live || !known) c.track else mixOklch(c.onSurface, DsMotion.DISABLED_FILL, Color.Transparent)
+    // A level that arrives late, or turns out fixed, fades in rather than snapping.
+    val fillInk by animateDsColor(if (live || !known) c.primary else disabledInk)
+    val trackInk by animateDsColor(if (live || !known) c.track else mixOklch(c.onSurface, DsMotion.DISABLED_FILL, Color.Transparent))
+    val arrived = rememberSpringTo(if (known) 1f else 0f, DsMotion.SPRING_EFFECTS)
     val halo by animateDsColor(
         when {
             !live -> c.primary.copy(alpha = 0f)
@@ -233,6 +237,7 @@ fun DsSlider(
                     val draw: DrawScope.() -> Unit = {
                         drawSlider(
                             fraction = if (known) SliderGeometry.fractionOf(shown, min, max) else null,
+                            shownBy = arrived.value,
                             handleW = handleW,
                             fillInk = fillInk,
                             trackInk = trackInk,
@@ -259,10 +264,11 @@ fun DsSlider(
 
 /**
  * Paints the track, its fill and dot, and the handle with its gaps and halo, left to right.
- * [fraction] null hides the fill and the handle.
+ * [fraction] null hides the fill and the handle; [shownBy] fades them, as a level arrives.
  */
 private fun DrawScope.drawSlider(
     fraction: Float?,
+    shownBy: Float,
     handleW: Dp,
     fillInk: Color,
     trackInk: Color,
@@ -279,7 +285,7 @@ private fun DrawScope.drawSlider(
     drawRoundRect(trackInk, Offset(0f, trackTop), Size(w, trackH), corner)
     val end = fraction?.let { SliderGeometry.centreAt(it, w, restW) }
     if (end != null) {
-        clipRect(right = end) { drawRoundRect(fillInk, Offset(0f, trackTop), Size(w, trackH), corner) }
+        clipRect(right = end) { drawRoundRect(fillInk, Offset(0f, trackTop), Size(w, trackH), corner, alpha = shownBy) }
     }
     drawCircle(fillInk, DsSpace.s1.toPx(), Offset(w - DsSpace.s3.toPx(), cy))
     if (end == null) return
@@ -292,6 +298,7 @@ private fun DrawScope.drawSlider(
             Offset(end - hw / 2 - spread, cy - hh / 2 - spread),
             Size(hw + 2 * spread, hh + 2 * spread),
             CornerRadius(hw / 2 + spread),
+            alpha = shownBy,
         )
     }
     bar(halo, haloSpread.toPx())

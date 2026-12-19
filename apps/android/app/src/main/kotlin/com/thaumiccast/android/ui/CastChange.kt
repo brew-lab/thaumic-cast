@@ -200,7 +200,8 @@ internal fun rememberCastChange(live: Boolean): CastChange {
  * frame, and its notices say nothing ([LocalOnScreen]); once it has faded it is not placed, so it
  * is not drawn, hit or focused, and at rest its loops hold ([LocalCovered]). The face gone to
  * takes no touch until it shows. The picker stays composed under the live card, so coming back
- * to it replays nothing.
+ * to it replays nothing. What arrives or leaves in a face while it moves or is out of view goes at
+ * once ([HoldArrivals]), so nothing runs a second entrance on top of the change's.
  */
 @Composable
 internal fun CardFaces(change: CastChange, idle: @Composable () -> Unit, live: (@Composable () -> Unit)?) {
@@ -241,7 +242,10 @@ private fun Face(id: String, shown: Boolean, onScreen: Boolean, covered: Boolean
             .graphicsLayer { this.alpha = alpha() }
             .seenOnly(shown, alpha),
     ) {
-        CompositionLocalProvider(LocalOnScreen provides (onScreen && shown), LocalCovered provides covered, content = content)
+        CompositionLocalProvider(LocalOnScreen provides (onScreen && shown), LocalCovered provides covered) {
+            // What comes or goes in a face that is not settled in view goes with the face.
+            HoldArrivals({ !shown || alpha() < 1f }, content)
+        }
     }
 }
 

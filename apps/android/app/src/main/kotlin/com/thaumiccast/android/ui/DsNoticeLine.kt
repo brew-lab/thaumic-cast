@@ -23,8 +23,6 @@ import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.LocalDsColors
-import com.thaumiccast.android.ui.theme.arrival
-import com.thaumiccast.android.ui.theme.rememberArrival
 import com.thaumiccast.android.words
 
 /**
@@ -36,8 +34,9 @@ import com.thaumiccast.android.words
  * wraps grows downwards and nothing floats to its middle. It is on the tone's container, and
  * its action and X take the on-container ink.
  *
- * It arrives in flow as a Notice does. TalkBack hears the lead and the text once, politely, or
- * at once when [urgent] (a room's or the cast's failure), through the app's announcers.
+ * It comes and goes in its caller's [Present] slot, as a Notice does. TalkBack hears the lead
+ * and the text once, politely, or at once when [urgent] (a room's or the cast's failure),
+ * through the app's announcers.
  */
 @Composable
 fun DsNoticeLine(
@@ -63,7 +62,6 @@ fun DsNoticeLine(
     Row(
         modifier
             .fillMaxWidth()
-            .arrival(rememberArrival())
             .background(colors.container, RoundedCornerShape(DsShape.radiusNotice))
             .heightIn(min = DsSize.controlMd)
             .padding(start = padStart, end = padEnd, top = DsSpace.s2, bottom = DsSpace.s2),
