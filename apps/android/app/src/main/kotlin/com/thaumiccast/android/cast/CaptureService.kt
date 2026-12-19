@@ -16,6 +16,7 @@ import android.graphics.drawable.Icon
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.session.MediaSession
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -46,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 import org.json.JSONObject
 
 /**
@@ -62,17 +64,21 @@ import org.json.JSONObject
  * the rooms asked for is kept as the [RoomChoice], so the tile casts to them next time. It ends
  * from the card, the tile, the screen or the switcher ([stopIntent]), when the system revokes
  * the projection, or when the sender says it cannot go on: its last room stopped, or no room
- * played. Every method runs on the main thread except the capture loop.
+ * played. Every method runs on the main thread except the capture loop and the blocking work
+ * of a start or stop, which runs on [CONTROL] after the screen is told ([CastSteps]).
  */
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val steps = CastSteps({ main.post(it) }, CONTROL)
     private var roomWatch: Job? = null
+    private var live = false
+
+    // Only on the control thread: the capture, from a start's work to a stop's teardown.
     private var projection: MediaProjection? = null
     private var record: AudioRecord? = null
     private var reader: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var live = false
 
     /** The rooms asked for before core is ready, which the sender starts with. */
     private var chosen: List<ChosenRoom> = emptyList()
@@ -91,9 +97,6 @@ class CaptureService : Service() {
     /** Read on the capture thread; set on the main thread. */
     @Volatile private var sender: StreamSender? = null
 
-    /** Bumped by every stop, so a core that is ready only after its cast ended is not used. */
-    private var generation = 0
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,49 +111,59 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Starts the cast with the consent in [intent]. */
+    /**
+     * Starts the cast with the consent in [intent]. The screen hears it is starting at once; the
+     * capture is set up on the control thread, and only then does the cast hold core.
+     */
     private fun start(intent: Intent) {
         val rooms = intent.rooms()
-        media = CastMediaSession(this) { stop("stopped from the media card", null) }
-        // Android 14 and up need the foreground service before getMediaProjection.
-        startForeground(
-            NOTIFICATION_ID,
-            notification(rooms),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-        )
-        val data = intent.consent()
-        if (rooms.isEmpty() || data == null) {
-            stop("no room or consent", null)
-            return
+        val consent = intent.consent()?.takeIf { rooms.isNotEmpty() }
+        val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        val token = CastMediaSession(this) { stop("stopped from the media card", null) }.also { media = it }.token
+        if (consent != null) {
+            live = true
+            chosen = rooms
+            CastState.starting(rooms)
         }
-        val proj = getSystemService(MediaProjectionManager::class.java)
-            .getMediaProjection(intent.getIntExtra(EXTRA_RESULT_CODE, 0), data)
-        if (proj == null) {
-            stop("no capture granted", null)
-            return
+        steps.start { gen ->
+            // Android 14 and up need the foreground service before getMediaProjection.
+            startForeground(
+                NOTIFICATION_ID,
+                notification(rooms, token),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            )
+            if (consent == null) return@start { stop("no room or consent", null) }
+            capture(code, consent, gen) ?: {
+                watchScreen()
+                watchRooms()
+                connect()
+            }
         }
+    }
+
+    /**
+     * Sets up and starts the capture for the cast [gen] with the consent [data], on the control
+     * thread. Returns null once it runs, else the stop for why it could not, for the main thread.
+     */
+    private fun capture(code: Int, data: Intent, gen: Int): (() -> Unit)? {
+        val proj = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+            ?: return { stop("no capture granted", null) }
         projection = proj
         proj.registerCallback(projectionStopped, main)
         val rec = try {
             buildRecord(proj)
         } catch (e: Exception) { // UnsupportedOperationException or IllegalArgumentException.
-            stop("AudioRecord failed: ${e.message}", CastProblem.CAST_FAILED)
-            return
+            return { stop("AudioRecord failed: ${e.message}", CastProblem.CAST_FAILED) }
         }
         record = rec
-        live = true
-        chosen = rooms
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thaumic:cast")
             .apply { acquire(WAKE_LOCK_MAX_MS) }
-        CastState.starting(rooms)
-        watchScreen()
-        watchRooms()
-        connect()
         capturing = true
         rec.startRecording()
-        reader = Thread({ readLoop(rec) }, "capture").apply { start() }
+        reader = Thread({ readLoop(rec, gen) }, "capture").apply { start() }
         requestTileUpdate()
+        return null
     }
 
     /**
@@ -158,12 +171,12 @@ class CaptureService : Service() {
      * by then, which a change while core starts may have changed.
      */
     private fun connect() {
-        val gen = generation
+        val gen = steps.generation
         holdsCore = true
         CoreHost.acquire(this, CORE_HOLDER)
         CoreHost.whenReady { core ->
             main.post {
-                if (gen != generation) return@post // This cast has already ended.
+                if (gen != steps.generation) return@post // This cast has already ended.
                 if (core == null) {
                     stop("core did not start", CastProblem.CAST_FAILED)
                     return@post
@@ -183,7 +196,7 @@ class CaptureService : Service() {
     private fun senderEvents(gen: Int) = object : StreamSender.Events {
         override fun rooms(now: RoomSet.Rooms, failed: List<ChosenRoom>) {
             main.post {
-                if (gen != generation) return@post
+                if (gen != steps.generation) return@post
                 CastState.rooms(now.playing, now.joining, now.joinLevels)
                 if (failed.isNotEmpty()) CastState.note(CastNote.JoinFailed(failed))
                 // The tile casts to what the user asked for, less the rooms that did not join.
@@ -194,23 +207,23 @@ class CaptureService : Service() {
         }
 
         override fun roomLeft(room: ChosenRoom, reason: LeftReason) {
-            main.post { if (gen == generation) CastState.note(CastNote.Left(room, reason)) }
+            main.post { if (gen == steps.generation) CastState.note(CastNote.Left(room, reason)) }
         }
 
         override fun stopFailed(room: ChosenRoom) {
-            main.post { if (gen == generation) CastState.note(CastNote.StillPlaying(room)) }
+            main.post { if (gen == steps.generation) CastState.note(CastNote.StillPlaying(room)) }
         }
 
         override fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
-            main.post { if (gen == generation) CastVolume.heard(ip, volume, fixed) }
+            main.post { if (gen == steps.generation) CastVolume.heard(ip, volume, fixed) }
         }
 
         override fun muteHeard(ip: String, muted: Boolean) {
-            main.post { if (gen == generation) CastVolume.heardMute(ip, muted) }
+            main.post { if (gen == steps.generation) CastVolume.heardMute(ip, muted) }
         }
 
         override fun failed(problem: CastProblem, rooms: List<ChosenRoom>) {
-            main.post { if (gen == generation) stop("sender failed", problem, rooms) }
+            main.post { if (gen == steps.generation) stop("sender failed", problem, rooms) }
         }
     }
 
@@ -304,8 +317,8 @@ class CaptureService : Service() {
             .build()
     }
 
-    /** Reads the capture and hands it on in whole 20 ms frames, until the cast stops. */
-    private fun readLoop(rec: AudioRecord) {
+    /** Reads the capture and hands it on in whole 20 ms frames, until the cast [gen] stops. */
+    private fun readLoop(rec: AudioRecord, gen: Int) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         val buffer = ShortArray(StreamSender.FRAME_SAMPLES * StreamSender.CHANNELS)
         // read() can return less than asked; core expects whole frames.
@@ -316,7 +329,7 @@ class CaptureService : Service() {
             if (n < 0) {
                 // After a stop, read() fails as the record stops: that is no problem.
                 if (capturing) {
-                    main.post { if (capturing) stop("capture read error $n", CastProblem.CAST_FAILED) }
+                    main.post { if (gen == steps.generation) stop("capture read error $n", CastProblem.CAST_FAILED) }
                 }
                 return
             }
@@ -371,48 +384,60 @@ class CaptureService : Service() {
     /**
      * Ends the cast, because of [problem] or (null) because it was asked to, and the service.
      * [why] goes to the log only. [named] are the rooms the screen names with the problem: those
-     * that stopped playing the cast.
+     * that stopped playing the cast. The screen hears it at once; the capture is released on the
+     * control thread, after any start still setting up, and the service ends after that.
      */
     private fun stop(why: String, problem: CastProblem?, named: List<ChosenRoom> = emptyList()) {
         val wasLive = live
         if (wasLive || problem != null) {
             Log.i(TAG, "cast: stopping ($why)" + (problem?.let { ", $it" } ?: ""))
         }
+        live = false
+        chosen = emptyList()
+        // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
+        if (wasLive || problem != null) CastState.ended(problem, named)
+        capturing = false
         screenWatch?.let { unregisterReceiver(it) }
         screenWatch = null
         roomWatch?.cancel()
         roomWatch = null
-        generation++
-        capturing = false
-        // Stop first so a blocked read() returns, then wait for the reader before releasing.
-        runCatching { record?.stop() }
-        reader?.join(READER_JOIN_MS)
-        reader = null
         CastVolume.ended()
-        sender?.stop()
+        val out = sender
         sender = null
-        if (holdsCore) {
-            holdsCore = false
-            CoreHost.release(CORE_HOLDER)
-        }
-        record?.release()
-        record = null
-        projection?.let {
-            it.unregisterCallback(projectionStopped)
-            it.stop()
-        }
-        projection = null
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
-        live = false
-        chosen = emptyList()
-        media?.release()
+        val heldCore = holdsCore
+        holdsCore = false
+        val session = media
         media = null
-        // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
-        if (wasLive || problem != null) CastState.ended(problem, named)
-        requestTileUpdate()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        steps.stop(
+            teardown = {
+                // Set again here, for a start whose work ran after the stop was asked.
+                capturing = false
+                // Stop first so a blocked read() returns, then wait for the reader before releasing.
+                runCatching { record?.stop() }
+                reader?.join(READER_JOIN_MS)
+                reader = null
+                out?.stop()
+                if (heldCore) CoreHost.release(CORE_HOLDER)
+                record?.release()
+                record = null
+                projection?.let {
+                    it.unregisterCallback(projectionStopped)
+                    it.stop()
+                }
+                projection = null
+                wakeLock?.let { if (it.isHeld) it.release() }
+                wakeLock = null
+                requestTileUpdate()
+            },
+            finish = { latest ->
+                session?.release()
+                // Unless a cast has started since, which keeps the service.
+                if (latest) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            },
+        )
     }
 
     override fun onDestroy() {
@@ -436,7 +461,7 @@ class CaptureService : Service() {
      * With the media session's token it is also the cast's media card, which shows the session's
      * own Stop.
      */
-    private fun notification(rooms: List<ChosenRoom>): Notification {
+    private fun notification(rooms: List<ChosenRoom>, token: MediaSession.Token? = media?.token): Notification {
         val words = Words(resources)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, words.notificationChannelCast, NotificationManager.IMPORTANCE_LOW),
@@ -460,9 +485,7 @@ class CaptureService : Service() {
             // icons are alpha only.
             .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stop), words.stopCast, stop).build())
             .apply {
-                media?.let {
-                    setStyle(Notification.MediaStyle().setMediaSession(it.token).setShowActionsInCompactView(0))
-                }
+                token?.let { setStyle(Notification.MediaStyle().setMediaSession(it).setShowActionsInCompactView(0)) }
             }
             .build()
     }
@@ -488,6 +511,12 @@ class CaptureService : Service() {
 
         /** The cast's name among [CoreHost]'s holders. */
         private const val CORE_HOLDER = "cast"
+
+        /**
+         * Runs the blocking work of every start and stop in order, off the main thread, for the
+         * life of the process: a stop's teardown ends before the next cast's start begins.
+         */
+        private val CONTROL = Executors.newSingleThreadExecutor { Thread(it, "capture-control") }
 
         /** Starts a cast to [rooms] with the consent dialog's [resultCode] and [consent]. */
         fun startIntent(context: Context, rooms: List<ChosenRoom>, resultCode: Int, consent: Intent): Intent =
