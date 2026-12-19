@@ -102,7 +102,8 @@ internal class CastMediaSession(private val context: Context, private val stop: 
         session.isActive = true
         scope.launch {
             combine(CastState.flow, CastVolume.flow, SessionId.flow, ::Triple)
-                .collect { (cast, level, id) -> show(cast, level, id) }
+                // Once the cast has ended, the card keeps its words until the service releases it.
+                .collect { (cast, level, id) -> if (cast.live) show(cast, level, id) }
         }
         players = audio.activePlaybackConfigurations.size
         audio.registerAudioPlaybackCallback(playersChanged, main)
