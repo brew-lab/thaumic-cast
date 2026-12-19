@@ -60,19 +60,24 @@ internal val LocalFoldStill = staticCompositionLocalOf<FoldStill?> { null }
  * spring, that its height, its content's fade, its chevron and anything that comes with it (the
  * add list's bar) all read, so they start and end together. A fold that turns back retargets the
  * spring from where it is, speed and all, and its content's fade runs on from what it showed
- * ([RunOn]); with Android's animations removed it is instant.
+ * ([RunOn]); with Android's animations removed it is instant. An arrival ([Presence]) is a fold
+ * too, its content fading on its own windows ([shownAt]).
  */
 @Stable
-class Fold internal constructor(open: Boolean, private val trace: String?) {
+class Fold internal constructor(
+    open: Boolean,
+    private val trace: String?,
+    private val shownAt: (p: Float, opening: Boolean) -> Float = ::foldShown,
+) {
     private val spring = Animatable(if (open) 1f else 0f, PROGRESS_THRESHOLD)
-    private val content = RunOn(open, ::foldShown)
+    private val content = RunOn(open, shownAt)
     internal var still: Float? = null
 
     /** The progress now: read it in layout or draw. */
     fun p(): Float = still ?: spring.value
 
     /** The content's opacity now: read it in the draw. */
-    fun shown(): Float = still?.let { foldShown(it, content.forward) } ?: content.at(spring.value)
+    fun shown(): Float = still?.let { shownAt(it, content.forward) } ?: content.at(spring.value)
 
     /**
      * Goes [open] or shut: true if that is a change, for the caller to [run]. Called once a

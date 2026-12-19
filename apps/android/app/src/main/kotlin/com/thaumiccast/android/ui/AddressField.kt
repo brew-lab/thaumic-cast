@@ -1,8 +1,6 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -13,7 +11,6 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -35,8 +32,9 @@ import com.thaumiccast.android.words
  * Remove, then the field and its button. One try at a time, and only the button shows it: busy
  * ("Knocking politely…", the Clacks in its glyph slot). After a failure the button is failed,
  * "Try again" on the danger container, and a line says why, until the address changes; an address that cannot be right also
- * marks the field. Once its speaker is added the field clears. Each answer is said once. The
- * keyboard closes on a try, so it covers none of this.
+ * marks the field. Once its speaker is added the field clears. Each answer is said once. An
+ * address added or removed, and the line saying why, open and close their own room (T-motion).
+ * The keyboard closes on a try, so it covers none of this.
  *
  * @param added the addresses added.
  * @param last the last try, if any.
@@ -67,8 +65,8 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
                 else -> why.orEmpty()
             },
         )
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-            if (added.isNotEmpty()) Added(added, onRemove)
+        PresentColumn(DsSpace.s3) {
+            Present(added.takeIf { it.isNotEmpty() }) { Added(it, onRemove) }
             DsTextField(
                 label = words.settingsAddSpeaker,
                 state = field,
@@ -83,7 +81,7 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
                 input = addressInput,
                 onDone = add,
             )
-            why?.let { Note(it, warning = true, inset = 0.dp) }
+            Present(why) { Note(it, warning = true, inset = 0.dp) }
             DsButton(
                 when {
                     busy -> words.onboardingSpeakersManualTesting
@@ -111,25 +109,23 @@ fun AddressField(added: List<String>, last: AddTry?, onAdd: (String) -> Unit, on
 @Composable
 private fun Added(addresses: List<String>, onRemove: (String) -> Unit) {
     val words = words()
-    Column {
+    PresentColumn(0.dp) {
         FieldName(words.settingsManualSpeakers)
-        for (address in addresses) {
-            key(address) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = DsSize.hitMin),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText(
-                        address,
-                        Modifier.weight(1f),
-                        style = body(DsType.text4Fixed, LocalDsColors.current.onSurface, tabular = true),
-                    )
-                    DsIconButton(
-                        DsGlyphs.x,
-                        words.settingsRemoveSpeakerAddress(address = address),
-                        { onRemove(address) },
-                    )
-                }
+        Presences(addresses, { it }) { address ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = DsSize.hitMin),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(
+                    address,
+                    Modifier.weight(1f),
+                    style = body(DsType.text4Fixed, LocalDsColors.current.onSurface, tabular = true),
+                )
+                DsIconButton(
+                    DsGlyphs.x,
+                    words.settingsRemoveSpeakerAddress(address = address),
+                    { onRemove(address) },
+                )
             }
         }
     }

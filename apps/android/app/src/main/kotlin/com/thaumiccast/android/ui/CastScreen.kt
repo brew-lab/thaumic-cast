@@ -2,7 +2,6 @@ package com.thaumiccast.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -182,15 +181,19 @@ fun CastScreen(
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
     // The CastBar's side of the change: until the live card has fully arrived.
     val idleSide = !playing || !settledLive
-    val toast: (@Composable () -> Unit)? = when {
-        removed != null && !idleSide -> {
-            { DsToast(words.roomLeftCast(name = removed.room.name), actions::dismiss, action = NoticeAction(words.undo) { actions.undo(removed) }) }
-        }
+    val toastNow = when {
+        removed != null && !idleSide ->
+            ToastSays(words.roomLeftCast(name = removed.room.name), actions::dismiss, NoticeAction(words.undo) { actions.undo(removed) })
         // As the popup says an auto-stop: "Cast to Kitchen ended. Kitchen stopped answering."
-        ended != null && endsInToast(ended) -> {
-            { DsToast("${words.castEnded(name = named)}. ${endedText(ended, named, words)}", actions::dismissEnded) }
-        }
+        ended != null && endsInToast(ended) -> ToastSays("${words.castEnded(name = named)}. ${endedText(ended, named, words)}", actions::dismissEnded)
         else -> null
+    }
+    // The Toast rises in as it opens its room, and stays shown while it leaves; one that comes
+    // or goes with the cast change rides with the bar.
+    val toastHeld = rememberPresent(toastNow, TOAST) { change.p() != if (change.live) 1f else 0f }
+    val toasting = toastHeld.value != null
+    val toast: (@Composable () -> Unit)? = toastHeld.value?.let { t ->
+        { Slot(toastHeld, rise = true) { DsToast(t.text, t.onDismiss, action = t.action) } }
     }
     val barView = held.barView
     val bar: (@Composable () -> Unit)? = when {
@@ -221,9 +224,9 @@ fun CastScreen(
             }
         }
         // Built hidden while rooms can be added, so opening the add list builds nothing: it
-        // slides in on the add list's progress. A Toast keeps its place, so beside one the bar
-        // shows only while the add list is open.
-        add != null && (add.open || toast == null) -> {
+        // slides in on the add list's progress. A Toast keeps its place, so beside one (or one
+        // still leaving) the bar shows only while the add list is open.
+        add != null && (add.open || !toasting) -> {
             { AddBar(add, actions, Modifier.seenOnly(add.open, addFold::p)) }
         }
         else -> null
@@ -261,12 +264,12 @@ fun CastScreen(
         bar = bar,
         barShown = when {
             idleSide -> ({ 1 - change.p() })
-            add != null && toast == null -> addFold::p
+            add != null && !toasting -> addFold::p
             else -> null
         },
         heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
     ) {
-        bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
+        Present(bannerOf(networkAllowed, problem, noReplyDismissed), BANNER) { BannerNotice(it, words, actions) }
         DsCard(fill = fill) {
             CardFaces(
                 change,
@@ -292,6 +295,9 @@ fun CastScreen(
         }
     }
 }
+
+/** What the Toast says: its [text], what its X does, and its [action], if any. */
+private class ToastSays(val text: String, val onDismiss: () -> Unit, val action: NoticeAction? = null)
 
 /** What the live card shows: kept as it was while it leaves after the cast has ended. */
 private class LiveInputs(val cast: CastState, val levels: CastLevels, val expanded: Boolean, val add: AddRooms?)
@@ -398,7 +404,7 @@ private fun LiveCast(
     stopFocus: FocusRequester,
 ) {
     val words = words()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+    PresentColumn(DsSpace.s2, Modifier.fillMaxWidth()) {
         val stopName = words.stopCastNamed(title = named)
         DsButton(
             words.stopCast,
@@ -409,7 +415,7 @@ private fun LiveCast(
             glyph = DsGlyphs.stop,
             filledGlyph = true,
         )
-        cast.note?.takeIf { it !is CastNote.Removed }?.let { RoomLine(it, words, actions) }
+        Present(cast.note?.takeIf { it !is CastNote.Removed }) { RoomLine(it, words, actions) }
         GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, addFold, settled, actions)
     }
 }
@@ -467,8 +473,8 @@ private fun CastBar(
     val words = words()
     Box {
         DsAnnouncer(line.orEmpty())
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-            failure?.let {
+        PresentColumn(DsSpace.s3) {
+            Present(failure) {
                 val failed = it == CastProblem.CAST_FAILED
                 DsNoticeLine(
                     Tone.DANGER,
@@ -478,7 +484,7 @@ private fun CastBar(
                     urgent = true,
                 )
             }
-            line?.let { BarLine(it) }
+            Present(line) { BarLine(it) }
             DsButton(
                 label,
                 onCast,
@@ -501,8 +507,8 @@ private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
     val words = words()
     Box(modifier) {
         DsAnnouncer(add.leaving.orEmpty())
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-            add.leaving?.let { BarLine(it) }
+        PresentColumn(DsSpace.s3) {
+            Present(add.leaving) { BarLine(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
                 DsButton(words.cancel, { actions.openAdd(false) }, kind = ButtonKind.OUTLINE)
                 val n = add.chosen.size

@@ -18,15 +18,21 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastLevels
+import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.settings.AppSettings
+import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsTheme
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.LocalDsColors
+import com.thaumiccast.android.words
+import kotlin.math.exp
+import kotlin.math.sqrt
 
 // Still frames of the app's motion, light and dark, for review without a phone:
 // `android preview render` in apps/android/app. Each strip holds a change at 0, .25, .5, .75, 1.
@@ -166,3 +172,89 @@ private fun RoomsFold(p: Float, open: Boolean = true) = DsTheme {
 @Still @Composable fun RoomsOpen100() = RoomsFold(1f)
 @Still @Composable fun RoomsShut85() = RoomsFold(0.85f, open = false)
 @Still @Composable fun RoomsShut50() = RoomsFold(0.5f, open = false)
+
+/** How far a critically damped spring of [stiffness] has come [ms] after it starts, from rest. */
+private fun springAt(stiffness: Float, ms: Int): Float {
+    val wt = sqrt(stiffness) * ms / 1000f
+    return 1 - (1 + wt) * exp(-wt)
+}
+
+/** An arrival's progress [ms] in (`SPRING_SPATIAL`). */
+private fun arrivalAt(ms: Int) = springAt(DsMotion.SPRING_SPATIAL, ms)
+
+/**
+ * The idle screen with three rooms, with arrivals timed as [name] [ms] into their change from
+ * [before]; with [unfills], the Card's fill eases from filling to fitting on the cast change's
+ * spring over the same time.
+ */
+@Composable
+private fun Arriving(
+    name: String,
+    ms: Int,
+    before: List<Any>,
+    found: List<Room> = rooms,
+    problem: ConnectionProblem? = null,
+    unfills: Boolean = false,
+) = DsTheme {
+    CompositionLocalProvider(
+        LocalPresenceStill provides PresenceStill(name, arrivalAt(ms), before),
+        LocalFillStill provides (1 - springAt(DsMotion.SPRING_CHANGE, ms)).takeIf { unfills },
+    ) {
+        CastScreen(found, listOf("K", "O"), CastState(), CastLevels(), true, problem, false, 30, false, null, None)
+    }
+}
+
+/** "No reply from the speakers" arriving over the picker's Card, which glides down. */
+@Composable
+private fun BannerIn(ms: Int) = Arriving(BANNER, ms, emptyList(), problem = ConnectionProblem.NOT_RESPONDING)
+
+@Still @Composable fun BannerIn000() = BannerIn(0)
+@Still @Composable fun BannerIn033() = BannerIn(33)
+@Still @Composable fun BannerIn067() = BannerIn(67)
+@Still @Composable fun BannerIn100() = BannerIn(100)
+@Still @Composable fun BannerIn150() = BannerIn(150)
+@Still @Composable fun BannerIn300() = BannerIn(300)
+
+/** Three rooms found while the picker searched: the EmptyState gives way, and the filled Card shrinks to the rows. */
+@Composable
+private fun RoomsIn(ms: Int) =
+    Arriving(ROOM_ROWS, ms, listOf(PickerItem.Wait(PickerWait(EmptyKind.SEARCHING, words().roomsLooking))), unfills = true)
+
+@Still @Composable fun RoomsIn000() = RoomsIn(0)
+@Still @Composable fun RoomsIn033() = RoomsIn(33)
+@Still @Composable fun RoomsIn067() = RoomsIn(67)
+@Still @Composable fun RoomsIn100() = RoomsIn(100)
+@Still @Composable fun RoomsIn150() = RoomsIn(150)
+@Still @Composable fun RoomsIn300() = RoomsIn(300)
+
+/** Office going from the picker: its row closes and the row under it glides up. */
+@Composable
+private fun RoomOut(ms: Int) = Arriving(
+    ROOM_ROWS, ms, rooms.map(PickerItem::Row), found = rooms.filter { it.id != "O" },
+)
+
+@Still @Composable fun RoomOut000() = RoomOut(0)
+@Still @Composable fun RoomOut033() = RoomOut(33)
+@Still @Composable fun RoomOut067() = RoomOut(67)
+@Still @Composable fun RoomOut100() = RoomOut(100)
+@Still @Composable fun RoomOut150() = RoomOut(150)
+@Still @Composable fun RoomOut300() = RoomOut(300)
+
+/** The Toast after Office is removed: it rises in as its room opens at the end of the screen. */
+@Composable
+private fun ToastIn(ms: Int) = DsTheme {
+    CompositionLocalProvider(LocalPresenceStill provides PresenceStill(TOAST, arrivalAt(ms), emptyList())) {
+        CastScreen(
+            more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen), note = CastNote.Removed(office, 44)),
+            CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
+            true, null, false, 30, false, AddRooms(false, more.drop(1), emptyList(), null), None,
+        )
+    }
+}
+
+@Still @Composable fun ToastIn000() = ToastIn(0)
+@Still @Composable fun ToastIn033() = ToastIn(33)
+@Still @Composable fun ToastIn067() = ToastIn(67)
+@Still @Composable fun ToastIn100() = ToastIn(100)
+@Still @Composable fun ToastIn150() = ToastIn(150)
+@Still @Composable fun ToastIn300() = ToastIn(300)
