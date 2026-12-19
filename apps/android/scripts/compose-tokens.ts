@@ -34,8 +34,6 @@ import { hexToOklchCss, oklchToRgb } from '../../../packages/ui/scripts/oklch';
 import {
   COMPONENT_PAIRS,
   DENSITY,
-  LADDER_STOPS,
-  LADDERS,
   LIVE,
   PLAIN,
   SEMANTIC_COLORS,
@@ -506,16 +504,14 @@ ${glyphBlock()}
 }
 
 /**
- * The launcher icon's tile and mark. DESIGN.md §11 call 95 keeps a tile on macOS only and the
- * bare `#a964eb` mark elsewhere, but an Android adaptive icon always sits on a tile, so this
- * departs from it and takes the macOS tile's colours: `--purple-90` on `--brand-ink`.
- * One pair for both themes, as an app icon does not follow the theme.
+ * The launcher icon's tile and mark (DESIGN.md §11 call 95): an Android adaptive icon always sits
+ * on a tile, so the mark is the light `--primary` on the light `--primary-container`. One pair for
+ * both themes, as an app icon does not follow the theme.
+ * @returns The tile and mark as `#AARRGGBB`
  */
 function iconColors(): { tile: string; mark: string } {
-  const purple90 = LADDERS.purple[LADDER_STOPS.indexOf(90)];
-  if (purple90 === undefined) throw new Error('No --purple-90 on the purple ladder');
-  const hex = (h: string): string => `#FF${h.slice(1).toUpperCase()}`;
-  return { tile: `#${resolve('brand-ink', 'light').slice(2)}`, mark: hex(purple90) };
+  const light = (name: string): string => `#${resolve(name, 'light').slice(2)}`;
+  return { tile: light('primary-container'), mark: light('primary') };
 }
 
 /**
@@ -531,9 +527,9 @@ export function colorsXml(theme: Theme): string {
   const iconXml =
     theme === 'light'
       ? `
-    <!-- The launcher icon's tile, the brand-ink token, in either theme. -->
+    <!-- The launcher icon's tile, the light primary-container token, in either theme. -->
     <color name="ds_icon_tile">${icon.tile}</color>
-    <!-- The launcher icon's mark, the purple ladder at 90, in either theme. -->
+    <!-- The launcher icon's mark, the light primary token, in either theme. -->
     <color name="ds_icon_mark">${icon.mark}</color>`
       : '';
   return `<?xml version="1.0" encoding="utf-8"?>
