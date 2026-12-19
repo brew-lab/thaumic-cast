@@ -53,8 +53,8 @@ The Android app casts the sound your phone is playing to your Sonos speakers. To
 
 - **Audio capture.** When you start a cast, Android asks whether the app may capture what your phone plays (the
   system's screen-capture prompt; the app takes only the sound, never the screen). It captures what other apps play,
-  such as music, videos and games, and not calls, alarms, its own sounds or apps that ask not to be captured. Android also requires the microphone
-  permission for this kind of capture; the app never listens to the microphone.
+  such as music, videos and games, and not calls, alarms, its own sounds or apps that ask not to be captured.
+  Android also requires the microphone permission for this kind of capture; the app never listens to the microphone.
 - **Local network** (Android 17 and later). To find your speakers and reach them on your Wi-Fi.
 - **Notifications** (optional). For the cast's notification, which names the rooms you are casting to and has a Stop
   button. Without it, the cast still runs; you just do not see the notification.
