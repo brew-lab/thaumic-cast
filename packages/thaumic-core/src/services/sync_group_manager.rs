@@ -33,6 +33,7 @@ use super::playback_session_store::{
 };
 use super::regroup::{group_rooms, plan_restore, Leaving, OldGroup, RoomRef};
 use super::stream_coordinator::StartLevels;
+use super::topology_monitor::OwnMoves;
 
 /// Why [`SyncGroupManager::read_groups`] has no fresh grouping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +77,7 @@ pub(crate) struct SyncGroupManager {
     regroup_lock: AsyncMutex<()>,
     /// The coordinator each room was last moved to by a join of ours, and
     /// when (see [`Household::moved`]).
-    moves: parking_lot::Mutex<HashMap<String, (String, Instant)>>,
+    moves: parking_lot::Mutex<OwnMoves>,
     /// When a join of ours last moved each room, kept as long as its session
     /// (see [`Self::stopped_since_moved`]): the household's reports of the
     /// move can trail it by more than [`OWN_MOVE_SETTLE`].
@@ -974,6 +975,7 @@ impl SyncGroupManager {
             return self.cast_room_uuid(&leader);
         }
         let uuid = self.sonos_state.get_member_uuid_by_ip(leader_ip)?;
+        self.forget_move(leader_ip);
         log::info!(
             "[Regroup] {leader_ip} leads the cast's group now: the household regrouped the \
              cast's rooms; the cast plays on (stream {stream_id})"
@@ -1286,12 +1288,19 @@ impl SyncGroupManager {
     /// The rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
     /// coordinator's UUID (see [`Household::moved`]).
     fn recent_moves(&self) -> HashMap<String, String> {
+        self.own_moves()
+            .into_iter()
+            .map(|(ip, (uuid, _))| (ip, uuid))
+            .collect()
+    }
+
+    /// The rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
+    /// coordinator's UUID and when: the topology monitor does not take them
+    /// for coordinators from a read that trails the move.
+    pub(crate) fn own_moves(&self) -> OwnMoves {
         let mut moves = self.moves.lock();
         moves.retain(|_, (_, at)| at.elapsed() < OWN_MOVE_SETTLE);
-        moves
-            .iter()
-            .map(|(ip, (uuid, _))| (ip.clone(), uuid.clone()))
-            .collect()
+        moves.clone()
     }
 
     /// Whether the room at `ip` last reported STOPPED, and reported it after
@@ -1317,20 +1326,35 @@ impl SyncGroupManager {
         stopped && since_move
     }
 
+    /// Forgets the last move of ours of `ip`, as the room is about to leave
+    /// the group it was moved to.
+    pub(crate) fn forget_move(&self, ip: &str) {
+        self.moves.lock().remove(ip);
+    }
+
     /// Forgets every move of ours, as [`OWN_MOVE_SETTLE`] on.
     #[cfg(test)]
     pub(crate) fn settle_moves(&self) {
         self.moves.lock().clear();
     }
 
-    /// Records that a join of ours has just moved `room_ip` to
-    /// `coordinator_uuid`.
+    /// Records that a join of ours has just moved `room_ip`, a room of a
+    /// cast, to `coordinator_uuid`, also for as long as its session lasts
+    /// (see [`Self::stopped_since_moved`]).
     fn note_move(&self, room_ip: &str, coordinator_uuid: &str) {
+        let now = self.note_rejoin(room_ip, coordinator_uuid);
+        self.moved_at.lock().insert(room_ip.to_string(), now);
+    }
+
+    /// Records that a join of ours has just moved `room_ip` to
+    /// `coordinator_uuid`, a room put back into its old group as well as a
+    /// room of a cast, for the reads that trail it (see [`Household::moved`]).
+    fn note_rejoin(&self, room_ip: &str, coordinator_uuid: &str) -> Instant {
         let now = Instant::now();
         self.moves
             .lock()
             .insert(room_ip.to_string(), (coordinator_uuid.to_string(), now));
-        self.moved_at.lock().insert(room_ip.to_string(), now);
+        now
     }
 
     /// Splits a cast group's slaves for a stop: rooms to make leave, rooms
@@ -1413,11 +1437,14 @@ impl SyncGroupManager {
                 .rejoin_group(&rejoin.ip, &rejoin.coordinator_uuid)
                 .await
             {
-                Ok(()) => log::info!(
-                    "[GroupSync] Put {} back into the group of {}",
-                    rejoin.ip,
-                    rejoin.coordinator_uuid
-                ),
+                Ok(()) => {
+                    self.note_rejoin(&rejoin.ip, &rejoin.coordinator_uuid);
+                    log::info!(
+                        "[GroupSync] Put {} back into the group of {}",
+                        rejoin.ip,
+                        rejoin.coordinator_uuid
+                    );
+                }
                 Err(e) => log::warn!(
                     "[GroupSync] Could not put {} back into the group of {}: {} (left standing alone)",
                     rejoin.ip,
@@ -1639,6 +1666,7 @@ impl SyncGroupManager {
                 let ip = &session.speaker_ip;
                 let mut stuck = None;
                 if leave {
+                    self.forget_move(ip);
                     if let Err(e) = self.sonos.leave_group(ip).await {
                         log::warn!("[GroupSync] Failed to unjoin slave {}: {}", ip, e);
                         stuck = Some(ip.clone());
@@ -2453,6 +2481,7 @@ impl SyncGroupManager {
         let hold = PromotionHold::new(&self.promotions, &promoted_ip);
         self.cast_ended(stream_id, promotion)?;
 
+        self.forget_move(&promoted_ip);
         if let Err(e) = self.sonos.leave_group(&promoted_ip).await {
             log::warn!(
                 "[GroupSync] Failed to unjoin promoted slave {}: {}",

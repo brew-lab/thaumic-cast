@@ -16,6 +16,7 @@ mod joined_room_tests;
 mod leader_loss_tests;
 mod listen_tests;
 mod one_leader_tests;
+mod own_move_tests;
 mod playback_tests;
 mod promotion_tests;
 mod queue_tests;

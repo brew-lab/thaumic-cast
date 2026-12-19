@@ -41,6 +41,7 @@ use super::playback_session_store::{
 };
 use super::regroup::{plan_regroup, with_group, OldGroup, RoomRef};
 use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager};
+use super::topology_monitor::OwnMoves;
 use super::volume_router::VolumeRouter;
 
 mod continuation;
@@ -1680,6 +1681,8 @@ impl StreamCoordinator {
         );
 
         let mut left_group = false;
+        // The speaker leads a group of its own from here.
+        self.sync_group.forget_move(speaker_ip);
 
         // Check if this exact (stream, speaker) pair already exists
         if let Some(existing) = self.sessions.get(stream_id, speaker_ip) {
@@ -2081,6 +2084,12 @@ impl StreamCoordinator {
     pub(crate) fn refresh_after_handover(&self) {
         self.sync_group
             .schedule_topology_refresh_in(Duration::from_millis(HANDOVER_SETTLE_MS));
+    }
+
+    /// The rooms a regroup of ours has just moved into another room's group
+    /// (see [`SyncGroupManager::own_moves`]).
+    pub(crate) fn own_moves(&self) -> OwnMoves {
+        self.sync_group.own_moves()
     }
 
     /// Forgets the moves of ours that a stop still trusts over a read, as
