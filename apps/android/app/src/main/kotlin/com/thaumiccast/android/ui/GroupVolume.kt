@@ -90,7 +90,8 @@ interface GroupActions {
  *
  * A room that starts joining is said once, by a polite live region (the extension's Announcer).
  * When the add list shuts after "Add {{count}} rooms", focus goes back to "Add a room", or to
- * the fold when "Add a room" has gone, as the extension's GroupVolume gives it back.
+ * the fold when "Add a room" has gone or the fold is shut, as the extension's GroupVolume gives
+ * it back.
  *
  * @param playing the rooms that play the cast, in order.
  * @param joining the rooms joining it, each shown "Joining…" at the level it joins at.
@@ -120,11 +121,16 @@ fun GroupVolume(
     val words = words()
     val count = playing.size + joining.size
     val several = playing.size > 1
+    // Shut, the rows are hidden but composed (DsDisclosure): they hold the levels they had when
+    // it shut, so a drag of the master line, which moves every room, recomposes none of them.
+    val hidden = several && !expanded
+    val held = remember(hidden) { levels }
+    val rowLevels = if (hidden) held else levels
     val rows = @Composable {
         Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2_5)) {
             for (room in playing) {
                 key(room.id) {
-                    val level = levels.of(room.ip) ?: CastLevel()
+                    val level = rowLevels.of(room.ip) ?: CastLevel()
                     CastRow(room.name, level, aligned = count > 1, joining = false, actions, remove = room.takeIf { several })
                 }
             }
@@ -141,8 +147,9 @@ fun GroupVolume(
     var wasOpen by remember { mutableStateOf(false) }
     val open = add?.open == true
     LaunchedEffect(open) {
-        // The add list shut: give focus back to what opened it, or to the fold if it has gone.
-        if (wasOpen && !open) runCatching { (if (add != null) addFocus else foldFocus).requestFocus() }
+        // The add list shut: give focus back to what opened it, or to the fold if it has gone or
+        // is hidden in the shut fold.
+        if (wasOpen && !open) runCatching { (if (add != null && !hidden) addFocus else foldFocus).requestFocus() }
         wasOpen = open
     }
     // Over the group, so it takes no room of its own.
