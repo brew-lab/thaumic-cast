@@ -16,7 +16,9 @@ internal class MotionFrame(val start: Long, val ui: Long, val total: Long, val j
  * reported apart (`holdMs`): the frames, jank, skipped vsyncs, fps and duration are those from
  * [from], so a finger held still is not read as dropped frames. `fps` is per vsync of the span
  * the frames cover (60 = no vsync missed between the first and the last), so time after the
- * motion ends within a fixed window does not lower it.
+ * motion ends within a fixed window does not lower it. `lastFrameMs` is from [from] to the end
+ * of the last frame drawn before [end]: within a fixed window, when the motion settled, if
+ * nothing else on screen (a level meter, a spinner) went on drawing.
  */
 internal fun motionStats(frames: List<MotionFrame>, begin: Long, from: Long, end: Long, anchor: Long?, hz: Float): Map<String, String> {
     val first = frames.firstOrNull { it.start + it.ui >= begin && it.start <= end }
@@ -27,6 +29,7 @@ internal fun motionStats(frames: List<MotionFrame>, begin: Long, from: Long, end
         "latencyMs" to (first?.let { fmtMs(it.start + it.total - (anchor ?: begin)) } ?: "-"),
         "toFrameMs" to (first?.let { fmtMs(it.start + it.total - begin) } ?: "-"),
         "durMs" to fmtMs(end - from),
+        "lastFrameMs" to (seen.lastOrNull()?.let { fmtMs(it.start + it.total - from) } ?: "-"),
         "holdMs" to if (from == begin) "-" else fmtMs(from - begin),
         "frames" to seen.size.toString(),
         "jank" to seen.count { it.jank }.toString(),
