@@ -440,7 +440,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** How long debug and benchmark builds time a change that has no clock of its own (MotionTrace). */
+/** How long debug and benchmark builds time a fold, which has no clock of its own yet (MotionTrace). */
 internal const val TRACE_WINDOW_MS = DsMotion.DUR_CHANGE + 200L
 
 /**
