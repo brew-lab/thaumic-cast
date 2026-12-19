@@ -182,7 +182,7 @@ const val PROGRESS_THRESHOLD = 0.004f
 /** A critically damped spring of [stiffness] (one of DsMotion's `SPRING_*`) for a progress, 0 to 1. */
 fun dsSpring(stiffness: Float): SpringSpec<Float> = spring(DsMotion.DAMPING, stiffness, PROGRESS_THRESHOLD)
 
-/** How far the bevel morph has come when a press let go early lets it go (DESIGN.md D2). */
+/** How far the bevel morph has come when a press let go early lets it go (DESIGN.md T-state). */
 internal const val HOLD_END = 0.95f
 
 /**
@@ -193,7 +193,7 @@ internal const val HOLD_END = 0.95f
  * A press shows from the finger's down ([pressFeedback]), not from the scroll's tap timeout, and
  * lets go when the finger moves into a scroll. A press let go early holds the bevel until the
  * morph has come [HOLD_END] of the way, so a quick tap plays the whole morph (DESIGN.md T-state,
- * the press hold, here ended by value: D2). Keys and TalkBack press through the control's
+ * the press hold, here ended by value). Keys and TalkBack press through the control's
  * [InteractionSource] as before.
  */
 @Stable
