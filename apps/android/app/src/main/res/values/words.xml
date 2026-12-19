@@ -63,7 +63,6 @@
     <string name="audio_option_ms">%1$s ms</string>
     <string name="audio_head_start">Speaker head start</string>
     <string name="audio_head_start_value_off">Off</string>
-    <string name="about_section_title">About</string>
     <string name="about_version">Version %1$s</string>
     <string name="onboarding_step_speakers">Speakers</string>
     <string name="start_ceiling_enable">Start no louder than</string>

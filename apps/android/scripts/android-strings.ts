@@ -40,7 +40,6 @@ const SELF = 'apps/android/scripts/android-strings.ts';
  * the phone says differently goes in `apps/android/locales` under a key of its own.
  */
 export const SHARED_KEYS = [
-  'about_section_title',
   'about_version',
   'add_n_rooms',
   'add_room',
