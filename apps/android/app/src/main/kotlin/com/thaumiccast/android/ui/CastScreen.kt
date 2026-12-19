@@ -97,7 +97,9 @@ interface CastActions : GroupActions {
  * cast starting changes the title's words without announcing a new screen.
  *
  * Before a cast the Card holds the room picker, or its EmptyState while it searches, found
- * nothing, or cannot reach the speakers ([PickerState]). The bar holds why the last cast failed
+ * nothing, or cannot reach the speakers ([PickerState]); then the Card reaches down to the bar,
+ * the EmptyState stacked and centred in it, and eases back to the rooms' height as they arrive
+ * ([PageFill], §11 call 109). The bar holds why the last cast failed
  * (a danger NoticeLine) or the Toast saying why one ended, the line about Sonos groups (or that
  * no room is chosen), and Cast, which reads "Cast to {{count}} rooms" and is disabled until it
  * can start a cast (C-castbar). While a cast starts, all of that stays and Cast is busy, reading
@@ -146,6 +148,8 @@ fun CastScreen(
     val view = castView(cast.phase)
     val playing = view == CastView.LIVE
     val change = rememberCastChange(playing)
+    // The picker's EmptyState fills the room down to the bar; rooms, or the live card, fit.
+    val fill = rememberPageFill(!playing && picker != PickerState.READY)
     // The face and bar that leave keep what they showed: the live card its cast after it ends,
     // and the CastBar "Starting…" as it slides away under the live card.
     // A screen that opens on a live cast had the CastBar busy before it.
@@ -253,11 +257,21 @@ fun CastScreen(
         heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
     ) {
         bannerOf(networkAllowed, problem, noReplyDismissed)?.let { BannerNotice(it, words, actions) }
-        DsCard {
+        DsCard(fill = fill) {
             CardFaces(
                 change,
                 // The cast starting has taken its rooms, so the picker holds still until it plays.
-                idle = { RoomPicker(rooms, chosen, limit, actions::toggle, enabled = view == CastView.PICKER, wait = waitOf(picker, problem, words)) },
+                idle = {
+                    RoomPicker(
+                        rooms,
+                        chosen,
+                        limit,
+                        actions::toggle,
+                        enabled = view == CastView.PICKER,
+                        wait = waitOf(picker, problem, words),
+                        stacked = true,
+                    )
+                },
                 // Composed during "Starting…", so the frame a room plays only starts the change.
                 live = if (liveWanted) {
                     { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, actions, stopFocus) }

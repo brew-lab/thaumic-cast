@@ -65,7 +65,8 @@ private const val STAGGER_CAP = 5
  * while not [enabled] (a cast starting with these rooms) the rows look as they are but take no
  * touch, and TalkBack hears them as disabled.
  * In place of the rows it shows the EmptyState [wait] names (searching, empty or offline, as the
- * web's RoomPicker `state` does), or with no rooms yet the searching one.
+ * web's RoomPicker `state` does), or with no rooms yet the searching one; [stacked] stacks and
+ * centres it, in a Card that fills the page ([DsEmptyState]).
  *
  * The rows arrive as the web's do (M-roomrow, T-motion): each fades in and rises `--space-2`
  * over `--dur-effects`, staggered by `--dur-stagger` and capped at the sixth.
@@ -80,6 +81,7 @@ fun RoomPicker(
     enabled: Boolean = true,
     legend: String? = null,
     wait: PickerWait? = null,
+    stacked: Boolean = false,
 ) {
     val c = LocalDsColors.current
     val words = words()
@@ -96,7 +98,7 @@ fun RoomPicker(
         }
         val empty = wait ?: PickerWait(EmptyKind.SEARCHING, words.roomsLooking).takeIf { rooms.isEmpty() }
         if (empty != null) {
-            DsEmptyState(empty.body, kind = empty.kind)
+            DsEmptyState(empty.body, kind = empty.kind, stacked = stacked)
             return@Column
         }
         Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
