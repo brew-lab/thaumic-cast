@@ -3,17 +3,21 @@ package com.thaumiccast.android.ui
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.thaumiccast.android.ui.theme.DsGlyphs
+import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsTheme
 import com.thaumiccast.android.ui.theme.DsType
@@ -109,6 +113,27 @@ fun ClacksPreview() = Surface {
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
                 for (step in 0 until 8) ClacksFrame(small, ink, { step }, { reduced })
             }
+        }
+    }
+}
+
+/**
+ * Two Clacks on one clock: an sm one shown from 0 ms and an md one that appears at 400 ms, a
+ * frame every 67 ms (4 at 60 Hz). The one that appears joins the walk at the step the other is
+ * on, and they step together from then on.
+ */
+@LightDark
+@Composable
+fun ClacksClockPreview() = Surface {
+    val ink = LocalDsColors.current.onSurfaceVariant
+    val shown = 9_000_000_000L // an uptime on the frame clock, not a step boundary
+    for (frame in 0 until 14) {
+        val ms = frame * 67
+        val step = clacksStepAt(shown + ms * 1_000_000L, DsMotion.DUR_STEP)
+        Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s4), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(DsSpace.s8 * 3)) { Caption("$ms ms, step $step") }
+            ClacksFrame(small = true, ink, { step }, { false })
+            if (ms >= 400) ClacksFrame(small = false, ink, { step }, { false })
         }
     }
 }

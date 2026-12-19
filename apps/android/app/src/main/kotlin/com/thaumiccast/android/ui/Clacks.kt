@@ -5,11 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +22,8 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSpace
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Each cell's place on the snake (packages/ui snake.ts `CLACKS_PATH`): the cells are four by two
@@ -38,6 +39,65 @@ private val CLACKS_PATH = intArrayOf(0, 1, 2, 3, 7, 6, 5, 4)
 internal fun clacksOpen(cell: Int, step: Int, reduced: Boolean): Boolean =
     Math.floorMod(step - CLACKS_PATH[cell], CLACKS_PATH.size) < if (reduced) 4 else 3
 
+/** Nanoseconds in a millisecond. */
+private const val NANOS_PER_MS = 1_000_000L
+
+/**
+ * The step every Clacks shows at [nanos] on the frame clock (`System.nanoTime`), one step per
+ * [stepMs]. The clock's epoch is the process's, not a Clacks', so two Clacks shown at different
+ * times step on the same frames, in phase, and a Clacks that appears joins the walk where it is.
+ */
+internal fun clacksStepAt(nanos: Long, stepMs: Int): Int =
+    Math.floorMod(nanos / (stepMs * NANOS_PER_MS), CLACKS_PATH.size.toLong()).toInt()
+
+/**
+ * The one clock every [Clacks] steps on (DESIGN.md A-clacks, §11 call 108 D6). Only one loop
+ * drives it: each Clacks that is shown queues on [driver], the first runs the loop and the next
+ * takes it over when that one goes, so the walk never restarts and it stops when no Clacks is
+ * shown. [step] and [reduced] are State a draw reads, written only when they change.
+ */
+internal object ClacksClock {
+    private val driver = Mutex()
+    val step = mutableIntStateOf(0)
+    val reduced = mutableStateOf(!ValueAnimator.areAnimatorsEnabled())
+
+    /**
+     * Sets the step for [nanos]. With Android's animations removed it does what the web does
+     * under `prefers-reduced-motion`: a step per `--dur-fade-step`, four open, no squash; that is
+     * checked every step, so a change in Settings lands on the next one.
+     * @return the nanos at which the next step starts
+     */
+    private fun at(nanos: Long): Long {
+        val fade = !ValueAnimator.areAnimatorsEnabled()
+        val stepMs = if (fade) DsMotion.DUR_FADE_STEP else DsMotion.DUR_STEP
+        reduced.value = fade
+        step.intValue = clacksStepAt(nanos, stepMs)
+        val stepNanos = stepMs * NANOS_PER_MS
+        return (nanos / stepNanos + 1) * stepNanos
+    }
+
+    /**
+     * Catches an idle clock up to now, so a Clacks that appears while none was shown draws its
+     * first frame at the step the walk is at, not where it last stopped.
+     */
+    fun catchUp() {
+        if (!driver.isLocked) at(System.nanoTime())
+    }
+
+    /**
+     * Steps the clock while the caller is shown. It sleeps until the next step is due, then
+     * takes that step on the frame clock, so every Clacks steps on the same vsync.
+     */
+    suspend fun run() {
+        driver.withLock {
+            while (true) {
+                val next = at(withFrameNanos { it })
+                delay((next - System.nanoTime() + NANOS_PER_MS - 1).coerceAtLeast(0) / NANOS_PER_MS)
+            }
+        }
+    }
+}
+
 /**
  * The Clacks (DESIGN.md A-clacks), the only busy indicator: eight shutters, four by two, in
  * [color] (the web's `currentcolor`). A shut shutter is dimmed to `--clack-dim` and, at md,
@@ -46,34 +106,25 @@ internal fun clacksOpen(cell: Int, step: Int, reduced: Boolean): Boolean =
  * a Badge or a Button; md, at the desktop density (`--space-2 + --line-bold` cells, `--space-1`
  * gaps: 30 × 14), stands beside words.
  *
- * The web's walk is discrete (`step-end`), so a step counter drives it rather than an animation.
- * With Android's animations removed it does what the web does under `prefers-reduced-motion`: a
- * step per `--dur-fade-step`, four open, no squash. That is checked every step, so a change in
- * Settings lands on the next one. The walk only runs while the app is started: a composition
- * outlives onStop, and a searching screen can sit in the background for hours, so without the
- * gate it would wake the phone eight times a second to draw nothing; for the same reason it
- * holds while its screen or face is covered ([LocalCovered]). Previews hold the first frame. It
- * has no semantics: it is always shown with words, which say what is busy.
+ * The web's walk is discrete (`step-end`), so the [ClacksClock]'s step drives it rather than an
+ * animation, and every Clacks on screen shows the same step. A Clacks keeps the clock running
+ * only while the app is started: a composition outlives onStop, and a searching screen can sit
+ * in the background for hours, so without the gate it would wake the phone eight times a second
+ * to draw nothing; for the same reason it lets go while its screen or face is covered
+ * ([LocalCovered]). Previews hold the first frame. It has no semantics: it is always shown with
+ * words, which say what is busy.
  */
 @Composable
 internal fun Clacks(small: Boolean, color: Color, modifier: Modifier = Modifier) {
-    var step by remember { mutableIntStateOf(0) }
-    var reduced by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
     if (!LocalInspectionMode.current) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val covered = LocalCovered.current
+        SideEffect { if (!covered) ClacksClock.catchUp() }
         LaunchedEffect(lifecycle, covered) {
-            if (covered) return@LaunchedEffect
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    reduced = !ValueAnimator.areAnimatorsEnabled()
-                    delay((if (reduced) DsMotion.DUR_FADE_STEP else DsMotion.DUR_STEP).toLong())
-                    step = (step + 1) % CLACKS_PATH.size
-                }
-            }
+            if (!covered) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { ClacksClock.run() }
         }
     }
-    ClacksFrame(small, color, { step }, { reduced }, modifier)
+    ClacksFrame(small, color, { ClacksClock.step.intValue }, { ClacksClock.reduced.value }, modifier)
 }
 
 /**
