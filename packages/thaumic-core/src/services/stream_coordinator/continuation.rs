@@ -62,14 +62,14 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::StreamCoordinator;
-use crate::events::{SonosEvent, SpeakerRemovalReason};
+use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::{GroupRole, PlaybackSession};
+use crate::services::sync_group_manager::tell_released;
 use crate::sonos::traits::NextItem;
 use crate::sonos::types::TransportState;
 use crate::stream::{
     parse_stream_uri, PcmContinuation, PcmSegmentDidl, PlayoutChain, PlayoutEvent, PlayoutEvents,
 };
-use crate::utils::now_millis;
 
 /// How long a STOPPED on the segment that ended must last before it is
 /// taken for the speaker having played it out: a gapless switch, or a fetch
@@ -148,6 +148,16 @@ pub(crate) struct Continuations {
     /// Speakers (by UUID) that did not follow a queued segment in `auto`:
     /// they are restarted at every later boundary, for the process's life.
     next_unreliable: Mutex<HashSet<String>>,
+}
+
+impl Continuations {
+    /// Whether a handoff holds `speaker_ip`.
+    pub(super) fn holds(&self, speaker_ip: &str) -> bool {
+        self.handoffs
+            .lock()
+            .values()
+            .any(|h| h.held.iter().any(|ip| ip == speaker_ip))
+    }
 }
 
 /// The next segment queued, or about to be, as a speaker's next item.
@@ -563,6 +573,7 @@ impl StreamCoordinator {
         }
         if matches!(state, TransportState::Playing | TransportState::Paused) {
             self.member_reported(speaker_ip);
+            self.sync_group.promotion_reported(speaker_ip);
         }
         self.note_cut_off_state(speaker_ip, state);
         // The handoff first: PLAYING on the next segment ends it, and only
@@ -1023,8 +1034,11 @@ impl StreamCoordinator {
         }
     }
 
-    /// The speakers some handoff or cut-off watch (see [`super::cut_off`])
-    /// holds: one is released only once none of them does.
+    /// The speakers some handoff, cut-off watch (see [`super::cut_off`]) or
+    /// promotion (see [`SyncGroupManager::promotion_holds`]) holds: one is
+    /// released only once none of them does.
+    ///
+    /// [`SyncGroupManager::promotion_holds`]: crate::services::sync_group_manager::SyncGroupManager::promotion_holds
     pub(super) fn held_speakers(&self) -> Vec<String> {
         let mut held: Vec<String> = self
             .continuations
@@ -1034,6 +1048,7 @@ impl StreamCoordinator {
             .flat_map(|h| h.held.iter().cloned())
             .collect();
         held.extend(self.cut_offs.held());
+        held.extend(self.sync_group.promotion_holds());
         held
     }
 
@@ -1147,15 +1162,7 @@ impl StreamCoordinator {
     /// Stops holding `speaker_ip`'s transport state, and tells clients the
     /// state GENA last reported if they were shown another.
     pub(super) fn release_transport(&self, speaker_ip: &str) {
-        if let Some(state) = self.sonos_state.release_transport(speaker_ip) {
-            self.emitter.emit_sonos(SonosEvent::TransportState {
-                speaker_ip: speaker_ip.to_string(),
-                state,
-                current_uri: None,
-                next_uri: None,
-                timestamp: now_millis(),
-            });
-        }
+        tell_released(&self.sonos_state, self.emitter.as_ref(), speaker_ip);
     }
 
     /// Takes a handoff out of the map if it is still generation
@@ -1574,7 +1581,7 @@ mod tests {
     use super::*;
     use crate::context::NetworkContext;
     use crate::error::SoapResult;
-    use crate::events::{EventEmitter, NetworkEvent, StreamEvent, TopologyEvent};
+    use crate::events::{EventEmitter, NetworkEvent, SonosEvent, StreamEvent, TopologyEvent};
     use crate::sonos::gena::GenaSubscriptionManager;
     use crate::sonos::soap::SoapError;
     use crate::sonos::subscription_arbiter::SubscriptionArbiter;

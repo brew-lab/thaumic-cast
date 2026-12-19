@@ -1,0 +1,127 @@
+//! A room promoted to lead a cast when its leader is removed goes through
+//! STOPPED as it leaves the group and takes the stream. Clients that hear
+//! that end the cast on it, so the room's transport is held: until it plays,
+//! for a grace at most, and not at all once the promotion fails.
+
+use std::time::Duration;
+
+use crate::events::SonosEvent;
+use crate::services::GroupRole;
+use crate::sonos::types::TransportState;
+
+use super::fake_sonos::Failure;
+use super::harness::{within, TestSystem};
+
+/// A cast in Kitchen and Office, Kitchen leading, with Office's own
+/// AVTransport subscription still open from before it joined, as a stale
+/// topology refresh had left one (2026-12-19).
+async fn cast_in_kitchen_and_office() -> (TestSystem, String) {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen", "Office"])
+        .build()
+        .await;
+    let stream = sys.new_stream();
+    let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
+    (sys, stream)
+}
+
+/// Removes Kitchen from the cast, and has Office report STOPPED while it is
+/// told to play, as Sonos sends it while the room switches.
+async fn remove_kitchen_while_office_reports_stopped(sys: &TestSystem, stream: &str) {
+    let (office, kitchen) = (sys.ip("Office"), sys.ip("Kitchen"));
+    let seq = sys.fake.next_seq();
+    tokio::join!(
+        sys.coordinator()
+            .stop_playback_speaker(stream, &kitchen, None),
+        async {
+            sys.fake
+                .wait_for_call(seq, |call| call.is(&office, "Play"))
+                .await;
+            sys.fake
+                .notify_av_transport(&office, TransportState::Stopped, &sys.speaker_uri(stream))
+                .await;
+        }
+    );
+}
+
+/// Whether the clients were told `ip` is in `state`.
+fn told(sys: &TestSystem, ip: &str, state: TransportState) -> bool {
+    sys.events.sonos_events().iter().any(|event| {
+        matches!(event, SonosEvent::TransportState { speaker_ip, state: s, .. }
+            if speaker_ip == ip && *s == state)
+    })
+}
+
+/// Proves: the STOPPED a promoted room reports as it takes the stream is
+/// never shown, and the PLAYING it reports next is, ending the hold.
+#[tokio::test]
+async fn a_promoted_room_is_not_shown_stopped_as_it_takes_the_stream() {
+    within("promotion's stop held back", async {
+        let (sys, stream) = cast_in_kitchen_and_office().await;
+        let office = sys.ip("Office");
+        sys.fake
+            .fail(&office, "Play", Failure::Delay(Duration::from_millis(300)));
+
+        remove_kitchen_while_office_reports_stopped(&sys, &stream).await;
+
+        let session = sys.session(&stream, "Office").expect("Office plays on");
+        assert_eq!(session.role, GroupRole::Coordinator);
+        assert!(sys.services.sonos_state.is_transport_held(&office));
+
+        sys.fake
+            .notify_av_transport(&office, TransportState::Playing, &sys.speaker_uri(&stream))
+            .await;
+        sys.events
+            .wait_for_sonos(|event| {
+                matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+                    if *speaker_ip == office && *state == TransportState::Playing)
+            })
+            .await;
+        assert!(!told(&sys, &office, TransportState::Stopped));
+        assert!(!sys.services.sonos_state.is_transport_held(&office));
+    })
+    .await;
+}
+
+/// Proves: a promoted room that never reports PLAYING is shown the STOPPED
+/// it reported once the grace has passed, so the cast ends on it.
+#[tokio::test]
+async fn a_promoted_room_that_never_plays_is_shown_stopped_after_the_grace() {
+    within("promotion's grace", async {
+        let (sys, stream) = cast_in_kitchen_and_office().await;
+        let office = sys.ip("Office");
+
+        remove_kitchen_while_office_reports_stopped(&sys, &stream).await;
+        assert!(!told(&sys, &office, TransportState::Stopped));
+
+        sys.events
+            .wait_for_sonos(|event| {
+                matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+                    if *speaker_ip == office && *state == TransportState::Stopped)
+            })
+            .await;
+        assert!(!sys.services.sonos_state.is_transport_held(&office));
+    })
+    .await;
+}
+
+/// Proves: a promotion that fails holds nothing afterwards, so what the room
+/// reports is shown at once.
+#[tokio::test]
+async fn a_failed_promotion_holds_nothing() {
+    within("failed promotion", async {
+        let (sys, stream) = cast_in_kitchen_and_office().await;
+        let office = sys.ip("Office");
+        sys.fake.fail(&office, "Play", Failure::Fault(402));
+
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(!sys.services.sonos_state.is_transport_held(&office));
+    })
+    .await;
+}
