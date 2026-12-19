@@ -1,5 +1,125 @@
 # @thaumic-cast/desktop
 
+## 0.14.0
+
+### Minor Changes
+
+- [#351](https://github.com/brew-lab/thaumic-cast/pull/351) [`ded2721`](https://github.com/brew-lab/thaumic-cast/commit/ded2721bc4e1276f5191f50e4be27ab675ddc6fb) Thanks [@skezo](https://github.com/skezo)! - feat(core): a room added to a cast in the Sonos app becomes part of the cast
+
+  Adding a room to a cast's group in the Sonos app always made it play the cast, but Thaumic Cast did not know about it: the room was not listed, had no volume, and if the room the cast started in then left the group, the whole cast ended. Now the room joins the cast. The extension and the Android app list it with its own volume and can remove it, and it carries the cast on if the other rooms leave. When the cast stops, the rooms stay grouped as you left them in the Sonos app.
+
+### Patch Changes
+
+- [#359](https://github.com/brew-lab/thaumic-cast/pull/359) [`550a8b9`](https://github.com/brew-lab/thaumic-cast/commit/550a8b97588e70faae5008bf90301cf352a7cde3) Thanks [@skezo](https://github.com/skezo)! - fix(core): drop the VPN warning as soon as the speakers answer
+
+  After a VPN was switched off, your rooms came back at once, but the warning that nothing was getting back from the speakers could stay for half a minute. It now goes as soon as a speaker answers.
+
+- [#304](https://github.com/brew-lab/thaumic-cast/pull/304) [`3eaa09d`](https://github.com/brew-lab/thaumic-cast/commit/3eaa09da7f5a13f87b44ad20a94aaadef377861a) Thanks [@skezo](https://github.com/skezo)! - Cover art and site icons that load very quickly, such as a cached cover when a cast starts, now show instead of staying
+  on the placeholder. A picture that failed is tried again when it comes back.
+
+- [#361](https://github.com/brew-lab/thaumic-cast/pull/361) [`82f5c20`](https://github.com/brew-lab/thaumic-cast/commit/82f5c201901501fab974c566e03f65d01d51bace) Thanks [@skezo](https://github.com/skezo)! - fix(core): do not take a cut-off answer for another device
+
+  Adding a speaker by IP address while the network was settling could say the device there was not a Sonos speaker. It now says nothing answered.
+
+- [#347](https://github.com/brew-lab/thaumic-cast/pull/347) [`9b8d4f8`](https://github.com/brew-lab/thaumic-cast/commit/9b8d4f893ecc559c9a9c44105bbb9a80979b403d) Thanks [@skezo](https://github.com/skezo)! - fix(core): a cast plays on when its rooms are regrouped in the Sonos app
+
+  Taking the room that leads a cast's group out of the group in the Sonos app used to end the whole cast, even though Sonos handed the cast to the room left behind and it kept playing. The same happened when two rooms of a cast swapped which one leads. Now a room that takes over the cast's own stream, or that follows another room of the same cast, is a regroup within the cast: the cast carries on in its rooms with the new grouping. The room that left drops out of the cast, and rooms added later join the room that plays the cast now. The room that takes over is sent all the audio it is behind by, so its sound carries on instead of breaking up. A leader moved into a group outside the cast leaves the cast alone, and the rooms it led carry it on. A room that switches to anything else, such as another app, still leaves the cast as before.
+
+- [#338](https://github.com/brew-lab/thaumic-cast/pull/338) [`2bc79db`](https://github.com/brew-lab/thaumic-cast/commit/2bc79db5ee27343752148113de34e423cc3d692c) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop promptly while a start is still trying a room, and keep a room switched between casts
+
+  Stopping a cast while it was still trying to start in a room that doesn't answer (for example one that is unplugged) used to wait for every retry, about 45 s, before the cast's other rooms stopped. The start now gives up after the speaker call already in progress, so a stop waits for at most that one call (up to about 10 s) rather than for every retry. A cast moved straight from one stream to another in the same room is no longer ended by the room's late report of the stream it was taken off. A start for a cast that has already ended no longer changes the room's volume before it is refused.
+
+- [#334](https://github.com/brew-lab/thaumic-cast/pull/334) [`d0a3618`](https://github.com/brew-lab/thaumic-cast/commit/d0a361861d265e1df63c33b436ce473453d1161b) Thanks [@skezo](https://github.com/skezo)! - fix(core): shut down faster, and stop the mDNS browser with discovery
+
+  When Thaumic Cast quits, it no longer waits up to 10 s for speakers that don't answer its unsubscribe requests: it gives up after 2 s, and the speakers drop the subscriptions on their own when they expire. Stopping speaker discovery now also stops its mDNS browser, which used to keep a thread running.
+
+- [#326](https://github.com/brew-lab/thaumic-cast/pull/326) [`5051f2e`](https://github.com/brew-lab/thaumic-cast/commit/5051f2e0602682853bccb00e48b9454933ec593f) Thanks [@skezo](https://github.com/skezo)! - build(ci): make the Linux `.deb` depend on `libayatana-appindicator3-1`
+
+  The release now builds against Ayatana's appindicator and tells the Tauri bundler so, so the `.deb` names the tray library that Debian and Ubuntu actually install, and the AppImage bundles the same one.
+
+- [#320](https://github.com/brew-lab/thaumic-cast/pull/320) [`a83c3c7`](https://github.com/brew-lab/thaumic-cast/commit/a83c3c78222ec625456f47648e986fac6bb4a36e) Thanks [@skezo](https://github.com/skezo)! - chore(deps): update the Rust dependencies, including the windows crates to 0.101
+
+  Takes the Rust updates dependabot proposed in [#319](https://github.com/brew-lab/thaumic-cast/issues/319) (mdns-sd 0.22, uuid, bytes, log, anyhow, tauri-plugin-shell 2.6, tauri-plugin-log and others), and moves all of the windows-rs crates that we use to 0.101 together: `windows`, `windows-sys`, `windows-core` and `windows-version`. Browser-wide capture's COM objects need `windows-core` and `windows` to match, so they move as one, and dependabot no longer holds `windows-core` and `windows-version` back.
+
+- [#349](https://github.com/brew-lab/thaumic-cast/pull/349) [`11255a1`](https://github.com/brew-lab/thaumic-cast/commit/11255a108da276a18e1458a690ce84fc7ca424cc) Thanks [@skezo](https://github.com/skezo)! - fix(android): the cast keeps its media card while Sonos regroups its rooms
+
+  When the room leading a cast leaves its group in the Sonos app, Sonos leaves the room that takes over out of its room list for a moment, and the app ended the cast's media card and switcher entry and made new ones. They now stay. They also appear as soon as a cast starts playing, instead of waiting until every speaker in the house is found.
+
+  A room that takes over a long way behind, as it can after a pause, is now sent as much audio as is held for it, so it no longer starts close to running dry.
+
+- [#375](https://github.com/brew-lab/thaumic-cast/pull/375) [`406b248`](https://github.com/brew-lab/thaumic-cast/commit/406b248e98b9a1bba174f20168cdbe2b8c0cc38a) Thanks [@skezo](https://github.com/skezo)! - fix(core): try once more when a speaker refuses to join a cast just started
+
+  A room added at the start of a cast, or moved to a new leading speaker when the old one was removed, was sometimes refused by Sonos and left out. It is now asked once more once the leading speaker is playing.
+
+- [#358](https://github.com/brew-lab/thaumic-cast/pull/358) [`5cf0a4b`](https://github.com/brew-lab/thaumic-cast/commit/5cf0a4bf34664ac2bbf3c7cc61ce01d6f568f731) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep the rooms when a search for speakers misses them
+
+  Thaumic Cast looks for speakers every half a minute. If one search found no rooms, say because the Wi-Fi dropped for a moment, they all disappeared. It now checks with the speakers it already knows first, and only clears the rooms if none of them answer. A search that finds only some of your speakers no longer makes it forget what the others were doing. After the network has been away, the rooms are back several seconds sooner.
+
+- [#370](https://github.com/brew-lab/thaumic-cast/pull/370) [`68816ad`](https://github.com/brew-lab/thaumic-cast/commit/68816ad45bee22e60fde1d491299d0e07488cdc2) Thanks [@skezo](https://github.com/skezo)! - fix(core): hand a cast on when its leading speaker stops answering
+
+  When the speaker leading a cast to several rooms was unplugged or lost power, the other rooms fell silent and stayed that way. Now another room of the cast takes the lead within seconds and carries on, and you are told which room dropped out. A cast to one room whose speaker stops answering, or whose rooms all do, now ends with a message saying so, instead of staying on in silence until you stop it. Removing a speaker that has stopped answering no longer stalls for a quarter of a minute, and a cast stopped mid-handover is no longer handed to a room.
+
+- [#367](https://github.com/brew-lab/thaumic-cast/pull/367) [`f18092b`](https://github.com/brew-lab/thaumic-cast/commit/f18092bb9eb5f0b1936a4559c3e244b6d1bf6e5c) Thanks [@skezo](https://github.com/skezo)! - fix(core): hear from a speaker again after it loses power
+
+  A speaker that had been unplugged stopped telling Thaumic Cast anything. If it was the one listened to for group changes, rooms you grouped in the Sonos app could be missed, and a cast could stop. Thaumic Cast now listens to it again once it is back, and to another room while it is gone.
+
+- [#335](https://github.com/brew-lab/thaumic-cast/pull/335) [`219b3f2`](https://github.com/brew-lab/thaumic-cast/commit/219b3f231a815f5fa534baf21847d801641d098f) Thanks [@skezo](https://github.com/skezo)! - The desktop app opens on macOS 12 again. Its window needs the web engine from Safari 16.4 or later, and Monterey
+  reaches it through Safari updates (up to Safari 17.6), so the app now checks the engine itself instead of asking
+  for macOS 13. A Mac whose Safari has not been updated, on macOS 12 or 13, now shows a page saying to install the
+  macOS and Safari updates Software Update offers, instead of a window drawn wrong.
+
+  On Safari 16, Escape no longer throws an error while a toast is showing.
+
+- [#385](https://github.com/brew-lab/thaumic-cast/pull/385) [`9853b21`](https://github.com/brew-lab/thaumic-cast/commit/9853b21b6b12e4d28fb7d056b10e638e2bcee3ad) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep the macOS tray icon a template when it changes
+
+  On macOS the menu-bar icon follows light and dark mode again, and shows whether a cast is playing, instead of turning solid purple. Since 0.13.0, changing the icon when a cast starts or stops dropped its template flag, so macOS drew the tinted image in full colour.
+
+- [#304](https://github.com/brew-lab/thaumic-cast/pull/304) [`4f1e029`](https://github.com/brew-lab/thaumic-cast/commit/4f1e0295e86e4d55a5c7ed7e7c3fef307ea4a82d) Thanks [@skezo](https://github.com/skezo)! - The onboarding step's header is now the same height as the popup's header, so it no longer looks cramped.
+
+- [#374](https://github.com/brew-lab/thaumic-cast/pull/374) [`237ade1`](https://github.com/brew-lab/thaumic-cast/commit/237ade15419f5f7d1763380140c18e8bb48364b1) Thanks [@skezo](https://github.com/skezo)! - fix(core): never give a cast a second leader when a room is added
+
+  Adding a room to a cast whose speaker had only just come back on could start that room as a second, unsynced copy of the cast. An added room now joins the cast's leader, or the add fails with a message if the leader can't be found.
+
+- [#361](https://github.com/brew-lab/thaumic-cast/pull/361) [`45b2727`](https://github.com/brew-lab/thaumic-cast/commit/45b27272c2e2e0a1271a2e1e8bab5f09e9513a20) Thanks [@skezo](https://github.com/skezo)! - refactor(core): read a speaker's typed address in one place
+
+  The desktop app's reading of a typed or pasted address now lives in core. The server's speaker API takes a pasted address such as `http://192.168.1.100:1400/` too.
+
+- [#359](https://github.com/brew-lab/thaumic-cast/pull/359) [`ceaafb8`](https://github.com/brew-lab/thaumic-cast/commit/ceaafb819ffa5bc24a71d29fa3476a597eb629cb) Thanks [@skezo](https://github.com/skezo)! - fix(core): do not wait long for a speaker that has gone
+
+  When the first speaker Thaumic Cast asked had been switched off, learning how your rooms are grouped could take ten seconds longer than it should. It now moves on after three.
+
+- [#368](https://github.com/brew-lab/thaumic-cast/pull/368) [`ca8fdfe`](https://github.com/brew-lab/thaumic-cast/commit/ca8fdfe0a0d8eecbfb23fbde5724da5fdf002fde) Thanks [@skezo](https://github.com/skezo)! - fix(core): let a room go that is removed just after the cast changes leader
+
+  Removing a room just after removing the room leading the cast could leave it in the cast, playing. Sonos can show a room where it was for a moment after Thaumic Cast moves it, and the room was then taken for one regrouped in the Sonos app. It now leaves as asked.
+
+- [#356](https://github.com/brew-lab/thaumic-cast/pull/356) [`9214cef`](https://github.com/brew-lab/thaumic-cast/commit/9214cef18d7b022d3c322353be7245d4a001165d) Thanks [@skezo](https://github.com/skezo)! - fix(core): show the rooms as they are right after a start
+
+  Each time Thaumic Cast started, it spent about five seconds looking for speakers before it knew how your rooms were grouped. On a phone, that also happened when you came back from the Sonos app. It now remembers the speakers it saw last and asks them straight away.
+
+- [#364](https://github.com/brew-lab/thaumic-cast/pull/364) [`3084a95`](https://github.com/brew-lab/thaumic-cast/commit/3084a95d11dc11b0822d29bf384c319499c2b766) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop waiting long for a speaker that is switched off
+
+  Casting to a room that was switched off took about 45 seconds to fail, and adding a speaker by an address with nothing at it took about 20. They now take about 8 and 4.
+
+- [#353](https://github.com/brew-lab/thaumic-cast/pull/353) [`ef91884`](https://github.com/brew-lab/thaumic-cast/commit/ef91884803a94ec5a81ad6bcf361b8edf04bbf52) Thanks [@skezo](https://github.com/skezo)! - fix(core): notice a regroup in the Sonos app while looking for speakers
+
+  Every 30 seconds Thaumic Cast spends about five seconds looking for speakers. If you changed a group in the Sonos app during that time, it only noticed once the search was over, so a room you added took several seconds to show up in the cast. It now notices straight away.
+
+- [#354](https://github.com/brew-lab/thaumic-cast/pull/354) [`b08d0a2`](https://github.com/brew-lab/thaumic-cast/commit/b08d0a2fcc19000b45435c131d9b1f4cc330390e) Thanks [@skezo](https://github.com/skezo)! - fix(core): hear about group changes from a room, not from a Sonos Boost or Bridge
+
+  With a Sonos Boost or Bridge in the house, Thaumic Cast could end up listening to it for group changes. It reports few of them, so a change made in the Sonos app could take up to 35 seconds to show. Thaumic Cast now listens to one of your rooms instead.
+
+- [#336](https://github.com/brew-lab/thaumic-cast/pull/336) [`fd238f5`](https://github.com/brew-lab/thaumic-cast/commit/fd238f5f5d5803d515ef8955abaa97b1284d71bf) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep watching the speakers when the server starts quickly
+
+  If the server bound its port before the speaker monitor started waiting for it, the monitor never started: no topology refreshes and no event subscriptions for that run, so volume and group changes made elsewhere (in the Sonos app, say) never showed. It now notices a bind that already happened.
+
+- [#377](https://github.com/brew-lab/thaumic-cast/pull/377) [`6e38229`](https://github.com/brew-lab/thaumic-cast/commit/6e3822914b43219cbcc4617c33cdca689e61c171) Thanks [@skezo](https://github.com/skezo)! - fix(core): a cast plays on after the Wi-Fi drops for a moment
+
+  When the phone or computer casting lost its Wi-Fi for a few seconds, the room leading the cast ran out of audio and stopped, and the cast ended, or its other rooms went silent with it. Now that room is started again once the Wi-Fi is back, and the cast carries on in every room. If the Wi-Fi stays off for two minutes, or the room will not start again, the cast ends and says that the network was lost, rather than that the room stopped playing.
+
+- Updated dependencies [[`09a27d3`](https://github.com/brew-lab/thaumic-cast/commit/09a27d3866dba6b8b8b6769bd624a0786abdeab9), [`6e38229`](https://github.com/brew-lab/thaumic-cast/commit/6e3822914b43219cbcc4617c33cdca689e61c171)]:
+  - @thaumic-cast/protocol@0.6.2
+  - @thaumic-cast/ui@4.0.2
+
 ## 0.13.2
 
 ### Patch Changes
