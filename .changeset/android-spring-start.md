@@ -4,4 +4,4 @@
 
 fix(android): start each change on the next frame
 
-The folds, the cast change and a button's words start moving on the frame after a tap, not one frame later.
+A press, the folds, the cast change, a button's words and the Settings swap start moving on the first frame after a tap, not one or two frames later. On a still screen a tap answers about a frame sooner than before.
