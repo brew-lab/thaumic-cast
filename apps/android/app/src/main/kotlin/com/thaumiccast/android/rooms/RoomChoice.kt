@@ -31,6 +31,9 @@ object RoomChoice {
     private const val OLD_NAME = "name"
     private const val OLD_IP = "ip"
 
+    /** The kept form last read and its rooms, so an unchanged choice is not decoded again. */
+    private val kept = LastDecoded(::decode)
+
     /** The chosen rooms, in order; empty if none have been chosen yet. */
     fun get(context: Context): List<ChosenRoom> {
         val prefs = prefs(context)
@@ -39,6 +42,7 @@ object RoomChoice {
             prefs.getString(OLD_ID, null),
             prefs.getString(OLD_NAME, null),
             prefs.getString(OLD_IP, null),
+            kept::get,
         )
         if (old) {
             prefs.edit {
@@ -58,10 +62,10 @@ object RoomChoice {
         if (before != rooms) prefs(context).edit { putString(ROOMS, encode(rooms)) }
     }
 
-    /** Keeps the chosen rooms' names and addresses up to date with [rooms], for those among them. */
-    fun refresh(context: Context, rooms: List<Room>) {
+    /** Keeps the chosen rooms' names and addresses up to date with [found], for those among them. */
+    fun refresh(context: Context, found: List<ChosenRoom>) {
         val chosen = get(context)
-        val fresh = chosen.map { c -> rooms.firstOrNull { it.id == c.id }?.let(::chosenOf) ?: c }
+        val fresh = refreshed(chosen, found)
         if (fresh != chosen) set(context, fresh)
     }
 
@@ -70,6 +74,25 @@ object RoomChoice {
 
 /** [room] as a [ChosenRoom]. */
 fun chosenOf(room: Room): ChosenRoom = ChosenRoom(room.id, room.name, room.ip)
+
+/** [chosen] with the name and address of each found in [found] taken from there; the rest kept. */
+internal fun refreshed(chosen: List<ChosenRoom>, found: List<ChosenRoom>): List<ChosenRoom> =
+    chosen.map { c -> found.firstOrNull { it.id == c.id } ?: c }
+
+/**
+ * [decode] with the last text and its result kept: the same text again gives the same result,
+ * without decoding. Thread-safe.
+ */
+internal class LastDecoded<T>(private val decode: (String) -> T) {
+    private var last: Pair<String, T>? = null // Under this.
+
+    /** [text] decoded, or the result kept from when it was last given. */
+    @Synchronized
+    operator fun get(text: String): T {
+        last?.let { (t, result) -> if (t == text) return result }
+        return decode(text).also { last = text to it }
+    }
+}
 
 /** [rooms] as kept: a JSON array of `{id, name, ip}`. */
 internal fun encode(rooms: List<ChosenRoom>): String =
@@ -87,11 +110,17 @@ internal fun decode(text: String?): List<ChosenRoom> {
 
 /**
  * The chosen rooms from what is kept: [rooms] ([encode]) when set, else the single room an older
- * version kept as [oldId], [oldName] and [oldIp]. @return the rooms, and whether they came from
- * the old keys, which are then written in the new form and removed.
+ * version kept as [oldId], [oldName] and [oldIp]. [rooms] is read with [read]. @return the rooms,
+ * and whether they came from the old keys, which are then written in the new form and removed.
  */
-internal fun migrated(rooms: String?, oldId: String?, oldName: String?, oldIp: String?): Pair<List<ChosenRoom>, Boolean> {
-    if (rooms != null) return decode(rooms) to false
+internal fun migrated(
+    rooms: String?,
+    oldId: String?,
+    oldName: String?,
+    oldIp: String?,
+    read: (String) -> List<ChosenRoom> = ::decode,
+): Pair<List<ChosenRoom>, Boolean> {
+    if (rooms != null) return read(rooms) to false
     if (oldId == null) return emptyList<ChosenRoom>() to false
     return listOf(ChosenRoom(oldId, oldName.orEmpty(), oldIp.orEmpty())) to true
 }
