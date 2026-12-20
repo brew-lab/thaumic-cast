@@ -132,8 +132,9 @@ fun GroupVolume(
     val held = remember(hidden) { levels }
     val rowLevels = if (hidden) held else levels
     // The rows and "Add a room" move between the one-room shape and the fold when the shape
-    // changes, often while the add list is still shutting: movable, they keep their state (the
-    // built list, the Sliders) and nodes rather than being built again in the frame of the move.
+    // changes (once the add list has shut, or when a late join or a Remove changes the count):
+    // movable, they keep their state (the built list, the Sliders) and nodes rather than being
+    // built again in the frame of the move.
     val moveRows = remember { movableContentOf { it: @Composable () -> Unit -> it() } }
     val moveAdd = remember { movableContentOf { it: @Composable () -> Unit -> it() } }
     val rows = @Composable {
