@@ -3,6 +3,7 @@ package com.thaumiccast.android.settings
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.thaumiccast.android.motion.MotionTrace
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -50,7 +51,7 @@ object Settings {
 
     @Synchronized
     private fun state(context: Context): MutableStateFlow<AppSettings> =
-        current ?: MutableStateFlow(read(prefs(context))).also { current = it }
+        current ?: MotionTrace.section("Settings.load") { MutableStateFlow(read(prefs(context))) }.also { current = it }
 
     private fun read(prefs: SharedPreferences): AppSettings {
         val default = AppSettings()

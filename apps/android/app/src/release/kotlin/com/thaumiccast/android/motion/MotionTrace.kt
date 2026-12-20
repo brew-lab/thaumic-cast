@@ -38,5 +38,14 @@ object MotionTrace {
     fun window(name: String, ms: Long, detail: String? = null, anchor: String? = null) = Unit
 
     /** Nothing in a release build. */
+    fun beginSection(name: String) = Unit
+
+    /** Nothing in a release build. */
+    fun endSection() = Unit
+
+    /** Only [block] in a release build. */
+    inline fun <T> section(name: String, block: () -> T): T = block()
+
+    /** Nothing in a release build. */
     fun count(counter: String) = Unit
 }

@@ -84,7 +84,9 @@ class MainActivity : ComponentActivity() {
     private var refusedForGood = false
     private var settingsOpen by mutableStateOf(false)
 
-    private val version: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
+    private val version: String by lazy {
+        MotionTrace.section("getPackageInfo") { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
+    }
     private val askForNetwork = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -110,7 +112,7 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = true
         askedForNetwork = savedInstanceState?.getBoolean(ASKED_FOR_NETWORK) ?: false
         settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
-        if (savedInstanceState == null) chooseOnOpen()
+        if (savedInstanceState == null) MotionTrace.section("chooseOnOpen") { chooseOnOpen() }
         setContent {
             DsTheme {
                 val rooms by Rooms.list.collectAsState()
@@ -148,7 +150,7 @@ class MainActivity : ComponentActivity() {
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 var addOpen by rememberSaveable { mutableStateOf(false) }
                 var toAdd by rememberSaveable { mutableStateOf(emptyList<String>()) }
-                LaunchedEffect(rooms) { RoomChoice.refresh(this@MainActivity, rooms) }
+                LaunchedEffect(rooms) { MotionTrace.section("RoomChoice.refresh") { RoomChoice.refresh(this@MainActivity, rooms) } }
                 // "No reply" put away stays away until it clears; if it comes back, it is said again.
                 LaunchedEffect(problem) { if (problem != ConnectionProblem.NOT_RESPONDING) noReplyDismissed = false }
                 // A new cast starts with the fold shut and no add list; once it ends, the picker
@@ -369,7 +371,9 @@ class MainActivity : ComponentActivity() {
                     progress = { swap.value },
                     open = settingsOpen,
                     arrived = restsOn == settingsOpen,
+                    // Debug and benchmark builds trace each screen's composition (MotionTrace).
                     main = {
+                            MotionTrace.beginSection("CastScreen")
                             CastScreen(
                                 rooms = rooms,
                                 chosen = chosen,
@@ -385,9 +389,11 @@ class MainActivity : ComponentActivity() {
                                 arrival = settingsFocus,
                                 roomSets = roomSets,
                             )
+                            MotionTrace.endSection()
                     },
                     settings = if (!settingsComposed) null else {
                         {
+                            MotionTrace.beginSection("SettingsScreen")
                             val added by AddedSpeakers.list.collectAsState()
                             val lastTry by AddedSpeakers.lastTry.collectAsState()
                             SettingsScreen(
@@ -415,6 +421,7 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = { removedSet = null },
                                 ),
                             )
+                            MotionTrace.endSection()
                         }
                     },
                 )
@@ -439,7 +446,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         networkAllowed = LocalNetwork.allowed(this)
         if (networkAllowed) {
-            holdCore()
+            MotionTrace.section("holdCore") { holdCore() }
         } else if (!askedForNetwork) {
             askedForNetwork = true
             LocalNetwork.permission?.let(askForNetwork::launch)

@@ -3,6 +3,7 @@ package com.thaumiccast.android.rooms
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.thaumiccast.android.motion.MotionTrace
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -288,7 +289,7 @@ object RoomSetStore {
     }
 
     @Synchronized
-    private fun state(context: Context): MutableStateFlow<RoomSets> = current ?: run {
+    private fun state(context: Context): MutableStateFlow<RoomSets> = current ?: MotionTrace.section("RoomSetStore.load") {
         val prefs = prefs(context)
         // Unreadable sets (a later version's, after a downgrade) are not written over here.
         val sets = if (prefs.contains(SETS)) {
