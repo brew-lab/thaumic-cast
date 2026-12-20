@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use crate::events::SonosEvent;
+use crate::services::stream_coordinator::MEMBER_GRACE;
 use crate::services::GroupRole;
 use crate::sonos::types::TransportState;
 
@@ -149,6 +150,73 @@ async fn a_failed_promotion_holds_nothing() {
 
         assert!(sys.session(&stream, "Office").is_none());
         assert!(!sys.services.sonos_state.is_transport_held(&office));
+    })
+    .await;
+}
+
+/// How many times the clients were told `ip` is in `state`.
+fn times_told(sys: &TestSystem, ip: &str, state: TransportState) -> usize {
+    sys.events
+        .sonos_events()
+        .iter()
+        .filter(|event| {
+            matches!(event, SonosEvent::TransportState { speaker_ip, state: s, .. }
+                if speaker_ip == ip && *s == state)
+        })
+        .count()
+}
+
+/// Promotes Office, which reports STOPPED as it takes the stream, ends
+/// its session with `end`, and checks the hold ended with it: the STOPPED
+/// is told once, then, and the grace that would have ended the hold tells
+/// nothing more (2026-12-20: it ended one 4 s after the cast had).
+async fn promotion_ends_with_the_session<F>(end: impl FnOnce(TestSystem, String) -> F)
+where
+    F: std::future::Future<Output = (TestSystem, String)>,
+{
+    let (sys, stream) = cast_in_kitchen_and_office().await;
+    let office = sys.ip("Office");
+    remove_kitchen_while_office_reports_stopped(&sys, &stream).await;
+    assert!(sys.services.sonos_state.is_transport_held(&office));
+
+    let (sys, _stream) = end(sys, stream).await;
+
+    assert!(!sys.services.sonos_state.is_transport_held(&office));
+    sys.events
+        .wait_for_sonos(|event| {
+            matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+                if *speaker_ip == office && *state == TransportState::Stopped)
+        })
+        .await;
+    tokio::time::sleep(MEMBER_GRACE + Duration::from_millis(500)).await;
+    assert_eq!(times_told(&sys, &office, TransportState::Stopped), 1);
+}
+
+/// Proves: removing a promoted room ends its hold at once.
+#[tokio::test]
+async fn removing_a_promoted_room_ends_its_hold() {
+    within("promotion ended by removal", async {
+        promotion_ends_with_the_session(|sys, stream| async move {
+            sys.coordinator()
+                .stop_playback_speaker(&stream, &sys.ip("Office"), None)
+                .await;
+            assert!(sys.session(&stream, "Office").is_none());
+            (sys, stream)
+        })
+        .await;
+    })
+    .await;
+}
+
+/// Proves: stopping the cast a room was promoted in ends its hold at once.
+#[tokio::test]
+async fn stopping_the_cast_ends_a_promotion_hold() {
+    within("promotion ended by the cast's stop", async {
+        promotion_ends_with_the_session(|sys, stream| async move {
+            sys.coordinator().remove_stream_async(&stream).await;
+            (sys, stream)
+        })
+        .await;
     })
     .await;
 }
