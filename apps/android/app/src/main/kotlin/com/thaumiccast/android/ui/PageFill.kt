@@ -18,6 +18,7 @@ import androidx.compose.ui.util.lerp
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -93,7 +94,7 @@ class PageFill internal constructor(filled: Boolean) {
     /** Runs to the side [filled] names, or goes there at once with Android's animations removed. */
     internal suspend fun run(animate: Boolean) {
         val to = if (asked) 1f else 0f
-        if (animate) spring.animateTo(to, dsSpring(DsMotion.SPRING_CHANGE)) else spring.snapTo(to)
+        if (animate) spring.springTo(to, dsSpring(DsMotion.SPRING_CHANGE)) else spring.snapTo(to)
     }
 }
 

@@ -1,9 +1,8 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.core.TargetBasedAnimation
-import androidx.compose.animation.core.VectorConverter
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springFrames
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,15 +15,8 @@ import org.junit.Test
  * on, and a change mid-glide starts from where it is.
  */
 class HeightGlideTest {
-    private val frameNanos = 16_666_667L
-
-    private fun frames(from: Float, to: Float, speed: Float = 0f): List<Pair<Float, Float>> {
-        val run = TargetBasedAnimation(dsSpring(DsMotion.SPRING_SPATIAL), Float.VectorConverter, from, to, speed)
-        return (0..(run.durationNanos / frameNanos + 1).toInt()).map {
-            val t = minOf(it * frameNanos, run.durationNanos)
-            run.getValueFromNanos(t) to run.getVelocityVectorFromNanos(t).value
-        }
-    }
+    private fun frames(from: Float, to: Float, speed: Float = 0f): List<Pair<Float, Float>> =
+        springFrames(dsSpring(DsMotion.SPRING_SPATIAL), from, to, speed)
 
     @Test
     fun `at rest it is the content's height, and a change glides there from the height shown`() {

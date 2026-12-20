@@ -1,9 +1,8 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.core.TargetBasedAnimation
-import androidx.compose.animation.core.VectorConverter
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springFrames
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,18 +15,12 @@ import org.junit.Test
  * turns back runs on with nothing jumping, and an item already shown never arrives again.
  */
 class PresenceTest {
-    private val frameNanos = 16_666_667L
     private val gap = 16
     private val heights = listOf(120, 80, 200)
 
     /** The progress and its speed on each frame from [from] (at [speed]) to [to], until it rests. */
-    private fun frames(from: Float, to: Float, speed: Float = 0f): List<Pair<Float, Float>> {
-        val run = TargetBasedAnimation(dsSpring(DsMotion.SPRING_SPATIAL), Float.VectorConverter, from, to, speed)
-        return (0..(run.durationNanos / frameNanos + 1).toInt()).map {
-            val t = minOf(it * frameNanos, run.durationNanos)
-            run.getValueFromNanos(t) to run.getVelocityVectorFromNanos(t).value
-        }
-    }
+    private fun frames(from: Float, to: Float, speed: Float = 0f): List<Pair<Float, Float>> =
+        springFrames(dsSpring(DsMotion.SPRING_SPATIAL), from, to, speed)
 
     /** Where each item of a [PresentColumn] starts, its items [heights] tall and [shown] that far in. */
     private fun tops(shown: List<Float>): List<Int> {

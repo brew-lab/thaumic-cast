@@ -1,9 +1,8 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.core.TargetBasedAnimation
-import androidx.compose.animation.core.VectorConverter
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springFrames
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,19 +14,13 @@ import org.junit.Test
  * least height, then the Card, the larger of that and its content, notes its height.
  */
 class PageFillTest {
-    private val frameNanos = 16_666_667L
     private val space = 1200
     private val empty = 300
     private val rooms = 500
 
     /** The progress and its speed on each frame from [from] (at speed [speed]) to [to] until it rests. */
-    private fun frames(from: Float, to: Float, speed: Float = 0f): List<Pair<Float, Float>> {
-        val run = TargetBasedAnimation(dsSpring(DsMotion.SPRING_CHANGE), Float.VectorConverter, from, to, speed)
-        return (0..(run.durationNanos / frameNanos + 1).toInt()).map {
-            val t = minOf(it * frameNanos, run.durationNanos)
-            run.getValueFromNanos(t) to run.getVelocityVectorFromNanos(t).value
-        }
-    }
+    private fun frames(from: Float, to: Float, speed: Float = 0f): List<Pair<Float, Float>> =
+        springFrames(dsSpring(DsMotion.SPRING_CHANGE), from, to, speed)
 
     /** A Card at rest, [filled] or not, holding content [content] tall. */
     private fun card(filled: Boolean, content: Int): PageFill = PageFill(filled).also { lay(it, if (filled) 1f else 0f, content) }
@@ -45,7 +38,7 @@ class PageFillTest {
         val shown = lay(fill, if (filled) 0f else 1f, before)
         fill.ask(filled)
         val ps = frames(if (filled) 0f else 1f, if (filled) 1f else 0f).map { it.first }
-        return listOf(shown) + (listOf(ps.first()) + ps).map { lay(fill, it, after) }
+        return listOf(shown) + ps.map { lay(fill, it, after) }
     }
 
     private fun assertSmooth(hs: List<Int>, from: Int, to: Int, oneWay: Boolean = true) {
@@ -81,12 +74,12 @@ class PageFillTest {
             val hs = mutableListOf(lay(fill, if (toFill) 0f else 1f, before))
             fill.ask(toFill)
             val out = frames(if (toFill) 0f else 1f, if (toFill) 1f else 0f).take(6)
-            hs += (listOf(out.first()) + out).map { lay(fill, it.first, after) }
+            hs += out.map { lay(fill, it.first, after) }
             // Back to the content it had, from where the spring is, at its speed.
             val (p, speed) = out.last()
             fill.ask(!toFill)
             val back = frames(p, if (toFill) 0f else 1f, speed)
-            hs += (listOf(back.first()) + back).map { lay(fill, it.first, before) }
+            hs += back.map { lay(fill, it.first, before) }
             assertSmooth(hs, hs.first(), hs.first(), oneWay = false)
             // No step at the turn larger than a change from rest takes on any frame.
             val usual = heights(toFill, before, after).zipWithNext { a, b -> abs(b - a) }.max()
