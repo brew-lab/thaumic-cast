@@ -16,10 +16,16 @@ import android.util.Printer
  * start or bind (ActivityThread's H, by `what`) and a coroutine resumed on Main. Input and
  * idle handlers run outside messages, so they are not timed apart: input lands in the frame.
  *
+ * `in=` is only the time inside those sections: a screen's section covers its composition
+ * from its parent's scope, not its own scopes recomposing, nor any measure or draw, so a slow
+ * line with a small or no screen section does not clear the screen. Perfetto's Compose
+ * sections (Recomposer:recompose, Compose:measure, Compose:draw) place the rest.
+ *
  * Looper's message logging (its Printer) is the only public hook: Looper.setObserver is hidden
  * API. With a Printer set, Looper builds two strings a message, before and after it, which is
  * the cost of the watch (about 1 µs a message on a phone); the watch itself only reads the
- * clock unless the message is slow. So it runs for as long as the process does.
+ * clock unless the message is slow. So it runs for as long as the process does, from
+ * [MainWatchStart] in the application's bind, so the activity's launch message is timed whole.
  *
  * Main thread only, but for [begin] and [end], which only trace on other threads.
  */
@@ -28,8 +34,10 @@ internal object MainWatch : Printer {
     private const val SLOW_NS = 8_000_000L
     private const val MAX_DEPTH = 16
 
+    // The message [watch] starts in, as a Looper dispatch line ([mainMessage] keeps it raw).
+    private const val BIND = "application-bind_from_process_start"
+
     private val mainThread = Looper.getMainLooper().thread
-    private var installed = false
     private var openAt = 0L
 
     // The message running now ([dispatch] null between messages), and the sections that ended
@@ -43,13 +51,24 @@ internal object MainWatch : Printer {
     private val starts = LongArray(MAX_DEPTH)
     private var depth = 0
 
-    /** Watches the main looper (once), and logs the screen opening now and the process's age. */
-    fun install() {
-        openAt = System.nanoTime()
-        if (!installed) {
-            installed = true
-            Looper.getMainLooper().setMessageLogging(this)
-        }
+    /**
+     * Watches the main looper, from the message running now: the application's bind, timed
+     * from the process's start (Process.getStartUptimeMillis). [MainWatchStart] calls it.
+     */
+    fun watch() {
+        val age = SystemClock.uptimeMillis() - Process.getStartUptimeMillis()
+        dispatch = BIND
+        started = System.nanoTime() - age * 1_000_000L
+        openAt = started
+        Looper.getMainLooper().setMessageLogging(this)
+    }
+
+    /**
+     * Logs a screen opening, with the process's age; `sinceOpenMs` then counts from the start
+     * of the message it opens in (the activity's launch).
+     */
+    fun open() {
+        openAt = if (dispatch != null) started else System.nanoTime()
         val age = SystemClock.uptimeMillis() - Process.getStartUptimeMillis()
         Log.i(TAG, "MOTION_MAIN v=1 kind=open processAgeMs=$age slowMs=${SLOW_NS / 1_000_000}")
     }

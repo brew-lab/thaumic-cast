@@ -73,11 +73,11 @@ object MotionTrace {
     private var moved = false
 
     /**
-     * Tracks [activity]'s window, in place of any window tracked before, and watches the main
-     * thread's slow work ([MainWatch]).
+     * Tracks [activity]'s window, in place of any window tracked before, and logs the opening
+     * to the main thread's watch ([MainWatch]).
      */
     fun install(activity: Activity) {
-        MainWatch.install()
+        MainWatch.open()
         jank?.isTrackingEnabled = false
         val window = activity.window
         jank = JankStats.createAndTrack(window) { frame ->

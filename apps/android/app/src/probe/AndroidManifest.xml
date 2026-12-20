@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The motion probe, for debug and benchmark builds only: MainWatch starts in the application's
+     bind, before the activity's launch message. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.thaumiccast.android.motion.MainWatchStart"
+            android:authorities="${applicationId}.mainwatch"
+            android:exported="false" />
+    </application>
+</manifest>
