@@ -98,6 +98,13 @@ private fun Show(
     expanded = true,
     add = AddRooms(true, ten.drop(3).take(3), listOf("R0"), null),
 )
+// A room added to a one-room cast: while it joins, then once it has joined, shut and open.
+private val joinOne = CastState(CastPhase.PLAYING, listOf(k), joining = listOf(o))
+private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
+@Screen @Composable fun JoinOne() = Show(cast = joinOne, levels = one, add = addLiving)
+@Screen @Composable fun JoinOneOpen() = Show(cast = joinOne, levels = one, expanded = true, add = addLiving)
+@Screen @Composable fun JoinedOne() = Show(cast = live2, levels = two, add = addLiving)
+@Screen @Composable fun JoinedOneOpen() = Show(cast = live2, levels = two, expanded = true, add = addLiving)
 @Screen @Composable fun LiveLeft() = Show(cast = live2.copy(note = CastNote.Left(l, LeftReason.SOURCE_CHANGED)), levels = two)
 @Screen @Composable fun LiveLost() = Show(cast = live2.copy(note = CastNote.Left(l, LeftReason.LOST)), levels = two)
 @Screen @Narrow @Composable fun LiveJoinFailed() = Show(cast = live2.copy(note = CastNote.JoinFailed(listOf(l))), levels = two)

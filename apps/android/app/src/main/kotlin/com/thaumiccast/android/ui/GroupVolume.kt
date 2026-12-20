@@ -82,11 +82,12 @@ interface GroupActions {
 
 /**
  * The volume of the live cast (DESIGN.md M-groupvol; packages/ui GroupVolume), as the open
- * CastTile shows it. One room playing: its row (RoomRow `cast`, its name over its volume line,
- * no Remove, as Stop ends the cast) and any joining rows, then "Add a room". Two or more: a
- * master volume line named by the rooms' names joined with " + " ([CastLevels.cast], the mean of
- * their levels, set as one Sonos group), a Divider, then the "{{count}} rooms" fold, whose
- * summary lists the levels, holding the rows, each with Remove, and "Add a room" last.
+ * CastTile shows it. One room: its row (RoomRow `cast`, its name over its volume line, no
+ * Remove, as Stop ends the cast), then "Add a room". Two or more, joining ones counted
+ * ([GroupShape]): a master volume line named by the playing rooms' names joined with " + "
+ * ([CastLevels.cast], the mean of their levels, set as one Sonos group), a Divider, then the
+ * "{{count}} rooms" fold, whose summary lists the levels, holding the rows, each playing one
+ * with Remove while another plays, and "Add a room" last.
  *
  * A room that starts joining is said once, by a polite live region (the extension's Announcer).
  * When the add list shuts after "Add {{count}} rooms", focus goes back to "Add a room", or to
@@ -119,8 +120,9 @@ fun GroupVolume(
     actions: GroupActions,
 ) {
     val words = words()
-    val count = playing.size + joining.size
-    val several = playing.size > 1
+    val shape = groupShape(playing.size, joining.size)
+    val count = shape.count
+    val several = shape.several
     // Shut, the rows are hidden but composed (DsDisclosure): they hold the levels they had when
     // it shut, so a drag of the master line, which moves every room, recomposes none of them.
     val hidden = several && !expanded
@@ -131,13 +133,13 @@ fun GroupVolume(
             for (room in playing) {
                 key(room.id) {
                     val level = rowLevels.of(room.ip) ?: CastLevel()
-                    CastRow(room.name, level, aligned = count > 1, joining = false, actions, remove = room.takeIf { several })
+                    CastRow(room.name, level, aligned = several, joining = false, actions, remove = room.takeIf { shape.removable })
                 }
             }
             for (room in joining) {
                 key(room.id) {
                     val level = joinLevelOf(room, joinLevels, limit, rooms)
-                    CastRow(room.name, CastLevel(volume = level), aligned = count > 1, joining = true, actions, remove = null)
+                    CastRow(room.name, CastLevel(volume = level), aligned = several, joining = true, actions, remove = null)
                 }
             }
         }
@@ -156,12 +158,31 @@ fun GroupVolume(
     Box(Modifier.fillMaxWidth()) {
         DsAnnouncer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
         val addPart = @Composable { it: AddRooms -> AddPart(it, limit, actions, addFocus, addFold, addReady) }
-        // A room joining, playing or leaving changes the group's shape, often after the live
-        // card has arrived (a second room's answer lands late): its height glides to the new one.
-        val glide = rememberHeightGlide(several to count)
+        // A room joining or leaving changes the group's shape, often after the live card has
+        // arrived (a second room's answer lands late): its height glides to the new one. A room
+        // that has joined changes none, as it was counted while it joined.
+        val glide = rememberHeightGlide(count)
         Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addPart, foldFocus, Modifier.glides(glide))
     }
 }
+
+/**
+ * The shape of the live cast's group (M-groupvol): [count] rooms, playing or joining; [several]
+ * from two, the master line and the "{{count}} rooms" fold, whose rows keep the Remove slot so
+ * every Slider starts and ends at one place; [removable] while two or more play, as the last
+ * room playing has no Remove (Stop ends the cast) and a joining room has none.
+ *
+ * A joining room counts, so adding a room to a one-room cast changes the group's shape once, as
+ * the room starts joining, and its row never shows in the one-room shape beside the playing
+ * room's, which would narrow that room's line by the slot, and change shape again on joining.
+ */
+internal data class GroupShape(val count: Int, val removable: Boolean) {
+    /** Two or more rooms: the master line and the rooms fold. */
+    val several: Boolean get() = count > 1
+}
+
+/** The [GroupShape] of a cast with [playing] rooms playing and [joining] joining. */
+internal fun groupShape(playing: Int, joining: Int): GroupShape = GroupShape(playing + joining, removable = playing > 1)
 
 /** GroupVolume's parts: the rows alone, or the master line, a Divider and the fold of rows. */
 @Composable
