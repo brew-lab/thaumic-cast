@@ -255,6 +255,13 @@ impl SyncGroupManager {
         promotions.release(speaker_ip, token, false);
     }
 
+    /// Ends a promotion's hold on `speaker_ip` once its session in
+    /// `stream_id` has ended (the room removed or regrouped away, or the
+    /// cast stopped), so the grace that would end it later finds nothing.
+    pub(crate) fn end_promotion(&self, stream_id: &str, speaker_ip: &str) {
+        self.promotions.end(stream_id, speaker_ip);
+    }
+
     /// Sets where the household's grouping is read fresh before a regroup.
     /// Unset, the cached topology is used.
     pub fn set_topology_source(&mut self, topology: Arc<dyn SonosTopology>) {
@@ -776,6 +783,7 @@ impl SyncGroupManager {
             reason: Some(reason),
             timestamp: now_millis(),
         });
+        self.end_promotion(stream_id, room_ip);
     }
 
     /// Ends the session of a speaker that switched to another source
@@ -1022,6 +1030,7 @@ impl SyncGroupManager {
                      session ends (stream {stream_id})"
                 );
                 self.sessions.remove(stream_id, &old_ip);
+                self.end_promotion(stream_id, &old_ip);
                 regrouped.left = Some(old_ip);
             }
             Placed::Unknown => {}
@@ -1526,7 +1535,9 @@ impl SyncGroupManager {
             None => self.stop_locked(&ids).await,
         }
         for (stream_id, order) in streams {
-            self.sessions.remove_all_for_stream(stream_id);
+            for session in self.sessions.remove_all_for_stream(stream_id) {
+                self.end_promotion(stream_id, &session.speaker_ip);
+            }
             if *order == CleanupOrder::SoapFirst {
                 self.stream_registry.remove_stream(stream_id);
             }
@@ -1907,8 +1918,9 @@ impl SyncGroupManager {
         Ok(())
     }
 
-    /// Removes a speaker's session and emits a `PlaybackStopped` event; its
-    /// sync session is left to the caller.
+    /// Removes a speaker's session and emits a `PlaybackStopped` event, then
+    /// ends any promotion's hold on it; its sync session is left to the
+    /// caller.
     fn end_session(&self, stream_id: &str, speaker_ip: &str, reason: Option<SpeakerRemovalReason>) {
         self.sessions.remove(stream_id, speaker_ip);
         self.emit_event(StreamEvent::PlaybackStopped {
@@ -1917,6 +1929,7 @@ impl SyncGroupManager {
             reason,
             timestamp: now_millis(),
         });
+        self.end_promotion(stream_id, speaker_ip);
     }
 
     /// Hands each running cast led by one of `taken` (rooms `stream_id` is
@@ -2471,9 +2484,9 @@ impl SyncGroupManager {
         }
         // Leaving its group and taking the stream puts the room through
         // STOPPED, which a client would take for the room stopping if it
-        // heard it (2026-12-19): it stays held until it plays, or for
-        // PROMOTION_GRACE, and at once if the promotion fails.
-        let hold = PromotionHold::new(&self.promotions, &promoted_ip);
+        // heard it (2026-12-19): it stays held until it plays, its session
+        // ends, or for PROMOTION_GRACE, and at once if the promotion fails.
+        let hold = PromotionHold::new(&self.promotions, stream_id, &promoted_ip);
         self.cast_ended(stream_id, promotion)?;
 
         self.forget_move(&promoted_ip);
@@ -2829,6 +2842,8 @@ struct PromotionHolds {
 struct Held {
     /// Tells the promotion holding it apart from an earlier one.
     token: u64,
+    /// The cast it is promoted in.
+    stream_id: String,
     /// Whether it has been told to play the stream: only a PLAYING or
     /// PAUSED it reports from then on ends the hold.
     told_to_play: bool,
@@ -2874,6 +2889,18 @@ impl PromotionHolds {
         }
         Some(told)
     }
+
+    /// Ends the hold a promotion in `stream_id` has on `ip`, if one does:
+    /// the room's session there has ended, so nothing it reports is the
+    /// promotion any more. As at the end of the grace, clients are told the
+    /// state it reported since it was held, and nothing older.
+    fn end(&self, stream_id: &str, ip: &str) {
+        let token = match self.held.lock().get(ip) {
+            Some(hold) if hold.stream_id == stream_id => hold.token,
+            _ => return,
+        };
+        self.release(ip, token, true);
+    }
 }
 
 /// One promotion's hold on its room's transport (see
@@ -2888,13 +2915,14 @@ struct PromotionHold {
 }
 
 impl PromotionHold {
-    /// Holds `ip`'s transport for a promotion.
-    fn new(holds: &Arc<PromotionHolds>, ip: &str) -> Self {
+    /// Holds `ip`'s transport for a promotion in `stream_id`.
+    fn new(holds: &Arc<PromotionHolds>, stream_id: &str, ip: &str) -> Self {
         let token = holds.next_token.fetch_add(1, Ordering::Relaxed);
         holds.held.lock().insert(
             ip.to_string(),
             Held {
                 token,
+                stream_id: stream_id.to_string(),
                 told_to_play: false,
                 since: Instant::now(),
             },
@@ -2919,7 +2947,8 @@ impl PromotionHold {
     }
 
     /// The room leads the cast now: it stays held until it reports PLAYING
-    /// or PAUSED (see [`SyncGroupManager::promotion_reported`]), or
+    /// or PAUSED (see [`SyncGroupManager::promotion_reported`]), its
+    /// session ends (see [`SyncGroupManager::end_promotion`]), or
     /// [`PROMOTION_GRACE`] has passed.
     fn promoted(mut self) {
         self.handed_on = true;
