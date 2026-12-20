@@ -220,3 +220,17 @@ async fn stopping_the_cast_ends_a_promotion_hold() {
     })
     .await;
 }
+
+/// Proves: dropping the cast's guard, the sync removal, ends a promotion
+/// hold at once too.
+#[tokio::test]
+async fn dropping_the_cast_ends_a_promotion_hold() {
+    within("promotion ended by the cast's guard", async {
+        promotion_ends_with_the_session(|sys, stream| async move {
+            sys.coordinator().remove_stream(&stream);
+            (sys, stream)
+        })
+        .await;
+    })
+    .await;
+}
