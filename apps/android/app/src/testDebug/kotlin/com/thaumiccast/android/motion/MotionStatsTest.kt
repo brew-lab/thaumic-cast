@@ -72,4 +72,12 @@ class MotionStatsTest {
         assertEquals("cut", settledOutcome("cut", null))
         assertEquals("done", settledOutcome("done", null))
     }
+
+    @Test
+    fun `warm counts the frames drawn in the 100 ms before the input`() {
+        // A down 1 ms after vsync 20, on a screen drawing every vsync and on one still since vsync 5.
+        val drawing = (0 until 30).map { frame(it) }
+        assertEquals(6, warmFrames(drawing, anchor = 20 * period + ms))
+        assertEquals(0, warmFrames((0..5).map { frame(it) }, anchor = 20 * period + ms))
+    }
 }
