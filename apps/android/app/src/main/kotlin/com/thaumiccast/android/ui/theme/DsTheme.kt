@@ -71,6 +71,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.WeakHashMap
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -200,8 +201,9 @@ internal var framePeriodNanos = 16_666_667L
  * frame shows where it already is, so what a tap starts would first move a frame late. From
  * rest, this one's first frame is where the spring is a frame period on, at [initialVelocity];
  * cutting into a run still going, it runs on from that run's last frame, as animateTo does, so
- * nothing jumps and the velocity carries. With Android's animations removed it ends on its
- * first frame, as animateTo does.
+ * nothing jumps and the velocity carries. A run cut into before it drew a frame has no last
+ * frame, so the run that cuts in starts a frame in, as from rest. With Android's animations
+ * removed it ends on its first frame, as animateTo does.
  */
 suspend fun Animatable<Float, AnimationVector1D>.springTo(
     target: Float,
@@ -210,9 +212,31 @@ suspend fun Animatable<Float, AnimationVector1D>.springTo(
     block: (Animatable<Float, AnimationVector1D>.() -> Unit)? = null,
 ): AnimationResult<Float, AnimationVector1D> {
     val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-    val ahead = if (isRunning || scale <= 0f) spec else OneFrameIn(spec, (framePeriodNanos / scale).toLong())
-    return animateTo(target, ahead, initialVelocity, block)
+    // A run that has not drawn a frame yet leaves Compose no last frame to go on from: the run
+    // that cuts into it starts at time 0, as one from rest does.
+    val fromRest = !isRunning || this in undrawn
+    val ahead = if (!fromRest || scale <= 0f) spec else OneFrameIn(spec, (framePeriodNanos / scale).toLong())
+    val run = Any()
+    undrawn[this] = run
+    var drawn = false
+    try {
+        return animateTo(target, ahead, initialVelocity) {
+            if (!drawn) {
+                drawn = true
+                if (undrawn[this] === run) undrawn -= this
+            }
+            block?.invoke(this)
+        }
+    } finally {
+        if (undrawn[this] === run) undrawn -= this
+    }
 }
+
+/**
+ * The springs whose latest [springTo] run has not drawn a frame, each to that run's token: a run
+ * that cuts into it replaces the token first, so the run it cancels leaves the entry be.
+ */
+private val undrawn = WeakHashMap<Animatable<*, *>, Any>()
 
 /** [spec] started [shiftNanos] in: its time 0 is the spec's [shiftNanos]. */
 private class OneFrameIn<T>(private val spec: FiniteAnimationSpec<T>, private val shiftNanos: Long) : FiniteAnimationSpec<T> {

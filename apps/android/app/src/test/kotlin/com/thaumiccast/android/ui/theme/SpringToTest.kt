@@ -47,7 +47,8 @@ class SpringToTest {
 
     @Test
     fun `a run cut into goes on from its last frame at its speed`() {
-        for (at in listOf(1, 3, 6)) {
+        // 0: cut into before it drew a frame, so it has none to go on from.
+        for (at in listOf(0, 1, 3, 6)) {
             val spring = Animatable(0f, PROGRESS_THRESHOLD)
             val ps = mutableListOf<Float>()
             var turn = 0f to 0f
@@ -55,12 +56,17 @@ class SpringToTest {
                 ps += spring.value
                 if (frame == at) {
                     turn = spring.value to spring.velocity
-                    launch(start = CoroutineStart.UNDISPATCHED) { spring.springTo(0f, spec) }
+                    launch(start = CoroutineStart.UNDISPATCHED) { spring.springTo(TURN_TO, spec) }
                 }
             }
             // As a turn from rest there, at that speed, draws it.
-            val back = springFrames(spec, turn.first, 0f, turn.second).map { it.first }
+            val back = springFrames(spec, turn.first, TURN_TO, turn.second).map { it.first }
             assertEquals("turned at $at", back, ps.drop(at))
         }
+    }
+
+    private companion object {
+        /** Where a run cut into turns to: off its start, so a turn on frame 0 still moves. */
+        const val TURN_TO = 0.25f
     }
 }
