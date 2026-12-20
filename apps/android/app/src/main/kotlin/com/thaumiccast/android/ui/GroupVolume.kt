@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +94,8 @@ interface GroupActions {
  * A room that starts joining is said once, by a polite live region (the extension's Announcer).
  * When the add list shuts after "Add {{count}} rooms", focus goes back to "Add a room", or to
  * the fold when "Add a room" has gone or the fold is shut, as the extension's GroupVolume gives
- * it back.
+ * it back. Focus in the group when its shape changes (a room joining just after Add, a Remove
+ * that leaves one room) is given back the same way.
  *
  * @param playing the rooms that play the cast, in order.
  * @param joining the rooms joining it, each shown "Joining…" at the level it joins at.
@@ -128,18 +131,25 @@ fun GroupVolume(
     val hidden = several && !expanded
     val held = remember(hidden) { levels }
     val rowLevels = if (hidden) held else levels
+    // The rows and "Add a room" move between the one-room shape and the fold when the shape
+    // changes, often while the add list is still shutting: movable, they keep their state (the
+    // built list, the Sliders) and nodes rather than being built again in the frame of the move.
+    val moveRows = remember { movableContentOf { it: @Composable () -> Unit -> it() } }
+    val moveAdd = remember { movableContentOf { it: @Composable () -> Unit -> it() } }
     val rows = @Composable {
-        Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2_5)) {
-            for (room in playing) {
-                key(room.id) {
-                    val level = rowLevels.of(room.ip) ?: CastLevel()
-                    CastRow(room.name, level, aligned = several, joining = false, actions, remove = room.takeIf { shape.removable })
+        moveRows {
+            Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2_5)) {
+                for (room in playing) {
+                    key(room.id) {
+                        val level = rowLevels.of(room.ip) ?: CastLevel()
+                        CastRow(room.name, level, aligned = several, joining = false, actions, remove = room.takeIf { shape.removable })
+                    }
                 }
-            }
-            for (room in joining) {
-                key(room.id) {
-                    val level = joinLevelOf(room, joinLevels, limit, rooms)
-                    CastRow(room.name, CastLevel(volume = level), aligned = several, joining = true, actions, remove = null)
+                for (room in joining) {
+                    key(room.id) {
+                        val level = joinLevelOf(room, joinLevels, limit, rooms)
+                        CastRow(room.name, CastLevel(volume = level), aligned = several, joining = true, actions, remove = null)
+                    }
                 }
             }
         }
@@ -148,16 +158,23 @@ fun GroupVolume(
     val foldFocus = remember { FocusRequester() }
     var wasOpen by remember { mutableStateOf(false) }
     val open = add?.open == true
+    val giveBack = { runCatching { (if (add != null && !hidden) addFocus else foldFocus).requestFocus() } }
     LaunchedEffect(open) {
         // The add list shut: give focus back to what opened it, or to the fold if it has gone or
         // is hidden in the shut fold.
-        if (wasOpen && !open) runCatching { (if (add != null && !hidden) addFocus else foldFocus).requestFocus() }
+        if (wasOpen && !open) giveBack()
         wasOpen = open
     }
+    // Whether focus is in the group, kept off the snapshot so focus moving recomposes nothing.
+    // The shape changing moves the focused part (a room joining just after Add) or drops it (a
+    // Remove that leaves one room): focus held here before the change is given back after it.
+    val focusIn = remember { BooleanArray(1) }
+    val hadFocus = focusIn[0]
+    LaunchedEffect(several) { if (hadFocus) giveBack() }
     // Over the group, so it takes no room of its own.
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().onFocusChanged { focusIn[0] = it.hasFocus }) {
         DsAnnouncer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
-        val addPart = @Composable { it: AddRooms -> AddPart(it, limit, actions, addFocus, addFold, addReady) }
+        val addPart = @Composable { it: AddRooms -> moveAdd { AddPart(it, limit, actions, addFocus, addFold, addReady) } }
         // A room joining or leaving changes the group's shape, often after the live card has
         // arrived (a second room's answer lands late): its height glides to the new one. A room
         // that has joined changes none, as it was counted while it joined.
