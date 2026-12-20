@@ -129,6 +129,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.13.0")
+    // Writes the shipped Baseline Profile on a sideloaded install (first launch), for ART to
+    // compile at the next background dexopt. Compose pulls it in too; declared for that job.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // @Preview and its renderer, for the atoms' previews in src/debug; never in a release.
     debugImplementation("androidx.compose.ui:ui-tooling")
     // JankStats, for the motion probe (src/probe MotionTrace) in debug and benchmark builds;
