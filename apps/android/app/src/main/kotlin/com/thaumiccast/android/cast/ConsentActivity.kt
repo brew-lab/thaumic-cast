@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -77,7 +78,16 @@ class ConsentActivity : ComponentActivity() {
 
     private fun askForConsent() {
         Log.i(TAG, "consent: asking for ${RoomChoice.get(this).joinToString { it.name }}")
-        consent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        val projections = getSystemService(MediaProjectionManager::class.java)
+        // Ask for the whole screen. Android 14's "Share one app" grants the same audio-only
+        // projection but adds a step and relaunches the app picked, so the cast skips it; the
+        // picker does not exist before 14. Nothing is drawn: the projection only feeds audio.
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            projections.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            projections.createScreenCaptureIntent()
+        }
+        consent.launch(intent)
     }
 
     private fun say(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
