@@ -1,6 +1,7 @@
 package com.thaumiccast.android.core
 
 import android.util.Log
+import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.Rooms
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -64,11 +65,14 @@ internal class ControlConnection(private val core: CoreAddress) {
 
     private inner class Listener : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
-            val message = runCatching { JSONObject(text) }.getOrNull() ?: return
-            synchronized(lock) {
-                if (closed) return
-                Rooms.heard(message)
-                Connection.heard(message)
+            // On OkHttp's reader thread; debug and benchmark builds trace both steps (MotionTrace).
+            val message = MotionTrace.section("ws.decode") { runCatching { JSONObject(text) }.getOrNull() } ?: return
+            MotionTrace.section("ws.apply") {
+                synchronized(lock) {
+                    if (closed) return
+                    Rooms.heard(message)
+                    Connection.heard(message)
+                }
             }
         }
 

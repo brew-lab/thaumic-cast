@@ -72,8 +72,12 @@ object MotionTrace {
     private var downAt = 0f to 0f
     private var moved = false
 
-    /** Tracks [activity]'s window, in place of any window tracked before. */
+    /**
+     * Tracks [activity]'s window, in place of any window tracked before, and watches the main
+     * thread's slow work ([MainWatch]).
+     */
     fun install(activity: Activity) {
+        MainWatch.install()
         jank?.isTrackingEnabled = false
         val window = activity.window
         jank = JankStats.createAndTrack(window) { frame ->
@@ -174,6 +178,25 @@ object MotionTrace {
     fun window(name: String, ms: Long, detail: String? = null, anchor: String? = null) {
         val id = begin(name, detail, anchor)
         main.postDelayed({ end(name, id = id) }, ms)
+    }
+
+    /**
+     * Starts the trace section [name], for Perfetto; on the main thread, a slow message's
+     * `MOTION_MAIN` line names it too. Ends with [endSection], on the same thread.
+     */
+    fun beginSection(name: String) = MainWatch.begin(name)
+
+    /** Ends the last section [beginSection] started on this thread. */
+    fun endSection() = MainWatch.end()
+
+    /** Runs [block] in the trace section [name] ([beginSection]). */
+    inline fun <T> section(name: String, block: () -> T): T {
+        beginSection(name)
+        try {
+            return block()
+        } finally {
+            endSection()
+        }
     }
 
     /** Counts one pass of [counter] (a composition or a layout), reported per transition. */
