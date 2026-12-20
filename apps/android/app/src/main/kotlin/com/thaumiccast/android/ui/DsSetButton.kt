@@ -75,8 +75,6 @@ fun DsSetButton(
     val ink by animateDsColor(paint.ink)
     val trailInk by animateDsColor(if (enabled) c.onSurfaceVariant else paint.ink)
     val check = animateFloatAsState(if (pressed) 1f else 0f, dsSpring(DsMotion.SPRING_EFFECTS), label = "check")
-    // --btn-pad-icon at both ends: a glyph leads, and the count and check trail (A-button).
-    val pad = DsSpace.s4 + DsSpace.s3 - DsSpace.s2
     val spoken = listOfNotNull(label, trail, description).joinToString(", ")
     Row(
         modifier
@@ -91,17 +89,21 @@ fun DsSetButton(
                 toggleableState = ToggleableState(pressed)
                 if (!enabled) disabled()
             }
-            .padding(horizontal = pad, vertical = DsSpace.s2),
+            // The rooms' inset and gap (PickRow), so the glyph sits in the check boxes' column and
+            // the name lines up with the rooms' names, as the popup lines them up.
+            .padding(horizontal = DsSpace.s3, vertical = DsSpace.s2),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
+        horizontalArrangement = Arrangement.spacedBy(DsSpace.s3_5),
     ) {
-        Glyph(glyph, ink, DsSize.iconMd)
+        Glyph(glyph, ink, DsSize.sizeBox)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
             BasicText(label, style = body(DsType.text4Fixed, ink, strong = true))
             description?.let { BasicText(it, style = body(DsType.text2, ink)) }
         }
-        BasicText(trail, style = body(DsType.text4Fixed, trailInk, tabular = true))
-        // Read in the draw, so a press recomposes nothing.
-        Glyph(DsGlyphs.check, if (enabled) c.primary else paint.ink, DsSize.iconMd, Modifier.graphicsLayer { alpha = check.value })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
+            BasicText(trail, style = body(DsType.text4Fixed, trailInk, tabular = true))
+            // The popup's sm check: the slot is kept, so pressing moves nothing. Read in the draw.
+            Glyph(DsGlyphs.check, if (enabled) c.primary else paint.ink, DsSize.iconSm, Modifier.graphicsLayer { alpha = check.value })
+        }
     }
 }
