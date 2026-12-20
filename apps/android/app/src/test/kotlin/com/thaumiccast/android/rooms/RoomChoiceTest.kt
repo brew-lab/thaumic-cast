@@ -41,4 +41,24 @@ class RoomChoiceTest {
     fun `nothing kept is no rooms`() {
         assertEquals(emptyList<ChosenRoom>() to false, migrated(null, null, null, null))
     }
+
+    @Test
+    fun `a chosen room found again takes its new name and address, and one not found is kept`() {
+        val moved = kitchen.copy(name = "Kitchen 2", ip = "10.0.0.9")
+        assertEquals(listOf(study, moved), refreshed(listOf(study, kitchen), listOf(moved, ChosenRoom("RINCON_A", "Attic", "10.0.0.4"))))
+        assertEquals(listOf(kitchen), refreshed(listOf(kitchen), emptyList()))
+    }
+
+    @Test
+    fun `the same kept form is decoded once, and a changed one again`() {
+        var decodes = 0
+        val kept = LastDecoded { text -> decodes++; decode(text) }
+        val one = encode(listOf(kitchen))
+        assertEquals(listOf(kitchen), kept[one])
+        assertEquals(listOf(kitchen), kept[one])
+        assertEquals(1, decodes)
+        assertEquals(listOf(study), kept[encode(listOf(study))])
+        assertEquals(listOf(kitchen), kept[one])
+        assertEquals(3, decodes)
+    }
 }
