@@ -123,7 +123,8 @@ interface CastActions : GroupActions {
  * `--space-2` below Stop, as the extension's open CastTile puts its GroupVolume after the head
  * row that holds Stop. The bar holds the Toast after a removal, with Undo (M-toast), and, while
  * the add list is open, the CastBar's add mode: Cancel and "Add {{count}} rooms", which slides in
- * and out with the list.
+ * and out with the list. The rooms added show once the list has shut, so the list and the bar
+ * slide away as they were and the card then changes shape once ([liveWhileAddShuts]).
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
@@ -169,7 +170,13 @@ fun CastScreen(
     // and the CastBar "Starting…" as it slides away under the live card.
     // A screen that opens on a live cast had the CastBar busy before it.
     val held = remember { HeldFaces(LiveInputs(cast, levels, expanded, add), if (playing) CastView.STARTING else view) }
-    if (cast.live) held.live = LiveInputs(cast, levels, expanded, add)
+    // The add list and its bar open and shut together, on one progress: on the live card's
+    // add list, which is the cast's while there is one and stays as it was once the cast ends.
+    val addFold = rememberFold(if (cast.live) add?.open == true else held.live.add?.open == true, ADD_FOLD)
+    // While the live card's add list shuts, the card keeps the rooms it showed (liveWhileAddShuts).
+    val addSeen by remember { derivedStateOf { addFold.p() > 0f } }
+    val addShutting = playing && add?.open != true && addSeen
+    if (cast.live) held.live = liveWhileAddShuts(held.live, LiveInputs(cast, levels, expanded, add), addShutting)
     if (!playing) held.barView = view
     val shown = held.live
     // The rooms the live card names, and those the ended cast's Toast names.
@@ -190,8 +197,6 @@ fun CastScreen(
     val playingNow by rememberUpdatedState(playing)
     val liveWanted by remember { derivedStateOf { playingNow || begun || liveComposed.value } }
     val settledLive by remember { derivedStateOf { change.p() >= 1f } }
-    // The add list and its bar open and shut together, on one progress.
-    val addFold = rememberFold(shown.add?.open == true, ADD_FOLD)
     val ended = cast.problem.takeIf { !cast.live }
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
     // The CastBar's side of the change: until the live card has fully arrived.
@@ -211,6 +216,8 @@ fun CastScreen(
         { Slot(toastHeld, rise = true) { DsToast(t.text, t.onDismiss, action = t.action) } }
     }
     val barView = held.barView
+    // The add list's bar goes with the list the live card shows, so it slides away as that shuts.
+    val liveAdd = shown.add
     val bar: (@Composable () -> Unit)? = when {
         idleSide -> {
             {
@@ -241,8 +248,8 @@ fun CastScreen(
         // Built hidden while rooms can be added, so opening the add list builds nothing: it
         // slides in on the add list's progress. A Toast keeps its place, so beside one (or one
         // still leaving) the bar shows only while the add list is open.
-        add != null && (add.open || !toasting) -> {
-            { AddBar(add, actions, Modifier.seenOnly(add.open, addFold::p)) }
+        liveAdd != null && (liveAdd.open || !toasting) -> {
+            { AddBar(liveAdd, actions, Modifier.seenOnly(liveAdd.open, addFold::p)) }
         }
         else -> null
     }
@@ -279,7 +286,7 @@ fun CastScreen(
         bar = bar,
         barShown = when {
             idleSide -> ({ 1 - change.p() })
-            add != null && !toasting -> addFold::p
+            liveAdd != null && !toasting -> addFold::p
             else -> null
         },
         heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
@@ -314,9 +321,6 @@ fun CastScreen(
 
 /** What the Toast says: its [text], what its X does, and its [action], if any. */
 private class ToastSays(val text: String, val onDismiss: () -> Unit, val action: NoticeAction? = null)
-
-/** What the live card shows: kept as it was while it leaves after the cast has ended. */
-private class LiveInputs(val cast: CastState, val levels: CastLevels, val expanded: Boolean, val add: AddRooms?)
 
 /** The live card's inputs and the CastBar's view as they last were on their side of the change. */
 private class HeldFaces(var live: LiveInputs, var barView: CastView)

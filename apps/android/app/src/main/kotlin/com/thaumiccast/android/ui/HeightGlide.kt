@@ -14,11 +14,13 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.util.lerp
+import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
 import com.thaumiccast.android.ui.theme.springTo
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -74,18 +76,31 @@ internal class HeightGlide {
 
 /**
  * A [HeightGlide] that glides each time [shape] changes, or changes at once while what is
- * around it moves it ([LocalArrivalsHeld]).
+ * around it moves it ([LocalArrivalsHeld]). Debug and benchmark builds time each glide as
+ * [trace], if named, from no tap, detailed as the shape it goes from and to ("1to3").
  */
 @Composable
-internal fun rememberHeightGlide(shape: Any): HeightGlide {
+internal fun rememberHeightGlide(shape: Any, trace: String? = null): HeightGlide {
     val held = LocalArrivalsHeld.current
     val glide = remember { HeightGlide() }
     val last = remember { arrayOf(shape) }
     val scope = rememberCoroutineScope()
     SideEffect {
         if (last[0] == shape) return@SideEffect
+        val from = last[0]
         last[0] = shape
-        if (glide.change()) scope.launch(start = CoroutineStart.UNDISPATCHED) { glide.run(ValueAnimator.areAnimatorsEnabled() && !held()) }
+        if (!glide.change()) return@SideEffect
+        val timed = trace?.takeIf { MotionTrace.ENABLED }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val id = timed?.let { MotionTrace.begin(it, "${from}to$shape") } ?: 0
+            try {
+                glide.run(ValueAnimator.areAnimatorsEnabled() && !held())
+                timed?.let { MotionTrace.end(it, "done", id) }
+            } catch (e: CancellationException) {
+                timed?.let { MotionTrace.end(it, "cut", id) }
+                throw e
+            }
+        }
     }
     return glide
 }

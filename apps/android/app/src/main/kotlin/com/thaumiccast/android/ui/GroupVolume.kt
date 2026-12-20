@@ -178,10 +178,13 @@ fun GroupVolume(
         // A room joining or leaving changes the group's shape, often after the live card has
         // arrived (a second room's answer lands late): its height glides to the new one. A room
         // that has joined changes none, as it was counted while it joined.
-        val glide = rememberHeightGlide(count)
+        val glide = rememberHeightGlide(count, GROUP_SHAPE)
         Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addPart, foldFocus, Modifier.glides(glide))
     }
 }
+
+/** The name debug and benchmark builds time the live cast's group changing shape under (MotionTrace). */
+internal const val GROUP_SHAPE = "group-shape"
 
 /**
  * The shape of the live cast's group (M-groupvol): [count] rooms, playing or joining; [several]
@@ -353,14 +356,18 @@ private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: Fo
             flush = true,
         )
         if (built || add.open || LocalInspectionMode.current) {
-            RoomPicker(
-                add.rooms,
-                add.chosen,
-                limit,
-                actions::toggleAdd,
-                Modifier.folded(fold, add.open).padding(top = DsSpace.s1),
-                legend = words.addToCast,
-            )
+            // Shut, the list is out of sight: a room that comes or goes (one removed from the
+            // cast, or added) changes it at once rather than gliding unseen.
+            HoldArrivals({ fold.p() == 0f }) {
+                RoomPicker(
+                    add.rooms,
+                    add.chosen,
+                    limit,
+                    actions::toggleAdd,
+                    Modifier.folded(fold, add.open).padding(top = DsSpace.s1),
+                    legend = words.addToCast,
+                )
+            }
         }
     }
 }

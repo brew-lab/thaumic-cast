@@ -1,11 +1,14 @@
 package com.thaumiccast.android.ui
 
+import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
+import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.Room
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -92,5 +95,35 @@ class CastScreenRulesTest {
         assertEquals(CastView.PICKER, castView(CastPhase.IDLE))
         assertEquals(CastView.STARTING, castView(CastPhase.STARTING))
         assertEquals(CastView.LIVE, castView(CastPhase.PLAYING))
+    }
+
+    private fun live(rooms: List<ChosenRoom>, joining: List<ChosenRoom> = emptyList(), add: AddRooms? = null, expanded: Boolean = false) =
+        LiveInputs(CastState(CastPhase.PLAYING, rooms, joining), CastLevels(), expanded, add)
+
+    @Test
+    fun `while the add list shuts the card keeps its rooms and the list it showed`() {
+        val office = ChosenRoom("O", "Office", "10.0.0.3")
+        val list = AddRooms(open = true, rooms = listOf(Room("O", "Office", "10.0.0.3")), chosen = listOf("O"), leaving = null)
+        val open = live(listOf(kitchen), add = list)
+        // "Add 1 room": the list shuts, Office starts joining and nothing is left to add.
+        val now = live(listOf(kitchen), joining = listOf(office), add = null, expanded = true)
+        val shutting = liveWhileAddShuts(open, now, shutting = true)
+        assertEquals(listOf(kitchen), shutting.cast.rooms)
+        assertTrue(shutting.cast.joining.isEmpty())
+        assertEquals(list.copy(open = false), shutting.add)
+        assertTrue(shutting.expanded)
+        // Held across the frames it shuts in, then the card takes the cast as it is.
+        assertTrue(liveWhileAddShuts(shutting, now, shutting = true).cast.joining.isEmpty())
+        val shut = liveWhileAddShuts(shutting, now, shutting = false)
+        assertEquals(listOf(office), shut.cast.joining)
+        assertNull(shut.add)
+    }
+
+    @Test
+    fun `the cast's phase and line are never held`() {
+        val list = AddRooms(open = true, rooms = emptyList(), chosen = emptyList(), leaving = null)
+        val open = live(listOf(kitchen), add = list)
+        val now = LiveInputs(CastState(CastPhase.PLAYING, listOf(kitchen), note = CastNote.StillPlaying(kitchen)), CastLevels(), false, list.copy(open = false))
+        assertEquals(CastNote.StillPlaying(kitchen), liveWhileAddShuts(open, now, shutting = true).cast.note)
     }
 }

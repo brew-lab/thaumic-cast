@@ -1,8 +1,10 @@
 package com.thaumiccast.android.ui
 
+import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
+import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.LeftReason
 import com.thaumiccast.android.core.ConnectionProblem
 
@@ -122,3 +124,20 @@ internal fun castView(phase: CastPhase): CastView = when (phase) {
     CastPhase.STARTING -> CastView.STARTING
     CastPhase.PLAYING -> CastView.LIVE
 }
+
+/** What the live card shows: kept as it was while it leaves after the cast has ended. */
+internal class LiveInputs(val cast: CastState, val levels: CastLevels, val expanded: Boolean, val add: AddRooms?)
+
+/**
+ * What the live card shows ([now]) while its add list shuts ([shutting]): the rooms it showed
+ * ([was]), playing and joining, and the add list as it was, shut. The list and its bar slide away
+ * on what they showed, and the group changes shape after, in a frame of its own, not in the tap's
+ * frame. The levels, the rooms fold and the cast's phase and line are always now's.
+ */
+internal fun liveWhileAddShuts(was: LiveInputs, now: LiveInputs, shutting: Boolean): LiveInputs =
+    if (!shutting) {
+        now
+    } else {
+        val cast = now.cast.copy(rooms = was.cast.rooms, joining = was.cast.joining, joinLevels = was.cast.joinLevels)
+        LiveInputs(cast, now.levels, now.expanded, was.add?.copy(open = false))
+    }
