@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
                 // Settled, as play states come a moment after the rooms, and a new room restarts
                 // the wait; a room chosen meanwhile, or a cast, is left alone.
                 var seeded by rememberSaveable { mutableStateOf(false) }
-                val roomIds = rooms.map { it.id }
+                val roomIds = remember(rooms) { rooms.map { it.id } }
                 LaunchedEffect(seeded, roomIds) {
                     if (seeded || roomIds.isEmpty()) return@LaunchedEffect
                     delay(SEED_SETTLE_MS)
@@ -151,7 +151,7 @@ class MainActivity : ComponentActivity() {
                 var addOpen by rememberSaveable { mutableStateOf(false) }
                 var toAdd by rememberSaveable { mutableStateOf(emptyList<String>()) }
                 // Keyed on what is kept of each room, not its level or play state, which change often.
-                val found = rooms.map(::chosenOf)
+                val found = remember(rooms) { rooms.map(::chosenOf) }
                 LaunchedEffect(found) { MotionTrace.section("RoomChoice.refresh") { RoomChoice.refresh(this@MainActivity, found) } }
                 // "No reply" put away stays away until it clears; if it comes back, it is said again.
                 LaunchedEffect(problem) { if (problem != ConnectionProblem.NOT_RESPONDING) noReplyDismissed = false }

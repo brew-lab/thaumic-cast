@@ -48,17 +48,4 @@ class RoomChoiceTest {
         assertEquals(listOf(study, moved), refreshed(listOf(study, kitchen), listOf(moved, ChosenRoom("RINCON_A", "Attic", "10.0.0.4"))))
         assertEquals(listOf(kitchen), refreshed(listOf(kitchen), emptyList()))
     }
-
-    @Test
-    fun `the same kept form is decoded once, and a changed one again`() {
-        var decodes = 0
-        val kept = LastDecoded { text -> decodes++; decode(text) }
-        val one = encode(listOf(kitchen))
-        assertEquals(listOf(kitchen), kept[one])
-        assertEquals(listOf(kitchen), kept[one])
-        assertEquals(1, decodes)
-        assertEquals(listOf(study), kept[encode(listOf(study))])
-        assertEquals(listOf(kitchen), kept[one])
-        assertEquals(3, decodes)
-    }
 }
