@@ -20,7 +20,9 @@ import kotlin.math.hypot
  *
  * A transition runs from [begin] to [end] (or for a [window]); its frames are those whose UI work
  * ended after it began and that started before it ended. An anchor ([anchor], or a touch through
- * [touch]) is the input it answers: its latency is from that input to the end of its first frame.
+ * [touch]) is the input it answers: its latency is from that input to the end of its first frame,
+ * and `warm` counts the frames drawn just before the input ([warmFrames]), as on a screen that
+ * was drawing that first frame is the next one, whatever it shows.
  * A gesture's [release] starts the part its frames are judged on, after its hold.
  * Each line is logged [SETTLE_MS] after the end, as frame data arrives late.
  *
@@ -180,13 +182,16 @@ object MotionTrace {
     }
 
     private fun report(run: Run) {
-        val seen = synchronized(frames) { frames.filter { it.start + it.ui >= run.begin && it.start <= run.end } }
+        val (seen, warm) = synchronized(frames) {
+            frames.filter { it.start + it.ui >= run.begin && it.start <= run.end } to run.anchor?.let { warmFrames(frames, it.nanos) }
+        }
         val fields = linkedMapOf(
             "name" to run.name,
             "detail" to (run.detail ?: "-"),
             "outcome" to run.outcome,
             "anchor" to (run.anchor?.kind ?: "-"),
             "anchorToBeginMs" to (run.anchor?.let { fmtMs(run.begin - it.nanos) } ?: "-"),
+            "warm" to (warm?.toString() ?: "-"),
         )
         fields += motionStats(seen, run.begin, run.from, run.end, run.anchor?.nanos, hz)
         fields["hz"] = fmt(hz.toDouble())

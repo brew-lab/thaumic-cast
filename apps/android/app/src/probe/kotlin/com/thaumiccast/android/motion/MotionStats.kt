@@ -42,6 +42,16 @@ internal fun motionStats(frames: List<MotionFrame>, begin: Long, from: Long, end
     )
 }
 
+/** How long before an input [warmFrames] looks for frames. */
+internal const val WARM_NS = 100_000_000L
+
+/**
+ * How many of [frames] started in the [WARM_NS] before the input at [anchor]: more than 0, the
+ * screen was drawing (a cast's live title) and the input's first frame came with the next one,
+ * whatever it showed; 0, the screen was still, and the first frame is the input's own.
+ */
+internal fun warmFrames(frames: List<MotionFrame>, anchor: Long): Int = frames.count { it.start in anchor - WARM_NS until anchor }
+
 /**
  * How a transition ended as [outcome] is logged: a gesture let go as [settled] (commit or cancel)
  * stays that when a new one cuts its settle short.
