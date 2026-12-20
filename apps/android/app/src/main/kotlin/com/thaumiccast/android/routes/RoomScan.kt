@@ -9,7 +9,7 @@ import androidx.annotation.RequiresApi
 /**
  * Asks the app's own [MediaRouter2] for rooms ([FEATURE_ROOM]) until [close]. While one is open
  * Android keeps [RoomRouteProvider] bound and the app's output switcher lists the rooms. The
- * screen opens one while it shows, and the cast's media session while the cast runs.
+ * cast's media session opens one while the cast runs.
  */
 @RequiresApi(30)
 class RoomScan(context: Context) : AutoCloseable {
