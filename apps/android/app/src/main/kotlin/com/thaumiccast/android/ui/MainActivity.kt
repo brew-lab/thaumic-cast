@@ -371,7 +371,8 @@ class MainActivity : ComponentActivity() {
                     progress = { swap.value },
                     open = settingsOpen,
                     arrived = restsOn == settingsOpen,
-                    // Debug and benchmark builds trace each screen's composition (MotionTrace).
+                    // Debug and benchmark builds trace each screen's composition from here
+                    // (MotionTrace): not its own scopes recomposing, nor its measure or draw.
                     main = {
                             MotionTrace.beginSection("CastScreen")
                             CastScreen(

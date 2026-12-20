@@ -78,9 +78,16 @@ android {
     }
 
     sourceSets {
-        // The motion probe (MotionTrace with JankStats); a release build has a no-op in src/release.
-        named("debug") { kotlin.srcDir("src/probe/kotlin") }
-        named("benchmark") { kotlin.srcDir("src/probe/kotlin") }
+        // The motion probe (MotionTrace with JankStats, and MainWatch's provider in its manifest);
+        // a release build has a no-op in src/release.
+        named("debug") {
+            kotlin.srcDir("src/probe/kotlin")
+            manifest.srcFile("src/probe/AndroidManifest.xml")
+        }
+        named("benchmark") {
+            kotlin.srcDir("src/probe/kotlin")
+            manifest.srcFile("src/probe/AndroidManifest.xml")
+        }
     }
 
     buildFeatures {
