@@ -41,7 +41,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -200,9 +202,12 @@ class MorphShape(
         val grow = lerp(1f, 2f - sqrt(2f), t)
         val r = (with(density) { lerp(rest.toPx(), bevel.toPx(), t) } + s * grow)
             .coerceAtMost(minOf(size.width, size.height) / 2)
-        val k = KAPPA * (1 - t)
         val w = size.width
         val h = size.height
+        // At rest it is a round rect, which the GPU fills and clips analytically; the path
+        // below, the same corners to within a fiftieth of a pixel, needs a stencil to clip by.
+        if (t == 0f) return Outline.Rounded(RoundRect(0f, 0f, w, h, CornerRadius(r)))
+        val k = KAPPA * (1 - t)
         val path = Path().apply {
             moveTo(r, 0f)
             lineTo(w - r, 0f)
