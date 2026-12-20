@@ -1,5 +1,10 @@
 package com.thaumiccast.android.ui.theme
 
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationResult
@@ -21,8 +26,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.DisposableEffectResult
+import androidx.compose.runtime.DisposableEffectScope
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -100,13 +107,44 @@ fun DsTheme(content: @Composable () -> Unit) {
     val platform = LocalViewConfiguration.current
     val touch = remember(platform) { DsViewConfiguration(platform) }
     val view = LocalView.current
-    SideEffect { view.display?.refreshRate?.takeIf { it > 0f }?.let { framePeriodNanos = (1e9f / it).toLong() } }
+    DisposableEffect(view) { noteFramePeriod(view) }
     CompositionLocalProvider(
         LocalDsColors provides colors,
         LocalViewConfiguration provides touch,
     ) {
         DsAnnouncerHost(content)
     }
+}
+
+/**
+ * Keeps [framePeriodNanos] at [view]'s display's refresh rate, now and as it changes: a display
+ * that moves between rates (60 and 120 Hz) would otherwise have a spring from rest start the
+ * period it was read at in, two frames' motion on its first. From Android 16 the rate's changes
+ * come only to a listener that asks for them.
+ */
+private fun DisposableEffectScope.noteFramePeriod(view: View): DisposableEffectResult {
+    fun note() = view.display?.refreshRate?.takeIf { it > 0f }?.let { framePeriodNanos = (1e9f / it).toLong() }
+    val displays = view.context.getSystemService(DisplayManager::class.java)
+    val listener = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == view.display?.displayId) note()
+        }
+
+        override fun onDisplayAdded(displayId: Int) = Unit
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+    }
+    note()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+        displays.registerDisplayListener(
+            view.context.mainExecutor,
+            DisplayManager.EVENT_TYPE_DISPLAY_CHANGED or DisplayManager.EVENT_TYPE_DISPLAY_REFRESH_RATE,
+            listener,
+        )
+    } else {
+        displays.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+    }
+    return onDispose { displays.unregisterDisplayListener(listener) }
 }
 
 /** The platform's view configuration with `--hit-min` as the minimum touch target. */
@@ -192,7 +230,10 @@ const val PROGRESS_THRESHOLD = 0.004f
 /** A critically damped spring of [stiffness] (one of DsMotion's `SPRING_*`) for a progress, 0 to 1. */
 fun dsSpring(stiffness: Float): SpringSpec<Float> = spring(DsMotion.DAMPING, stiffness, PROGRESS_THRESHOLD)
 
-/** The display's frame period, set by [DsTheme]: how far in a spring from rest starts ([springTo]). */
+/**
+ * The display's frame period, kept by [DsTheme] as its refresh rate changes: how far in a spring
+ * from rest starts ([springTo]).
+ */
 internal var framePeriodNanos = 16_666_667L
 
 /**
