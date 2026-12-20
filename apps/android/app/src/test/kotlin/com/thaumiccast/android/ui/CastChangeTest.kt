@@ -1,10 +1,8 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.animation.core.TargetBasedAnimation
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.getVelocityFromNanos
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springFrames
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,16 +14,9 @@ import org.junit.Test
  * frame and end together, and a change that turns back runs on with nothing jumping.
  */
 class CastChangeTest {
-    private val frameNanos = 16_666_667L
-
     /** The progress on each frame from [from] to [to], starting at [velocity], until it rests. */
-    private fun frames(from: Float, to: Float, velocity: Float = 0f): List<Pair<Float, Float>> {
-        val run = TargetBasedAnimation(dsSpring(DsMotion.SPRING_CHANGE), Float.VectorConverter, from, to, velocity)
-        return (0..(run.durationNanos / frameNanos + 1).toInt()).map {
-            val t = minOf(it * frameNanos, run.durationNanos)
-            run.getValueFromNanos(t) to run.getVelocityFromNanos(t)
-        }
-    }
+    private fun frames(from: Float, to: Float, velocity: Float = 0f): List<Pair<Float, Float>> =
+        springFrames(dsSpring(DsMotion.SPRING_CHANGE), from, to, velocity)
 
     @Test
     fun `starting, the height, the bar and the leaving side all move on the first frame`() {

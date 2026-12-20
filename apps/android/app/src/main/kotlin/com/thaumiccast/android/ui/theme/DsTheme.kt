@@ -2,7 +2,13 @@ package com.thaumiccast.android.ui.theme
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationResult
+import androidx.compose.animation.core.AnimationVector
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -25,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -46,6 +54,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.Font
@@ -62,6 +71,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -80,13 +90,16 @@ val Geist = FontFamily(Font(R.font.geist_semibold, FontWeight.SemiBold))
  * area reaches `--hit-min` (44) while its box stays drawn at its size (F-size): Compose widens
  * a small control's touch bounds to the view configuration's minimum touch target, which this
  * sets to `--hit-min` in place of Android's 48. It holds the app's announcers
- * (DsAnnouncerHost), which say the messages that arrive.
+ * (DsAnnouncerHost), which say the messages that arrive. It notes the display's frame period,
+ * for the springs ([springTo]).
  */
 @Composable
 fun DsTheme(content: @Composable () -> Unit) {
     val colors = if (isSystemInDarkTheme()) DarkDsColors else LightDsColors
     val platform = LocalViewConfiguration.current
     val touch = remember(platform) { DsViewConfiguration(platform) }
+    val view = LocalView.current
+    SideEffect { view.display?.refreshRate?.takeIf { it > 0f }?.let { framePeriodNanos = (1e9f / it).toLong() } }
     CompositionLocalProvider(
         LocalDsColors provides colors,
         LocalViewConfiguration provides touch,
@@ -178,6 +191,49 @@ const val PROGRESS_THRESHOLD = 0.004f
 /** A critically damped spring of [stiffness] (one of DsMotion's `SPRING_*`) for a progress, 0 to 1. */
 fun dsSpring(stiffness: Float): SpringSpec<Float> = spring(DsMotion.DAMPING, stiffness, PROGRESS_THRESHOLD)
 
+/** The display's frame period, set by [DsTheme]: how far in a spring from rest starts ([springTo]). */
+internal var framePeriodNanos = 16_666_667L
+
+/**
+ * Runs this spring to [target] on [spec], as [Animatable.animateTo] does, but with its first
+ * frame showing motion. Compose plays a run from rest from its first frame, at time 0: that
+ * frame shows where it already is, so what a tap starts would first move a frame late. From
+ * rest, this one's first frame is where the spring is a frame period on, at [initialVelocity];
+ * cutting into a run still going, it runs on from that run's last frame, as animateTo does, so
+ * nothing jumps and the velocity carries. With Android's animations removed it ends on its
+ * first frame, as animateTo does.
+ */
+suspend fun Animatable<Float, AnimationVector1D>.springTo(
+    target: Float,
+    spec: FiniteAnimationSpec<Float>,
+    initialVelocity: Float = velocity,
+    block: (Animatable<Float, AnimationVector1D>.() -> Unit)? = null,
+): AnimationResult<Float, AnimationVector1D> {
+    val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    val ahead = if (isRunning || scale <= 0f) spec else OneFrameIn(spec, (framePeriodNanos / scale).toLong())
+    return animateTo(target, ahead, initialVelocity, block)
+}
+
+/** [spec] started [shiftNanos] in: its time 0 is the spec's [shiftNanos]. */
+private class OneFrameIn<T>(private val spec: FiniteAnimationSpec<T>, private val shiftNanos: Long) : FiniteAnimationSpec<T> {
+    override fun <V : AnimationVector> vectorize(converter: TwoWayConverter<T, V>): VectorizedFiniteAnimationSpec<V> {
+        val inner = spec.vectorize(converter)
+        return object : VectorizedFiniteAnimationSpec<V> {
+            override fun getValueFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V): V =
+                inner.getValueFromNanos(playTimeNanos + shiftNanos, initialValue, targetValue, initialVelocity)
+
+            override fun getVelocityFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V): V =
+                inner.getVelocityFromNanos(playTimeNanos + shiftNanos, initialValue, targetValue, initialVelocity)
+
+            override fun getDurationNanos(initialValue: V, targetValue: V, initialVelocity: V): Long =
+                (inner.getDurationNanos(initialValue, targetValue, initialVelocity) - shiftNanos).coerceAtLeast(0L)
+
+            override fun getEndVelocity(initialValue: V, targetValue: V, initialVelocity: V): V =
+                inner.getEndVelocity(initialValue, targetValue, initialVelocity)
+        }
+    }
+}
+
 /** How far the bevel morph has come when a press let go early lets it go (DESIGN.md T-state). */
 internal const val HOLD_END = 0.95f
 
@@ -243,7 +299,7 @@ class ControlState internal constructor() {
     internal suspend fun drive() = coroutineScope {
         launch {
             snapshotFlow { if (holding || focusedNow) 1f else 0f }
-                .collect { launch { morphSpring.animateTo(it, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST)) } }
+                .collect { launch { morphSpring.springTo(it, spring(DsMotion.DAMPING, DsMotion.SPRING_FAST)) } }
         }
         snapshotFlow {
             when {
@@ -252,7 +308,7 @@ class ControlState internal constructor() {
                 hoveredNow -> DsMotion.LAYER_HOVER
                 else -> 0f
             }
-        }.collect { launch { layerSpring.animateTo(it, spring(DsMotion.DAMPING, DsMotion.SPRING_PRESS)) } }
+        }.collect { launch { layerSpring.springTo(it, spring(DsMotion.DAMPING, DsMotion.SPRING_PRESS)) } }
     }
 
     companion object {

@@ -57,6 +57,7 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsTheme
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
@@ -296,7 +297,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (ValueAnimator.areAnimatorsEnabled()) {
-                        swap.animateTo(to, dsSpring(DsMotion.SPRING_SPATIAL), initialVelocity = velocity)
+                        swap.springTo(to, dsSpring(DsMotion.SPRING_SPATIAL), initialVelocity = velocity)
                     } else {
                         swap.snapTo(to)
                     }
@@ -335,7 +336,7 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             when {
                                 !settingsOpen -> {}
-                                ValueAnimator.areAnimatorsEnabled() -> swap.animateTo(1f, dsSpring(DsMotion.SPRING_FAST), initialVelocity = velocity)
+                                ValueAnimator.areAnimatorsEnabled() -> swap.springTo(1f, dsSpring(DsMotion.SPRING_FAST), initialVelocity = velocity)
                                 else -> swap.snapTo(1f)
                             }
                             MotionTrace.end("settings-back", "cancel", traced)

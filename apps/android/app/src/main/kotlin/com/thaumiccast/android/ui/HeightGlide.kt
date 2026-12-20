@@ -18,6 +18,7 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -67,7 +68,7 @@ internal class HeightGlide {
 
     /** Runs the glide, or ends it at once with Android's animations removed. */
     suspend fun run(animate: Boolean) {
-        if (animate) spring.animateTo(to, dsSpring(DsMotion.SPRING_SPATIAL)) else spring.snapTo(to)
+        if (animate) spring.springTo(to, dsSpring(DsMotion.SPRING_SPATIAL)) else spring.snapTo(to)
     }
 }
 
@@ -121,7 +122,7 @@ internal fun rememberSpringTo(target: Float, stiffness: Float): Animatable<Float
         if (asked[0] == target) return@SideEffect
         asked[0] = target
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (ValueAnimator.areAnimatorsEnabled() && !held()) anim.animateTo(target, dsSpring(stiffness)) else anim.snapTo(target)
+            if (ValueAnimator.areAnimatorsEnabled() && !held()) anim.springTo(target, dsSpring(stiffness)) else anim.snapTo(target)
         }
     }
     return anim

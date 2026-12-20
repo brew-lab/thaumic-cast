@@ -19,6 +19,7 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineStart
@@ -104,7 +105,7 @@ class Fold internal constructor(
             if (!animate) {
                 spring.snapTo(to)
             } else {
-                spring.animateTo(to, dsSpring(DsMotion.SPRING_SPATIAL)) {
+                spring.springTo(to, dsSpring(DsMotion.SPRING_SPATIAL)) {
                     if (t != null && !marked && abs(value - to) <= 1 - CHANGE_SAID_AT) {
                         marked = true
                         t.near()

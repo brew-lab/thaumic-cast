@@ -25,6 +25,7 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -145,7 +146,7 @@ private class TurnPlan<T : Any>(var to: T) {
         try {
             restartAt?.let { p.snapTo(it) }
             restartAt = null
-            if (animate) p.animateTo(target, dsSpring(DsMotion.SPRING_SPATIAL)) else p.snapTo(target)
+            if (animate) p.springTo(target, dsSpring(DsMotion.SPRING_SPATIAL)) else p.snapTo(target)
             timed?.let { MotionTrace.end(it.first, "done", it.second) }
         } catch (e: CancellationException) {
             timed?.let { MotionTrace.end(it.first, "cut", it.second) }

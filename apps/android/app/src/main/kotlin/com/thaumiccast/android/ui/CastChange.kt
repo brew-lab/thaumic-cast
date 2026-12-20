@@ -28,6 +28,7 @@ import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
@@ -172,7 +173,7 @@ internal class CastChange(live: Boolean) {
     /** Runs the planned change: launched beside any change it cuts into, so velocity carries. */
     suspend fun run(animate: Boolean) {
         val to = if (live) 1f else 0f
-        if (animate) spring.animateTo(to, dsSpring(DsMotion.SPRING_CHANGE)) else spring.snapTo(to)
+        if (animate) spring.springTo(to, dsSpring(DsMotion.SPRING_CHANGE)) else spring.snapTo(to)
     }
 }
 
