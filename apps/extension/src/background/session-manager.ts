@@ -371,6 +371,7 @@ export function addToSession(
     session.speakerIps.push(ip);
     session.speakerNames.push(speakerNames[index] ?? ip);
   });
+  session.leftSpeakerIps = session.leftSpeakerIps.filter((ip) => !speakerIps.includes(ip));
   for (const id of rooms.ids) {
     if (!session.roomIds.includes(id)) session.roomIds.push(id);
     const target = rooms.targets[id];
@@ -434,6 +435,21 @@ export function forgetLeftSpeaker(tabId: number, speakerIp: string): void {
   const session = sessions.get(tabId);
   if (!session?.leftSpeakerIps.includes(speakerIp)) return;
   session.leftSpeakerIps = session.leftSpeakerIps.filter((ip) => ip !== speakerIp);
+  persistSessions();
+}
+
+/**
+ * Forgets each speaker that left a cast and that the companion no longer holds, as it has
+ * let them go without this client hearing of it (while the control socket was down, say).
+ * @param tabId - The tab ID of the session
+ * @param heldIps - The speakers the companion holds a session for on the cast's stream
+ */
+export function pruneLeftSpeakers(tabId: number, heldIps: readonly string[]): void {
+  const session = sessions.get(tabId);
+  if (!session) return;
+  const kept = session.leftSpeakerIps.filter((ip) => heldIps.includes(ip));
+  if (kept.length === session.leftSpeakerIps.length) return;
+  session.leftSpeakerIps = kept;
   persistSessions();
 }
 

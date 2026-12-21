@@ -265,7 +265,7 @@ describe('reconnecting the control socket', () => {
     return { streamId, speakerIp, streamUrl: `http://companion/stream/${streamId}` };
   }
 
-  it('should add a room that joined the cast in the Sonos app while it was away', async () => {
+  it('should add a room that joined the cast in the Sonos app while it was away', () => {
     const leader = freshIp();
     const office = freshIp();
     const den = freshIp();
@@ -277,7 +277,7 @@ describe('reconnecting the control socket', () => {
         sessions: [
           ownSession('own-stream', leader),
           ownSession('own-stream', office),
-          { streamId: 'alias-1', speakerIp: den, streamUrl: '', redacted: true },
+          { streamId: 'own-stream', speakerIp: den, streamUrl: '', redacted: true },
         ],
       },
       METADATA,
@@ -310,6 +310,64 @@ describe('reconnecting the control socket', () => {
     );
 
     expect(getSession(1)?.speakerIps).toEqual([leader]);
+  });
+
+  it('should add a room that left, was let go while away, and then joined again', async () => {
+    const leader = freshIp();
+    const office = freshIp();
+    const den = freshIp();
+    registerOwnCast(1, 'own-stream', [leader, office]);
+    await handleSonosEvent(
+      sonosEvent({ type: 'transportState', speakerIp: office, state: 'Stopped' }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(getSession(1)?.speakerIps).toEqual([leader]);
+
+    // The companion let Office go while the socket was down, so its snapshot lacks it.
+    handleWsConnected(
+      { ...kitchenGroup(leader, office, den), sessions: [ownSession('own-stream', leader)] },
+      METADATA,
+    );
+    expect(getSession(1)?.speakerIps).toEqual([leader]);
+
+    handleWsConnected(
+      {
+        ...kitchenGroup(leader, office, den),
+        sessions: [ownSession('own-stream', leader), ownSession('own-stream', office)],
+      },
+      METADATA,
+    );
+
+    expect(getSession(1)?.speakerIps).toEqual([leader, office]);
+  });
+
+  it('should add a room that left and that the companion then stopped and rejoined', async () => {
+    const leader = freshIp();
+    const office = freshIp();
+    const den = freshIp();
+    registerOwnCast(1, 'own-stream', [leader, office]);
+    await handleSonosEvent(
+      sonosEvent({ type: 'transportState', speakerIp: office, state: 'Stopped' }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    await handleSonosEvent(
+      streamEvent({
+        type: 'playbackStopped',
+        streamId: 'own-stream',
+        speakerIp: office,
+        reason: 'user_removed',
+      }),
+    );
+
+    handleWsConnected(
+      {
+        ...kitchenGroup(leader, office, den),
+        sessions: [ownSession('own-stream', leader), ownSession('own-stream', office)],
+      },
+      METADATA,
+    );
+
+    expect(getSession(1)?.speakerIps).toEqual([leader, office]);
   });
 
   it('should add a room the companion let go of and that then joined again', async () => {
