@@ -34,7 +34,6 @@ import {
 } from './sonos-state';
 import {
   addToSession,
-  forgetLeftSpeaker,
   getAllSessions,
   getSession,
   getSessionBySpeakerIp,
@@ -42,7 +41,7 @@ import {
   removeSession,
   removeSpeakerFromSession,
   hasSession,
-  pruneLeftSpeakers,
+  keepLeftSpeakers,
 } from './session-manager';
 import { notifyPopup } from './notification-service';
 import {
@@ -58,6 +57,7 @@ import {
   roomsOf,
   SpeakerRemovalReasonSchema,
   StreamEventSchema,
+  type Room,
   type SpeakerRemovalReason,
 } from '@thaumic-cast/protocol';
 import { applyIngestGapsEvent, ingestGapsBroadcast } from './ingest-gaps-state';
@@ -538,12 +538,15 @@ export async function stopCastOrThrow(tabId: number): Promise<void> {
  * @param preResolvedSession - Optional pre-resolved session (avoids lookup by speaker IP)
  * @param preResolvedSession.tabId
  * @param preResolvedSession.speakerIps
+ * @param stillHeld - Whether the companion may still hold a session for the speaker: false
+ *   when it stopped the speaker itself
  * @returns Resolves when the speaker has been removed and notifications sent
  */
 async function handleSpeakerRemoval(
   speakerIp: string,
   reason: SpeakerRemovalReason,
   preResolvedSession?: { tabId: number; speakerIps: string[] },
+  stillHeld = true,
 ): Promise<void> {
   // A transport state still in its debounce is recorded now, without acting on it: the
   // speaker is leaving the cast either way, and a later timer must not remove it from a cast
@@ -571,7 +574,7 @@ async function handleSpeakerRemoval(
   const tabId = session.tabId;
 
   // Remove this speaker from the session
-  removeSpeakerFromSession(tabId, speakerIp);
+  removeSpeakerFromSession(tabId, speakerIp, stillHeld);
 
   // Check if session still has other speakers
   const speakerName = speakerNameOf(speakerIp);
@@ -647,7 +650,7 @@ async function handleStreamEnded(streamId: string): Promise<void> {
 function handlePlaybackStarted(streamId: string, speakerIp: string): void {
   const session = getSessionByStreamId(streamId);
   if (session) {
-    if (!session.speakerIps.includes(speakerIp)) addJoinedRoom(session.tabId, speakerIp);
+    if (!session.speakerIps.includes(speakerIp)) addJoinedRooms(session.tabId, [speakerIp]);
     return;
   }
   log.info(`Speaker ${speakerIp} is now held by another client of the companion`);
@@ -655,21 +658,40 @@ function handlePlaybackStarted(streamId: string, speakerIp: string): void {
 }
 
 /**
- * Adds the room at `speakerIp`, which the companion says joined a cast's Sonos group, to the
- * cast.
- * @param tabId - The tab ID of the cast
- * @param speakerIp - The room's IP
+ * The household's rooms, by IP.
+ * @returns Each room the stored Sonos state knows, keyed by its IP
  */
-function addJoinedRoom(tabId: number, speakerIp: string): void {
-  const room = roomsOf(getSonosState().groups).find(({ ip }) => ip === speakerIp);
-  if (!room) {
-    log.warn(`Speaker ${speakerIp} joined the cast, but no room is known there`);
-    return;
-  }
-  addToSession(tabId, [room.ip], [room.name], {
-    ids: [room.id],
-    targets: { [room.id]: room.ip },
+function roomsByIp(): Map<string, Room> {
+  return new Map(roomsOf(getSonosState().groups).map((room) => [room.ip, room]));
+}
+
+/**
+ * Adds the rooms at `speakerIps`, which the companion says joined a cast's Sonos group, to
+ * the cast.
+ * @param tabId - The tab ID of the cast
+ * @param speakerIps - The rooms' IPs
+ * @param rooms - The household's rooms, by IP
+ */
+function addJoinedRooms(
+  tabId: number,
+  speakerIps: readonly string[],
+  rooms: ReadonlyMap<string, Room> = roomsByIp(),
+): void {
+  const joined = speakerIps.flatMap((speakerIp) => {
+    const room = rooms.get(speakerIp);
+    if (!room) log.warn(`Speaker ${speakerIp} joined the cast, but no room is known there`);
+    return room ? [room] : [];
   });
+  if (joined.length === 0) return;
+  addToSession(
+    tabId,
+    joined.map(({ ip }) => ip),
+    joined.map(({ name }) => name),
+    {
+      ids: joined.map(({ id }) => id),
+      targets: Object.fromEntries(joined.map(({ id, ip }) => [id, ip])),
+    },
+  );
 }
 
 /**
@@ -682,18 +704,18 @@ function addJoinedRoom(tabId: number, speakerIp: string): void {
  */
 export function addRoomsJoinedWhileAway(state: SonosStateSnapshot): void {
   const own = (state.sessions ?? []).filter(({ redacted }) => !redacted);
+  const rooms = roomsByIp();
   for (const session of getAllSessions()) {
     const held = own
       .filter(({ streamId }) => streamId === session.streamId)
       .map(({ speakerIp }) => speakerIp);
-    pruneLeftSpeakers(session.tabId, held);
-    for (const speakerIp of held) {
-      if (session.speakerIps.includes(speakerIp) || session.leftSpeakerIps.includes(speakerIp)) {
-        continue;
-      }
-      log.info(`Speaker ${speakerIp} joined the cast while the connection was down`);
-      addJoinedRoom(session.tabId, speakerIp);
-    }
+    keepLeftSpeakers(session.tabId, (ip) => held.includes(ip));
+    const joined = held.filter(
+      (ip) => !session.speakerIps.includes(ip) && !session.leftSpeakerIps.includes(ip),
+    );
+    if (joined.length === 0) continue;
+    log.info(`Speaker(s) ${joined.join(', ')} joined the cast while the connection was down`);
+    addJoinedRooms(session.tabId, joined, rooms);
   }
 }
 
@@ -723,7 +745,7 @@ async function handlePlaybackStopped(
   }
   if (!session.speakerIps.includes(speakerIp)) {
     // Left already (stopped from the Sonos side, say); the companion has let it go now too.
-    forgetLeftSpeaker(session.tabId, speakerIp);
+    keepLeftSpeakers(session.tabId, (ip) => ip !== speakerIp);
     log.debug(`PlaybackStopped: stream ${streamId} / speaker ${speakerIp} not found, ignoring`);
     return;
   }
@@ -741,9 +763,8 @@ async function handlePlaybackStopped(
   }
 
   // Delegate to shared removal logic with pre-resolved session
-  await handleSpeakerRemoval(speakerIp, normalizeStopReason(reason), session);
   // The companion stopped it, so it holds no session for it.
-  forgetLeftSpeaker(session.tabId, speakerIp);
+  await handleSpeakerRemoval(speakerIp, normalizeStopReason(reason), session, false);
 }
 
 /**
