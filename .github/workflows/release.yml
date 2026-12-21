@@ -259,7 +259,7 @@ jobs:
       - name: Check the signature and package the APK
         run: |
           VERSION=$(jq -r '.version' apps/android/package.json)
-          NAME=thaumic-cast-android-${VERSION}.apk
+          NAME=thaumic-cast-android-v${VERSION}.apk
           APK=apps/android/app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
           "$APKSIGNER" verify --print-certs "$APK"
@@ -270,7 +270,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
-          files: thaumic-cast-android-*.apk*
+          files: thaumic-cast-android-v*.apk*
 
   publish-release:
     name: Publish Release
