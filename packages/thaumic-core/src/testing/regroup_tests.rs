@@ -2147,3 +2147,81 @@ async fn a_room_removed_before_the_household_shows_our_move_still_leaves() {
     })
     .await;
 }
+
+/// Proves: a cast stopped just after its coordinator was removed puts the
+/// promoted room back into its old group, though the household still shows
+/// the grouping from before the promotion, with no group led by that room.
+/// Taken for a room regrouped in the Sonos app, it would be left alone.
+#[tokio::test]
+async fn a_stop_before_the_household_shows_a_promotion_puts_the_new_leader_back() {
+    within("stop before the household shows a promotion", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Patio", "Den", "Hall", "Office", "Attic"])
+            .groups(&[
+                &["Kitchen", "Patio"],
+                &["Den", "Hall"],
+                &["Office", "Attic"],
+            ])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys
+            .start_rooms(&stream, &["Kitchen", "Den", "Office"], None)
+            .await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
+
+        sys.fake.hold_grouping();
+        let coordinator = sys.coordinator();
+        coordinator
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+        coordinator.remove_stream_async(&stream).await;
+
+        assert_eq!(
+            sys.fake.grouping(),
+            names(&[
+                &["Kitchen", "Patio"],
+                &["Den", "Hall"],
+                &["Office", "Attic"]
+            ]),
+            "{}",
+            sys.fake.format_log()
+        );
+        sys.fake.assert_no_grouped_coordinator_joined();
+    })
+    .await;
+}
+
+/// Proves: the same holds when the promoted room is the only one left in
+/// the cast, so no room of ours follows it.
+#[tokio::test]
+async fn a_stop_before_the_household_shows_a_lone_promotion_puts_it_back() {
+    within("stop before the household shows a lone promotion", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Patio", "Den", "Hall"])
+            .groups(&[&["Kitchen", "Patio"], &["Den", "Hall"]])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Den"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
+
+        sys.fake.hold_grouping();
+        let coordinator = sys.coordinator();
+        coordinator
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+        coordinator.remove_stream_async(&stream).await;
+
+        assert_eq!(
+            sys.fake.grouping(),
+            names(&[&["Kitchen", "Patio"], &["Den", "Hall"]]),
+            "{}",
+            sys.fake.format_log()
+        );
+        sys.fake.assert_no_grouped_coordinator_joined();
+    })
+    .await;
+}
