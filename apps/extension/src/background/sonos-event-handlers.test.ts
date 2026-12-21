@@ -369,6 +369,25 @@ describe('reconnecting the control socket', () => {
     expect(getSession(1)?.speakerIps).toEqual([leader, office]);
   });
 
+  it('should forget that a room left once it rejoins the cast live', async () => {
+    registerOwnCast(1, 'own-stream', [leader, office]);
+    await leaveFromSonos(office);
+    reconnect(leader, office);
+    expect(getSession(1)?.leftSpeakerIps).toEqual([office]);
+
+    await handleSonosEvent(
+      streamEvent({
+        type: 'playbackStarted',
+        streamId: 'own-stream',
+        speakerIp: office,
+        streamUrl: '',
+      }),
+    );
+
+    expect(getSession(1)?.speakerIps).toEqual([leader, office]);
+    expect(getSession(1)?.leftSpeakerIps).toEqual([]);
+  });
+
   it('should add a room the companion let go of and that then joined again', async () => {
     registerOwnCast(1, 'own-stream', [leader, office]);
     await stopFromCompanion(office);
