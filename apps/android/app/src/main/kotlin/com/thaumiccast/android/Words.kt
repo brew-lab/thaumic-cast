@@ -293,7 +293,7 @@ class Words(private val res: Resources) {
     val onboardingSoundTitle: String get() = res.getString(R.string.onboarding_sound_title)
     /** `onboarding_sound_subtitle`: "The wrong name for the right thing". */
     val onboardingSoundSubtitle: String get() = res.getString(R.string.onboarding_sound_subtitle)
-    /** `onboarding_sound_prompt`: "Android is about to ask whether this app may record audio. Say yes: it files hearing other apps under the microphone, so that is the question it asks. A question about notifications may follow; that one is optional.". */
+    /** `onboarding_sound_prompt`: "Android is about to ask whether this app may record audio. Say yes: it files hearing other apps under the microphone, so that is the question it asks.". */
     val onboardingSoundPrompt: String get() = res.getString(R.string.onboarding_sound_prompt)
     /** `onboarding_sound_body`: "Thaumic Cast hears what the phone plays, as the speakers will. It never turns the microphone on. Each cast, Android also asks about sharing the screen. Only the sound goes anywhere.". */
     val onboardingSoundBody: String get() = res.getString(R.string.onboarding_sound_body)

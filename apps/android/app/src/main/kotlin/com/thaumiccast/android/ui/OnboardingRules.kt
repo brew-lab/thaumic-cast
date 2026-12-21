@@ -8,7 +8,7 @@ enum class OnboardingStep {
     /** Why Android is about to ask about the local network (Android 17 and up); Carry on asks. */
     NETWORK,
 
-    /** Why Android is about to ask about the microphone; Carry on asks, notifications with it. */
+    /** Why Android is about to ask about the microphone; Carry on asks. */
     SOUND,
 
     /** What each cast still asks, and any permission still missing. */
