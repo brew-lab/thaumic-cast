@@ -155,12 +155,17 @@ const JOIN_REFUSED_FAULT: u16 = 1001;
 /// was told to join had just restarted and the household was still taking it
 /// back (issue 376): the same join went through 2.5 s later. A join refused
 /// with it is tried again once the room lists the leader leading a group (see
-/// [`SyncGroupManager::join_group_once_more`]).
+/// [`SyncGroupManager::join_once_listed`]).
 const JOIN_UNKNOWN_LEADER_FAULT: u16 = 800;
 
 /// How long a join refused with [`JOIN_UNKNOWN_LEADER_FAULT`] goes on being
 /// tried again.
 const JOIN_UNKNOWN_LEADER_WAIT: Duration = Duration::from_secs(8);
+
+/// How long a room that refused a join with [`JOIN_UNKNOWN_LEADER_FAULT`]
+/// though it listed the leader is given before it is told once more. The
+/// refusal seen in issue 376 went through 2.5 s later.
+const JOIN_UNKNOWN_LEADER_SETTLE: Duration = Duration::from_secs(3);
 
 /// How long a refused join waits for its leader to report PLAYING before it
 /// is tried again. Leaders seen refusing reported it about 3 s after `Play`.
@@ -525,9 +530,9 @@ impl SyncGroupManager {
     ///   [`JOIN_RETRY_SETTLE`] if it already has. Only a PLAYING heard since
     ///   the join was asked counts: an older one may be other music the
     ///   leader was playing, or stale behind a dead callback.
-    /// - [`JOIN_UNKNOWN_LEADER_FAULT`]: every [`JOIN_RETRY_SETTLE`] that the
-    ///   room's own grouping lists the leader leading a group, for at most
-    ///   [`JOIN_UNKNOWN_LEADER_WAIT`], while it goes on refusing so.
+    /// - [`JOIN_UNKNOWN_LEADER_FAULT`]: as soon as the room lists a leader
+    ///   it had not heard of, or once more if it had, for at most
+    ///   [`JOIN_UNKNOWN_LEADER_WAIT`] (see [`Self::join_once_listed`]).
     ///
     /// A start abandoned meanwhile is not tried again, and keeps the
     /// refusal; so is one `wanted` says is no longer wanted. A start waits
@@ -586,10 +591,21 @@ impl SyncGroupManager {
     }
 
     /// Tells `room_ip`, which refused a join as `refused`
-    /// ([`JOIN_UNKNOWN_LEADER_FAULT`]), to join again each
-    /// [`JOIN_RETRY_SETTLE`] that its own grouping lists `coordinator_uuid`
-    /// leading a group, while it goes on refusing so, until `until`, the
-    /// start is abandoned, or `wanted` says it is no longer wanted.
+    /// ([`JOIN_UNKNOWN_LEADER_FAULT`]), to join again, going by where the
+    /// room's own grouping puts `coordinator_uuid` after each refusal:
+    ///
+    /// - nowhere, or the room does not answer: the leader has just restarted
+    ///   and the room has not heard of it yet, so the room is asked every
+    ///   [`JOIN_RETRY_SETTLE`] and told again as soon as it lists the leader;
+    /// - leading a group, the room having heard of it before it refused:
+    ///   once more, after [`JOIN_UNKNOWN_LEADER_SETTLE`], as a refusal can
+    ///   outlast the leader being listed by a moment. Nothing tells that from
+    ///   a refusal that lasts, so a second refusal so is kept;
+    /// - in a group someone else leads: not again, as the leader was moved.
+    ///
+    /// Nothing is read or slept on past `until`, so the wait is at most
+    /// [`JOIN_UNKNOWN_LEADER_WAIT`] and one join call. A start abandoned
+    /// meanwhile, or one `wanted` says is no longer wanted, keeps the refusal.
     async fn join_once_listed(
         &self,
         room_ip: &str,
@@ -598,18 +614,55 @@ impl SyncGroupManager {
         until: tokio::time::Instant,
         wanted: impl Fn() -> bool,
     ) -> crate::error::SoapResult<()> {
-        while tokio::time::Instant::now() < until {
-            tokio::time::sleep(JOIN_RETRY_SETTLE).await;
+        // Whether the room listed no leader since it last refused.
+        let mut unheard = false;
+        let mut settled_once = false;
+        loop {
+            let groups = tokio::time::timeout_at(until, self.read_groups_from(room_ip))
+                .await
+                .ok()
+                .flatten();
+            let leads = groups.as_deref().and_then(|groups| {
+                groups.iter().find_map(|g| {
+                    if g.coordinator_uuid == coordinator_uuid {
+                        Some(true)
+                    } else {
+                        g.members
+                            .iter()
+                            .any(|m| m.uuid == coordinator_uuid)
+                            .then_some(false)
+                    }
+                })
+            });
+            let wait = match leads {
+                Some(false) => {
+                    log::info!(
+                        "[Regroup] Not asking {room_ip} again: it lists the leader in \
+                         another group"
+                    );
+                    return Err(refused);
+                }
+                None => {
+                    unheard = true;
+                    JOIN_RETRY_SETTLE
+                }
+                Some(true) if std::mem::take(&mut unheard) => Duration::ZERO,
+                Some(true) if settled_once => return Err(refused),
+                Some(true) => {
+                    settled_once = true;
+                    JOIN_UNKNOWN_LEADER_SETTLE
+                }
+            };
+            let at = tokio::time::Instant::now() + wait;
+            if at >= until {
+                return Err(refused);
+            }
+            tokio::time::sleep_until(at).await;
             if abandoned() || !wanted() {
                 log::info!("[Regroup] Not asking {room_ip} again: nobody is waiting for it");
                 return Err(refused);
             }
-            let listed = self.read_groups_from(room_ip).await.is_some_and(|groups| {
-                groups
-                    .iter()
-                    .any(|g| g.coordinator_uuid == coordinator_uuid)
-            });
-            if !listed {
+            if unheard {
                 continue;
             }
             match self.sonos.join_group(room_ip, coordinator_uuid).await {
@@ -617,7 +670,6 @@ impl SyncGroupManager {
                 other => return other,
             }
         }
-        Err(refused)
     }
 
     /// Records `room_ip` as a member of the cast's group it is already in:

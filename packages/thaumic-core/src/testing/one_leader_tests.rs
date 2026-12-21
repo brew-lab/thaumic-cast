@@ -236,6 +236,43 @@ async fn a_join_refused_with_800_is_tried_again() {
     .await;
 }
 
+/// Proves: a room that goes on refusing to join with fault 800 though it
+/// lists the cast's leader is told once more only, so the add fails in a few
+/// seconds rather than holding the regroup lock for the whole wait.
+#[tokio::test]
+async fn a_join_still_refused_with_800_is_not_tried_a_third_time() {
+    within("join refused with 800 for good", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        let office = sys.ip("Office");
+        sys.fake.fail_joins(&office, Failure::Fault(800));
+        let from = sys.fake.next_seq();
+        let asked = std::time::Instant::now();
+
+        let added = sys.start_rooms(&stream, &["Office"], None).await;
+
+        assert_eq!(sys.outcome(&added), [("Office".to_string(), false)]);
+        assert!(
+            asked.elapsed() < std::time::Duration::from_secs(6),
+            "the add took {:?}",
+            asked.elapsed()
+        );
+        let joins = sys
+            .fake
+            .calls_since(from)
+            .iter()
+            .filter(|call| call.sets_uri_starting_with(&office, "x-rincon:"))
+            .count();
+        assert_eq!(joins, 2, "{}", sys.fake.format_log());
+    })
+    .await;
+}
+
 /// Proves: a room added to a cast whose leader has just left the room's
 /// group joins the leader, though the room itself still shows the leader in
 /// its group: the leader's own view decides whether it leads one
