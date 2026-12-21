@@ -5,8 +5,14 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
 import com.thaumiccast.android.core.TAG
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A room the next cast plays in, kept across launches so the Quick Settings tile can cast with
@@ -51,19 +57,36 @@ object RoomChoice {
         return rooms
     }
 
-    /** Chooses [rooms], in order. A change is logged, since the tile casts to them. */
+    /**
+     * Chooses [rooms], in order, with the names and addresses of those found now ([Rooms]). A
+     * change is logged, since the tile casts to them.
+     */
+    @Synchronized
     fun set(context: Context, rooms: List<ChosenRoom>) {
+        val fresh = refreshed(rooms, Rooms.list.value.map(::chosenOf))
         val before = get(context)
-        if (before.map { it.id } != rooms.map { it.id }) Log.i(TAG, "rooms: chose ${rooms.joinToString { it.name }}")
-        if (before != rooms) prefs(context).edit { putString(ROOMS, encode(rooms)) }
+        if (before.map { it.id } != fresh.map { it.id }) Log.i(TAG, "rooms: chose ${fresh.joinToString { it.name }}")
+        if (before != fresh) prefs(context).edit { putString(ROOMS, encode(fresh)) }
     }
 
-    /** Keeps the chosen rooms' names and addresses up to date with [found], for those among them. */
-    fun refresh(context: Context, found: List<ChosenRoom>) {
-        val chosen = get(context)
-        val fresh = refreshed(chosen, found)
-        if (fresh != chosen) set(context, fresh)
+    private val watching = AtomicBoolean()
+
+    /**
+     * From the first call, for the process's life: keeps the chosen rooms' names and addresses in
+     * step with each room list core finds, so the tile, the consent screen and the notification
+     * see a renamed room or a new address with no screen open. Not on a level or play state.
+     */
+    fun watch(context: Context) {
+        if (!watching.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        CoroutineScope(Dispatchers.Default).launch {
+            Rooms.list.map { it.map(::chosenOf) }.distinctUntilChanged().collect { refresh(app) }
+        }
     }
+
+    /** Takes the names and addresses found now; read and written as one, so it never undoes a choice. */
+    @Synchronized
+    private fun refresh(context: Context) = set(context, get(context))
 
     private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }

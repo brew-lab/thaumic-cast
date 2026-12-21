@@ -6,6 +6,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.settings.Settings
 import java.security.SecureRandom
 import java.util.concurrent.Executors
@@ -61,6 +62,7 @@ object CoreHost {
      * and has core look again, as Android may have kept it off the network meanwhile.
      */
     fun acquire(context: Context, holder: String) {
+        RoomChoice.watch(context)
         synchronized(lock) {
             app = context.applicationContext
             val unheld = holders.isEmpty()
