@@ -1,5 +1,6 @@
 package com.thaumiccast.android.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -82,7 +83,8 @@ import kotlin.math.roundToInt
  *
  * [arrival] is what takes focus when the screen is arrived at: Settings, coming back to a screen
  * that has it, or else the title, which holds focus as a heading the web focuses with
- * `tabindex="-1"` does, so once focus leaves it, it is no Tab stop.
+ * `tabindex="-1"` does, so once focus leaves it, it is no Tab stop. [scroll] is the page's
+ * scroll, for a page that moves it itself (the tour, between steps).
  */
 @Composable
 fun Page(
@@ -94,11 +96,11 @@ fun Page(
     bar: (@Composable () -> Unit)? = null,
     barShown: (() -> Float)? = null,
     heading: (@Composable (Modifier) -> Unit)? = null,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable () -> Unit,
 ) {
     val words = words()
     val ground = LocalDsColors.current.ground
-    val scroll = rememberScrollState()
     val pinned = toast != null || bar != null
     // The navigation bar's inset is the bar's while there is one, else the scroll's; while the
     // bar slides away or back ([barShown]) the scroll takes it in step.

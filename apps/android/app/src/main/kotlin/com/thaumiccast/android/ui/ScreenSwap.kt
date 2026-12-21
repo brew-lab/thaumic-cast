@@ -132,21 +132,39 @@ internal fun ScreenSwap(
     settings: (@Composable () -> Unit)?,
     arrived: Boolean,
 ) {
-    val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }.background(LocalDsColors.current.ground)) {
-        Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, Modifier.fillMaxSize(), main)
-        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, Modifier.fillMaxSize(), it) }
+        SwapPair(progress, open, arrived, Modifier.fillMaxSize(), main, settings)
     }
+}
+
+/**
+ * The swap's two sides, [progress] of the way from [first] to [second], [open] when [second] is
+ * the one shown: [first] leaves as the main screen does and [second] arrives as Settings does
+ * ([Posed]), each sized by [modifier], in the caller's layout. The main screen and Settings use
+ * it ([ScreenSwap]), and the tour's steps inside their still Card ([Onboarding]), so the two
+ * swaps are one motion.
+ */
+@Composable
+internal fun SwapPair(
+    progress: () -> Float,
+    open: Boolean,
+    arrived: Boolean,
+    modifier: Modifier,
+    first: @Composable () -> Unit,
+    second: (@Composable () -> Unit)?,
+) {
+    val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, modifier, first)
+    second?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, modifier, it) }
 }
 
 /**
  * One screen of the swap, [shift] [SWAP_SHIFT]s toward the end ([towardEnd] being 1, or -1 in
  * right-to-left) at the opacity [alpha], in the accessibility tree while [shown] ([seenOnly]),
- * and holding no focus while not ([letsGoOfFocus]). [modifier] sizes it: the whole screen, or a
- * tour step's content inside its still Card ([Onboarding]).
+ * and holding no focus while not ([letsGoOfFocus]). [modifier] sizes it ([SwapPair]).
  */
 @Composable
-internal fun Posed(
+private fun Posed(
     towardEnd: Float,
     shift: () -> Float,
     alpha: () -> Float,

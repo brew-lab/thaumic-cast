@@ -3,6 +3,9 @@ package com.thaumiccast.android.ui
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
@@ -18,7 +21,9 @@ import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.SetView
 import com.thaumiccast.android.settings.AppSettings
+import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsTheme
+import com.thaumiccast.android.ui.theme.MorphShape
 
 // The main screen in each of its states, and the settings, light and dark, with made-up rooms and
 // casts, for review without a phone: `android preview render` in apps/android/app.
@@ -157,19 +162,46 @@ internal object NoTour : OnboardingActions {
 
 private val tour = listOf(OnboardingStep.WELCOME, OnboardingStep.NETWORK, OnboardingStep.SOUND, OnboardingStep.READY)
 
-/** The tour at rest on [step], [rtl] or not, its dots octagons while [octagon]. */
+/** Lays [content] out right to left while [rtl]. */
 @Composable
-private fun Tour(
+internal fun Directed(rtl: Boolean, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr, content = content)
+
+/**
+ * The tour on [step], [rtl] or not, its dots octagons while [octagon]: at rest, or [p] of the way
+ * there from the step before it, [from], as Carry on or a back gesture shows it.
+ */
+@Composable
+internal fun Tour(
     step: OnboardingStep,
     network: Permit = Permit.UNASKED,
     microphone: Permit = Permit.UNASKED,
     rtl: Boolean = false,
     octagon: Boolean = false,
+    from: OnboardingStep = step,
+    p: Float = 0f,
 ) = DsTheme {
-    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        val at = tour.indexOf(step)
-        TourPage(tour, at, at, at, { 0f }, true, network, microphone, NoTour, {}, null, octagonDots = octagon)
+    Directed(rtl) {
+        CompositionLocalProvider(LocalStepDot provides if (octagon) octagonDot else LocalStepDot.current) {
+            val at = tour.indexOf(step)
+            TourPage(tour, at, tour.indexOf(from), at, { p }, from == step, network, microphone, NoTour, {}, null)
+        }
     }
+}
+
+/**
+ * An octagon dot, for the owner's comparison with the round ones only: the bevel the small
+ * controls morph to on focus and press (`--shape-bevel-small`, the checkbox's), at its full morph.
+ */
+private val octagonDot: StepDot = { at, size, filled, fill, ring, stroke ->
+    val hair = stroke.width
+    val octagon = MorphShape(DsShape.radiusPressed, DsShape.shapeBevelSmall, 1f)
+    if (filled < 1f) {
+        translate(at.x + hair / 2, at.y + hair / 2) {
+            drawOutline(octagon.createOutline(Size(size.width - hair, size.height - hair), layoutDirection, this), ring, 1 - filled, stroke)
+        }
+    }
+    if (filled > 0f) translate(at.x, at.y) { drawOutline(octagon.createOutline(size, layoutDirection, this), fill, filled) }
 }
 
 @Preview(name = "largest", widthDp = 360, heightDp = 800, fontScale = 2f)
