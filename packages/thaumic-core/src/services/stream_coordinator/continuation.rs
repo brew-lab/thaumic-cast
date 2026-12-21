@@ -3170,6 +3170,37 @@ mod tests {
             assert_eq!(plays(&rig), 0);
         }
 
+        /// A leader moving to (TRANSITIONING) a segment it never fetched
+        /// may be fetching it by itself, as after a short drop: one that
+        /// does so before the next tick is released untouched; one still
+        /// moving to it a tick later is told to play the segment it last
+        /// fetched.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_moving_to_a_segment_it_never_fetched_is_given_a_tick() {
+            for fetches in [true, false] {
+                let rig = cut_rig(false);
+                close_mid(&rig, true).await;
+                sleep_ms(2_500).await;
+                rig.sonos.stopped_on(&rig.uri(1));
+                *rig.sonos.transport.lock() = Some(TransportState::Transitioning);
+                rig.sonos.set_cut(false);
+                sleep_ms(1_200).await;
+                assert!(rig.sonos.played().is_empty(), "{fetches}");
+                assert!(rig.state.is_transport_held(COORDINATOR), "{fetches}");
+                if fetches {
+                    rig.coordinator.note_cut_off_fetch(&key(&rig), 1);
+                    sleep_ms(1_000).await;
+                    assert!(!rig.state.is_transport_held(COORDINATOR));
+                    assert!(rig.sonos.played().is_empty());
+                } else {
+                    sleep_ms(1_000).await;
+                    assert_eq!(rig.sonos.played(), [(COORDINATOR.to_string(), rig.base(0))]);
+                }
+                assert_eq!(plays(&rig), 0, "{fetches}");
+                assert!(rig.stop_reasons().is_empty(), "{fetches}");
+            }
+        }
+
         /// A leader still playing this stream is released once it fetches
         /// again, or, if it neither fetches nor stops, after a while.
         #[tokio::test(start_paused = true)]
