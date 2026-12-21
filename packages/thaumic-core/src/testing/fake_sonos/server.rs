@@ -64,7 +64,9 @@ async fn handle(State(ctx): State<Ctx>, request: Request) -> Response {
 
     if let Some(service) = service_with(|s| s.event_path() == path) {
         return match method.as_str() {
-            "SUBSCRIBE" => handle_subscribe(&system, &ctx.speaker, service, request.headers()),
+            "SUBSCRIBE" => {
+                handle_subscribe(&system, &ctx.speaker, service, request.headers()).await
+            }
             "UNSUBSCRIBE" => handle_unsubscribe(&system, &ctx.speaker, service, request.headers()),
             _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
         };
@@ -123,7 +125,7 @@ async fn handle_soap(
     }
 }
 
-fn handle_subscribe(
+async fn handle_subscribe(
     system: &Arc<FakeSonosSystem>,
     speaker: &Arc<FakeSpeaker>,
     service: SonosService,
@@ -183,6 +185,9 @@ fn handle_subscribe(
             ("TIMEOUT".to_string(), requested_timeout),
         ],
     );
+    system
+        .subscribe_released(&speaker.ip_string(), service)
+        .await;
     if !system.upnp_enabled() {
         return upnp_refusal();
     }

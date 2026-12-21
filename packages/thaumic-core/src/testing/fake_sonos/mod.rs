@@ -695,6 +695,11 @@ pub(crate) struct FakeSonosSystem {
     /// their own, ahead of [`Self::held_grouping`] (see
     /// [`FakeSonosSystem::hold_grouping_on`]).
     held_views: Mutex<HashMap<String, String>>,
+    /// `(speaker IP, service)` pairs whose new SUBSCRIBEs go unanswered until
+    /// released (see [`FakeSonosSystem::hold_subscribes`]).
+    held_subscribes: Mutex<std::collections::HashSet<(String, SonosService)>>,
+    /// Woken when [`Self::held_subscribes`] is cleared.
+    subscribes_released: Notify,
     /// Client used to push NOTIFYs to the recorded callback URLs.
     notifier: reqwest::Client,
     /// Holds the household's port on `127.0.0.1` so no other test is handed it.
@@ -797,6 +802,8 @@ impl FakeSonosSystem {
             vanished: Mutex::new(std::collections::HashSet::new()),
             held_grouping: Mutex::new(None),
             held_views: Mutex::new(HashMap::new()),
+            held_subscribes: Mutex::new(std::collections::HashSet::new()),
+            subscribes_released: Notify::new(),
             notifier: reqwest::Client::builder()
                 .no_proxy()
                 .build()
@@ -1147,6 +1154,35 @@ impl FakeSonosSystem {
     pub fn release_grouping(&self) {
         *self.held_grouping.lock() = None;
         self.held_views.lock().clear();
+    }
+
+    /// Has every new SUBSCRIBE to `service` on the speaker at `speaker_ip`
+    /// go unanswered until [`Self::release_subscribes`], as a speaker slow to
+    /// answer does. The request is still logged when it arrives.
+    pub fn hold_subscribes(&self, speaker_ip: &str, service: SonosService) {
+        self.held_subscribes
+            .lock()
+            .insert((speaker_ip.to_string(), service));
+    }
+
+    /// Answers every SUBSCRIBE held by [`Self::hold_subscribes`], and those
+    /// that arrive later, as usual.
+    pub fn release_subscribes(&self) {
+        self.held_subscribes.lock().clear();
+        self.subscribes_released.notify_waiters();
+    }
+
+    /// Returns once a new SUBSCRIBE to `service` on the speaker at
+    /// `speaker_ip` is no longer held.
+    pub(super) async fn subscribe_released(&self, speaker_ip: &str, service: SonosService) {
+        let key = (speaker_ip.to_string(), service);
+        loop {
+            let released = self.subscribes_released.notified();
+            if !self.held_subscribes.lock().contains(&key) {
+                return;
+            }
+            released.await;
+        }
     }
 
     /// Drops `name` out of the household's topology, as a speaker that was

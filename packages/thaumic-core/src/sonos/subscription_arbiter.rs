@@ -130,9 +130,9 @@ impl SubscriptionArbiter {
     /// speaker entered a sync session while it was on its way.
     ///
     /// The session's own GroupRenderingControl unsubscribes cannot see a
-    /// subscription that has not been made yet. Either `sync_ips` already
-    /// holds `ip` here, or the session marked it after this subscription was
-    /// recorded and its unsubscribes find it.
+    /// subscription that has not been made yet. Either `sync_ips` holds `ip`
+    /// once the reply is in, or the session marked it after this
+    /// subscription was recorded and its unsubscribes find it.
     ///
     /// Returns whether the subscription was kept.
     async fn subscribe_group_rendering(&self, ip: &str, callback_url: &str) -> GenaResult<bool> {
@@ -331,120 +331,88 @@ mod tests {
         assert!(arbiter.is_in_sync_session("192.168.1.100"));
     }
 
-    const ROOM: &str = "127.0.0.1";
     const CALLBACK: &str = "http://127.0.0.1:1/notify";
 
-    /// A speaker that grants every subscription, but holds a
-    /// GroupRenderingControl SUBSCRIBE back until the test lets it through.
-    struct SlowGroupRendering {
-        port: u16,
-        /// Signalled when the held SUBSCRIBE arrives.
-        arrived: Arc<tokio::sync::Notify>,
-        /// Lets the held SUBSCRIBE be answered.
-        release: Arc<tokio::sync::Notify>,
+    /// One fake room that holds its GroupRenderingControl SUBSCRIBE back
+    /// until released, an arbiter subscribing on it, and the room's address.
+    async fn slow_group_rendering_room() -> (
+        Arc<crate::testing::fake_sonos::FakeSonosSystem>,
+        SubscriptionArbiter,
+        String,
+    ) {
+        let fake = crate::testing::fake_sonos::FakeSonosSystem::start(&["Kitchen"]).await;
+        let room = fake.speaker_named("Kitchen").ip_string();
+        fake.hold_subscribes(&room, SonosService::GroupRenderingControl);
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let (gena, _rx) = GenaSubscriptionManager::with_speaker_port(client, fake.port());
+        (fake, SubscriptionArbiter::new(Arc::new(gena)), room)
     }
 
-    impl SlowGroupRendering {
-        async fn start() -> Self {
-            use axum::http::StatusCode;
-            use axum::response::IntoResponse;
-
-            let listener = tokio::net::TcpListener::bind((ROOM, 0)).await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let arrived = Arc::new(tokio::sync::Notify::new());
-            let release = Arc::new(tokio::sync::Notify::new());
-            let sids = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            let (held_arrived, held_release) = (Arc::clone(&arrived), Arc::clone(&release));
-            let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
-                let (arrived, release, sids) = (
-                    Arc::clone(&held_arrived),
-                    Arc::clone(&held_release),
-                    Arc::clone(&sids),
-                );
-                async move {
-                    if request.method().as_str() != "SUBSCRIBE" {
-                        return StatusCode::OK.into_response();
-                    }
-                    let path = request.uri().path();
-                    if path == SonosService::GroupRenderingControl.event_path() {
-                        arrived.notify_one();
-                        release.notified().await;
-                    }
-                    let sid = sids.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    (
-                        [
-                            ("SID", format!("uuid:{sid}")),
-                            ("TIMEOUT", "Second-3600".into()),
-                        ],
-                        StatusCode::OK,
-                    )
-                        .into_response()
-                }
-            });
-            tokio::spawn(async move { axum::serve(listener, app).await });
-            Self {
-                port,
-                arrived,
-                release,
-            }
-        }
-
-        fn arbiter(&self) -> SubscriptionArbiter {
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(5))
-                .build()
-                .unwrap();
-            let (gena, _rx) = GenaSubscriptionManager::with_speaker_port(client, self.port);
-            SubscriptionArbiter::new(Arc::new(gena))
-        }
-
-        /// Joins `arbiter`'s room to a cast while its GroupRenderingControl
-        /// SUBSCRIBE is on its way, then lets that SUBSCRIBE be answered.
-        async fn join_while_subscribing(&self, arbiter: &SubscriptionArbiter) {
-            self.arrived.notified().await;
-            arbiter
-                .enter_sync_session(&[ROOM.to_string()], CALLBACK)
-                .await;
-            self.release.notify_one();
-        }
+    /// Joins `room` to a cast while its GroupRenderingControl SUBSCRIBE is
+    /// on its way, then lets that SUBSCRIBE be answered.
+    async fn join_while_subscribing(
+        fake: &crate::testing::fake_sonos::FakeSonosSystem,
+        arbiter: &SubscriptionArbiter,
+        room: &str,
+    ) {
+        fake.wait_for_call(0, |call| {
+            call.is(room, "SUBSCRIBE") && call.service == SonosService::GroupRenderingControl
+        })
+        .await;
+        arbiter
+            .enter_sync_session(&[room.to_string()], CALLBACK)
+            .await;
+        fake.release_subscribes();
     }
 
-    /// Asserts the room is left with its sync session's volume source alone.
-    fn assert_only_rendering_control(arbiter: &SubscriptionArbiter) {
+    /// Asserts `room` is left with its sync session's volume source alone,
+    /// both as the arbiter records it and as the speaker holds it.
+    fn assert_only_rendering_control(
+        fake: &crate::testing::fake_sonos::FakeSonosSystem,
+        arbiter: &SubscriptionArbiter,
+        room: &str,
+    ) {
         assert!(arbiter
             .gena
-            .is_subscribed(ROOM, SonosService::RenderingControl));
+            .is_subscribed(room, SonosService::RenderingControl));
         assert!(
             !arbiter
                 .gena
-                .is_subscribed(ROOM, SonosService::GroupRenderingControl),
+                .is_subscribed(room, SonosService::GroupRenderingControl),
             "GroupRenderingControl stands beside RenderingControl"
+        );
+        assert!(
+            fake.subscription(room, SonosService::GroupRenderingControl)
+                .is_none(),
+            "the speaker still holds GroupRenderingControl"
         );
     }
 
     #[tokio::test]
     async fn a_room_that_rejoins_as_it_leaves_keeps_one_volume_source() {
-        let speaker = SlowGroupRendering::start().await;
-        let arbiter = speaker.arbiter();
+        let (fake, arbiter, room) = slow_group_rendering_room().await;
 
         tokio::join!(
-            arbiter.leave_sync_session(ROOM, CALLBACK),
-            speaker.join_while_subscribing(&arbiter),
+            arbiter.leave_sync_session(&room, CALLBACK),
+            join_while_subscribing(&fake, &arbiter, &room),
         );
 
-        assert_only_rendering_control(&arbiter);
+        assert_only_rendering_control(&fake, &arbiter, &room);
     }
 
     #[tokio::test]
     async fn a_room_that_joins_as_topology_subscribes_it_keeps_one_volume_source() {
-        let speaker = SlowGroupRendering::start().await;
-        let arbiter = speaker.arbiter();
+        let (fake, arbiter, room) = slow_group_rendering_room().await;
 
         tokio::join!(
-            arbiter.ensure_group_rendering(ROOM, CALLBACK),
-            speaker.join_while_subscribing(&arbiter),
+            arbiter.ensure_group_rendering(&room, CALLBACK),
+            join_while_subscribing(&fake, &arbiter, &room),
         );
 
-        assert_only_rendering_control(&arbiter);
+        assert_only_rendering_control(&fake, &arbiter, &room);
     }
 }
