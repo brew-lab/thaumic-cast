@@ -45,6 +45,7 @@ import com.thaumiccast.android.core.AddedSpeakers
 import com.thaumiccast.android.core.Connection
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.core.CoreHost
+import com.thaumiccast.android.core.InSight
 import com.thaumiccast.android.core.LocalNetwork
 import com.thaumiccast.android.core.Microphone
 import com.thaumiccast.android.motion.MotionTrace
@@ -96,7 +97,6 @@ import kotlin.math.roundToInt
  * plays, the screen offers the Quick Settings tile, for that cast only ([offersTile]).
  */
 class MainActivity : ComponentActivity() {
-    private var holdsCore = false
     private var network by mutableStateOf(Permit.UNASKED)
     private var microphone by mutableStateOf(Permit.UNASKED)
     private var onboarding by mutableStateOf(false)
@@ -519,7 +519,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        RoomLeftNotice.screen(this, shown = true)
+        InSight.started()
+        RoomLeftNotice.clear(this)
     }
 
     override fun onResume() {
@@ -528,11 +529,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        RoomLeftNotice.screen(this, shown = false)
-        if (holdsCore) {
-            holdsCore = false
-            CoreHost.screenHidden(SCREEN)
-        }
+        InSight.stopped()
+        CoreHost.screenHidden()
         super.onStop()
     }
 
@@ -588,8 +586,7 @@ class MainActivity : ComponentActivity() {
         }
         network = permitOf(networkGranted, networkRefused, !networkGranted && Asks.refusedForGood(this, Refusable.LOCAL_NETWORK))
         microphone = permitOf(microphoneGranted, microphoneRefused, !microphoneGranted && Asks.refusedForGood(this, Refusable.MICROPHONE))
-        // Held once: a second hold would outlive onStop.
-        if (networkGranted && !holdsCore) MotionTrace.section("holdCore") { holdsCore = CoreHost.screenShown(this, SCREEN) }
+        if (networkGranted) MotionTrace.section("holdCore") { CoreHost.screenShown(this) }
     }
 
     /**
@@ -663,9 +660,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        /** This screen's name among core's holders. */
-        const val SCREEN = "screen"
-
         /** How long a connection problem has to last before the screen says so. */
         const val PROBLEM_DELAY_MS = 1_500L
 
