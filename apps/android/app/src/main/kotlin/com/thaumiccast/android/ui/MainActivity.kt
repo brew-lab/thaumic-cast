@@ -151,9 +151,6 @@ class MainActivity : ComponentActivity() {
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 var addOpen by rememberSaveable { mutableStateOf(false) }
                 var toAdd by rememberSaveable { mutableStateOf(emptyList<String>()) }
-                // Keyed on what is kept of each room, not its level or play state, which change often.
-                val found = remember(rooms) { rooms.map(::chosenOf) }
-                LaunchedEffect(found) { MotionTrace.section("RoomChoice.refresh") { RoomChoice.refresh(this@MainActivity, found) } }
                 // "No reply" put away stays away until it clears; if it comes back, it is said again.
                 LaunchedEffect(problem) { if (problem != ConnectionProblem.NOT_RESPONDING) noReplyDismissed = false }
                 // A new cast starts with the fold shut and no add list; once it ends, the picker
