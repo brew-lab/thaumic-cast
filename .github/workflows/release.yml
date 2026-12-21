@@ -312,3 +312,140 @@ jobs:
         run: |
           gh api repos/${{ github.repository_owner }}/thaumic-cast-site/dispatches \
             -f event_type=release-published -f "client_payload[tag]=$TAG"
+
+  # Sends the extension's zip to the Chrome Web Store, where it is published once approved.
+  # It needs publish-release, so a -dry run never gets here, and it runs only from main or a
+  # tag, so a dispatch from a feature branch cannot submit. Not continue-on-error: the GitHub
+  # release is already public, so a red job is the only alert that the store fell behind.
+  publish-chrome-web-store:
+    name: Submit the extension to the Chrome Web Store
+    needs: [create-release, publish-release]
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: chrome-web-store-v${{ needs.create-release.outputs.version }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.create-release.outputs.version }}
+      ITEM_ID: hpemmkbecklfacogdidaoncjmfadgedm
+      PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+    steps:
+      # The store is optional until its variables are set, so without them this is a notice.
+      - name: Check the store is set up
+        id: config
+        env:
+          SERVICE_ACCOUNT: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+        run: |
+          if [ -n "$PUBLISHER_ID" ] && [ -n "$SERVICE_ACCOUNT" ] && [ -n "$WIF_PROVIDER" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            MSG="Not submitted: set CWS_PUBLISHER_ID, CWS_SERVICE_ACCOUNT and GCP_WIF_PROVIDER"
+            echo "::notice title=Chrome Web Store::$MSG"
+            echo "Chrome Web Store: $MSG" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Keyless: GitHub's OIDC token is swapped for a short-lived token for the service
+      # account the store's dashboard links to. Nothing is written to disk.
+      - name: Sign in to Google
+        id: auth
+        if: steps.config.outputs.ready == 'true'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Upload and submit for review
+        if: steps.config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$TOKEN"
+          API=https://chromewebstore.googleapis.com
+          ITEM="publishers/$PUBLISHER_ID/items/$ITEM_ID"
+          WORK="$RUNNER_TEMP/cws"
+          RESP="$WORK/response.json"
+          ZIP="thaumic-cast-extension-v$VERSION.zip"
+          mkdir -p "$WORK"
+
+          # Calls the store, leaving the body in $RESP. On failure only the body's error
+          # fields are shown: never the request, which carries the token.
+          cws() {
+            local method=$1 url=$2
+            shift 2
+            if ! curl -sS --fail-with-body -o "$RESP" -X "$method" \
+              -H "Authorization: Bearer $TOKEN" "$@" "$url"; then
+              echo "::error title=Chrome Web Store::$method $url failed:" \
+                "$(jq -c '.error | {code, status, message}' "$RESP" 2>/dev/null || echo 'no JSON body')"
+              return 1
+            fi
+          }
+          summary() { echo "Chrome Web Store: $1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+
+          # The checks below key on this version, so make sure the zip is really this release.
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$ZIP" --dir "$WORK"
+          MANIFEST_VERSION=$(unzip -p "$WORK/$ZIP" manifest.json | jq -r '.version')
+          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "::error::$ZIP's manifest says $MANIFEST_VERSION, not $VERSION"
+            exit 1
+          fi
+
+          # A re-run finds its own submission and stops there.
+          cws GET "$API/v2/$ITEM:fetchStatus"
+          has_version() {
+            jq -e --arg v "$VERSION" \
+              "[.$1.distributionChannels[]?.crxVersion] | index(\$v) != null" "$RESP" >/dev/null
+          }
+          SUBMITTED_STATE=$(jq -r '.submittedItemRevisionStatus.state // ""' "$RESP")
+          if has_version publishedItemRevisionStatus; then
+            summary "v$VERSION is already published"
+            exit 0
+          fi
+          if has_version submittedItemRevisionStatus; then
+            case "$SUBMITTED_STATE" in
+              PENDING_REVIEW | STAGED | PUBLISHED | PUBLISHED_TO_TESTERS)
+                summary "v$VERSION is already submitted ($SUBMITTED_STATE)"
+                exit 0
+                ;;
+              REJECTED)
+                echo "::error::v$VERSION was rejected: see the developer dashboard"
+                exit 1
+                ;;
+            esac
+          fi
+          # The store holds one submission at a time; replacing one in review is a person's call.
+          if [ "$SUBMITTED_STATE" = PENDING_REVIEW ]; then
+            echo "::error::An older version is in review. Cancel it in the Chrome Web Store" \
+              "developer dashboard, then re-run this job."
+            exit 1
+          fi
+
+          cws POST "$API/upload/v2/$ITEM:upload" -T "$WORK/$ZIP"
+          UPLOAD_STATE=$(jq -r '.uploadState // ""' "$RESP")
+          # Big packages are processed after the upload returns, so wait a bounded while.
+          for _ in $(seq 30); do
+            case "$UPLOAD_STATE" in IN_PROGRESS | UPLOAD_IN_PROGRESS) ;; *) break ;; esac
+            sleep 10
+            cws GET "$API/v2/$ITEM:fetchStatus"
+            UPLOAD_STATE=$(jq -r '.lastAsyncUploadState // ""' "$RESP")
+          done
+          if [ "$UPLOAD_STATE" != SUCCEEDED ]; then
+            echo "::error::The upload ended $UPLOAD_STATE, not SUCCEEDED"
+            exit 1
+          fi
+
+          # DEFAULT_PUBLISH goes live as soon as review approves it. Review is never skipped.
+          cws POST "$API/v2/$ITEM:publish" \
+            -H 'Content-Type: application/json' -d '{"publishType":"DEFAULT_PUBLISH"}'
+          summary "v$VERSION submitted for review ($(jq -r '.state // "no state"' "$RESP"))"
+          jq -r '.warningInfo.warnings[]? | "::warning::\(.reason): \(.description)"' "$RESP"

@@ -93,6 +93,10 @@ jobs:
     name: Build Release
     needs: release
     if: needs.release.outputs.should-release == 'true'
+    # A called workflow gets no more than this. id-token is for the Chrome Web Store's sign-in.
+    permissions:
+      contents: write
+      id-token: write
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.release.outputs.version }}
