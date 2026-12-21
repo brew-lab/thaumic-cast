@@ -179,17 +179,17 @@ class Words(private val res: Resources) {
     val notificationChannelCast: String get() = res.getString(R.string.notification_channel_cast)
     /** `rooms_looking`: "Looking for rooms on this Wi-Fi…". */
     val roomsLooking: String get() = res.getString(R.string.rooms_looking)
-    /** `local_network_needed`: "Thaumic Cast needs the Local network permission to find your rooms and play to them.". */
+    /** `local_network_needed`: "Android keeps the speakers hidden until this app has the Local network permission.". */
     val localNetworkNeeded: String get() = res.getString(R.string.local_network_needed)
     /** `local_network_allow`: "Allow". */
     val localNetworkAllow: String get() = res.getString(R.string.local_network_allow)
     /** `connection_no_wifi`: "This phone is not using Wi-Fi, which is where the speakers are.". */
     val connectionNoWifi: String get() = res.getString(R.string.connection_no_wifi)
-    /** `connection_unreachable`: "Check that the speakers have power and share this Wi-Fi, and pause any VPN on this phone.". */
+    /** `connection_unreachable`: "Check that the speakers have power and are on this Wi-Fi. A VPN on this phone sends the question somewhere else entirely: pause it.". */
     val connectionUnreachable: String get() = res.getString(R.string.connection_unreachable)
-    /** `audio_permission_needed`: "Android lets an app capture other apps' sound only with the microphone permission. Thaumic Cast never records the microphone.". */
+    /** `audio_permission_needed`: "Android files other apps' sound under the microphone permission. The microphone stays off.". */
     val audioPermissionNeeded: String get() = res.getString(R.string.audio_permission_needed)
-    /** `cast_room_stopped`: "{{name}} stopped playing the cast. Cast again.". */
+    /** `cast_room_stopped`: "{{name}} stopped playing, and the reason did not make it this far. Cast again.". */
     fun castRoomStopped(name: String): String = res.getString(R.string.cast_room_stopped, name)
     /** `cast_network_lost`: "This phone lost its Wi-Fi, and {{name}} could not be started again. Cast again.". */
     fun castNetworkLost(name: String): String = res.getString(R.string.cast_network_lost, name)
@@ -207,11 +207,11 @@ class Words(private val res: Resources) {
     val settingsCasting: String get() = res.getString(R.string.settings_casting)
     /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */
     val headStartDescription: String get() = res.getString(R.string.head_start_description)
-    /** `notice_lead_local_network`: "Permission needed to find rooms". */
+    /** `notice_lead_local_network`: "No rooms can be found". */
     val noticeLeadLocalNetwork: String get() = res.getString(R.string.notice_lead_local_network)
-    /** `rooms_none_found`: "No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.". */
+    /** `rooms_none_found`: "No speaker answered. One that is switched off, or on another Wi-Fi, never hears the question. Check both.". */
     val roomsNoneFound: String get() = res.getString(R.string.rooms_none_found)
-    /** `rooms_waiting`: "Rooms are listed here once this phone can reach them.". */
+    /** `rooms_waiting`: "Your rooms will turn up here once the matter above is settled.". */
     val roomsWaiting: String get() = res.getString(R.string.rooms_waiting)
     /** `casting`: "Casting". */
     val casting: String get() = res.getString(R.string.casting)
