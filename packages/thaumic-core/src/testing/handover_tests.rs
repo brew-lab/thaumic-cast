@@ -31,8 +31,8 @@ fn tagged(n: i16) -> Bytes {
     Bytes::from((n + 1).to_le_bytes().repeat(FRAME / 2))
 }
 
-/// Fills the ring of `stream` at once, then pushes frames in real time until
-/// the task is aborted.
+/// Fills the ring of `stream` at once, then pushes a frame each frame's
+/// time on the tokio clock until the task is aborted.
 fn feed(stream: Arc<StreamState>) -> JoinHandle<()> {
     let filled = 150;
     for n in 0..filled {
@@ -82,7 +82,12 @@ fn tag(audio: &[u8], at: usize) -> i32 {
 /// Proves: a room that still follows the leader in its session, asking for
 /// the stream from 0.8 s behind what the leader has been sent, gets the
 /// audio the leader got at those very bytes.
-#[tokio::test]
+///
+/// The clock is paused: the cast moves on only while nothing else can run.
+/// On a real clock the leader's playout went on while a busy machine built
+/// the client and made the fetch, so the room asked from further behind
+/// than the ring holds and was sent later audio (#365).
+#[tokio::test(start_paused = true)]
 async fn a_room_taking_over_gets_the_audio_at_the_byte_it_asks_for() {
     within("handover audio", async {
         let sys = TestSystem::builder()
