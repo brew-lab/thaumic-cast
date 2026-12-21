@@ -1,0 +1,50 @@
+name: Chrome Web Store status
+
+# Proves the release's sign-in to the store works, without submitting anything: it prints the
+# published and submitted versions. Main only, because the sign-in trusts main's workflows.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  status:
+    name: Fetch the extension's store status
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Sign in to Google
+        id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Fetch the status
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          ITEM_ID: hpemmkbecklfacogdidaoncjmfadgedm
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$TOKEN"
+          RESP="$RUNNER_TEMP/status.json"
+          URL="https://chromewebstore.googleapis.com/v2/publishers/$PUBLISHER_ID/items/$ITEM_ID:fetchStatus"
+          if ! curl -sS --fail-with-body -o "$RESP" -H "Authorization: Bearer $TOKEN" "$URL"; then
+            echo "::error::fetchStatus failed:" \
+              "$(jq -c '.error | {code, status, message}' "$RESP" 2>/dev/null || echo 'no JSON body')"
+            exit 1
+          fi
+          jq -r '
+            def versions(s): [s.distributionChannels[]?.crxVersion] | join(", ") | if . == "" then "none" else . end;
+            "Published: \(versions(.publishedItemRevisionStatus)) (\(.publishedItemRevisionStatus.state // "no state"))",
+            "Submitted: \(versions(.submittedItemRevisionStatus)) (\(.submittedItemRevisionStatus.state // "no state"))",
+            "Last upload: \(.lastAsyncUploadState // "none in the past 24 hours")"
+          ' "$RESP" | tee -a "$GITHUB_STEP_SUMMARY"
