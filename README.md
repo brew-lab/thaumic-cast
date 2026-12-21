@@ -23,28 +23,29 @@ is nobody to have an account with.
 ## Quick start
 
 There are two ways in. On a computer, the extension lives in your browser (Chrome, Edge, Brave and others built on
-Chrome) and is where you press Cast. The desktop app finds the speakers and serves them the audio.[^1] On an Android
+Chrome) and is where you press Cast, and the desktop app finds the speakers and serves them the audio. On an Android
 phone, one app does all of it, and no computer need be involved or even switched on.
 
 **On a computer**
 
-1. Download and run the **desktop app** from the [download page](https://www.thaumiccast.com/download/). For a
-   computer with no screen, run [Thaumic Cast Server](https://www.thaumiccast.com/docs/run-thaumic-cast-server/)
-   instead: the same machinery with the window taken off.
+1. Download and run the **desktop app** from the [download page](https://www.thaumiccast.com/download/). For the sort
+   of computer that is kept in a cupboard and visited twice a year, run
+   [Thaumic Cast Server](https://www.thaumiccast.com/docs/run-thaumic-cast-server/) instead: the same machinery with
+   the window taken off.
 2. Install the **extension** from the [Chrome Web Store](https://chromewebstore.google.com/detail/thaumic-cast/hpemmkbecklfacogdidaoncjmfadgedm),
    or load the zip from the [download page](https://www.thaumiccast.com/download/#step-ext) via `chrome://extensions` →
    Developer mode → **Load unpacked**.
-3. Open a tab that is playing something, click the extension, choose a room or several, and press **Cast**.
+3. Open a tab that is playing something, click the extension, choose a room or several, and press **Cast**.[^1]
 
-**On an Android phone** (Android 10 or later, 64-bit Arm)
+**On an Android phone** (Android 10 or later)
 
-1. Download the **APK** from the [download page](https://www.thaumiccast.com/download/) and install it. It is not in
-   the Play Store yet, so Android will ask you to allow installs from your browser first.
-2. Open the app, choose a room or several, and press **Cast**. Android asks your permission at every cast, as it
-   would for recording the screen; only the sound is sent.
+1. Download the **APK** from the [download page](https://www.thaumiccast.com/download/) and install it. It comes
+   from there rather than the Play Store, so Android asks you to allow installs from your browser first.
+2. Open the app, choose a room or several, and tap **Cast**. Android asks at every cast whether the app may share
+   the screen; only the sound is sent.
 
-The phone also asks for Local network (Android 17 and later), without which Android keeps the speakers hidden, and
-for the microphone, because Android files other apps' sound under it. The microphone stays off. Some apps refuse to be captured at all, and Android takes their side.
+Some apps refuse to be captured, and Android takes their side.
+[Install on Android](https://www.thaumiccast.com/docs/install-on-android/) has the rest.
 
 > [!NOTE]
 > The speakers fetch the audio from your computer, so its firewall has to let them in: see
@@ -59,8 +60,10 @@ for the microphone, because Android files other apps' sound under it. The microp
   know about the other.
 - Keeps the audio in the house. It goes from your computer or phone to your speakers, and that is the whole of the
   journey.
-- Runs as the desktop app, as Thaumic Cast Server on a NAS or in Docker, or as the Android app, which has a Quick
-  Settings tile and saved sets of rooms.
+- Runs as the desktop app, as Thaumic Cast Server on a NAS or in Docker, or as the Android app, which needs no
+  computer at all.
+- Works with whatever plays: YouTube Music, the Spotify web player, Bandcamp, web radio, or any app on the phone
+  that allows it. Thaumic Cast is not particular about what the audio is, only about where it is going.
 
 ## Documentation
 
