@@ -27,5 +27,14 @@
   "saved_sets_hint": "Kept on this phone. Make one on the main screen with {{action}}.",
   "saved_sets_empty_body": "Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.",
   "cast_ended_why": "Cast to {{name}} ended. {{why}}",
-  "action_said": "{{action}}: {{text}}"
+  "action_said": "{{action}}: {{text}}",
+  "local_network_ask": "Android will ask whether this app may use your local network. Say yes: the speakers are on it, and there is nowhere else to look.",
+  "open_app_info": "Open App info",
+  "cast_asks_lead": "Android has questions first",
+  "cast_asks_text": "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Only the sound is sent, and only to your speakers.",
+  "cast_asks_text_notifications": "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Notifications are optional. Only the sound is sent, and only to your speakers.",
+  "cast_allow": "Allow and cast",
+  "cast_lead_microphone": "No sound without the microphone",
+  "cast_lead_called_off": "Cast called off",
+  "cast_called_off": "Android asked about the screen and heard Cancel. Only the sound is ever sent; Cast asks again."
 }

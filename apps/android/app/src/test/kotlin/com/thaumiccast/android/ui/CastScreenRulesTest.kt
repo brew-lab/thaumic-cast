@@ -40,14 +40,24 @@ class CastScreenRulesTest {
     }
 
     @Test
-    fun `the permission is the banner before any connection problem`() {
-        assertEquals(Banner.LOCAL_NETWORK, bannerOf(networkAllowed = false, problem = ConnectionProblem.UNREACHABLE, noReplyDismissed = false))
+    fun `the permission is the banner before any connection problem, info till it is refused`() {
+        val banners = Permit.entries.associateWith { bannerOf(it, ConnectionProblem.UNREACHABLE, noReplyDismissed = false) }
+        assertEquals(
+            mapOf(
+                Permit.UNASKED to Banner.LOCAL_NETWORK_ASK,
+                Permit.REFUSED to Banner.LOCAL_NETWORK,
+                Permit.REFUSED_FOR_GOOD to Banner.LOCAL_NETWORK_FOR_GOOD,
+                Permit.ALLOWED to Banner.UNREACHABLE,
+            ),
+            banners,
+        )
+        assertEquals(Tone.INFO, Banner.LOCAL_NETWORK_ASK.tone)
     }
 
     @Test
     fun `each connection problem has its banner, and none without one`() {
-        assertNull(bannerOf(networkAllowed = true, problem = null, noReplyDismissed = false))
-        val banners = ConnectionProblem.entries.associateWith { bannerOf(true, it, noReplyDismissed = false) }
+        assertNull(bannerOf(Permit.ALLOWED, problem = null, noReplyDismissed = false))
+        val banners = ConnectionProblem.entries.associateWith { bannerOf(Permit.ALLOWED, it, noReplyDismissed = false) }
         assertEquals(
             mapOf(
                 ConnectionProblem.NO_WIFI to Banner.NO_WIFI,
@@ -61,10 +71,76 @@ class CastScreenRulesTest {
 
     @Test
     fun `only no reply can be put away, and it is a warning where the rest block as danger`() {
-        assertNull(bannerOf(networkAllowed = true, problem = ConnectionProblem.NOT_RESPONDING, noReplyDismissed = true))
-        assertEquals(Banner.UNREACHABLE, bannerOf(networkAllowed = true, problem = ConnectionProblem.UNREACHABLE, noReplyDismissed = true))
+        assertNull(bannerOf(Permit.ALLOWED, problem = ConnectionProblem.NOT_RESPONDING, noReplyDismissed = true))
+        assertEquals(Banner.UNREACHABLE, bannerOf(Permit.ALLOWED, problem = ConnectionProblem.UNREACHABLE, noReplyDismissed = true))
         assertEquals(listOf(Banner.NO_REPLY), Banner.entries.filter { it.dismissible })
-        assertEquals(listOf(Banner.NO_REPLY), Banner.entries.filter { it.tone != Tone.DANGER })
+        assertEquals(listOf(Banner.LOCAL_NETWORK_ASK, Banner.NO_REPLY), Banner.entries.filter { it.tone != Tone.DANGER })
+    }
+
+    @Test
+    fun `a permission granted is allowed whatever was kept, and refused for good outranks a refusal`() {
+        for (refused in listOf(false, true)) for (forGood in listOf(false, true)) {
+            assertEquals(Permit.ALLOWED, permitOf(granted = true, refused = refused, forGood = forGood))
+        }
+        assertEquals(Permit.REFUSED_FOR_GOOD, permitOf(granted = false, refused = true, forGood = true))
+        assertEquals(Permit.REFUSED_FOR_GOOD, permitOf(granted = false, refused = false, forGood = true))
+        assertEquals(Permit.REFUSED, permitOf(granted = false, refused = true, forGood = false))
+    }
+
+    @Test
+    fun `an Only this time grant that has lapsed is asked for again, with the words that come first`() {
+        // It was granted, so nothing was refused or kept; now it is not granted.
+        assertEquals(Permit.UNASKED, permitOf(granted = false, refused = false, forGood = false))
+        // Asking again: granted, or refused with Android still willing to ask.
+        assertEquals(Permit.ALLOWED, outcomeOf(granted = true, rationaleAfter = false))
+        assertEquals(Permit.REFUSED, outcomeOf(granted = false, rationaleAfter = true))
+    }
+
+    @Test
+    fun `a request refused with no rationale after it is refused for good`() {
+        assertEquals(Permit.REFUSED_FOR_GOOD, outcomeOf(granted = false, rationaleAfter = false))
+        assertEquals(Permit.ALLOWED, outcomeOf(granted = true, rationaleAfter = true))
+    }
+
+    @Test
+    fun `a press still asks first, so a reset to Ask every time is asked at once and App info opens only without asking`() {
+        // Refused for good before; reset in App info, Android asks, and the answer decides.
+        assertFalse(opensAppInfo(outcomeOf(granted = true, rationaleAfter = false), wasForGood = true))
+        assertFalse(opensAppInfo(outcomeOf(granted = false, rationaleAfter = true), wasForGood = true))
+        // Still refused for good: Android answers without asking, so App info is the way back.
+        assertTrue(opensAppInfo(outcomeOf(granted = false, rationaleAfter = false), wasForGood = true))
+        // Refused for good for the first time: the banner offers App info, and opens nothing yet.
+        assertFalse(opensAppInfo(Permit.REFUSED_FOR_GOOD, wasForGood = false))
+    }
+
+    @Test
+    fun `the microphone's line comes first, then the last cast's failure or a cast called off`() {
+        for (problem in CastProblem.entries + null) for (notifications in listOf(false, true)) {
+            assertEquals(CastLine.MICROPHONE_FOR_GOOD, castLineOf(Permit.REFUSED_FOR_GOOD, notifications, problem))
+            assertEquals(CastLine.MICROPHONE_REFUSED, castLineOf(Permit.REFUSED, notifications, problem))
+        }
+        assertEquals(CastLine.CAST_FAILED, castLineOf(Permit.ALLOWED, asksNotifications = true, CastProblem.CAST_FAILED))
+        assertEquals(CastLine.PLAYBACK_FAILED, castLineOf(Permit.ALLOWED, asksNotifications = false, CastProblem.PLAYBACK_FAILED))
+        assertEquals(CastLine.CALLED_OFF, castLineOf(Permit.ALLOWED, asksNotifications = false, CastProblem.CALLED_OFF))
+        assertNull(castLineOf(Permit.ALLOWED, asksNotifications = false, null))
+    }
+
+    @Test
+    fun `what Android is about to ask names notifications only when the press asks for them`() {
+        for (problem in CastProblem.entries + null) {
+            assertEquals(CastLine.ASKS_NOTIFICATIONS, castLineOf(Permit.UNASKED, asksNotifications = true, problem))
+            assertEquals(CastLine.ASKS, castLineOf(Permit.UNASKED, asksNotifications = false, problem))
+        }
+    }
+
+    @Test
+    fun `Cast reads Allow and cast while the microphone is missing, whichever line shows`() {
+        for (microphone in Permit.entries - Permit.ALLOWED) for (ready in listOf(false, true)) {
+            assertEquals(CastLabel.ALLOW, castLabelOf(starting = false, microphone = microphone, ready = ready))
+        }
+        assertEquals(CastLabel.CAST_TO, castLabelOf(starting = false, microphone = Permit.ALLOWED, ready = true))
+        assertEquals(CastLabel.CAST, castLabelOf(starting = false, microphone = Permit.ALLOWED, ready = false))
+        assertEquals(CastLabel.STARTING, castLabelOf(starting = true, microphone = Permit.ALLOWED, ready = true))
     }
 
     @Test
@@ -75,9 +151,9 @@ class CastScreenRulesTest {
     }
 
     @Test
-    fun `a cast that never played fails on the bar's line, and one that played and ended gets the Toast`() {
+    fun `a cast that never played or was called off is said on the bar's line, and one that played and ended gets the Toast`() {
         val toast = CastProblem.entries.filter(::endsInToast)
-        assertEquals(CastProblem.entries - CastProblem.CAST_FAILED - CastProblem.PLAYBACK_FAILED, toast)
+        assertEquals(CastProblem.entries - CastProblem.CAST_FAILED - CastProblem.PLAYBACK_FAILED - CastProblem.CALLED_OFF, toast)
     }
 
     @Test

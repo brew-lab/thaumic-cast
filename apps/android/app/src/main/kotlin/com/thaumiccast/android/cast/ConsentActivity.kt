@@ -1,35 +1,31 @@
 package com.thaumiccast.android.cast
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.LocalNetwork
+import com.thaumiccast.android.core.Microphone
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.ui.MainActivity
 
 /**
  * An invisible trampoline, from the screen or the tile, that starts a cast to the chosen rooms.
  *
- * It asks for the runtime permissions a cast needs, shows the system's capture consent, and
- * hands the consent to [CaptureService]. The service must start while this activity is in the
- * foreground: Android 14 and up refuse a media projection service started from the background.
+ * It shows the system's capture consent and hands the consent to [CaptureService]. The service
+ * must start while this activity is in the foreground: Android 14 and up refuse a media
+ * projection service started from the background. The runtime permissions are the screen's to
+ * ask for, after its words that say why; with one missing (or no room chosen) this opens the
+ * screen instead, so no system dialog ever comes without them.
  */
 class ConsentActivity : ComponentActivity() {
-    private val permissions = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { permitted() }
-
     private val consent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -42,6 +38,8 @@ class ConsentActivity : ComponentActivity() {
             startForegroundService(CaptureService.startIntent(this, rooms, result.resultCode, data))
         } else {
             Log.i(TAG, "consent: not given for ${rooms.joinToString { it.name }}")
+            // Said on the screen, now or when it next opens, as a cancel from the tile has no screen.
+            CastState.calledOff()
         }
         finish()
     }
@@ -50,30 +48,15 @@ class ConsentActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Recreated with a request in flight: its result comes to this instance.
         if (savedInstanceState != null) return
-        if (RoomChoice.get(this).isEmpty()) {
-            say(Words(resources).errorNoSpeakersSelected)
+        if (!canStart(this)) {
+            // Revoked since the screen or the tile looked: the screen says what is missing. Into
+            // the app's own task, onto the screen already there, as this one may be the tile's.
+            Log.i(TAG, "consent: a room or a permission is missing, opening the screen")
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
             return
         }
-        val missing = needed().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) askForConsent() else permissions.launch(missing.toTypedArray())
-    }
-
-    /** The permissions answered: carry on if the cast can work, else say why it cannot. */
-    private fun permitted() {
-        val words = Words(resources)
-        when {
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> {
-                say(words.audioPermissionNeeded)
-                finish()
-            }
-            !LocalNetwork.allowed(this) -> {
-                say(words.localNetworkNeeded)
-                finish()
-            }
-            // Notifications are optional: without them the cast runs and its notice is hidden.
-            else -> askForConsent()
-        }
+        askForConsent()
     }
 
     private fun askForConsent() {
@@ -90,17 +73,16 @@ class ConsentActivity : ComponentActivity() {
         consent.launch(intent)
     }
 
-    private fun say(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-
-    /** The runtime permissions a cast asks for on this version of Android. */
-    private fun needed(): List<String> = buildList {
-        add(Manifest.permission.RECORD_AUDIO)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        LocalNetwork.permission?.let(::add)
-    }
-
     companion object {
         /** Starts a cast to the chosen rooms from [context] (an activity, or a new task). */
         fun intent(context: Context): Intent = Intent(context, ConsentActivity::class.java)
+
+        /**
+         * Whether a cast can start without the screen: a room is chosen, and the permissions a
+         * cast cannot do without are granted, the microphone and Local network where Android has
+         * it. Notifications are optional: without them the cast runs and its notice is hidden.
+         */
+        fun canStart(context: Context): Boolean =
+            RoomChoice.get(context).isNotEmpty() && Microphone.allowed(context) && LocalNetwork.allowed(context)
     }
 }

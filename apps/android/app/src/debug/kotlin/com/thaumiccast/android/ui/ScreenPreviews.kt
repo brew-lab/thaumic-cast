@@ -51,6 +51,7 @@ internal object None : CastActions {
     override fun dismissEnded() = Unit
     override fun dismissNoReply() = Unit
     override fun allowNetwork() = Unit
+    override fun openAppInfo() = Unit
     override fun openSettings() = Unit
     override fun volume(ip: String?, volume: Int) = true
     override fun mute(ip: String?, muted: Boolean) = Unit
@@ -81,11 +82,13 @@ private fun Show(
     chosen: List<String> = listOf("K", "O"),
     cast: CastState = CastState(),
     levels: CastLevels = CastLevels(),
-    allowed: Boolean = true,
+    network: Permit = Permit.ALLOWED,
+    microphone: Permit = Permit.ALLOWED,
     problem: ConnectionProblem? = null,
     expanded: Boolean = false,
     add: AddRooms? = null,
-) = DsTheme { CastScreen(rooms, chosen, cast, levels, allowed, problem, false, 30, expanded, add, None) }
+    asksNotifications: Boolean = false,
+) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None, asksNotifications = asksNotifications) }
 
 @Screen @Narrow @Composable fun Idle3() = Show()
 @Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
@@ -127,7 +130,14 @@ private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
 @Screen @Composable fun EmptyNoRooms() = Show(rooms = emptyList(), problem = ConnectionProblem.UNREACHABLE)
 @Screen @Composable fun EmptyUpnpOff() = Show(rooms = emptyList(), problem = ConnectionProblem.UPNP_OFF)
 @Screen @Composable fun EmptyOffline() = Show(rooms = emptyList(), problem = ConnectionProblem.NO_WIFI)
-@Screen @Composable fun NoPermission() = Show(rooms = emptyList(), allowed = false)
+// Before each permission is asked for, once refused, and once refused for good; a cast called off.
+@Screen @Narrow @Composable fun AskFirst() = Show(rooms = emptyList(), network = Permit.UNASKED, microphone = Permit.UNASKED)
+@Screen @Composable fun NoPermission() = Show(rooms = emptyList(), network = Permit.REFUSED)
+@Screen @Composable fun NoPermissionForGood() = Show(rooms = emptyList(), network = Permit.REFUSED_FOR_GOOD)
+@Screen @Narrow @Composable fun AskSound() = Show(microphone = Permit.UNASKED, asksNotifications = true)
+@Screen @Composable fun NoMicrophone() = Show(microphone = Permit.REFUSED)
+@Screen @Narrow @Composable fun NoMicrophoneForGood() = Show(microphone = Permit.REFUSED_FOR_GOOD)
+@Screen @Composable fun CalledOff() = Ended(CastProblem.CALLED_OFF, emptyList())
 
 /** The settings, with a speaker added by hand. */
 @Screen @Narrow @Composable fun SettingsPage() = DsTheme {

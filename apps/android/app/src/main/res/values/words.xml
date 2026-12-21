@@ -128,4 +128,13 @@
     <string name="saved_sets_empty_body">Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.</string>
     <string name="cast_ended_why">Cast to %1$s ended. %2$s</string>
     <string name="action_said">%1$s: %2$s</string>
+    <string name="local_network_ask">Android will ask whether this app may use your local network. Say yes: the speakers are on it, and there is nowhere else to look.</string>
+    <string name="open_app_info">Open App info</string>
+    <string name="cast_asks_lead">Android has questions first</string>
+    <string name="cast_asks_text">It files other apps\' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Only the sound is sent, and only to your speakers.</string>
+    <string name="cast_asks_text_notifications">It files other apps\' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Notifications are optional. Only the sound is sent, and only to your speakers.</string>
+    <string name="cast_allow">Allow and cast</string>
+    <string name="cast_lead_microphone">No sound without the microphone</string>
+    <string name="cast_lead_called_off">Cast called off</string>
+    <string name="cast_called_off">Android asked about the screen and heard Cancel. Only the sound is ever sent; Cast asks again.</string>
 </resources>

@@ -32,7 +32,7 @@ private val garden = RoomRef("G", "Garden")
 
 @Composable
 private fun Sets(rooms: List<Room>, chosen: List<String>, sets: RoomSets) =
-    DsTheme { CastScreen(rooms, chosen, CastState(), CastLevels(), true, null, false, 30, false, null, None, roomSets = sets) }
+    DsTheme { CastScreen(rooms, chosen, CastState(), CastLevels(), Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, null, None, roomSets = sets) }
 
 /** Two rooms: no Everywhere; the saved set of both is pressed, so Last cast (one room) is not. */
 @Screen @Composable fun Sets2() = Sets(listOf(kitchen, office), listOf("K", "O"), RoomSets(last(kitchen), listOf(saved("a", "Downstairs", kitchen, office))))
