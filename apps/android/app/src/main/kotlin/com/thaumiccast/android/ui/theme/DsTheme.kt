@@ -4,6 +4,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -15,7 +16,6 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -23,6 +23,7 @@ import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -35,15 +36,21 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -51,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -84,6 +92,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -504,6 +513,11 @@ private fun DrawScope.drawControl(shape: MorphShape, fill: Color, focused: Boole
 /**
  * A packages/ui glyph ([DsGlyphs]) stroked in [color] at `--icon-stroke` times [weight], or, for
  * a glyph packages/ui fills (its KDoc says so), [filled] with it.
+ *
+ * It draws as a bitmap ([glyphMask]), never as a path: the GPU draws a small path through
+ * Skia's path atlas, and the first one a run draws stalls a frame by some 30 ms while the atlas
+ * is set up, the frame the rooms first appear in. Its [size] must not animate: each new size
+ * rasterises and uploads a new mask, so scale it with a graphicsLayer instead.
  */
 @Composable
 fun Glyph(
@@ -514,12 +528,48 @@ fun Glyph(
     weight: Float = 1f,
     filled: Boolean = false,
 ) {
-    val parsed = remember(paths) { paths.map { PathParser().parsePathString(it).toPath() } }
-    Canvas(modifier.size(size)) {
-        val k = this.size.minDimension / 24f
-        val style = if (filled) Fill else Stroke(DsMotion.ICON_STROKE * weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    // Read at draw time, so an animated colour redraws without looking the mask up again.
+    val ink by rememberUpdatedState(color)
+    Spacer(
+        modifier.size(size).drawWithCache {
+            val mask = glyphMask(paths, this.size, weight, filled)
+            var tinted = Color.Unspecified
+            var tint: ColorFilter? = null
+            onDrawBehind {
+                if (mask == null) return@onDrawBehind
+                if (ink != tinted) {
+                    tinted = ink
+                    tint = ColorFilter.tint(ink)
+                }
+                drawImage(mask, colorFilter = tint)
+            }
+        },
+    )
+}
+
+/** What decides a glyph's mask: the glyph, its size in device pixels, and how it is drawn. */
+private data class GlyphKey(val paths: List<String>, val width: Int, val height: Int, val weight: Float, val filled: Boolean)
+
+/** The glyph masks drawn so far: a few dozen glyph and size pairs make the whole app. */
+private val glyphMasks = LruCache<GlyphKey, ImageBitmap>(64)
+
+/**
+ * The glyph [paths] at [size] as an alpha mask, rasterised on the CPU into a bitmap of the
+ * glyph's own pixels and kept, for [Glyph] to draw tinted: the pixels a path drawn there would
+ * cover, at the same antialiasing, caps and joins. Null at no size.
+ */
+private fun glyphMask(paths: List<String>, size: Size, weight: Float, filled: Boolean): ImageBitmap? {
+    val key = GlyphKey(paths, size.width.roundToInt(), size.height.roundToInt(), weight, filled)
+    if (key.width <= 0 || key.height <= 0) return null
+    glyphMasks[key]?.let { return it }
+    val mask = ImageBitmap(key.width, key.height, ImageBitmapConfig.Alpha8)
+    val k = minOf(key.width, key.height) / 24f
+    val style = if (filled) Fill else Stroke(DsMotion.ICON_STROKE * weight, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(mask), Size(key.width.toFloat(), key.height.toFloat())) {
         scale(k, k, pivot = Offset.Zero) {
-            parsed.forEach { drawPath(it, color, style = style) }
+            paths.forEach { drawPath(PathParser().parsePathString(it).toPath(), Color.White, style = style) }
         }
     }
+    glyphMasks.put(key, mask)
+    return mask
 }
