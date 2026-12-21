@@ -169,9 +169,9 @@ private class TurnPlan<T : Any>(var to: T) {
  * to the new in step with the progress ([turnWidth]); its block size is the new words', so the
  * line it sits on never moves. Each words' box keeps its node for as long as it shows, so a
  * change that turns back runs back from where it is, velocity and all, and the Clacks in it never
- * restart. Neither is clipped to the box: a Button clips them at its own edge. With Android's
- * animations removed the change is instant. [content] draws [words]. Debug and benchmark builds
- * time a change under [trace] ([traceTurn]).
+ * restart. Neither is clipped to the box: a Button clips them at its own edge, only while
+ * [onTurning] says a change runs. With Android's animations removed the change is instant.
+ * [content] draws [words]. Debug and benchmark builds time a change under [trace] ([traceTurn]).
  */
 @Composable
 internal fun <T : Any> Turns(
@@ -179,6 +179,7 @@ internal fun <T : Any> Turns(
     modifier: Modifier = Modifier,
     alignment: Alignment = Alignment.CenterStart,
     trace: String? = null,
+    onTurning: (Boolean) -> Unit = {},
     content: @Composable (T) -> Unit,
 ) {
     val plan = remember { TurnPlan(words) }
@@ -196,6 +197,7 @@ internal fun <T : Any> Turns(
     val from = still?.from as T? ?: plan.from
     val to = if (still != null) words else plan.to
     val goalIsTo = still != null || plan.target == 1f
+    SideEffect { onTurning(from != null) }
     // Read in layout and draw only, so a frame of the change recomposes nothing.
     val t = { if (from == null) 1f else still?.at ?: plan.p.value }
     Layout(

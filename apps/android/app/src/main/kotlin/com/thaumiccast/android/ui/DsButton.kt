@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -174,6 +175,8 @@ fun DsButton(
     val base = animateDsColor(paint.fill)
     val ink by animateDsColor(paint.ink)
     val leadInk by animateDsColor(paint.lead)
+    // Read in the layer only, so a change starting or ending recomposes nothing.
+    val turning = remember { mutableStateOf(false) }
     val pad = if (small) DsSpace.s4 else DsSpace.s4 + DsSpace.s3
     // --btn-pad-icon: the padding on the side of a trailing chevron, drawn in towards it.
     val padIcon = if (small) DsSpace.s4 - DsSpace.s1 else pad - DsSpace.s2
@@ -197,16 +200,17 @@ fun DsButton(
                 if (busy) disabled()
                 expanded?.let { disclosure(it) { press() } }
             }
-            // The words that take turns are cut at the Button's own edge, not at their box.
+            // The words that take turns are cut at the Button's own edge, not at their box, while
+            // they turn; at rest they fit, and nothing is clipped.
             .graphicsLayer {
-                shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, state.morph)
-                clip = true
+                clip = turning.value
+                if (clip) shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, state.morph)
             }
             .padding(start = pad, end = if (expanded != null) padIcon else pad),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center, trace = trace) { face ->
+        Turns(ButtonFace(label, status, glyph), alignment = Alignment.Center, trace = trace, onTurning = { turning.value = it }) { face ->
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s2), verticalAlignment = Alignment.CenterVertically) {
                 when (face.status) {
                     ButtonStatus.BUSY -> Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) { Clacks(small = true, leadInk) }
