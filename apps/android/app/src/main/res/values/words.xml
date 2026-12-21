@@ -132,7 +132,6 @@
     <string name="open_app_info">Open App info</string>
     <string name="cast_asks_lead">Android has questions first</string>
     <string name="cast_asks_text">It files other apps\' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Only the sound is sent, and only to your speakers.</string>
-    <string name="cast_asks_text_notifications">It files other apps\' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Notifications are optional. Only the sound is sent, and only to your speakers.</string>
     <string name="cast_allow">Allow and cast</string>
     <string name="cast_lead_microphone">No sound without the microphone</string>
     <string name="cast_lead_called_off">Cast called off</string>

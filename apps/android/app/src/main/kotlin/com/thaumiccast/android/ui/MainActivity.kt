@@ -1,11 +1,8 @@
 package com.thaumiccast.android.ui
 
-import android.Manifest
 import android.animation.ValueAnimator
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.MessageQueue
@@ -92,7 +89,6 @@ class MainActivity : ComponentActivity() {
     private var holdsCore = false
     private var network by mutableStateOf(Permit.UNASKED)
     private var microphone by mutableStateOf(Permit.UNASKED)
-    private var asksNotifications by mutableStateOf(false)
 
     // Refused since the screen opened. Kept across recreation, not launches: Android asks again,
     // so a new launch says why first, as before the first request.
@@ -114,14 +110,12 @@ class MainActivity : ComponentActivity() {
         if (opensAppInfo(answer, wasForGood)) openAppInfo()
     }
 
-    // The microphone, and notifications with it the first time, behind Cast: once granted, the cast.
+    // The microphone, behind Cast: once granted, the cast.
     private val askForSound = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { answers ->
         // No answers: the request was cut short, so nothing was learnt from it.
         if (answers.isEmpty()) return@registerForActivityResult
-        // Asked once only, so noted once Android has answered, not when the request went out.
-        if (Build.VERSION.SDK_INT >= 33 && Manifest.permission.POST_NOTIFICATIONS in answers) Asks.keepNotificationsAsked(this)
         val wasForGood = Asks.refusedForGood(this, Refusable.MICROPHONE)
         val answer = answered(Refusable.MICROPHONE, Microphone.permission, Microphone.allowed(this))
         microphoneRefused = answer != Permit.ALLOWED
@@ -429,7 +423,6 @@ class MainActivity : ComponentActivity() {
                                 actions = actions,
                                 arrival = settingsFocus,
                                 roomSets = roomSets,
-                                asksNotifications = asksNotifications,
                             )
                             MotionTrace.endSection()
                     },
@@ -536,7 +529,6 @@ class MainActivity : ComponentActivity() {
         }
         network = permitOf(networkGranted, networkRefused, !networkGranted && Asks.refusedForGood(this, Refusable.LOCAL_NETWORK))
         microphone = permitOf(microphoneGranted, microphoneRefused, !microphoneGranted && Asks.refusedForGood(this, Refusable.MICROPHONE))
-        asksNotifications = !microphoneGranted && notificationsToAsk()
         // Held once: a second hold would outlive onStop.
         if (networkGranted && !holdsCore) MotionTrace.section("holdCore") { holdsCore = CoreHost.screenShown(this, SCREEN) }
     }
@@ -549,29 +541,16 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Whether a request for the microphone asks for notifications with it: where Android has
-     * them (13 and up), not yet granted, and never asked for, as they are optional and asked
-     * once only.
-     */
-    private fun notificationsToAsk(): Boolean = Build.VERSION.SDK_INT >= 33 &&
-        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-        !Asks.notificationsAsked(this)
-
-    /**
      * Casts to the chosen rooms ([ConsentActivity]), asking for the microphone first while it is
-     * missing, and for notifications with it if they have never been asked for: they are
-     * optional, and the line above Cast says so, so they are asked once and never pressed for.
+     * missing. Notifications are never asked for: the cast's own is a media session's, which
+     * Android shows without them.
      */
     private fun cast() {
         if (microphone == Permit.ALLOWED) {
             startActivity(ConsentActivity.intent(this))
             return
         }
-        val asking = buildList {
-            add(Microphone.permission)
-            if (Build.VERSION.SDK_INT >= 33 && asksNotifications) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        askForSound.launch(asking.toTypedArray())
+        askForSound.launch(arrayOf(Microphone.permission))
     }
 
     /**

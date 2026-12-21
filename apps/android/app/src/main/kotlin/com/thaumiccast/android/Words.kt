@@ -237,8 +237,6 @@ class Words(private val res: Resources) {
     val castAsksLead: String get() = res.getString(R.string.cast_asks_lead)
     /** `cast_asks_text`: "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Only the sound is sent, and only to your speakers.". */
     val castAsksText: String get() = res.getString(R.string.cast_asks_text)
-    /** `cast_asks_text_notifications`: "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Notifications are optional. Only the sound is sent, and only to your speakers.". */
-    val castAsksTextNotifications: String get() = res.getString(R.string.cast_asks_text_notifications)
     /** `cast_allow`: "Allow and cast". */
     val castAllow: String get() = res.getString(R.string.cast_allow)
     /** `cast_lead_microphone`: "No sound without the microphone". */

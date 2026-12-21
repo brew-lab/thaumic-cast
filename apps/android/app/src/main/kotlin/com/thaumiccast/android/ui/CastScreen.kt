@@ -146,8 +146,6 @@ interface CastActions : GroupActions {
  * @param add "Add a room" and its list, or null when no room is left to add.
  * @param arrival takes focus to Settings when the screen comes back from it ([Page]).
  * @param roomSets Last cast and the saved sets, which the picker offers above its rooms.
- * @param asksNotifications Cast's press asks for notifications too, which the line before it
- *   says are optional.
  */
 @Composable
 fun CastScreen(
@@ -165,7 +163,6 @@ fun CastScreen(
     actions: CastActions,
     arrival: FocusRequester? = null,
     roomSets: RoomSets = RoomSets(),
-    asksNotifications: Boolean = false,
 ) {
     val words = words()
     val present = rooms.filter { it.id in chosen }
@@ -253,7 +250,7 @@ fun CastScreen(
                         present.isEmpty() -> words.errorNoSpeakersSelected
                         else -> leavingLine(present.map { it.id }, rooms, words, locale)
                     },
-                    notice = castLineOf(microphone, asksNotifications, ended?.takeUnless(::endsInToast)),
+                    notice = castLineOf(microphone, ended?.takeUnless(::endsInToast)),
                     actions = actions,
                 )
             }
@@ -565,11 +562,7 @@ private fun CastBarNotice(line: CastLine, actions: CastActions) {
             action = if (line == CastLine.MICROPHONE_FOR_GOOD) NoticeAction(words.openAppInfo, actions::openAppInfo) else null,
             urgent = true,
         )
-        CastLine.ASKS, CastLine.ASKS_NOTIFICATIONS -> DsNoticeLine(
-            Tone.INFO,
-            words.castAsksLead,
-            text = if (line == CastLine.ASKS_NOTIFICATIONS) words.castAsksTextNotifications else words.castAsksText,
-        )
+        CastLine.ASKS -> DsNoticeLine(Tone.INFO, words.castAsksLead, text = words.castAsksText)
         CastLine.CAST_FAILED, CastLine.PLAYBACK_FAILED -> {
             val failed = line == CastLine.CAST_FAILED
             DsNoticeLine(

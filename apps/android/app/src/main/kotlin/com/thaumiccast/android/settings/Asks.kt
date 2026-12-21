@@ -21,7 +21,6 @@ enum class Refusable(internal val key: String) {
  */
 object Asks {
     private const val FILE = "asks"
-    private const val NOTIFICATIONS_ASKED = "notifications_asked"
 
     /** Whether Android last answered a request for [permission] with a refusal for good. */
     fun refusedForGood(context: Context, permission: Refusable): Boolean = prefs(context).getBoolean(permission.key, false)
@@ -30,14 +29,6 @@ object Asks {
     fun keepRefusedForGood(context: Context, permission: Refusable, forGood: Boolean) {
         val prefs = prefs(context)
         if (prefs.getBoolean(permission.key, false) != forGood) prefs.edit { putBoolean(permission.key, forGood) }
-    }
-
-    /** Whether notifications have been asked for: they are optional, so they are asked once only. */
-    fun notificationsAsked(context: Context): Boolean = prefs(context).getBoolean(NOTIFICATIONS_ASKED, false)
-
-    /** Notes that notifications have been asked for. */
-    fun keepNotificationsAsked(context: Context) {
-        prefs(context).edit { putBoolean(NOTIFICATIONS_ASKED, true) }
     }
 
     private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
