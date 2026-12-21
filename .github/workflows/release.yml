@@ -1,9 +1,8 @@
 name: Release
 
+# Release PR's merge runs this through workflow_call. It pushes the tag too, so a tag trigger
+# here would run the whole release a second time against the same draft.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -30,19 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Both triggers require the version. It goes through env, not into the script itself.
       - name: Get version
         id: get_version
-        run: |
-          # Check if version was passed as input (workflow_dispatch or workflow_call)
-          if [ -n "${{ inputs.version }}" ]; then
-            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            # Extract version from tag push
-            echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-          else
-            echo "::error::No version provided and GITHUB_REF is not a tag"
-            exit 1
-          fi
+        env:
+          VERSION: ${{ inputs.version }}
+        run: echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create Release
         id: create_release
