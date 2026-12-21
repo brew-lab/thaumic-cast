@@ -219,6 +219,19 @@ export function undoLevels(
   return levels;
 }
 
+/**
+ * Whether a cast card shows a master line over its rooms. Joining and did-not-join rows count
+ * toward the card's shape, so it changes once when a room starts joining a one-room cast
+ * (#407); a card with no playing row has nothing for the master to move.
+ * @param playing - The cast's playing rows
+ * @param failed - Its did-not-join rows
+ * @param joining - Its joining rows
+ * @returns True when the card shows a master
+ */
+export function castHasMaster(playing: number, failed: number, joining: number): boolean {
+  return playing > 0 && playing + failed + joining > 1;
+}
+
 /** Who a cast's master moves. */
 export interface MasterTargets {
   /**

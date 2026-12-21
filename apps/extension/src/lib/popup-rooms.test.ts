@@ -6,6 +6,7 @@ import {
   addableRooms,
   barReplaceHint,
   canSaveSet,
+  castHasMaster,
   castRows,
   inCast,
   masterTargets,
@@ -256,6 +257,28 @@ describe('undoLevels', () => {
     const row = { ip: STUDY.ip, name: 'Study', roomIds: [STUDY.id] };
     expect(undoLevels(row, ROOMS, state)).toEqual({ [STUDY.id]: 12 });
     expect(undoLevels(row, ROOMS, createEmptySonosState())).toEqual({});
+  });
+});
+
+describe('castHasMaster', () => {
+  it('should show no master for one playing room alone', () => {
+    expect(castHasMaster(1, 0, 0)).toBe(false);
+  });
+
+  it('should show the master as soon as a room starts joining a one-room cast', () => {
+    expect(castHasMaster(1, 0, 1)).toBe(true);
+  });
+
+  it('should keep the master when a join fails next to one playing room', () => {
+    expect(castHasMaster(1, 1, 0)).toBe(true);
+  });
+
+  it('should show the master for two playing rooms', () => {
+    expect(castHasMaster(2, 0, 0)).toBe(true);
+  });
+
+  it('should show no master when no row is playing', () => {
+    expect(castHasMaster(0, 1, 1)).toBe(false);
   });
 });
 
