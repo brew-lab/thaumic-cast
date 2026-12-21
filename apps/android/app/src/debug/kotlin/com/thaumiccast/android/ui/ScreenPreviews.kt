@@ -53,6 +53,9 @@ internal object None : CastActions {
     override fun allowNetwork() = Unit
     override fun openAppInfo() = Unit
     override fun openSettings() = Unit
+    override fun addTile() = Unit
+    override fun dismissTileOffer() = Unit
+    override fun tileOfferSeen() = Unit
     override fun volume(ip: String?, volume: Int) = true
     override fun mute(ip: String?, muted: Boolean) = Unit
     override fun remove(room: ChosenRoom) = Unit
@@ -87,7 +90,8 @@ private fun Show(
     problem: ConnectionProblem? = null,
     expanded: Boolean = false,
     add: AddRooms? = null,
-) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None) }
+    tileOffer: Boolean = false,
+) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None, tileOffer = tileOffer) }
 
 @Screen @Narrow @Composable fun Idle3() = Show()
 @Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
@@ -137,8 +141,33 @@ private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
 @Screen @Composable fun NoMicrophone() = Show(microphone = Permit.REFUSED)
 @Screen @Narrow @Composable fun NoMicrophoneForGood() = Show(microphone = Permit.REFUSED_FOR_GOOD)
 @Screen @Composable fun CalledOff() = Ended(CastProblem.CALLED_OFF, emptyList())
+// The Quick Settings tile's offer, once the first cast plays.
+@Screen @Narrow @Composable fun TileOffer() = Show(cast = live2, levels = two, tileOffer = true)
+
+// The first-run tour's steps on Android 17, before and after each refusal, and its bar stacked
+// at twice the font size.
+private object NoTour : OnboardingActions {
+    override fun allowNetwork() = Unit
+    override fun allowSound() = Unit
+    override fun finish() = Unit
+}
+
+@Composable
+private fun Tour(step: OnboardingStep, number: Int, network: Permit = Permit.UNASKED, microphone: Permit = Permit.UNASKED) =
+    DsTheme { StepPage(step, number, 4, network, microphone, NoTour, {}, null) }
+
+@Preview(name = "largest", widthDp = 360, heightDp = 800, fontScale = 2f)
+annotation class LargeText
+
+@Screen @Narrow @LargeText @Composable fun TourWelcome() = Tour(OnboardingStep.WELCOME, 1)
+@Screen @Narrow @Composable fun TourNetwork() = Tour(OnboardingStep.NETWORK, 2)
+@Screen @Composable fun TourNetworkRefused() = Tour(OnboardingStep.NETWORK, 2, network = Permit.REFUSED)
+@Screen @Narrow @LargeText @Composable fun TourSound() = Tour(OnboardingStep.SOUND, 3, network = Permit.ALLOWED)
+@Screen @Composable fun TourSoundForGood() = Tour(OnboardingStep.SOUND, 3, network = Permit.ALLOWED, microphone = Permit.REFUSED_FOR_GOOD)
+@Screen @Narrow @Composable fun TourReady() = Tour(OnboardingStep.READY, 4, network = Permit.ALLOWED, microphone = Permit.ALLOWED)
+@Screen @Composable fun TourReadyMissing() = Tour(OnboardingStep.READY, 4, network = Permit.ALLOWED, microphone = Permit.REFUSED)
 
 /** The settings, with a speaker added by hand. */
 @Screen @Narrow @Composable fun SettingsPage() = DsTheme {
-    SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {})
+    SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, onIntroduction = {})
 }

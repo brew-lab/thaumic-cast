@@ -1,5 +1,9 @@
 package com.thaumiccast.android.ui
 
+import android.animation.ValueAnimator
+import androidx.activity.BackEventCompat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +22,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker1D
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -27,7 +32,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.LocalDsColors
+import com.thaumiccast.android.ui.theme.dsSpring
+import com.thaumiccast.android.ui.theme.springTo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** How far each screen slides on the swap's axis (M3 shared axis X, DESIGN.md P-swap). */
 internal val SWAP_SHIFT = 30.dp
@@ -40,6 +50,46 @@ internal const val SWAP_THROUGH = 0.35f
  * of the drag and the fade through lands near M3's back threshold.
  */
 internal val backEasing = CubicBezierEasing(0f, 0f, 0f, 1f)
+
+/**
+ * Springs this progress to [target] on [stiffness] (one of DsMotion's `SPRING_*`), from
+ * [velocity], or puts it there at once with Android's animations removed.
+ */
+internal suspend fun Animatable<Float, AnimationVector1D>.settleTo(target: Float, stiffness: Float, velocity: Float = this.velocity) {
+    if (ValueAnimator.areAnimatorsEnabled()) springTo(target, dsSpring(stiffness), initialVelocity = velocity) else snapTo(target)
+}
+
+/**
+ * Android 14's predictive back on a swap's [progress]: [follow] moves it with each event of the
+ * gesture, from where it stood (so a swipe while it still slides in does not jump) toward 0,
+ * even with animations removed, as direct manipulation does. Let go, [released] is the finger's
+ * speed, for the spring that finishes the swap; given up, [giveUp] returns it swiftly.
+ */
+internal class BackScrub(private val progress: Animatable<Float, AnimationVector1D>) {
+    private val from = progress.value
+    private val speed = VelocityTracker1D(isDataDifferential = false)
+    private var moved = false
+
+    /** Moves the swap with [event]. */
+    suspend fun follow(event: BackEventCompat) {
+        moved = true
+        val at = from * (1f - backEasing.transform(event.progress))
+        speed.addDataPoint(event.frameTimeMillis, at)
+        progress.snapTo(at)
+    }
+
+    /** The finger's speed as it let go, or null for a Back that sent no progress, as three-button navigation's may. */
+    fun released(): Float? = if (moved) speed.calculateVelocity() else null
+
+    /** Springs the swap back to 1 on [scope], unless [returns] says it has gone home meanwhile, then calls [returned]. */
+    fun giveUp(scope: CoroutineScope, returns: () -> Boolean = { true }, returned: () -> Unit = {}) {
+        val velocity = released() ?: 0f
+        scope.launch {
+            if (returns()) progress.settleTo(1f, DsMotion.SPRING_FAST, velocity)
+            returned()
+        }
+    }
+}
 
 /** How far the main screen is moved toward the end at [p] of the way to Settings (0 shows it, 1 Settings), in [SWAP_SHIFT]s. */
 internal fun mainShift(p: Float): Float = -p

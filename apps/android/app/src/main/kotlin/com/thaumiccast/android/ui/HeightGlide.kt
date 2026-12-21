@@ -137,7 +137,7 @@ internal fun rememberSpringTo(target: Float, stiffness: Float): Animatable<Float
         if (asked[0] == target) return@SideEffect
         asked[0] = target
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (ValueAnimator.areAnimatorsEnabled() && !held()) anim.springTo(target, dsSpring(stiffness)) else anim.snapTo(target)
+            if (held()) anim.snapTo(target) else anim.settleTo(target, stiffness)
         }
     }
     return anim

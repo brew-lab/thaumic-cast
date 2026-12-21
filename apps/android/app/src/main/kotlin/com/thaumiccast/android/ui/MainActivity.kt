@@ -1,8 +1,11 @@
 package com.thaumiccast.android.ui
 
-import android.animation.ValueAnimator
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.MessageQueue
@@ -26,13 +29,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.pointer.util.VelocityTracker1D
 import androidx.compose.ui.platform.LocalLocale
 import androidx.core.view.WindowCompat
 import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.CastTileService
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
 import com.thaumiccast.android.core.AddedSpeakers
@@ -56,16 +59,15 @@ import com.thaumiccast.android.rooms.refOf
 import com.thaumiccast.android.settings.Asks
 import com.thaumiccast.android.settings.Refusable
 import com.thaumiccast.android.settings.Settings
+import com.thaumiccast.android.R
+import com.thaumiccast.android.Words
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsTheme
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
-import com.thaumiccast.android.ui.theme.dsSpring
-import com.thaumiccast.android.ui.theme.springTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -84,11 +86,25 @@ import kotlin.math.roundToInt
  * granted. A refusal for good is learnt only from a request's answer, and kept ([Asks]); a press
  * still asks first, so a permission reset to "Ask every time" is asked for at once. Where each
  * stands is checked again on every resume, as the capture consent and App info only pause it.
+ *
+ * On a first launch the first-run tour ([Onboarding]) shows in its place until it is finished or
+ * skipped, saying why before each request as the screen does, and again from Settings' Show
+ * again. Someone who used the app before the tour existed is not toured. Once the first cast
+ * plays, the screen offers the Quick Settings tile, for that cast only ([offersTile]).
  */
 class MainActivity : ComponentActivity() {
     private var holdsCore = false
     private var network by mutableStateOf(Permit.UNASKED)
     private var microphone by mutableStateOf(Permit.UNASKED)
+    private var onboarding by mutableStateOf(false)
+
+    // The tour shown again from Settings, whose Back on the first step ends it. Kept across
+    // recreation only, so one left unfinished does not come back on the next launch.
+    private var replaying by mutableStateOf(false)
+    private var tileOffer by mutableStateOf(false)
+
+    // Whether the microphone's answer starts the cast: from Cast, not from the tour.
+    private var castAfterSound = false
 
     // Refused since the screen opened. Kept across recreation, not launches: Android asks again,
     // so a new launch says why first, as before the first request.
@@ -110,21 +126,11 @@ class MainActivity : ComponentActivity() {
         if (opensAppInfo(answer, wasForGood)) openAppInfo()
     }
 
-    // The microphone, behind Cast: once granted, the cast.
+    // The microphone, behind Cast (once granted, the cast) and the tour (whose answer starts none).
     private val askForSound = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { answers ->
-        // No answers: the request was cut short, so nothing was learnt from it.
-        if (answers.isEmpty()) return@registerForActivityResult
-        val wasForGood = Asks.refusedForGood(this, Refusable.MICROPHONE)
-        val answer = answered(Refusable.MICROPHONE, Microphone.permission, Microphone.allowed(this))
-        microphoneRefused = answer != Permit.ALLOWED
-        checkAsks()
-        when {
-            answer == Permit.ALLOWED -> startActivity(ConsentActivity.intent(this))
-            // Android refused without asking, so "Allow and cast" opens where it can be allowed.
-            opensAppInfo(answer, wasForGood) -> openAppInfo()
-        }
+        if (soundAnswered(answers) == Permit.ALLOWED && castAfterSound) startActivity(ConsentActivity.intent(this))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,6 +148,11 @@ class MainActivity : ComponentActivity() {
         networkRefused = savedInstanceState?.getBoolean(NETWORK_REFUSED) ?: false
         microphoneRefused = savedInstanceState?.getBoolean(MICROPHONE_REFUSED) ?: false
         settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
+        castAfterSound = savedInstanceState?.getBoolean(CAST_AFTER_SOUND) ?: false
+        replaying = savedInstanceState?.getBoolean(REPLAYING) ?: false
+        onboarding = savedInstanceState?.getBoolean(ONBOARDING) ?: !tourDone()
+        tileOffer = savedInstanceState?.getBoolean(TILE_OFFER)
+            ?: offersTile(Build.VERSION.SDK_INT, { Asks.tileOfferDone(this) }, { Asks.tileAdded(this) })
         if (savedInstanceState == null) MotionTrace.section("chooseOnOpen") { chooseOnOpen() }
         setContent {
             DsTheme {
@@ -189,6 +200,8 @@ class MainActivity : ComponentActivity() {
                     addOpen = false
                     toAdd = emptyList()
                     if (!cast.live) chosen = RoomChoice.get(this@MainActivity).map { it.id }
+                    // The tile's offer is made for the one cast it shows in.
+                    if (!cast.live && tileOffer && Asks.tileOfferDone(this@MainActivity)) tileOffer = false
                 }
                 val addable = rooms.filter { !cast.has(it.id) }
                 // Nothing left to add: "Add a room" goes, and an open add list shuts.
@@ -251,6 +264,12 @@ class MainActivity : ComponentActivity() {
                         override fun openSettings() {
                             settingsOpen = true
                         }
+
+                        override fun addTile() = this@MainActivity.addTile()
+
+                        override fun dismissTileOffer() = endTileOffer()
+
+                        override fun tileOfferSeen() = Asks.keepTileOfferDone(this@MainActivity)
 
                         override fun dismiss() = CastState.dismissRemoved()
 
@@ -331,51 +350,35 @@ class MainActivity : ComponentActivity() {
                             if (!open) MotionTrace.end("settings-back", "commit")
                         }
                     }
-                    if (ValueAnimator.areAnimatorsEnabled()) {
-                        swap.springTo(to, dsSpring(DsMotion.SPRING_SPATIAL), initialVelocity = velocity)
-                    } else {
-                        swap.snapTo(to)
-                    }
+                    swap.settleTo(to, DsMotion.SPRING_SPATIAL, velocity)
                 }
                 // Android 14's predictive back: the swap follows the finger, with the main screen
                 // behind; letting go hands its speed to the close, giving up returns swiftly. The
                 // back button sends no progress, so it closes as a tap on Back would.
                 PredictiveBackHandler(enabled = settingsOpen) { gesture ->
-                    // From where Settings is, so a swipe while it still slides in does not jump.
-                    val from = swap.value
-                    val speed = VelocityTracker1D(isDataDifferential = false)
-                    var moved = false
                     val traced = MotionTrace.begin("settings-back")
+                    var first = true
                     // Three-button navigation's Back comes with no edge, or before Android 16 with
                     // no events at all: debug and benchmark builds log it apart from a swipe.
                     var swipe = false
                     val kind = { if (swipe) "swipe" else "button" }
+                    val scrub = BackScrub(swap)
                     try {
                         gesture.collect {
-                            if (!moved) MotionTrace.mark("settings-back", "first")
-                            moved = true
+                            if (first) MotionTrace.mark("settings-back", "first")
+                            first = false
                             if (it.swipeEdge != BackEventCompat.EDGE_NONE) swipe = true
-                            val at = from * (1f - backEasing.transform(it.progress))
-                            speed.addDataPoint(it.frameTimeMillis, at)
-                            // Direct manipulation: it follows the finger even with animations removed.
-                            swap.snapTo(at)
+                            scrub.follow(it)
                         }
                         MotionTrace.release("settings-back", "commit", kind())
-                        backed[0] = moved
-                        handoff[0] = if (moved) speed.calculateVelocity() else 0f
+                        val velocity = scrub.released()
+                        backed[0] = velocity != null
+                        handoff[0] = velocity ?: 0f
                         settingsOpen = false
                     } catch (e: CancellationException) {
                         MotionTrace.release("settings-back", "cancel", kind())
-                        val velocity = if (moved) speed.calculateVelocity() else 0f
                         // Unless Settings was closed meanwhile (a new intent), which takes the swap home.
-                        scope.launch {
-                            when {
-                                !settingsOpen -> {}
-                                ValueAnimator.areAnimatorsEnabled() -> swap.springTo(1f, dsSpring(DsMotion.SPRING_FAST), initialVelocity = velocity)
-                                else -> swap.snapTo(1f)
-                            }
-                            MotionTrace.end("settings-back", "cancel", traced)
-                        }
+                        scrub.giveUp(scope, returns = { settingsOpen }) { MotionTrace.end("settings-back", "cancel", traced) }
                         throw e
                     }
                 }
@@ -400,66 +403,100 @@ class MainActivity : ComponentActivity() {
                     restsOn = settingsOpen
                     runCatching { (if (settingsOpen) titleFocus else settingsFocus).requestFocus() }
                 }
-                ScreenSwap(
-                    progress = { swap.value },
-                    open = settingsOpen,
-                    arrived = restsOn == settingsOpen,
-                    // Debug and benchmark builds trace each screen's composition from here
-                    // (MotionTrace): not its own scopes recomposing, nor its measure or draw.
-                    main = {
-                            MotionTrace.beginSection("CastScreen")
-                            CastScreen(
-                                rooms = rooms,
-                                chosen = chosen,
-                                cast = cast,
-                                levels = levels,
-                                network = network,
-                                microphone = microphone,
-                                problem = problem,
-                                noReplyDismissed = noReplyDismissed,
-                                limit = settings.limit,
-                                expanded = expanded,
-                                add = add,
-                                actions = actions,
-                                arrival = settingsFocus,
-                                roomSets = roomSets,
-                            )
-                            MotionTrace.endSection()
-                    },
-                    settings = if (!settingsComposed) null else {
-                        {
-                            MotionTrace.beginSection("SettingsScreen")
-                            val added by AddedSpeakers.list.collectAsState()
-                            val lastTry by AddedSpeakers.lastTry.collectAsState()
-                            SettingsScreen(
-                                settings,
-                                version,
-                                added,
-                                lastTry,
-                                onChange = { change ->
-                                    val before = settings.headStartMs
-                                    val next = Settings.update(this@MainActivity, change)
-                                    if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
-                                },
-                                onAdd = { AddedSpeakers.add(applicationContext, it) },
-                                onRemove = { AddedSpeakers.remove(applicationContext, it) },
-                                arrival = titleFocus,
-                                sets = SettingsSets(
-                                    roomSets.saved,
-                                    removedSet,
-                                    onRename = { id, name -> RoomSetStore.rename(this@MainActivity, id, name) },
-                                    onRemove = { removedSet = RoomSetStore.remove(this@MainActivity, it.id) },
-                                    onUndo = {
-                                        removedSet?.let { RoomSetStore.restore(this@MainActivity, it) }
-                                        removedSet = null
-                                    },
-                                    onDismiss = { removedSet = null },
-                                ),
-                            )
-                            MotionTrace.endSection()
+                // The tour ended: focus goes to the main screen as it comes back, as from Settings.
+                var arrives by remember { mutableStateOf(false) }
+                val tour = remember {
+                    object : OnboardingActions {
+                        override fun allowNetwork() = this@MainActivity.allowNetwork()
+
+                        override fun allowSound() {
+                            castAfterSound = false
+                            askForSound.launch(arrayOf(Microphone.permission))
                         }
-                    },
-                )
+
+                        override fun finish() {
+                            Asks.keepDone(this@MainActivity, true)
+                            onboarding = false
+                            replaying = false
+                            arrives = true
+                        }
+                    }
+                }
+                if (onboarding) {
+                    Onboarding(network, microphone, replaying, tour)
+                } else {
+                    LaunchedEffect(arrives) {
+                        if (!arrives) return@LaunchedEffect
+                        arrives = false
+                        runCatching { settingsFocus.requestFocus() }
+                    }
+                    ScreenSwap(
+                        progress = { swap.value },
+                        open = settingsOpen,
+                        arrived = restsOn == settingsOpen,
+                        // Debug and benchmark builds trace each screen's composition from here
+                        // (MotionTrace): not its own scopes recomposing, nor its measure or draw.
+                        main = {
+                                MotionTrace.beginSection("CastScreen")
+                                CastScreen(
+                                    rooms = rooms,
+                                    chosen = chosen,
+                                    cast = cast,
+                                    levels = levels,
+                                    network = network,
+                                    microphone = microphone,
+                                    problem = problem,
+                                    noReplyDismissed = noReplyDismissed,
+                                    limit = settings.limit,
+                                    expanded = expanded,
+                                    add = add,
+                                    actions = actions,
+                                    arrival = settingsFocus,
+                                    roomSets = roomSets,
+                                    tileOffer = tileOffer,
+                                )
+                                MotionTrace.endSection()
+                        },
+                        settings = if (!settingsComposed) null else {
+                            {
+                                MotionTrace.beginSection("SettingsScreen")
+                                val added by AddedSpeakers.list.collectAsState()
+                                val lastTry by AddedSpeakers.lastTry.collectAsState()
+                                SettingsScreen(
+                                    settings,
+                                    version,
+                                    added,
+                                    lastTry,
+                                    onChange = { change ->
+                                        val before = settings.headStartMs
+                                        val next = Settings.update(this@MainActivity, change)
+                                        if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
+                                    },
+                                    onAdd = { AddedSpeakers.add(applicationContext, it) },
+                                    onRemove = { AddedSpeakers.remove(applicationContext, it) },
+                                    arrival = titleFocus,
+                                    sets = SettingsSets(
+                                        roomSets.saved,
+                                        removedSet,
+                                        onRename = { id, name -> RoomSetStore.rename(this@MainActivity, id, name) },
+                                        onRemove = { removedSet = RoomSetStore.remove(this@MainActivity, it.id) },
+                                        onUndo = {
+                                            removedSet?.let { RoomSetStore.restore(this@MainActivity, it) }
+                                            removedSet = null
+                                        },
+                                        onDismiss = { removedSet = null },
+                                    ),
+                                    onIntroduction = {
+                                        settingsOpen = false
+                                        replaying = true
+                                        onboarding = true
+                                    },
+                                )
+                                MotionTrace.endSection()
+                            }
+                        },
+                    )
+                }
             }
         }
         MotionTrace.install(this)
@@ -495,7 +532,20 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(NETWORK_REFUSED, networkRefused)
         outState.putBoolean(MICROPHONE_REFUSED, microphoneRefused)
         outState.putBoolean(SETTINGS_OPEN, settingsOpen)
+        outState.putBoolean(CAST_AFTER_SOUND, castAfterSound)
+        outState.putBoolean(ONBOARDING, onboarding)
+        outState.putBoolean(REPLAYING, replaying)
+        outState.putBoolean(TILE_OFFER, tileOffer)
     }
+
+    /**
+     * Whether the first-run tour is over. The first launch that asks decides it, and keeps it:
+     * done for someone who has cast or chosen a room before, who used the app before the tour
+     * existed, else not done, as for a new install. It is read before any room is chosen, by
+     * this launch or by discovery, so only an earlier choice counts.
+     */
+    private fun tourDone(): Boolean = Asks.done(this)
+        ?: (RoomSetStore.flow(this).value.lastCast.isNotEmpty() || RoomChoice.get(this).isNotEmpty()).also { Asks.keepDone(this, it) }
 
     /**
      * The rooms chosen as the screen opens (P-picker, [choiceOnOpen]): Last cast's, which the
@@ -533,6 +583,21 @@ class MainActivity : ComponentActivity() {
         if (networkGranted && !holdsCore) MotionTrace.section("holdCore") { holdsCore = CoreHost.screenShown(this, SCREEN) }
     }
 
+    /**
+     * What a request for the microphone came back as ([answers]), or null when it was cut short
+     * and nothing was learnt from it; Android refusing without asking opens App info, where it
+     * can be allowed.
+     */
+    private fun soundAnswered(answers: Map<String, Boolean>): Permit? {
+        if (answers.isEmpty()) return null
+        val wasForGood = Asks.refusedForGood(this, Refusable.MICROPHONE)
+        val answer = answered(Refusable.MICROPHONE, Microphone.permission, Microphone.allowed(this))
+        microphoneRefused = answer != Permit.ALLOWED
+        checkAsks()
+        if (opensAppInfo(answer, wasForGood)) openAppInfo()
+        return answer
+    }
+
     /** What a request for [permission] ([name]) came back as, keeping whether it is refused for good. */
     private fun answered(permission: Refusable, name: String, granted: Boolean): Permit {
         val answer = outcomeOf(granted, shouldShowRequestPermissionRationale(name))
@@ -550,7 +615,29 @@ class MainActivity : ComponentActivity() {
             startActivity(ConsentActivity.intent(this))
             return
         }
+        castAfterSound = true
         askForSound.launch(arrayOf(Microphone.permission))
+    }
+
+    /**
+     * Asks Android to add the Quick Settings tile, which ends the offer whatever the answer, as
+     * Android stops asking after a few refusals; a tile added notes itself.
+     */
+    private fun addTile() {
+        endTileOffer()
+        if (Build.VERSION.SDK_INT < 33) return
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(this, CastTileService::class.java),
+            Words(resources).tileLabel,
+            Icon.createWithResource(this, R.drawable.ic_mark),
+            mainExecutor,
+        ) { }
+    }
+
+    /** Ends the tile's offer for good, answered or put away. */
+    private fun endTileOffer() {
+        Asks.keepTileOfferDone(this)
+        tileOffer = false
     }
 
     /**
@@ -578,6 +665,10 @@ class MainActivity : ComponentActivity() {
         const val NETWORK_REFUSED = "networkRefused"
         const val MICROPHONE_REFUSED = "microphoneRefused"
         const val SETTINGS_OPEN = "settingsOpen"
+        const val CAST_AFTER_SOUND = "castAfterSound"
+        const val ONBOARDING = "onboarding"
+        const val REPLAYING = "replaying"
+        const val TILE_OFFER = "tileOffer"
     }
 }
 

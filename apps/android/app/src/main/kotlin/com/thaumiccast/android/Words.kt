@@ -143,8 +143,32 @@ class Words(private val res: Resources) {
     val audioHeadStartValueOff: String get() = res.getString(R.string.audio_head_start_value_off)
     /** `about_version`: "Version {{version}}". */
     fun aboutVersion(version: String): String = res.getString(R.string.about_version, version)
+    /** `onboarding.skip`: "Skip the formalities". */
+    val onboardingSkip: String get() = res.getString(R.string.onboarding_skip)
+    /** `onboarding.next`: "Carry on". */
+    val onboardingNext: String get() = res.getString(R.string.onboarding_next)
+    /** `onboarding.finish`: "That'll do". */
+    val onboardingFinish: String get() = res.getString(R.string.onboarding_finish)
+    /** `onboarding.step_welcome`: "Welcome". */
+    val onboardingStepWelcome: String get() = res.getString(R.string.onboarding_step_welcome)
     /** `onboarding.step_speakers`: "Speakers". */
     val onboardingStepSpeakers: String get() = res.getString(R.string.onboarding_step_speakers)
+    /** `onboarding.step_ready`: "Ready". */
+    val onboardingStepReady: String get() = res.getString(R.string.onboarding_step_ready)
+    /** `onboarding.step_of`: "Step {{current}} of {{total}}". */
+    fun onboardingStepOf(current: String, total: String): String = res.getString(R.string.onboarding_step_of, current, total)
+    /** `onboarding.step_of_named`: "Step {{current}} of {{total}}: {{label}}". */
+    fun onboardingStepOfNamed(current: String, label: String, total: String): String = res.getString(R.string.onboarding_step_of_named, current, label, total)
+    /** `onboarding.welcome.title`: "Welcome to Thaumic Cast". */
+    val onboardingWelcomeTitle: String get() = res.getString(R.string.onboarding_welcome_title)
+    /** `onboarding.welcome.subtitle`: "A short tour. There is not much to see.". */
+    val onboardingWelcomeSubtitle: String get() = res.getString(R.string.onboarding_welcome_subtitle)
+    /** `onboarding.welcome.footnote`: "* Over your own network. It has not been told about any other.". */
+    val onboardingWelcomeFootnote: String get() = res.getString(R.string.onboarding_welcome_footnote)
+    /** `onboarding.ready.title`: "Ready to cast". */
+    val onboardingReadyTitle: String get() = res.getString(R.string.onboarding_ready_title)
+    /** `onboarding.ready.subtitle`: "That was all of it". */
+    val onboardingReadySubtitle: String get() = res.getString(R.string.onboarding_ready_subtitle)
     /** `start_ceiling_enable`: "Start no louder than". */
     val startCeilingEnable: String get() = res.getString(R.string.start_ceiling_enable)
     /** `start_ceiling_description`: "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.". */
@@ -157,6 +181,14 @@ class Words(private val res: Resources) {
     fun settingsRemoveSpeakerAddress(address: String): String = res.getString(R.string.settings_remove_speaker_address, address)
     /** `settings.manual_added`: "{{address}} is on the list.". */
     fun settingsManualAdded(address: String): String = res.getString(R.string.settings_manual_added, address)
+    /** `settings.introduction`: "Introduction". */
+    val settingsIntroduction: String get() = res.getString(R.string.settings_introduction)
+    /** `settings.introduction_description`: "Goes through the first-run steps again, from the start.". */
+    val settingsIntroductionDescription: String get() = res.getString(R.string.settings_introduction_description)
+    /** `settings.introduction_show`: "Show again". */
+    val settingsIntroductionShow: String get() = res.getString(R.string.settings_introduction_show)
+    /** `onboarding.firewall.reason_3`: "All of it stays on your own network. None of it has business elsewhere.". */
+    val onboardingFirewallReason3: String get() = res.getString(R.string.onboarding_firewall_reason_3)
     /** `onboarding.speakers.manual_ip_placeholder`: "192.168.1.100". */
     val onboardingSpeakersManualIpPlaceholder: String get() = res.getString(R.string.onboarding_speakers_manual_ip_placeholder)
     /** `onboarding.speakers.manual_testing`: "Knocking politely…". */
@@ -245,6 +277,36 @@ class Words(private val res: Resources) {
     val castLeadCalledOff: String get() = res.getString(R.string.cast_lead_called_off)
     /** `cast_called_off`: "Android asked about the screen and heard Cancel. Only the sound is ever sent; Cast asks again.". */
     val castCalledOff: String get() = res.getString(R.string.cast_called_off)
+    /** `onboarding_welcome_body_phone`: "Thaumic Cast sends whatever this phone is playing to your Sonos speakers.* Android has a question or two first. Each one is explained here before it is asked.". */
+    val onboardingWelcomeBodyPhone: String get() = res.getString(R.string.onboarding_welcome_body_phone)
+    /** `onboarding_step_network`: "Network". */
+    val onboardingStepNetwork: String get() = res.getString(R.string.onboarding_step_network)
+    /** `onboarding_network_title`: "Android would like a word". */
+    val onboardingNetworkTitle: String get() = res.getString(R.string.onboarding_network_title)
+    /** `onboarding_network_subtitle`: "Where the speakers live". */
+    val onboardingNetworkSubtitle: String get() = res.getString(R.string.onboarding_network_subtitle)
+    /** `onboarding_network_prompt`: "Android is about to ask whether this app may find devices on your local network. Say yes: the speakers are on it, and there is nowhere else to look.". */
+    val onboardingNetworkPrompt: String get() = res.getString(R.string.onboarding_network_prompt)
+    /** `onboarding_step_sound`: "Sound". */
+    val onboardingStepSound: String get() = res.getString(R.string.onboarding_step_sound)
+    /** `onboarding_sound_title`: "The microphone question". */
+    val onboardingSoundTitle: String get() = res.getString(R.string.onboarding_sound_title)
+    /** `onboarding_sound_subtitle`: "The wrong name for the right thing". */
+    val onboardingSoundSubtitle: String get() = res.getString(R.string.onboarding_sound_subtitle)
+    /** `onboarding_sound_prompt`: "Android is about to ask whether this app may record audio. Say yes: it files hearing other apps under the microphone, so that is the question it asks. A question about notifications may follow; that one is optional.". */
+    val onboardingSoundPrompt: String get() = res.getString(R.string.onboarding_sound_prompt)
+    /** `onboarding_sound_body`: "Thaumic Cast hears what the phone plays, as the speakers will. It never turns the microphone on. Each cast, Android also asks about sharing the screen. Only the sound goes anywhere.". */
+    val onboardingSoundBody: String get() = res.getString(R.string.onboarding_sound_body)
+    /** `onboarding_sound_note`: "Some apps ask not to be overheard, and Android obliges them. Their sound stays on the phone.". */
+    val onboardingSoundNote: String get() = res.getString(R.string.onboarding_sound_note)
+    /** `onboarding_ready_screen`: "Every cast, Android asks whether this app may share the screen. Say yes: only the sound goes to the speakers.". */
+    val onboardingReadyScreen: String get() = res.getString(R.string.onboarding_ready_screen)
+    /** `onboarding_ready_performance`: "Best for music. The speakers play a little behind the phone, which a song will never find out about and a video will.". */
+    val onboardingReadyPerformance: String get() = res.getString(R.string.onboarding_ready_performance)
+    /** `tile_offer`: "Next time, Quick Settings can start a cast without opening this app.". */
+    val tileOffer: String get() = res.getString(R.string.tile_offer)
+    /** `tile_offer_add`: "Add the tile". */
+    val tileOfferAdd: String get() = res.getString(R.string.tile_offer_add)
 }
 
 /** The words for the current configuration. */
