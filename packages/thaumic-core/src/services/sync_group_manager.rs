@@ -151,6 +151,17 @@ const FRESH_TOPOLOGY_ATTEMPTS: usize = 3;
 /// for every call: each refusal takes about 2 s to arrive.
 const JOIN_REFUSED_FAULT: u16 = 1001;
 
+/// The UPnP fault code a room has answered a join with while the leader it
+/// was told to join had just restarted and the household was still taking it
+/// back (issue 376): the same join went through 2.5 s later. A join refused
+/// with it is tried again once the room lists the leader leading a group (see
+/// [`SyncGroupManager::join_group_once_more`]).
+const JOIN_UNKNOWN_LEADER_FAULT: u16 = 800;
+
+/// How long a join refused with [`JOIN_UNKNOWN_LEADER_FAULT`] goes on being
+/// tried again.
+const JOIN_UNKNOWN_LEADER_WAIT: Duration = Duration::from_secs(8);
+
 /// How long a refused join waits for its leader to report PLAYING before it
 /// is tried again. Leaders seen refusing reported it about 3 s after `Play`.
 const JOIN_RETRY_LEADER_WAIT: Duration = Duration::from_secs(3);
@@ -506,14 +517,20 @@ impl SyncGroupManager {
         }
     }
 
-    /// Tells `room_ip` to join `coordinator_uuid`'s group, and tells it once
-    /// more if it refuses with fault [`JOIN_REFUSED_FAULT`]: first waiting for
-    /// the leader to report PLAYING (at most [`JOIN_RETRY_LEADER_WAIT`]), or
-    /// [`JOIN_RETRY_SETTLE`] if it already has. Only a PLAYING heard since the
-    /// join was asked counts: an older one may be other music the leader was
-    /// playing, or stale behind a dead callback. A start abandoned meanwhile
-    /// is not tried again, and keeps the refusal; so is one `wanted` says is
-    /// no longer wanted.
+    /// Tells `room_ip` to join `coordinator_uuid`'s group, and tells it again
+    /// if it refuses with a fault seen from a leader not ready yet.
+    ///
+    /// - [`JOIN_REFUSED_FAULT`]: once more, first waiting for the leader to
+    ///   report PLAYING (at most [`JOIN_RETRY_LEADER_WAIT`]), or
+    ///   [`JOIN_RETRY_SETTLE`] if it already has. Only a PLAYING heard since
+    ///   the join was asked counts: an older one may be other music the
+    ///   leader was playing, or stale behind a dead callback.
+    /// - [`JOIN_UNKNOWN_LEADER_FAULT`]: every [`JOIN_RETRY_SETTLE`] that the
+    ///   room's own grouping lists the leader leading a group, for at most
+    ///   [`JOIN_UNKNOWN_LEADER_WAIT`], while it goes on refusing so.
+    ///
+    /// A start abandoned meanwhile is not tried again, and keeps the
+    /// refusal; so is one `wanted` says is no longer wanted.
     async fn join_group_once_more(
         &self,
         room_ip: &str,
@@ -522,15 +539,25 @@ impl SyncGroupManager {
         wanted: impl Fn() -> bool,
     ) -> crate::error::SoapResult<()> {
         let asked = Instant::now();
-        let refused = match self.sonos.join_group(room_ip, coordinator_uuid).await {
+        let (refused, code) = match self.sonos.join_group(room_ip, coordinator_uuid).await {
             Err(
                 e @ SoapError::Fault {
-                    code: Some(JOIN_REFUSED_FAULT),
+                    code: Some(code @ (JOIN_REFUSED_FAULT | JOIN_UNKNOWN_LEADER_FAULT)),
                     ..
                 },
-            ) => e,
+            ) => (e, code),
             other => return other,
         };
+        let gone = || abandoned() || !wanted();
+        if code == JOIN_UNKNOWN_LEADER_FAULT {
+            log::info!(
+                "[Regroup] {room_ip} refused to join {coordinator_ip} ({refused}); \
+                 trying again when it lists the leader"
+            );
+            return self
+                .join_once_listed(room_ip, coordinator_uuid, refused, asked, gone)
+                .await;
+        }
         log::info!(
             "[Regroup] {room_ip} refused to join {coordinator_ip} ({refused}); \
              trying once more when the leader plays"
@@ -546,7 +573,6 @@ impl SyncGroupManager {
                     .get(coordinator_ip)
                     .is_some_and(|s| *s == TransportState::Playing)
         };
-        let gone = || abandoned() || !wanted();
         if playing() {
             tokio::time::sleep(JOIN_RETRY_SETTLE).await;
         } else {
@@ -560,6 +586,46 @@ impl SyncGroupManager {
             return Err(refused);
         }
         self.sonos.join_group(room_ip, coordinator_uuid).await
+    }
+
+    /// Tells `room_ip`, which refused a join asked at `asked` as `refused`
+    /// ([`JOIN_UNKNOWN_LEADER_FAULT`]), to join again each
+    /// [`JOIN_RETRY_SETTLE`] that its own grouping lists `coordinator_uuid`
+    /// leading a group, while it goes on refusing so, until
+    /// [`JOIN_UNKNOWN_LEADER_WAIT`] after `asked` or until `gone`.
+    async fn join_once_listed(
+        &self,
+        room_ip: &str,
+        coordinator_uuid: &str,
+        mut refused: SoapError,
+        asked: Instant,
+        gone: impl Fn() -> bool,
+    ) -> crate::error::SoapResult<()> {
+        while Instant::now() < asked + JOIN_UNKNOWN_LEADER_WAIT {
+            tokio::time::sleep(JOIN_RETRY_SETTLE).await;
+            if gone() {
+                log::info!("[Regroup] Not asking {room_ip} again: nobody is waiting for it");
+                return Err(refused);
+            }
+            let listed = self.read_groups_from(room_ip).await.is_some_and(|groups| {
+                groups
+                    .iter()
+                    .any(|g| g.coordinator_uuid == coordinator_uuid)
+            });
+            if !listed {
+                continue;
+            }
+            match self.sonos.join_group(room_ip, coordinator_uuid).await {
+                Err(
+                    e @ SoapError::Fault {
+                        code: Some(JOIN_UNKNOWN_LEADER_FAULT),
+                        ..
+                    },
+                ) => refused = e,
+                other => return other,
+            }
+        }
+        Err(refused)
     }
 
     /// Records `room_ip` as a member of the cast's group it is already in:

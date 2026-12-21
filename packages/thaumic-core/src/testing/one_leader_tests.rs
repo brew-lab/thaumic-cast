@@ -5,6 +5,7 @@
 
 use crate::services::GroupRole;
 
+use super::fake_sonos::Failure;
 use super::harness::{within, TestSystem};
 
 /// Drops the room `name` from the cached grouping only, as a topology
@@ -80,8 +81,9 @@ async fn an_added_room_joins_a_leader_the_cache_has_lost() {
     .await;
 }
 
-/// Proves: when the cast's leader is in no group of the fresh grouping, a
-/// room added to the cast fails rather than leading a second copy of it.
+/// Proves: when the cast's leader is in no group of the fresh grouping and
+/// does not answer, a room added to the cast fails at once rather than
+/// leading a second copy of it.
 #[tokio::test]
 async fn an_added_room_fails_when_the_leader_cannot_be_found() {
     within("leader not found", async {
@@ -94,6 +96,7 @@ async fn an_added_room_fails_when_the_leader_cannot_be_found() {
         let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
         assert!(first.iter().all(|r| r.success), "{first:?}");
         sys.fake.vanish("Kitchen");
+        sys.fake.unplug("Kitchen");
 
         let added = sys.start_rooms(&stream, &["Office"], None).await;
 
@@ -109,6 +112,85 @@ async fn an_added_room_fails_when_the_leader_cannot_be_found() {
             sys.fake.format_log()
         );
         assert!(sys.session(&stream, "Office").is_none());
+    })
+    .await;
+}
+
+/// Proves: a room added to a cast whose leader has just restarted, and is in
+/// no group until the household takes it back, waits for it and joins it,
+/// rather than failing while the leader answers but is not listed yet (issue
+/// 376).
+#[tokio::test]
+async fn an_added_room_waits_for_a_leader_that_is_restarting() {
+    within("leader restarting", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        sys.fake.vanish("Kitchen");
+        let fake = std::sync::Arc::clone(&sys.fake);
+        let back = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            fake.reappear("Kitchen");
+        });
+
+        let added = sys.start_rooms(&stream, &["Office"], None).await;
+        back.await.unwrap();
+
+        assert_eq!(
+            sys.outcome(&added),
+            [("Office".to_string(), true)],
+            "{added:?}\n{}",
+            sys.fake.format_log()
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
+        assert_eq!(
+            given_the_stream(&sys, &stream, &["Kitchen", "Office"]),
+            ["Kitchen"],
+            "{}",
+            sys.fake.format_log()
+        );
+        sys.fake.assert_no_grouped_coordinator_joined();
+    })
+    .await;
+}
+
+/// Proves: a room that refuses to join a cast's leader with fault 800, as a
+/// room did while the leader it was told to join had just restarted, is told
+/// again once it lists the leader, and joins it (issue 376).
+#[tokio::test]
+async fn a_join_refused_with_800_is_tried_again() {
+    within("join refused with 800", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        let office = sys.ip("Office");
+        sys.fake.fail_joins(&office, Failure::FaultOnce(800));
+        let from = sys.fake.next_seq();
+
+        let added = sys.start_rooms(&stream, &["Office"], None).await;
+
+        assert_eq!(
+            sys.outcome(&added),
+            [("Office".to_string(), true)],
+            "{added:?}\n{}",
+            sys.fake.format_log()
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
+        let joins = sys
+            .fake
+            .calls_since(from)
+            .iter()
+            .filter(|call| call.sets_uri_starting_with(&office, "x-rincon:"))
+            .count();
+        assert_eq!(joins, 2, "{}", sys.fake.format_log());
     })
     .await;
 }
