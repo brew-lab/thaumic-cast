@@ -1489,8 +1489,6 @@ impl TopologyMonitor {
     /// has shown the move, or the move is no longer trusted over a read, a
     /// room that `groups` shows leading a group is subscribed: someone may
     /// have taken it out in the Sonos app.
-    /// A move to lead itself (a promotion) is shown by any read in which
-    /// the room leads.
     fn coordinator_ips(&self, groups: &[ZoneGroup]) -> HashSet<String> {
         let moves = self
             .own_moves

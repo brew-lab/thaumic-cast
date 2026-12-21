@@ -491,15 +491,18 @@ pub(crate) fn with_group(groups: Vec<ZoneGroup>, mut led: ZoneGroup) -> Option<V
     Some(merged)
 }
 
+/// Rooms and groups for tests, by room name.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sonos::types::ZoneGroupMember;
+pub(crate) mod fixtures {
+    use std::collections::HashSet;
+
+    use super::{Leaving, OldGroup};
+    use crate::sonos::types::{ZoneGroup, ZoneGroupMember};
 
     /// A household from groups of room names, each coordinator first. Room
     /// `X` has UUID `RINCON_X` and IP `ip-X`; a name ending in `*` is a
     /// satellite of the room before it.
-    fn household(groups: &[&[&str]]) -> Vec<ZoneGroup> {
+    pub(crate) fn household(groups: &[&[&str]]) -> Vec<ZoneGroup> {
         groups
             .iter()
             .map(|names| {
@@ -530,9 +533,35 @@ mod tests {
             .collect()
     }
 
-    fn ids(names: &[&str]) -> Vec<String> {
+    /// The UUIDs of rooms by name, in order.
+    pub(crate) fn ids(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| format!("RINCON_{n}")).collect()
     }
+
+    /// Room `name` leaving a cast, which was in `coordinator`'s group with
+    /// `partners`.
+    pub(crate) fn leaving(name: &str, coordinator: &str, partners: &[&str]) -> Leaving {
+        Leaving {
+            uuid: format!("RINCON_{name}"),
+            ip: format!("ip-{name}"),
+            old_group: OldGroup {
+                coordinator_uuid: format!("RINCON_{coordinator}"),
+                partners: ids(partners),
+                kept: false,
+            },
+        }
+    }
+
+    /// The UUIDs of rooms by name, as a set.
+    pub(crate) fn staying(names: &[&str]) -> HashSet<String> {
+        ids(names).into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::{household, ids, leaving, staying};
+    use super::*;
 
     fn names(rooms: &[RoomRef]) -> Vec<String> {
         rooms
@@ -720,18 +749,6 @@ mod tests {
         assert_eq!(joins(&p), [("Kitchen".to_string(), false)]);
     }
 
-    fn leaving(name: &str, coordinator: &str, partners: &[&str]) -> Leaving {
-        Leaving {
-            uuid: format!("RINCON_{name}"),
-            ip: format!("ip-{name}"),
-            old_group: OldGroup {
-                coordinator_uuid: format!("RINCON_{coordinator}"),
-                partners: ids(partners),
-                kept: false,
-            },
-        }
-    }
-
     fn rejoins(plan: &[Rejoin]) -> Vec<(String, String)> {
         plan.iter()
             .map(|r| {
@@ -741,10 +758,6 @@ mod tests {
                 )
             })
             .collect()
-    }
-
-    fn staying(names: &[&str]) -> HashSet<String> {
-        ids(names).into_iter().collect()
     }
 
     #[test]
