@@ -23,8 +23,8 @@ is nobody to have an account with.
 ## Quick start
 
 There are two ways in. On a computer, the extension lives in your browser (Chrome, Edge, Brave and others built on
-Chrome) and is where you press Cast, while the desktop app finds the speakers and serves them the audio.[^1] On an
-Android phone, one app does all of it, and no computer need be involved or even switched on.
+Chrome) and is where you press Cast. The desktop app finds the speakers and serves them the audio.[^1] On an Android
+phone, one app does all of it, and no computer need be involved or even switched on.
 
 **On a computer**
 
@@ -36,32 +36,32 @@ Android phone, one app does all of it, and no computer need be involved or even 
    Developer mode → **Load unpacked**.
 3. Open a tab that is playing something, click the extension, choose a room or several, and press **Cast**.
 
-**On an Android phone** (Android 10 or later)
+**On an Android phone** (Android 10 or later, 64-bit Arm)
 
 1. Download the **APK** from the [download page](https://www.thaumiccast.com/download/) and install it. It is not in
    the Play Store yet, so Android will ask you to allow installs from your browser first.
-2. Open the app, choose a room or several, and press **Cast**. Android asks for the screen-capture consent at every
-   cast; only the sound is sent.
+2. Open the app, choose a room or several, and press **Cast**. Android asks your permission at every cast, as it
+   would for recording the screen; only the sound is sent.
 
-The phone also asks for Local network (Android 17 and later), without which Android keeps the speakers hidden, and for
-the microphone, because Android files other apps' sound under it. The microphone stays off. Some apps refuse to be
-captured at all, and Android takes their side.
+The phone also asks for notifications (Android 13 and later), for Local network (Android 17 and later), without which
+Android keeps the speakers hidden, and for the microphone, because Android files other apps' sound under it. The
+microphone stays off. Some apps refuse to be captured at all, and Android takes their side.
 
 > [!NOTE]
-> The speakers fetch the audio from your computer or phone, so a firewall has to let them in: see
+> The speakers fetch the audio from your computer, so its firewall has to let them in: see
 > [Firewall and ports](https://www.thaumiccast.com/docs/firewall-and-ports/). The desktop app is not signed yet, and
 > macOS and Windows will each say so in their own way. Check that your copy came from the download page, then let it
 > through.
 
 ## What it does
 
-- Casts a browser tab, or everything an Android phone plays, to Sonos speakers on your own network.
+- Casts a browser tab, or what an Android phone is playing, to Sonos speakers on your own network.
 - Sends different tabs to different rooms: jazz in the kitchen, “focus noise” in the office, and neither room need
   know about the other.
 - Keeps the audio in the house. It goes from your computer or phone to your speakers, and that is the whole of the
   journey.
-- Runs as the desktop app, as Thaumic Cast Server on a NAS or in Docker, or as the Android app, with a Quick Settings
-  tile and saved sets of rooms.
+- Runs as the desktop app, as Thaumic Cast Server on a NAS or in Docker, or as the Android app, which has a Quick
+  Settings tile and saved sets of rooms.
 
 ## Documentation
 
@@ -71,8 +71,8 @@ captured at all, and Android takes their side.
 
 ## Development
 
-You need [Rust](https://rustup.rs/) (latest stable) and [Bun](https://bun.sh/) 1.0+. The Android app needs a JDK and
-the Android SDK and NDK as well: see [`apps/android/README.md`](apps/android/README.md).
+You need [Rust](https://rustup.rs/) (latest stable) and [Bun](https://bun.sh/) 1.0+. The Android app needs a JDK,
+the Android SDK and NDK, and cargo-ndk as well.
 
 ```bash
 bun install                                    # install dependencies
