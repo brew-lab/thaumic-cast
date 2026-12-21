@@ -16,9 +16,10 @@ internal val targetPackage: String
         "No target package: run through the Baseline Profile plugin's tasks (see build.gradle.kts)."
     }
 
-// The app's test tags (Page's SETTINGS_TAG, RoomPicker's ROOM_TAG and ROOMS_WAIT_TAG), which
-// ScreenSwap shows UI Automator as resource ids.
+// The app's test tags (Page's SETTINGS_TAG, RoomPicker's ROOM_TAG and ROOMS_WAIT_TAG,
+// Onboarding's SKIP_TAG), which ScreenSwap shows UI Automator as resource ids.
 private const val SETTINGS = "settings"
+private const val SKIP = "skip"
 private const val ROOM = "room"
 private const val ROOMS_WAIT = "rooms-wait"
 
@@ -40,10 +41,13 @@ internal fun MacrobenchmarkScope.allowNetwork() {
 }
 
 /**
- * Waits until the main screen is drawn: its Settings button, and a room's row or the
+ * Waits until the main screen is drawn, past the first-run tour: its Settings button, and a room's row or the
  * EmptyState in their place ("Looking for rooms…", or why none can be found).
  */
 internal fun MacrobenchmarkScope.awaitMainScreen() {
+    // A fresh install opens on the first-run tour: Skip it, once, and the main screen follows.
+    check(device.wait(Until.hasObject(By.res(Pattern.compile("$SETTINGS|$SKIP"))), SCREEN_MS)) { "No screen showed." }
+    device.findObject(By.res(SKIP))?.click()
     check(device.wait(Until.hasObject(By.res(SETTINGS)), SCREEN_MS)) { "The main screen did not show." }
     // Checked, so a tag renamed in the app fails the run rather than thinning the profile.
     check(device.wait(Until.hasObject(By.res(Pattern.compile("$ROOM|$ROOMS_WAIT"))), SCREEN_MS)) { "No room row or EmptyState showed." }
