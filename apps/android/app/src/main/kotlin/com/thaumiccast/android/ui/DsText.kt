@@ -36,8 +36,11 @@ internal fun body(step: DsTextStep, color: Color, strong: Boolean = false, tabul
 
 /** A heading (`--font-head`, Geist 600) at [step], in `--title-ink`: a page's, a card's, an empty state's (a Badge re-inks it). */
 @Composable
-internal fun heading(step: DsTextStep) = TextStyle(
-    color = LocalDsColors.current.titleInk,
+internal fun heading(step: DsTextStep) = heading(step, LocalDsColors.current.titleInk)
+
+/** A heading (`--font-head`, Geist 600) at [step] in [color], for use outside composition. */
+internal fun heading(step: DsTextStep, color: Color) = TextStyle(
+    color = color,
     fontFamily = Geist,
     fontWeight = FontWeight.SemiBold,
     fontSize = step.size,

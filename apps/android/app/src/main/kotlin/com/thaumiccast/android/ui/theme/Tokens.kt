@@ -350,6 +350,8 @@ object DsType {
     val text8 = DsTextStep(32.sp, 38.sp, -0.02.em)
     /** `--text-4-fixed`: labels in fixed-height controls. */
     val text4Fixed = DsTextStep(14.sp, 20.sp, 0.em)
+    /** Every step above. */
+    val steps = listOf(text1, text2, text3, text4, text5, text6, text7, text8, text4Fixed)
     /** `--weight-body`. */
     const val WEIGHT_BODY = 400
     /** `--weight-strong` and `--weight-head`. */
