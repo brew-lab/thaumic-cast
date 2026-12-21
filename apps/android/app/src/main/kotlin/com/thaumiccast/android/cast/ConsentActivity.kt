@@ -80,7 +80,7 @@ class ConsentActivity : ComponentActivity() {
         /**
          * Whether a cast can start without the screen: a room is chosen, and the permissions a
          * cast cannot do without are granted, the microphone and Local network where Android has
-         * it. Notifications are optional: without them the cast runs and its notice is hidden.
+         * it.
          */
         fun canStart(context: Context): Boolean =
             RoomChoice.get(context).isNotEmpty() && Microphone.allowed(context) && LocalNetwork.allowed(context)

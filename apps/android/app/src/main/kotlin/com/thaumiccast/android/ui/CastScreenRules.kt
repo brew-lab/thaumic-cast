@@ -147,8 +147,6 @@ internal enum class CastLine {
     /** The microphone not asked for yet: what Android is about to ask, and why (an info line). */
     ASKS,
 
-    /** The same, with notifications asked for alongside, which are optional. */
-    ASKS_NOTIFICATIONS,
 
     /** The last cast failed to start. */
     CAST_FAILED,
@@ -162,15 +160,15 @@ internal enum class CastLine {
 
 /**
  * The one line above Cast, highest first: the [microphone] refused, then what Android is about
- * to ask (notifications too when [asksNotifications]), then why the last cast did not start
+ * to ask, then why the last cast did not start
  * ([problem]: a failure, or a capture consent called off; one that ends in the Toast has no
  * line). While the microphone is missing its line comes first, so the words that explain a
  * request are always in view when Cast makes it, whatever else happened before.
  */
-internal fun castLineOf(microphone: Permit, asksNotifications: Boolean, problem: CastProblem?): CastLine? = when (microphone) {
+internal fun castLineOf(microphone: Permit, problem: CastProblem?): CastLine? = when (microphone) {
     Permit.REFUSED_FOR_GOOD -> CastLine.MICROPHONE_FOR_GOOD
     Permit.REFUSED -> CastLine.MICROPHONE_REFUSED
-    Permit.UNASKED -> if (asksNotifications) CastLine.ASKS_NOTIFICATIONS else CastLine.ASKS
+    Permit.UNASKED -> CastLine.ASKS
     Permit.ALLOWED -> when (problem) {
         CastProblem.CAST_FAILED -> CastLine.CAST_FAILED
         CastProblem.PLAYBACK_FAILED -> CastLine.PLAYBACK_FAILED

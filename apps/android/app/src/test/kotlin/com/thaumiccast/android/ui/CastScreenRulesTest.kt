@@ -115,22 +115,19 @@ class CastScreenRulesTest {
 
     @Test
     fun `the microphone's line comes first, then the last cast's failure or a cast called off`() {
-        for (problem in CastProblem.entries + null) for (notifications in listOf(false, true)) {
-            assertEquals(CastLine.MICROPHONE_FOR_GOOD, castLineOf(Permit.REFUSED_FOR_GOOD, notifications, problem))
-            assertEquals(CastLine.MICROPHONE_REFUSED, castLineOf(Permit.REFUSED, notifications, problem))
+        for (problem in CastProblem.entries + null) {
+            assertEquals(CastLine.MICROPHONE_FOR_GOOD, castLineOf(Permit.REFUSED_FOR_GOOD, problem))
+            assertEquals(CastLine.MICROPHONE_REFUSED, castLineOf(Permit.REFUSED, problem))
         }
-        assertEquals(CastLine.CAST_FAILED, castLineOf(Permit.ALLOWED, asksNotifications = true, CastProblem.CAST_FAILED))
-        assertEquals(CastLine.PLAYBACK_FAILED, castLineOf(Permit.ALLOWED, asksNotifications = false, CastProblem.PLAYBACK_FAILED))
-        assertEquals(CastLine.CALLED_OFF, castLineOf(Permit.ALLOWED, asksNotifications = false, CastProblem.CALLED_OFF))
-        assertNull(castLineOf(Permit.ALLOWED, asksNotifications = false, null))
+        assertEquals(CastLine.CAST_FAILED, castLineOf(Permit.ALLOWED, CastProblem.CAST_FAILED))
+        assertEquals(CastLine.PLAYBACK_FAILED, castLineOf(Permit.ALLOWED, CastProblem.PLAYBACK_FAILED))
+        assertEquals(CastLine.CALLED_OFF, castLineOf(Permit.ALLOWED, CastProblem.CALLED_OFF))
+        assertNull(castLineOf(Permit.ALLOWED, null))
     }
 
     @Test
-    fun `what Android is about to ask names notifications only when the press asks for them`() {
-        for (problem in CastProblem.entries + null) {
-            assertEquals(CastLine.ASKS_NOTIFICATIONS, castLineOf(Permit.UNASKED, asksNotifications = true, problem))
-            assertEquals(CastLine.ASKS, castLineOf(Permit.UNASKED, asksNotifications = false, problem))
-        }
+    fun `what Android is about to ask shows while the microphone has not been asked for`() {
+        for (problem in CastProblem.entries + null) assertEquals(CastLine.ASKS, castLineOf(Permit.UNASKED, problem))
     }
 
     @Test

@@ -87,8 +87,7 @@ private fun Show(
     problem: ConnectionProblem? = null,
     expanded: Boolean = false,
     add: AddRooms? = null,
-    asksNotifications: Boolean = false,
-) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None, asksNotifications = asksNotifications) }
+) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None) }
 
 @Screen @Narrow @Composable fun Idle3() = Show()
 @Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
@@ -134,7 +133,7 @@ private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
 @Screen @Narrow @Composable fun AskFirst() = Show(rooms = emptyList(), network = Permit.UNASKED, microphone = Permit.UNASKED)
 @Screen @Composable fun NoPermission() = Show(rooms = emptyList(), network = Permit.REFUSED)
 @Screen @Composable fun NoPermissionForGood() = Show(rooms = emptyList(), network = Permit.REFUSED_FOR_GOOD)
-@Screen @Narrow @Composable fun AskSound() = Show(microphone = Permit.UNASKED, asksNotifications = true)
+@Screen @Narrow @Composable fun AskSound() = Show(microphone = Permit.UNASKED)
 @Screen @Composable fun NoMicrophone() = Show(microphone = Permit.REFUSED)
 @Screen @Narrow @Composable fun NoMicrophoneForGood() = Show(microphone = Permit.REFUSED_FOR_GOOD)
 @Screen @Composable fun CalledOff() = Ended(CastProblem.CALLED_OFF, emptyList())
