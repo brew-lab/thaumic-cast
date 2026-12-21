@@ -3,6 +3,8 @@ import {
   createEmptySonosState,
   createEncoderConfig,
   type BroadcastEvent,
+  type PlaybackSession,
+  type SonosStateSnapshot,
 } from '@thaumic-cast/protocol';
 
 import type { BackgroundToPopupMessage } from '../lib/messages';
@@ -31,6 +33,7 @@ import {
 } from './sonos-event-handlers';
 import { resetVideoSyncService } from './video-sync/service';
 import { getSonosState, setSonosState } from './sonos-state';
+import { handleWsConnected } from './handlers/connection';
 
 const ENCODER = createEncoderConfig({ codec: 'pcm' });
 const NOW = 1_700_000_000_000;
@@ -232,6 +235,107 @@ describe('stream events for other clients’ streams', () => {
     expect(getSonosState().sessions?.map((s) => s.speakerIp)).toEqual([other]);
     expect(notifications).toEqual([{ type: 'WS_STATE_CHANGED', state: getSonosState() }]);
     expect(broker.stoppedTabs).toEqual([]);
+  });
+});
+
+describe('reconnecting the control socket', () => {
+  const METADATA = { appType: 'desktop', appVersion: null, protocolVersion: null } as const;
+
+  /** A Kitchen-led group with Office and Den in it, as the companion reports it. */
+  function kitchenGroup(leader: string, office: string, den: string): SonosStateSnapshot {
+    return {
+      ...createEmptySonosState(),
+      groups: [
+        {
+          id: 'RINCON_K:1',
+          name: 'Kitchen + 2',
+          coordinatorUuid: 'RINCON_K',
+          coordinatorIp: leader,
+          members: [
+            { uuid: 'RINCON_K', ip: leader, zoneName: 'Kitchen', model: 'One' },
+            { uuid: 'RINCON_O', ip: office, zoneName: 'Office', model: 'One' },
+            { uuid: 'RINCON_D', ip: den, zoneName: 'Den', model: 'One' },
+          ],
+        },
+      ],
+    };
+  }
+
+  function ownSession(streamId: string, speakerIp: string): PlaybackSession {
+    return { streamId, speakerIp, streamUrl: `http://companion/stream/${streamId}` };
+  }
+
+  it('should add a room that joined the cast in the Sonos app while it was away', async () => {
+    const leader = freshIp();
+    const office = freshIp();
+    const den = freshIp();
+    registerOwnCast(1, 'own-stream', [leader]);
+
+    handleWsConnected(
+      {
+        ...kitchenGroup(leader, office, den),
+        sessions: [
+          ownSession('own-stream', leader),
+          ownSession('own-stream', office),
+          { streamId: 'alias-1', speakerIp: den, streamUrl: '', redacted: true },
+        ],
+      },
+      METADATA,
+    );
+
+    const session = getSession(1);
+    expect(session?.speakerIps).toEqual([leader, office]);
+    expect(session?.speakerNames).toEqual([`Speaker ${leader}`, 'Office']);
+    expect(session?.roomIds).toEqual(['RINCON_O']);
+    expect(session?.roomTargets).toEqual({ RINCON_O: office });
+  });
+
+  it('should not add back a room that left the cast but that the companion still lists', async () => {
+    const leader = freshIp();
+    const office = freshIp();
+    const den = freshIp();
+    registerOwnCast(1, 'own-stream', [leader, office]);
+    await handleSonosEvent(
+      sonosEvent({ type: 'transportState', speakerIp: office, state: 'Stopped' }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(getSession(1)?.speakerIps).toEqual([leader]);
+
+    handleWsConnected(
+      {
+        ...kitchenGroup(leader, office, den),
+        sessions: [ownSession('own-stream', leader), ownSession('own-stream', office)],
+      },
+      METADATA,
+    );
+
+    expect(getSession(1)?.speakerIps).toEqual([leader]);
+  });
+
+  it('should add a room the companion let go of and that then joined again', async () => {
+    const leader = freshIp();
+    const office = freshIp();
+    const den = freshIp();
+    registerOwnCast(1, 'own-stream', [leader, office]);
+    await handleSonosEvent(
+      streamEvent({
+        type: 'playbackStopped',
+        streamId: 'own-stream',
+        speakerIp: office,
+        reason: 'user_removed',
+      }),
+    );
+    expect(getSession(1)?.speakerIps).toEqual([leader]);
+
+    handleWsConnected(
+      {
+        ...kitchenGroup(leader, office, den),
+        sessions: [ownSession('own-stream', leader), ownSession('own-stream', office)],
+      },
+      METADATA,
+    );
+
+    expect(getSession(1)?.speakerIps).toEqual([leader, office]);
   });
 });
 

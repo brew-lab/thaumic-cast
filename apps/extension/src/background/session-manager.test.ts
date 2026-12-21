@@ -321,6 +321,7 @@ describe('restoring persisted sessions', () => {
           videoSyncOn: false,
           roomIds: [],
           roomTargets: {},
+          leftSpeakerIps: [],
         },
       ],
     ]);
