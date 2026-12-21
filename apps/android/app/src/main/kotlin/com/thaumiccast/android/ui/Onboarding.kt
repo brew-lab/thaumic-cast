@@ -289,7 +289,13 @@ private fun StepContent(step: OnboardingStep, network: Permit, microphone: Permi
                 QuietLine(words.onboardingSoundNote)
             }
             OnboardingStep.READY -> {
-                StepHead(words.onboardingReadyTitle, words.onboardingReadySubtitle, titleFocus) { ReadyGlyph(readyDone(network, microphone)) }
+                // Ready claims nothing while a notice below says otherwise.
+                val done = readyDone(network, microphone)
+                StepHead(
+                    if (done) words.onboardingReadyTitle else words.onboardingNearlyTitle,
+                    if (done) words.onboardingReadySubtitle else words.onboardingNearlySubtitle,
+                    titleFocus,
+                ) { ReadyGlyph(done) }
                 // A permission still missing says so here, with its way back, in place of the
                 // desktop's checklist. Below Android 17 Local network is always allowed.
                 PermitAsk(network, null, words.noticeLeadLocalNetwork, words.localNetworkNeeded, actions::allowNetwork)
