@@ -5,6 +5,7 @@
 //! the live edge, which would leave it short of audio for good.
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,17 +33,22 @@ fn tagged(n: i16) -> Bytes {
 }
 
 /// Fills the ring of `stream` at once, then pushes a frame each frame's
-/// time on the tokio clock until the task is aborted.
-fn feed(stream: Arc<StreamState>) -> JoinHandle<()> {
+/// time on the tokio clock until the task is aborted. While `hold` is set
+/// no frame is pushed, so the ring stands still.
+fn feed(stream: Arc<StreamState>, hold: Arc<AtomicBool>) -> JoinHandle<()> {
     let filled = 150;
     for n in 0..filled {
         stream.push_frame(tagged(n));
     }
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(u64::from(FRAME_MS)));
-        for n in filled..i16::MAX {
+        let mut n = filled;
+        while n < i16::MAX {
             tick.tick().await;
-            stream.push_frame(tagged(n));
+            if !hold.load(Ordering::Acquire) {
+                stream.push_frame(tagged(n));
+                n += 1;
+            }
         }
     })
 }
@@ -83,10 +89,13 @@ fn tag(audio: &[u8], at: usize) -> i32 {
 /// the stream from 0.8 s behind what the leader has been sent, gets the
 /// audio the leader got at those very bytes.
 ///
-/// The clock is paused: the cast moves on only while nothing else can run.
-/// On a real clock the leader's playout went on while a busy machine built
-/// the client and made the fetch, so the room asked from further behind
-/// than the ring holds and was sent later audio (#365).
+/// The ring is held still from working out the byte to ask for until the
+/// room's fetch is answered. Without that, the cast went on while a busy
+/// machine built the client and made the fetch, so the room asked from
+/// further behind than the ring holds and was sent later audio (#365).
+/// The paused clock keeps the rest of the cast from running ahead of the
+/// test too; note that it leaves tokio time apart from `Instant::now()`,
+/// which the link-window and epoch timings still use.
 #[tokio::test(start_paused = true)]
 async fn a_room_taking_over_gets_the_audio_at_the_byte_it_asks_for() {
     within("handover audio", async {
@@ -96,7 +105,9 @@ async fn a_room_taking_over_gets_the_audio_at_the_byte_it_asks_for() {
             .build()
             .await;
         let stream = sys.new_stream();
-        let feeder = feed(sys.coordinator().get_stream(&stream).expect("the stream"));
+        let hold = Arc::new(AtomicBool::new(false));
+        let the_stream = sys.coordinator().get_stream(&stream).expect("the stream");
+        let feeder = feed(the_stream, Arc::clone(&hold));
         let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
         let ip_with = |role: GroupRole| {
@@ -123,8 +134,10 @@ async fn a_room_taking_over_gets_the_audio_at_the_byte_it_asks_for() {
         read(&mut plain, &mut Vec::new(), SECOND / 10).await;
         drop(plain);
         read(&mut leading, &mut heard, SECOND / 4).await;
+        hold.store(true, Ordering::Release);
         let behind = heard.len() / 4 * 4 - SECOND * 8 / 10;
         let mut taking_over = fetch(&url, &follower, Some(base + behind)).await;
+        hold.store(false, Ordering::Release);
         let mut caught_up = Vec::new();
         read(&mut taking_over, &mut caught_up, SECOND / 2).await;
 
@@ -154,7 +167,8 @@ async fn a_room_taking_over_has_the_grouping_read_again() {
             .build()
             .await;
         let stream = sys.new_stream();
-        let feeder = feed(sys.coordinator().get_stream(&stream).expect("the stream"));
+        let the_stream = sys.coordinator().get_stream(&stream).expect("the stream");
+        let feeder = feed(the_stream, Arc::new(AtomicBool::new(false)));
         let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
         // The start asks for one of its own.
