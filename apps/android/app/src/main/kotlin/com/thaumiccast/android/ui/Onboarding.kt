@@ -1,8 +1,9 @@
 package com.thaumiccast.android.ui
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,10 +11,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -28,27 +31,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Constraints
@@ -63,7 +66,9 @@ import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
+import com.thaumiccast.android.ui.theme.dsSpring
 import com.thaumiccast.android.words
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 
 /** What the tour does when touched. */
@@ -158,8 +163,15 @@ fun Onboarding(network: Permit, microphone: Permit, replay: Boolean, actions: On
             OnboardingStep.READY -> actions.finish()
         }
     }
+    // One scroll for every step: a swap, a back gesture's too, takes it back to the top with it,
+    // so the step arrives with its head and the dots in view.
+    val scroll = rememberScrollState()
+    LaunchedEffect(swap) {
+        if (swap.from == swap.to || scroll.value == 0) return@LaunchedEffect
+        if (ValueAnimator.areAnimatorsEnabled()) scroll.animateScrollTo(0, dsSpring(DsMotion.SPRING_SPATIAL)) else scroll.scrollTo(0)
+    }
     val pair = swap
-    TourPage(steps, at, pair.from, pair.to, { pair.progress.value }, settled, network, microphone, actions, onCarryOn, titleFocus)
+    TourPage(steps, at, pair.from, pair.to, { pair.progress.value }, settled, network, microphone, actions, onCarryOn, titleFocus, scroll)
 }
 
 /**
@@ -181,11 +193,11 @@ private fun restOf(swap: StepSwap, at: Int): Float = if (swap.from != swap.to &&
 /**
  * The tour's one Page with the tour on step [at] of [steps], [progress] of the way through the
  * swap from step [from] to [to] (the same one at rest), [settled] once it has come to rest. Its
- * header holds the step dots ([StepDots], [octagonDots] for the debug comparison only), and its
- * one Card fills down to the bar ([PageFill.top]); inside it, clipped to it, the two steps'
- * content swap ([StepsInCard]). The bar is the same on every step: Skip, which fades with the
- * step on the way to or from Ready, which has none, and Carry on, which turns to That'll do on
- * Ready ([onCarryOn]). [titleFocus] is the shown step's, which its title takes on a step change.
+ * header holds the step dots ([StepDots]), and its one Card fills down to the bar
+ * ([PageFill.top]); inside it, clipped to it, the two steps' content swap ([StepsInCard]). The
+ * bar is the same on every step: Skip, which fades with the step on the way to or from Ready,
+ * which has none, and Carry on, which turns to That'll do on Ready ([onCarryOn]). [titleFocus]
+ * is the shown step's, which its title takes on a step change. [scroll] is the page's.
  */
 @Composable
 internal fun TourPage(
@@ -200,29 +212,28 @@ internal fun TourPage(
     actions: OnboardingActions,
     onCarryOn: () -> Unit,
     titleFocus: FocusRequester?,
-    octagonDots: Boolean = false,
+    scroll: ScrollState = rememberScrollState(),
 ) {
     val words = words()
     val step = steps[at]
     val pane = words.onboardingStepOfNamed(current = (at + 1).shown(), label = labelOf(step, words), total = steps.size.shown())
     val open = from != to && at == to
     val skips = { index: Int -> steps[index] != OnboardingStep.READY }
-    // Kept while it fades with a swap to or from Ready, then gone, so Ready's bar is That'll do alone.
-    val skip = skips(at) || !settled && (skips(from) || skips(to))
     // Skip's test tag is a resource id to UI Automator, for the Baseline Profile journey.
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
         Page(
             pane,
-            heading = { modifier -> StepDots(steps.size, at, from, to, progress, pane, modifier, octagonDots) },
+            heading = { modifier -> StepDots(steps.size, at, from, to, progress, pane, modifier) },
             bar = {
                 StepBar(
                     if (step == OnboardingStep.READY) words.onboardingFinish else words.onboardingNext,
                     onCarryOn,
-                    onSkip = actions::finish.takeIf { skip },
+                    onSkip = actions::finish,
                     skipLive = skips(at),
                     skipShown = { skipShown(skips(from), skips(to), progress()) },
                 )
             },
+            scroll = scroll,
         ) {
             DsCard(fill = rememberPageFill(filled = true, top = true), clip = true) {
                 val content = @Composable { index: Int ->
@@ -236,21 +247,16 @@ internal fun TourPage(
 
 /**
  * The two steps of a swap inside the still Card, [progress] of the way from [first] to [second]
- * on ScreenSwap's shared axis X ([Posed]), [open] when [second] is the one shown. The Card's clip
- * keeps them inside it. It is as tall as the step shown, so one left behind, taller, never
- * stretches the Card.
+ * as the main screen and Settings swap ([SwapPair]), [open] when [second] is the one shown. The
+ * Card's clip keeps them inside it. Once [arrived] it is as tall as the step shown, so one left
+ * behind, taller, never stretches the Card; on the way it is as tall as the taller, so a page
+ * scrolled down, which the swap takes back to the top, is not cut short in one frame.
  */
 @Composable
 private fun StepsInCard(open: Boolean, progress: () -> Float, arrived: Boolean, first: @Composable () -> Unit, second: (@Composable () -> Unit)?) {
-    val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    Layout(
-        content = {
-            Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, Modifier.fillMaxWidth(), first)
-            second?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, Modifier.fillMaxWidth(), it) }
-        },
-    ) { measurables, constraints ->
+    Layout(content = { SwapPair(progress, open, arrived, Modifier.fillMaxWidth(), first, second) }) { measurables, constraints ->
         val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
-        val height = placeables[if (open) placeables.lastIndex else 0].height
+        val height = if (arrived) placeables[if (open) placeables.lastIndex else 0].height else placeables.maxOf { it.height }
         layout(constraints.maxWidth, height) { placeables.forEach { it.place(0, 0) } }
     }
 }
@@ -382,103 +388,89 @@ private fun Paragraph(text: String) {
  * from [from] to [to] ([progress], read in the draw), its width passing from one dot to the next
  * ([dotWidth], [dotFilled]), so the row keeps its width and a frame recomposes nothing. It starts
  * at the start edge, so it mirrors in right-to-left. TalkBack reads it as a progress bar [named]
- * "Step 2 of 4: Network"; it is no focus stop. [octagon] draws octagons in place of the round dots,
- * for the debug comparison only: DESIGN.md keeps the octagon for focus and press.
+ * "Step 2 of 4: Network", said as its state, so no percentage is made up for it; it is no focus
+ * stop. Each dot is drawn by [LocalStepDot]: round, unless a debug preview swaps it.
  */
 @Composable
-private fun StepDots(count: Int, at: Int, from: Int, to: Int, progress: () -> Float, named: String, modifier: Modifier, octagon: Boolean) {
+private fun StepDots(count: Int, at: Int, from: Int, to: Int, progress: () -> Float, named: String, modifier: Modifier) {
     val c = LocalDsColors.current
+    val draw = LocalStepDot.current
     val dot = DsSize.sizeDotMd
     val gap = DsSpace.s2
     Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(
+        Spacer(
             Modifier
                 .size(dot * (count + PILL_DOTS - 1) + gap * (count - 1), dot)
                 .semantics {
-                    contentDescription = named
+                    stateDescription = named
                     progressBarRangeInfo = ProgressBarRangeInfo((at + 1).toFloat(), 1f..count.toFloat(), steps = (count - 2).coerceAtLeast(0))
+                }
+                .drawWithCache {
+                    val d = dot.toPx()
+                    val g = gap.toPx()
+                    val ring = Stroke(DsShape.lineHair.toPx())
+                    onDrawBehind {
+                        val p = progress()
+                        var x = 0f
+                        for (i in 0 until count) {
+                            val w = dotWidth(i, from, to, p) * d
+                            val start = if (layoutDirection == LayoutDirection.Rtl) size.width - x - w else x
+                            draw(Offset(start, 0f), Size(w, d), dotFilled(i, from, to, p), c.primary, c.outline, ring)
+                            x += w + g
+                        }
+                    }
                 },
-        ) {
-            val d = dot.toPx()
-            val g = gap.toPx()
-            val hair = DsShape.lineHair.toPx()
-            val p = progress()
-            var x = 0f
-            for (i in 0 until count) {
-                val w = dotWidth(i, from, to, p) * d
-                val start = if (layoutDirection == LayoutDirection.Rtl) size.width - x - w else x
-                drawDot(Offset(start, 0f), Size(w, d), dotFilled(i, from, to, p), c.primary, c.outline, hair, octagon)
-                x += w + g
-            }
-        }
+        )
     }
 }
 
 /**
- * One of the [StepDots] at [at], [size]: [filled] of the way from a [ring] of [hair] (drawn
- * inside its edge) to a [fill]. Round as rects, so no small path waits on the path atlas.
+ * Draws one of the [StepDots] at `at`, `size`: `filled` of the way from a `ring` (stroked with
+ * `stroke`, inside its edge) to a `fill`.
  */
-private fun DrawScope.drawDot(at: Offset, size: Size, filled: Float, fill: Color, ring: Color, hair: Float, octagon: Boolean) {
-    val inset = Offset(hair / 2, hair / 2)
+internal typealias StepDot = DrawScope.(at: Offset, size: Size, filled: Float, fill: Color, ring: Color, stroke: Stroke) -> Unit
+
+/** The round dot, as rects, so no small path waits on the path atlas. */
+private val roundDot: StepDot = { at, size, filled, fill, ring, stroke ->
+    val hair = stroke.width
     val ringSize = Size(size.width - hair, size.height - hair)
-    if (octagon) {
-        if (filled < 1f) drawPath(octagonPath(at + inset, ringSize), ring, alpha = 1 - filled, style = Stroke(hair))
-        if (filled > 0f) drawPath(octagonPath(at, size), fill, alpha = filled)
-        return
-    }
-    if (filled < 1f) drawRoundRect(ring, at + inset, ringSize, CornerRadius(ringSize.height / 2), Stroke(hair), alpha = 1 - filled)
+    if (filled < 1f) drawRoundRect(ring, at + Offset(hair / 2, hair / 2), ringSize, CornerRadius(ringSize.height / 2), stroke, alpha = 1 - filled)
     if (filled > 0f) drawRoundRect(fill, at, size, CornerRadius(size.height / 2), alpha = filled)
 }
 
-/** An octagon's corner cut, of its height: a regular octagon's in a square. */
-private const val OCTAGON_CUT = 0.2929f
-
-/** A rectangle at [at], [size], with its corners cut at 45 degrees ([OCTAGON_CUT]). */
-private fun octagonPath(at: Offset, size: Size): Path {
-    val k = size.height * OCTAGON_CUT
-    val (x, y) = at
-    val w = size.width
-    val h = size.height
-    return Path().apply {
-        moveTo(x + k, y)
-        lineTo(x + w - k, y)
-        lineTo(x + w, y + k)
-        lineTo(x + w, y + h - k)
-        lineTo(x + w - k, y + h)
-        lineTo(x + k, y + h)
-        lineTo(x, y + h - k)
-        lineTo(x, y + k)
-        close()
-    }
-}
+/**
+ * How the [StepDots] draw each dot: round. A debug preview swaps in octagons for the owner's
+ * comparison only, as DESIGN.md keeps the octagon for focus and press.
+ */
+internal val LocalStepDot = staticCompositionLocalOf { roundDot }
 
 /**
  * The tour's bar (L-wizard): Skip the formalities ([onSkip], quiet and flush, so its words start
  * on the bar's edge) at the start and the filled [label] ([onCarryOn]) at the end, `--space-3`
  * apart. Where they do not fit side by side, as at large text sizes, Carry on goes first, full
- * width, and Skip under it; TalkBack still reads Skip first, as the row does. With no Skip (Ready)
- * the label sits at the end alone. Skip shows [skipShown] of itself while it fades with a swap,
- * and only while [skipLive] is it read or touched.
+ * width, and Skip under it; TalkBack still reads Skip first, as the row does. Skip shows
+ * [skipShown] of itself while it fades with a swap, only while [skipLive] is it read or touched,
+ * and at none (Ready) it is not placed, so the label sits at the end alone. The bar sets its row
+ * or stack by Skip on every step, so it keeps its shape on Ready; stacked, Skip's row comes and
+ * goes with Skip, so the Card above eases with the swap rather than jumping.
  */
 @Composable
-private fun StepBar(label: String, onCarryOn: () -> Unit, onSkip: (() -> Unit)?, skipLive: Boolean, skipShown: () -> Float) {
+private fun StepBar(label: String, onCarryOn: () -> Unit, onSkip: () -> Unit, skipLive: Boolean, skipShown: () -> Float) {
     val words = words()
     Layout(
         content = {
-            onSkip?.let {
-                DsButton(
-                    words.onboardingSkip,
-                    it,
-                    Modifier
-                        .layoutId(SKIP_TAG)
-                        .semantics { traversalIndex = 0f }
-                        .graphicsLayer { alpha = skipShown() }
-                        .seenOnly(skipLive, skipShown)
-                        .testTag(SKIP_TAG),
-                    kind = ButtonKind.QUIET,
-                    flush = true,
-                )
-            }
+            DsButton(
+                words.onboardingSkip,
+                onSkip,
+                Modifier
+                    .layoutId(SKIP_TAG)
+                    .semantics { traversalIndex = 0f }
+                    .graphicsLayer { alpha = skipShown() }
+                    .seenOnly(skipLive, skipShown)
+                    .testTag(SKIP_TAG),
+                kind = ButtonKind.QUIET,
+                flush = true,
+            )
             DsButton(label, onCarryOn, Modifier.layoutId(NEXT).semantics { traversalIndex = 1f })
         },
         modifier = Modifier.fillMaxWidth().semantics { isTraversalGroup = true },
@@ -487,23 +479,21 @@ private fun StepBar(label: String, onCarryOn: () -> Unit, onSkip: (() -> Unit)?,
         val gap = DsSpace.s3.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val next = measurables.first { it.layoutId == NEXT }
-        val skipped = measurables.firstOrNull { it.layoutId == SKIP_TAG }?.measure(loose)
-        if (skipped == null) {
-            val carried = next.measure(loose)
-            return@Layout layout(width, carried.height) { carried.placeRelative(width - carried.width, 0) }
-        }
+        val skipped = measurables.first { it.layoutId == SKIP_TAG }.measure(loose)
         val row = barFits(skipped.width, next.maxIntrinsicWidth(constraints.maxHeight), gap, width)
         val carried = next.measure(if (row) loose else Constraints.fixedWidth(width))
         if (row) {
             val height = maxOf(skipped.height, carried.height)
+            // Skip's share is read in placement only, so a frame of the swap measures nothing.
             layout(width, height) {
-                skipped.placeRelative(0, (height - skipped.height) / 2)
+                if (skipShown() > 0f) skipped.placeRelative(0, (height - skipped.height) / 2)
                 carried.placeRelative(width - carried.width, (height - carried.height) / 2)
             }
         } else {
-            layout(width, carried.height + gap + skipped.height) {
+            val shown = skipShown()
+            layout(width, carried.height + ((gap + skipped.height) * shown).roundToInt()) {
                 carried.placeRelative(0, 0)
-                skipped.placeRelative(0, carried.height + gap)
+                if (shown > 0f) skipped.placeRelative(0, carried.height + gap)
             }
         }
     }

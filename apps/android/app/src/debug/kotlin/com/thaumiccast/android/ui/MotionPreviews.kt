@@ -12,9 +12,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastLevels
@@ -78,7 +76,7 @@ private val rooms = listOf(
 /** The main screen and Settings [p] of the way to Settings, as opening it or a back gesture shows them. */
 @Composable
 private fun Swap(p: Float, open: Boolean = true, rtl: Boolean = false) = DsTheme {
-    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+    Directed(rtl) {
         ScreenSwap(
             progress = { p },
             open = open,
@@ -102,12 +100,8 @@ private fun Swap(p: Float, open: Boolean = true, rtl: Boolean = false) = DsTheme
  * the Card's frame and the bar stay; the step, the pill and Skip move.
  */
 @Composable
-private fun TourSwap(p: Float, rtl: Boolean = false) = DsTheme {
-    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        val steps = listOf(OnboardingStep.WELCOME, OnboardingStep.NETWORK, OnboardingStep.SOUND, OnboardingStep.READY)
-        TourPage(steps, 3, 2, 3, { p }, false, Permit.ALLOWED, Permit.REFUSED, NoTour, {}, null)
-    }
-}
+private fun TourSwap(p: Float, rtl: Boolean = false) =
+    Tour(OnboardingStep.READY, Permit.ALLOWED, Permit.REFUSED, rtl, from = OnboardingStep.SOUND, p = p)
 
 @Phone @Composable fun TourSwapAt20() = TourSwap(0.2f)
 @Phone @Composable fun TourSwapAt50() = TourSwap(0.5f)
