@@ -158,6 +158,47 @@ async fn an_added_room_waits_for_a_leader_that_is_restarting() {
     .await;
 }
 
+/// Proves: a Stop asked while an add waits for a restarting leader is not
+/// held up behind the wait, and the add then fails as the stream has ended.
+#[tokio::test]
+async fn a_stop_is_not_held_up_by_an_add_waiting_for_a_restarting_leader() {
+    within("stop during leader restart wait", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        sys.fake.vanish("Kitchen");
+        let asked = std::time::Instant::now();
+
+        let (added, stopped_after) =
+            tokio::join!(sys.start_rooms(&stream, &["Office"], None), async {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                sys.coordinator().remove_stream_async(&stream).await;
+                asked.elapsed()
+            });
+
+        assert!(
+            stopped_after < std::time::Duration::from_secs(5),
+            "the Stop waited {stopped_after:?}"
+        );
+        assert!(
+            asked.elapsed() < std::time::Duration::from_secs(5),
+            "the add went on waiting: {:?}",
+            asked.elapsed()
+        );
+        assert_eq!(sys.outcome(&added), [("Office".to_string(), false)]);
+        assert_eq!(
+            added[0].error.as_deref(),
+            Some(format!("Stream not found: {stream}").as_str())
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+    })
+    .await;
+}
+
 /// Proves: a room that refuses to join a cast's leader with fault 800, as a
 /// room did while the leader it was told to join had just restarted, is told
 /// again once it lists the leader, and joins it (issue 376).

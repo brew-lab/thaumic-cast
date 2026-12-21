@@ -530,7 +530,8 @@ impl SyncGroupManager {
     ///   [`JOIN_UNKNOWN_LEADER_WAIT`], while it goes on refusing so.
     ///
     /// A start abandoned meanwhile is not tried again, and keeps the
-    /// refusal; so is one `wanted` says is no longer wanted.
+    /// refusal; so is one `wanted` says is no longer wanted. A start waits
+    /// here with the regroup lock held, so a Stop waits behind it.
     async fn join_group_once_more(
         &self,
         room_ip: &str,

@@ -8,4 +8,4 @@ fix(core): let a room added to a cast wait for a leader that is still starting u
 
 When the room leading a cast has just restarted, Sonos lists it in no group for a few seconds before it takes it back, and other rooms refuse to join it in that time. Adding a room to the cast failed with "the cast's group has changed", or the room refused to join with fault 800, and the add had to be tried again by hand until the household settled.
 
-An add now waits for a leader that answers but is listed in no group, for up to 20 s, and a room that refuses a join with fault 800 is asked again once it lists the leader, for up to 8 s. A leader that does not answer, or that was moved into another group, still fails the add at once.
+An add now waits for a leader that answers but is listed in no group, for about 20 s, and a room that refuses a join with fault 800 is asked again once it lists the leader, for about 8 s. A leader that does not answer, or that was moved into another group, still fails the add at once.
