@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./tokens": "./src/tokens.ts",
+    "./summary": "./src/GroupVolume/summary.ts",
     "./layers.css": "./src/layers.css",
     "./tokens.css": "./src/tokens.css",
     "./webkit-fallbacks.css": "./src/webkit-fallbacks.css",

@@ -8,7 +8,7 @@
 
 import type { ActiveCast, Room, RoomId, SonosStateSnapshot } from '@thaumic-cast/protocol';
 import { roomAvailability, roomLevel } from '@thaumic-cast/protocol';
-import { allMuted, meanVolume, type SummaryRoom } from '@thaumic-cast/ui';
+import { allMuted, meanVolume, type SummaryRoom } from '@thaumic-cast/ui/summary';
 import { choiceIsSet, setRooms, type RoomRef, type RoomSets } from './room-sets';
 import type { CastPlan } from './cast-plan';
 
