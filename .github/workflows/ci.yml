@@ -81,6 +81,7 @@ jobs:
               - 'package.json'
               - 'bun.lock'
               - '.github/workflows/ci.yml'
+              - '.github/actions/android-setup/**'
             # What the design-system catalogue draws: packages/ui and what it imports.
             ui:
               - 'packages/ui/**'
@@ -390,8 +391,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      NDK_VERSION: 30.0.16248370
-      CARGO_NDK_VERSION: 4.1.2
       CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
@@ -411,46 +410,10 @@ jobs:
           bun apps/android/scripts/android-strings.ts --check
           bun apps/android/scripts/compose-tokens.ts --check
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Set up the Android toolchain
+        uses: ./.github/actions/android-setup
         with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-          components: clippy
-
-      # The key names the release build since it joined: the cache holds both Cargo profiles,
-      # android-dev (debug) and android (release), and a saved key is never updated.
-      - name: Cache Cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-android-cargo-release-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-android-cargo-
-
-      - name: Install cargo-ndk
-        run: |
-          cargo ndk --version 2>/dev/null | grep -q "$CARGO_NDK_VERSION" ||
-            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
-
-      # The runner's SDK has its licences accepted but not this NDK. Gradle fetches the
-      # platform itself.
-      - name: Install the NDK
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          clippy: 'true'
 
       - name: Build the debug and release APKs, run the unit tests and lint
         working-directory: apps/android

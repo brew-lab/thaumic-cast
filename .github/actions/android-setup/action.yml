@@ -1,0 +1,74 @@
+name: Android setup
+description: >-
+  Java, Rust for arm64 Android, cargo-ndk, the NDK and Gradle: the toolchain the Android app
+  builds with, pinned here once for CI and the release.
+inputs:
+  clippy:
+    description: Also install Clippy.
+    default: 'false'
+  save-cache:
+    description: Save the Cargo cache (CI on main); the release only restores it.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android
+        components: ${{ inputs.clippy == 'true' && 'clippy' || '' }}
+
+    # The key names the release build since it joined: the cache holds both Cargo profiles,
+    # android-dev (debug) and android (release), and a saved key is never updated.
+    - name: Cache Cargo
+      if: inputs.save-cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          target/
+        key: ${{ runner.os }}-android-cargo-release-${{ hashFiles('Cargo.lock') }}
+        restore-keys: ${{ runner.os }}-android-cargo-
+
+    - name: Restore the Cargo cache
+      if: inputs.save-cache != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/bin/
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          target/
+        key: ${{ runner.os }}-android-cargo-release-${{ hashFiles('Cargo.lock') }}
+        restore-keys: ${{ runner.os }}-android-cargo-
+
+    - name: Install cargo-ndk
+      shell: bash
+      env:
+        CARGO_NDK_VERSION: 4.1.2
+      run: |
+        cargo ndk --version 2>/dev/null | grep -q "$CARGO_NDK_VERSION" ||
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+    # The runner's SDK has its licences accepted but not this NDK. Gradle fetches the
+    # platform itself.
+    - name: Install the NDK
+      shell: bash
+      env:
+        NDK_VERSION: 30.0.16248370
+      run: |
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v4
