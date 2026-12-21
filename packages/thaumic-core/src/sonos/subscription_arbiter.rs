@@ -133,7 +133,9 @@ impl SubscriptionArbiter {
     /// subscription that has not been made yet. Either `sync_ips` already
     /// holds `ip` here, or the session marked it after this subscription was
     /// recorded and its unsubscribes find it.
-    async fn subscribe_group_rendering(&self, ip: &str, callback_url: &str) -> GenaResult<()> {
+    ///
+    /// Returns whether the subscription was kept.
+    async fn subscribe_group_rendering(&self, ip: &str, callback_url: &str) -> GenaResult<bool> {
         self.gena
             .subscribe(
                 ip.to_string(),
@@ -149,8 +151,9 @@ impl SubscriptionArbiter {
             self.gena
                 .unsubscribe_by_ip_and_service(ip, SonosService::GroupRenderingControl)
                 .await;
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Subscribes RenderingControl again for each speaker in a sync session
@@ -187,17 +190,17 @@ impl SubscriptionArbiter {
         // Immediately restore GroupRenderingControl (speaker becomes its own coordinator
         // after leaving the sync group). This eliminates the gap where neither RC nor GRC
         // is active that existed when waiting for TopologyMonitor's next cycle.
-        if let Err(e) = self.subscribe_group_rendering(ip, callback_url).await {
-            log::warn!(
+        match self.subscribe_group_rendering(ip, callback_url).await {
+            Ok(true) => log::info!(
+                "[SubscriptionArbiter] Restored GroupRenderingControl for {} (left sync session)",
+                ip
+            ),
+            Ok(false) => {}
+            Err(e) => log::warn!(
                 "[SubscriptionArbiter] Failed to restore GroupRenderingControl for {}: {}",
                 ip,
                 e
-            );
-        } else {
-            log::info!(
-                "[SubscriptionArbiter] Restored GroupRenderingControl for {} (left sync session)",
-                ip
-            );
+            ),
         }
     }
 
@@ -235,7 +238,8 @@ impl SubscriptionArbiter {
             .is_subscribed(ip, SonosService::GroupRenderingControl)
         {
             match self.subscribe_group_rendering(ip, callback_url).await {
-                Ok(()) => {
+                Ok(false) => {}
+                Ok(true) => {
                     log::info!(
                         "[SubscriptionArbiter] Subscribed to GroupRenderingControl on {}",
                         ip
