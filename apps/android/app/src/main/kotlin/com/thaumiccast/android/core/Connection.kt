@@ -1,12 +1,12 @@
 package com.thaumiccast.android.core
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /** Why the speakers cannot be used, as the screen says it. */
 enum class ConnectionProblem {
@@ -41,10 +41,8 @@ object Connection {
 
     private val lock = Any()
     private var state = ConnectionState() // Under lock.
-    private var changes = 0 // Changes of network, under lock.
-    private val timer = Executors.newSingleThreadScheduledExecutor {
-        Thread(it, "connection").apply { isDaemon = true }
-    }
+    private val main = Handler(Looper.getMainLooper())
+    private val healthDue = Runnable { update { it.healthDue() } }
 
     /** Takes [message] from core if it carries its network health or rooms; ignores any other. */
     fun heard(message: JSONObject) = update { it.heard(message) }
@@ -61,12 +59,8 @@ object Connection {
         synchronized(lock) {
             val next = state.onNetwork(on, moved)
             if (next === state) return
-            val change = ++changes
-            timer.schedule(
-                { update { if (change == changes) it.healthDue() else it } },
-                HEALTH_DUE_MS,
-                TimeUnit.MILLISECONDS,
-            )
+            main.removeCallbacks(healthDue)
+            main.postDelayed(healthDue, HEALTH_DUE_MS)
             update { next }
         }
     }
