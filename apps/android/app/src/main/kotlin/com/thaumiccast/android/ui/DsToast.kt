@@ -78,7 +78,7 @@ fun DsToast(
                     BasicText(
                         text,
                         Modifier.padding(vertical = pad),
-                        style = body(DsType.text4Fixed, ink).copy(lineBreak = LineBreak.Paragraph),
+                        style = body(DsType.text4Fixed, ink).copy(lineBreak = BalancedLines),
                     )
                 },
                 action = action?.let {
@@ -101,6 +101,13 @@ fun DsToast(
         }
     }
 }
+
+// Even line lengths, so a wrap never leaves one word alone (the web's `text-wrap: pretty`).
+private val BalancedLines = LineBreak(
+    strategy = LineBreak.Strategy.Balanced,
+    strictness = LineBreak.Strictness.Strict,
+    wordBreak = LineBreak.WordBreak.Default,
+)
 
 /**
  * A toast's words, then its action (the web's wrapping flex row). The action ends the words'
