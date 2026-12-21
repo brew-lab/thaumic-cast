@@ -144,6 +144,8 @@ jobs:
     name: Build Extension
     needs: create-release
     runs-on: ubuntu-latest
+    outputs:
+      zip: ${{ steps.zip.outputs.zip }}
     steps:
       - uses: actions/checkout@v4
 
@@ -158,10 +160,22 @@ jobs:
       - name: Build extension
         run: bun run --filter @thaumic-cast/extension build
 
+      # The store keys on the manifest's version, so a mismatch stops here, before the
+      # release goes public. A dry run's manifest has the version without -dry.
       - name: Create extension zip
+        id: zip
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
-          cd apps/extension/dist
-          zip -r ../../../thaumic-cast-extension-v${{ needs.create-release.outputs.version }}.zip .
+          set -euo pipefail
+          ZIP="thaumic-cast-extension-v$VERSION.zip"
+          (cd apps/extension/dist && zip -r "../../../$ZIP" .)
+          MANIFEST_VERSION=$(unzip -p "$ZIP" manifest.json | jq -r '.version')
+          if [ "$MANIFEST_VERSION" != "${VERSION%-dry}" ]; then
+            echo "::error::$ZIP's manifest says $MANIFEST_VERSION, not ${VERSION%-dry}"
+            exit 1
+          fi
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 
       - name: Upload extension to release
         uses: softprops/action-gh-release@v2
@@ -169,7 +183,7 @@ jobs:
           tag_name: v${{ needs.create-release.outputs.version }}
           # Without this, softprops publishes the draft it uploads to.
           draft: true
-          files: thaumic-cast-extension-v${{ needs.create-release.outputs.version }}.zip
+          files: ${{ steps.zip.outputs.zip }}
 
   build-server:
     name: Build Server (${{ matrix.name }})
@@ -314,13 +328,14 @@ jobs:
             -f event_type=release-published -f "client_payload[tag]=$TAG"
 
   # Sends the extension's zip to the Chrome Web Store, where it is published once approved.
-  # It needs publish-release, so a -dry run never gets here, and it runs only from main or a
-  # tag, so a dispatch from a feature branch cannot submit. Not continue-on-error: the GitHub
-  # release is already public, so a red job is the only alert that the store fell behind.
+  # It needs publish-release, so a -dry run never gets here, and it runs only from main, so a
+  # dispatch from a branch or tag cannot submit (the sign-in trusts main only). Not
+  # continue-on-error: the GitHub release is already public, so a red job is the only alert
+  # that the store fell behind.
   publish-chrome-web-store:
     name: Submit the extension to the Chrome Web Store
-    needs: [create-release, publish-release]
-    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+    needs: [create-release, build-extension, publish-release]
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -368,6 +383,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TOKEN: ${{ steps.auth.outputs.access_token }}
+          ZIP: ${{ needs.build-extension.outputs.zip }}
         run: |
           set -euo pipefail
           echo "::add-mask::$TOKEN"
@@ -375,30 +391,24 @@ jobs:
           ITEM="publishers/$PUBLISHER_ID/items/$ITEM_ID"
           WORK="$RUNNER_TEMP/cws"
           RESP="$WORK/response.json"
-          ZIP="thaumic-cast-extension-v$VERSION.zip"
           mkdir -p "$WORK"
 
           # Calls the store, leaving the body in $RESP. On failure only the body's error
-          # fields are shown: never the request, which carries the token.
+          # fields are shown: never the request, which carries the token. The old body goes
+          # first, so a call that gets none can't show the last one's.
           cws() {
             local method=$1 url=$2
             shift 2
-            if ! curl -sS --fail-with-body -o "$RESP" -X "$method" \
+            rm -f "$RESP"
+            if ! curl -sS --fail-with-body --max-time 300 -o "$RESP" -X "$method" \
               -H "Authorization: Bearer $TOKEN" "$@" "$url"; then
               echo "::error title=Chrome Web Store::$method $url failed:" \
-                "$(jq -c '.error | {code, status, message}' "$RESP" 2>/dev/null || echo 'no JSON body')"
+                "$(jq -ce '.error | select(.) | {code, status, message}' "$RESP" 2>/dev/null ||
+                  echo 'no error body')"
               return 1
             fi
           }
           summary() { echo "Chrome Web Store: $1" | tee -a "$GITHUB_STEP_SUMMARY"; }
-
-          # The checks below key on this version, so make sure the zip is really this release.
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$ZIP" --dir "$WORK"
-          MANIFEST_VERSION=$(unzip -p "$WORK/$ZIP" manifest.json | jq -r '.version')
-          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
-            echo "::error::$ZIP's manifest says $MANIFEST_VERSION, not $VERSION"
-            exit 1
-          fi
 
           # A re-run finds its own submission and stops there.
           cws GET "$API/v2/$ITEM:fetchStatus"
@@ -418,7 +428,8 @@ jobs:
                 exit 0
                 ;;
               REJECTED)
-                echo "::error::v$VERSION was rejected: see the developer dashboard"
+                echo "::error::v$VERSION was rejected, so re-running won't help. See the" \
+                  "developer dashboard, fix it and release a new version."
                 exit 1
                 ;;
             esac
@@ -430,9 +441,18 @@ jobs:
             exit 1
           fi
 
+          # The users' download, checked again so the store gets exactly what was released.
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$ZIP" --dir "$WORK"
+          MANIFEST_VERSION=$(unzip -p "$WORK/$ZIP" manifest.json | jq -r '.version')
+          if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
+            echo "::error::$ZIP's manifest says $MANIFEST_VERSION, not $VERSION"
+            exit 1
+          fi
+
           cws POST "$API/upload/v2/$ITEM:upload" -T "$WORK/$ZIP"
           UPLOAD_STATE=$(jq -r '.uploadState // ""' "$RESP")
-          # Big packages are processed after the upload returns, so wait a bounded while.
+          # Big packages are processed after the upload returns, so wait a bounded while. The
+          # enum says IN_PROGRESS but the upload page says UPLOAD_IN_PROGRESS, so take both.
           for _ in $(seq 30); do
             case "$UPLOAD_STATE" in IN_PROGRESS | UPLOAD_IN_PROGRESS) ;; *) break ;; esac
             sleep 10
