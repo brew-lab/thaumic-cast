@@ -78,7 +78,6 @@ export const SHARED_KEYS = [
   'onboarding.ready.subtitle',
   'onboarding.ready.title',
   'onboarding.skip',
-  'onboarding.step_of',
   'onboarding.step_of_named',
   'onboarding.step_ready',
   'onboarding.step_speakers',

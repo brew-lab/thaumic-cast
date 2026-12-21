@@ -416,6 +416,10 @@ object DsMotion {
 object DsGlyphs {
     /** Lucide `check` (ISC), as packages/ui draws it. */
     val check = listOf("M20 6 9 17l-5-5")
+    /** Lucide `cast` (ISC), as packages/ui draws it. */
+    val cast = listOf("M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6", "M2 12a9 9 0 0 1 8 8", "M2 16a5 5 0 0 1 4 4", "M2 20 2.01 20")
+    /** Lucide `speaker` (ISC), as packages/ui draws it. */
+    val speaker = listOf("M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-16a2 2 0 0 1 2 -2z", "M12 6h.01", "M8 14a4 4 0 1 0 8 0a4 4 0 1 0 -8 0z", "M12 14h.01")
     /** Lucide `warning` (ISC), as packages/ui draws it. */
     val warning = listOf("m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01")
     /** Lucide `volume` (ISC), as packages/ui draws it. */

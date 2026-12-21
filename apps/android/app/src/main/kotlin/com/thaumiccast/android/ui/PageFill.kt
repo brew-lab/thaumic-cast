@@ -40,14 +40,15 @@ internal fun fillHeight(p: Float, filled: Boolean, from: Int, turnedAt: Float, n
 
 /**
  * A Card that fills the page's room down to the bar while [filled] (DESIGN.md §11 call 109): the
- * page's column ([Page]) gives it that room as its least height, and it centres its content in it
- * ([fillCentre]). Its height eases between fitting and filling on one `SPRING_CHANGE` progress,
+ * page's column ([Page]) gives it that room as its least height, and it centres its content in it,
+ * or keeps it to the top while [top] (the tour's steps, whose heads must not move between steps;
+ * §11 call 110) ([fillContent]). Its height eases between fitting and filling on one `SPRING_CHANGE` progress,
  * the cast change's spring, so a fill that changes with a cast stopping moves with it as one.
  * The Card notes its height each frame of the way ([measured]), and the column reads it the frame
  * after ([fillHeight]).
  */
 @Stable
-class PageFill internal constructor(filled: Boolean) {
+class PageFill internal constructor(filled: Boolean, internal val top: Boolean = false) {
     private val spring = Animatable(if (filled) 1f else 0f, PROGRESS_THRESHOLD)
 
     /** Filling, or going to: state the column reads, so it measures again when it flips. */
@@ -101,10 +102,13 @@ class PageFill internal constructor(filled: Boolean) {
 /** Holds a [PageFill] at a frame of its change (previews only). */
 internal val LocalFillStill = staticCompositionLocalOf<Float?> { null }
 
-/** A [PageFill] that fills while [filled], easing when that changes, from the next frame. */
+/**
+ * A [PageFill] that fills while [filled], easing when that changes, from the next frame; its
+ * content kept to the [top] rather than centred.
+ */
 @Composable
-internal fun rememberPageFill(filled: Boolean): PageFill {
-    val fill = remember { PageFill(filled) }
+internal fun rememberPageFill(filled: Boolean, top: Boolean = false): PageFill {
+    val fill = remember { PageFill(filled, top) }
     fill.still = LocalFillStill.current
     val changed = fill.ask(filled)
     val scope = rememberCoroutineScope()
@@ -115,11 +119,11 @@ internal fun rememberPageFill(filled: Boolean): PageFill {
 /**
  * Inside a filling Card's padding ([PageFill]): measures the content as it is, notes the Card's
  * height with it ([padding] being the Card's padding in the block, both ends), and centres it in
- * the height the Card was given.
+ * the height the Card was given, or places it at the top ([PageFill.top]).
  */
-internal fun Modifier.fillCentre(fill: PageFill, padding: Dp): Modifier = layout { measurable, constraints ->
+internal fun Modifier.fillContent(fill: PageFill, padding: Dp): Modifier = layout { measurable, constraints ->
     val content = measurable.measure(constraints.copy(minHeight = 0))
     val height = maxOf(content.height, constraints.minHeight)
     fill.measured(content.height + padding.roundToPx(), height + padding.roundToPx())
-    layout(content.width, height) { content.place(0, (height - content.height) / 2) }
+    layout(content.width, height) { content.place(0, if (fill.top) 0 else (height - content.height) / 2) }
 }

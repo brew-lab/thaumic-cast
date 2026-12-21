@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -249,16 +250,16 @@ private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, ba
  * A Card on the ground (C-card), its [content] `--space-4` apart. With a [title] (C-section) the
  * heading and the content share the text edge of the room rows; a [subtitle] sits right under
  * the heading, `--space-1` below, in `--text-2` and `--on-surface-variant`. With a [fill] it
- * reaches down to the page's bar while that fills, its content centred in it ([PageColumn]).
- * [titleFocus] lets the title take focus, as a step of the tour's does when it arrives; like the
- * page's title, it holds focus until focus leaves it once, and is no stop after that.
+ * reaches down to the page's bar while that fills, its content centred in it or kept to the top
+ * ([PageColumn], [PageFill.top]). With [clip] it clips its content to its shape, for content
+ * that moves inside it (the tour's steps).
  */
 @Composable
 fun DsCard(
     title: String? = null,
     subtitle: String? = null,
     fill: PageFill? = null,
-    titleFocus: FocusRequester? = null,
+    clip: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = LocalDsColors.current
@@ -267,17 +268,18 @@ fun DsCard(
     val padding = DsSpace.s5
     Column(
         (fill?.let { Modifier.layoutId(it) } ?: Modifier)
+            .then(if (clip) Modifier.clip(card) else Modifier)
             .fillMaxWidth()
             .background(c.surface, card)
             .border(DsShape.lineHair, c.cardEdge, card)
             .padding(padding)
             .padding(horizontal = if (title == null) 0.dp else DsSpace.s3)
-            .then(fill?.let { Modifier.fillCentre(it, padding * 2) } ?: Modifier),
+            .then(fill?.let { Modifier.fillContent(it, padding * 2) } ?: Modifier),
         verticalArrangement = Arrangement.spacedBy(DsSpace.s4),
     ) {
         title?.let {
             Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
-                Heading(it, DsType.text5, Modifier.arrivalFocus(titleFocus))
+                Heading(it, DsType.text5)
                 subtitle?.let { line -> QuietLine(line) }
             }
         }

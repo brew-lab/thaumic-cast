@@ -68,4 +68,50 @@ class OnboardingRulesTest {
         assertTrue(barFits(skip = 400, next = 447, gap = gap, width = 880))
         assertFalse(barFits(skip = 400, next = 448, gap = gap, width = 880))
     }
+
+    @Test
+    fun `the dots keep their width through a swap, the pill passing from one step to the next`() {
+        val count = 4
+        for (p in listOf(0f, 0.2f, 0.5f, 0.8f, 1f)) {
+            val total = (0 until count).sumOf { dotWidth(it, 1, 2, p).toDouble() }
+            assertEquals(count + PILL_DOTS - 1.0, total, 1e-5)
+        }
+        assertEquals(PILL_DOTS, dotWidth(1, 1, 2, 0f))
+        assertEquals(1f, dotWidth(2, 1, 2, 0f))
+        assertEquals(1f, dotWidth(1, 1, 2, 1f))
+        assertEquals(PILL_DOTS, dotWidth(2, 1, 2, 1f))
+        assertEquals(1f, dotWidth(0, 1, 2, 0.5f))
+        // At rest, the shown step is the pill.
+        assertEquals(PILL_DOTS, dotWidth(3, 3, 3, 0f))
+        assertEquals(1f, dotWidth(0, 3, 3, 0f))
+    }
+
+    @Test
+    fun `dots done or shown are filled, those to come are rings, and a step passed over fills with the swap`() {
+        assertEquals(1f, dotFilled(0, 2, 2, 0f))
+        assertEquals(1f, dotFilled(2, 2, 2, 0f))
+        assertEquals(0f, dotFilled(3, 2, 2, 0f))
+        assertEquals(0.4f, dotFilled(2, 1, 2, 0.4f))
+        assertEquals(0.4f, dotFilled(1, 0, 2, 0.4f))
+        assertEquals(0f, dotFilled(3, 0, 2, 0.4f))
+    }
+
+    @Test
+    fun `ready's disc shows the check only once nothing is missing`() {
+        assertTrue(readyDone(Permit.ALLOWED, Permit.ALLOWED))
+        for (missing in listOf(Permit.UNASKED, Permit.REFUSED, Permit.REFUSED_FOR_GOOD)) {
+            assertFalse(readyDone(missing, Permit.ALLOWED))
+            assertFalse(readyDone(Permit.ALLOWED, missing))
+        }
+    }
+
+    @Test
+    fun `skip fades with the step it leaves or comes with, and stays between steps that both have it`() {
+        assertEquals(1f, skipShown(from = true, to = true, p = 0.5f))
+        assertEquals(0f, skipShown(from = false, to = false, p = 0.5f))
+        assertEquals(1f, skipShown(from = true, to = false, p = 0f))
+        assertEquals(0f, skipShown(from = true, to = false, p = SWAP_THROUGH))
+        assertEquals(0f, skipShown(from = false, to = true, p = SWAP_THROUGH))
+        assertEquals(1f, skipShown(from = false, to = true, p = 1f))
+    }
 }

@@ -155,8 +155,6 @@ class Words(private val res: Resources) {
     val onboardingStepSpeakers: String get() = res.getString(R.string.onboarding_step_speakers)
     /** `onboarding.step_ready`: "Ready". */
     val onboardingStepReady: String get() = res.getString(R.string.onboarding_step_ready)
-    /** `onboarding.step_of`: "Step {{current}} of {{total}}". */
-    fun onboardingStepOf(current: String, total: String): String = res.getString(R.string.onboarding_step_of, current, total)
     /** `onboarding.step_of_named`: "Step {{current}} of {{total}}: {{label}}". */
     fun onboardingStepOfNamed(current: String, label: String, total: String): String = res.getString(R.string.onboarding_step_of_named, current, label, total)
     /** `onboarding.welcome.title`: "Welcome to Thaumic Cast". */
