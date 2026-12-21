@@ -97,6 +97,15 @@ interface CastActions : GroupActions {
 
     /** Opens the settings. */
     fun openSettings()
+
+    /** Asks Android to add the Quick Settings tile, which ends its offer. */
+    fun addTile()
+
+    /** Puts the tile's offer away for good (its X). */
+    fun dismissTileOffer()
+
+    /** Notes that the tile's offer has shown, so it is not made again once this cast ends. */
+    fun tileOfferSeen()
 }
 
 /**
@@ -130,7 +139,10 @@ interface CastActions : GroupActions {
  * row that holds Stop. The bar holds the Toast after a removal, with Undo (M-toast), and, while
  * the add list is open, the CastBar's add mode: Cancel and "Add {{count}} rooms", which slides in
  * and out with the list. The rooms added show once the list has shut, so the list and the bar
- * slide away as they were and the card then changes shape once ([liveWhileAddShuts]).
+ * slide away as they were and the card then changes shape once ([liveWhileAddShuts]). Once the
+ * first cast that plays has settled, and while the [tileOffer] stands, the Toast offers the Quick
+ * Settings tile, with Add the tile, for that cast only; a Toast that pushes it aside before it
+ * shows leaves it for the next cast.
  *
  * @param rooms the rooms core has found.
  * @param chosen the chosen rooms' ids, in the order chosen.
@@ -146,6 +158,7 @@ interface CastActions : GroupActions {
  * @param add "Add a room" and its list, or null when no room is left to add.
  * @param arrival takes focus to Settings when the screen comes back from it ([Page]).
  * @param roomSets Last cast and the saved sets, which the picker offers above its rooms.
+ * @param tileOffer the Quick Settings tile is still to be offered ([offersTile]).
  */
 @Composable
 fun CastScreen(
@@ -163,6 +176,7 @@ fun CastScreen(
     actions: CastActions,
     arrival: FocusRequester? = null,
     roomSets: RoomSets = RoomSets(),
+    tileOffer: Boolean = false,
 ) {
     val words = words()
     val present = rooms.filter { it.id in chosen }
@@ -210,13 +224,18 @@ fun CastScreen(
     val removed = (cast.note as? CastNote.Removed)?.takeIf { cast.phase == CastPhase.PLAYING }
     // The CastBar's side of the change: until the live card has fully arrived.
     val idleSide = !playing || !settledLive
-    val toastNow = when {
+    val otherToast = when {
         removed != null && !idleSide ->
             ToastSays(words.roomLeftCast(name = removed.room.name), actions::dismiss, NoticeAction(words.undo) { actions.undo(removed) })
         // As the popup says an auto-stop: "Cast to Kitchen ended. Kitchen stopped answering."
         ended != null && endsInToast(ended) -> ToastSays(words.castEndedWhy(name = named, why = endedText(ended, named, words)), actions::dismissEnded)
         else -> null
     }
+    // The tile's offer, while no other Toast stands; once it has shown, it is not made again
+    // after this cast.
+    val offering = otherToast == null && tileOffer && !idleSide
+    LaunchedEffect(offering) { if (offering) actions.tileOfferSeen() }
+    val toastNow = otherToast ?: if (offering) ToastSays(words.tileOffer, actions::dismissTileOffer, NoticeAction(words.tileOfferAdd, actions::addTile)) else null
     // The Toast rises in as it opens its room, and stays shown while it leaves; one that comes
     // or goes with the cast change rides with the bar.
     val toastHeld = rememberPresent(toastNow, TOAST) { change.p() != if (change.live) 1f else 0f }
@@ -504,7 +523,7 @@ private fun CastBar(
         DsAnnouncer(line.orEmpty())
         PresentColumn(DsSpace.s3) {
             Present(notice) { CastBarNotice(it, actions) }
-            Present(line) { BarLine(it) }
+            Present(line) { QuietLine(it) }
             DsButton(
                 label,
                 onCast,
@@ -528,7 +547,7 @@ private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
     Box(modifier) {
         DsAnnouncer(add.leaving.orEmpty())
         PresentColumn(DsSpace.s3) {
-            Present(add.leaving) { BarLine(it) }
+            Present(add.leaving) { QuietLine(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
                 DsButton(words.cancel, { actions.openAdd(false) }, kind = ButtonKind.OUTLINE)
                 val n = add.chosen.size
@@ -577,9 +596,9 @@ private fun CastBarNotice(line: CastLine, actions: CastActions) {
     }
 }
 
-/** The CastBar's polite line: `--text-2` in `--on-surface-variant`. */
+/** A quiet line, `--text-2` in `--on-surface-variant`: the CastBar's polite line, a Card's subtitle, a tour step's note. */
 @Composable
-private fun BarLine(text: String) {
+internal fun QuietLine(text: String) {
     BasicText(text, style = body(DsType.text2, LocalDsColors.current.onSurfaceVariant))
 }
 
@@ -603,14 +622,21 @@ private fun BannerNotice(banner: Banner, words: Words, actions: CastActions) {
         lead,
         text = text,
         action = when (banner) {
-            Banner.LOCAL_NETWORK_ASK, Banner.LOCAL_NETWORK -> NoticeAction(words.localNetworkAllow, actions::allowNetwork)
-            Banner.LOCAL_NETWORK_FOR_GOOD -> NoticeAction(words.openAppInfo, actions::allowNetwork)
+            Banner.LOCAL_NETWORK_ASK, Banner.LOCAL_NETWORK, Banner.LOCAL_NETWORK_FOR_GOOD ->
+                permitAction(banner == Banner.LOCAL_NETWORK_FOR_GOOD, words, actions::allowNetwork)
             else -> null
         },
         onDismiss = if (banner.dismissible) actions::dismissNoReply else null,
         urgent = banner.tone == Tone.DANGER,
     )
 }
+
+/**
+ * A missing permission's action, [onAllow], which asks for it: Allow, or Open App info once it is
+ * refused [forGood], though it still asks first, and Android opens App info only if it will not.
+ */
+internal fun permitAction(forGood: Boolean, words: Words, onAllow: () -> Unit): NoticeAction =
+    NoticeAction(if (forGood) words.openAppInfo else words.localNetworkAllow, onAllow)
 
 /**
  * What the picker shows in place of its rooms in [picker] state, or null when it shows them:

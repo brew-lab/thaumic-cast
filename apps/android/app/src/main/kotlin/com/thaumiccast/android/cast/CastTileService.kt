@@ -7,6 +7,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.thaumiccast.android.rooms.RoomChoice
+import com.thaumiccast.android.settings.Asks
 import com.thaumiccast.android.ui.MainActivity
 
 /**
@@ -16,10 +17,22 @@ import com.thaumiccast.android.ui.MainActivity
  * from a killed process. With no room chosen yet it opens the app to choose, and with a
  * permission a cast needs still missing it opens the app too, whose words say why before
  * Android asks. A long press opens the app (the manifest names its screen for the tile), to
- * choose other rooms.
+ * choose other rooms. Whether it is in the user's tiles is kept ([Asks]), so the app does not
+ * offer to add it once it is there.
  */
 class CastTileService : TileService() {
+    override fun onTileRemoved() {
+        noted = false
+        Asks.keepTileAdded(this, false)
+    }
+
     override fun onStartListening() {
+        // Only a tile in the user's tiles is listened to, as one just added is, or one added
+        // before the app kept it. Noted once a process, as the shade opens often.
+        if (!noted) {
+            noted = true
+            Asks.keepTileAdded(this, true)
+        }
         qsTile?.apply {
             val cast = CastState.flow.value
             state = if (cast.live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
@@ -52,4 +65,10 @@ class CastTileService : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     @Suppress("DEPRECATION")
     private fun openLegacy(intent: Intent) = startActivityAndCollapse(intent)
+
+    private companion object {
+        /** Whether this process has kept that the tile is in the user's tiles. */
+        @Volatile
+        var noted = false
+    }
 }

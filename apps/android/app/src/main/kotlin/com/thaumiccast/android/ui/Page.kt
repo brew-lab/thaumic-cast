@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -136,12 +137,8 @@ fun Page(
                         horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
                     ) {
                         // The title takes focus on arrival until focus leaves it once.
-                        val titleSource = remember { MutableInteractionSource() }
-                        var titleHolds by remember { mutableStateOf(true) }
-                        LaunchedEffect(titleSource) { titleSource.interactions.collect { if (it is FocusInteraction.Unfocus) titleHolds = false } }
-                        val titleFocus = arrival?.takeIf { onSettings == null && titleHolds }
-                            ?.let { Modifier.focusRequester(it).focusable(interactionSource = titleSource) } ?: Modifier
-                        heading?.invoke(Modifier.weight(1f).then(titleFocus)) ?: Heading(title, DsType.text6, Modifier.weight(1f).then(titleFocus))
+                        val titleFocus = Modifier.weight(1f).arrivalFocus(arrival?.takeIf { onSettings == null })
+                        heading?.invoke(titleFocus) ?: Heading(title, DsType.text6, titleFocus)
                         onSettings?.let {
                             val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
                             DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus.testTag(SETTINGS_TAG), kind = IconButtonKind.TONAL, header = true, ringGap = ground)
@@ -253,12 +250,15 @@ private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, ba
  * heading and the content share the text edge of the room rows; a [subtitle] sits right under
  * the heading, `--space-1` below, in `--text-2` and `--on-surface-variant`. With a [fill] it
  * reaches down to the page's bar while that fills, its content centred in it ([PageColumn]).
+ * [titleFocus] lets the title take focus, as a step of the tour's does when it arrives; like the
+ * page's title, it holds focus until focus leaves it once, and is no stop after that.
  */
 @Composable
 fun DsCard(
     title: String? = null,
     subtitle: String? = null,
     fill: PageFill? = null,
+    titleFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = LocalDsColors.current
@@ -277,12 +277,24 @@ fun DsCard(
     ) {
         title?.let {
             Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
-                Heading(it, DsType.text5)
-                subtitle?.let { line -> BasicText(line, style = body(DsType.text2, c.onSurfaceVariant)) }
+                Heading(it, DsType.text5, Modifier.arrivalFocus(titleFocus))
+                subtitle?.let { line -> QuietLine(line) }
             }
         }
         content()
     }
+}
+
+/**
+ * Lets a title take focus when [focus] asks, on arrival, as the web focuses a heading with
+ * `tabindex="-1"`: it holds focus until focus leaves it once, and is no stop after that, nor
+ * without [focus]. A new [focus], as a step of the tour's that arrives again, holds again.
+ */
+internal fun Modifier.arrivalFocus(focus: FocusRequester?): Modifier = if (focus == null) this else composed {
+    val source = remember { MutableInteractionSource() }
+    var holds by remember(focus) { mutableStateOf(true) }
+    LaunchedEffect(source) { source.interactions.collect { if (it is FocusInteraction.Unfocus) holds = false } }
+    if (holds) Modifier.focusRequester(focus).focusable(interactionSource = source) else Modifier
 }
 
 /**

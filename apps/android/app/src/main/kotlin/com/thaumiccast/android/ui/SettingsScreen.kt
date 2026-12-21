@@ -42,7 +42,8 @@ class SettingsSets(
 /**
  * The settings, in four Cards: Casting is the phone's own say in any cast, Speakers belongs to
  * what feeds the speakers, which is the core built into the app, Saved sets lists the sets saved
- * on the main screen ([SetList]), and the app's name with its version under it closes the page.
+ * on the main screen ([SetList]), and the app's name with its version under it closes the page,
+ * with Introduction, whose Show again goes through the first-run tour again.
  * A set removed shows the Toast at the page's end, "{{name}} removed." with Undo (M-toast),
  * until the next action on the list, its X, or leaving the page.
  *
@@ -55,6 +56,7 @@ class SettingsSets(
  * @param onRemove takes an added address off the list.
  * @param arrival takes focus to the title when the page arrives ([Page]).
  * @param sets the saved sets and what can be done to them; without, no Saved sets card.
+ * @param onIntroduction shows the first-run tour again; without, no Introduction row.
  */
 @Composable
 fun SettingsScreen(
@@ -67,6 +69,7 @@ fun SettingsScreen(
     onRemove: (String) -> Unit,
     arrival: FocusRequester? = null,
     sets: SettingsSets? = null,
+    onIntroduction: (() -> Unit)? = null,
 ) {
     val words = words()
     // The Toast rises in as it opens its room, and stays shown while it leaves.
@@ -95,7 +98,14 @@ fun SettingsScreen(
             }
         }
         // The app's name over its version, in place of the extension's "About" (§11 call 109).
-        DsCard(stringResource(R.string.app_name), subtitle = words.aboutVersion(version = version))
+        // Show again leaves out the steps already done, so it also mends a permission refused.
+        DsCard(stringResource(R.string.app_name), subtitle = words.aboutVersion(version = version)) {
+            onIntroduction?.let {
+                SettingRow(words.settingsIntroduction, words.settingsIntroductionDescription) {
+                    DsButton(words.settingsIntroductionShow, it, kind = ButtonKind.QUIET, small = true)
+                }
+            }
+        }
     }
 }
 
