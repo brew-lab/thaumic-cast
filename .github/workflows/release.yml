@@ -220,9 +220,89 @@ jobs:
           tag_name: v${{ needs.create-release.outputs.version }}
           files: thaumic-server-v${{ needs.create-release.outputs.version }}-${{ matrix.name }}.tar.gz*
 
+  # The Android app: a release APK for arm64 phones, signed with the release key from the
+  # repository's secrets, under the app's own version (apps/android/package.json), which
+  # moves separately from the release's.
+  build-android:
+    name: Build Android
+    needs: create-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 30.0.16248370
+      CARGO_NDK_VERSION: 4.1.2
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: Install cargo-ndk
+        run: |
+          cargo ndk --version 2>/dev/null | grep -q "$CARGO_NDK_VERSION" ||
+            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+
+      - name: Install the NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The keystore lives in the runner's temp folder only for this job.
+      - name: Write the release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.THAUMIC_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::No THAUMIC_ANDROID_KEYSTORE_BASE64 secret"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "THAUMIC_ANDROID_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - name: Build the release APK
+        working-directory: apps/android
+        env:
+          THAUMIC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.THAUMIC_ANDROID_KEYSTORE_PASSWORD }}
+          THAUMIC_ANDROID_KEY_ALIAS: ${{ secrets.THAUMIC_ANDROID_KEY_ALIAS }}
+          THAUMIC_ANDROID_KEY_PASSWORD: ${{ secrets.THAUMIC_ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --max-workers=4 assembleRelease
+
+      # An unsigned or wrongly signed APK fails here, never on someone's phone.
+      - name: Check the signature and package the APK
+        run: |
+          VERSION=$(jq -r '.version' apps/android/package.json)
+          NAME=thaumic-cast-android-${VERSION}.apk
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "$NAME"
+          sha256sum "$NAME" > "$NAME.sha256"
+          rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Upload the APK to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.create-release.outputs.version }}
+          files: thaumic-cast-android-*.apk*
+
   publish-release:
     name: Publish Release
-    needs: [create-release, build-desktop, build-extension, build-server]
+    needs: [create-release, build-desktop, build-extension, build-server, build-android]
+    # A dry run (a version ending -dry, from workflow_dispatch) stays a draft, to be deleted.
+    if: ${{ !endsWith(needs.create-release.outputs.version, '-dry') }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish release
