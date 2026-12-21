@@ -51,7 +51,7 @@ internal class NetworkWatch(context: Context, private val joined: () -> Unit) {
     }
 
     init {
-        Connection.onLan(onLan)
+        Connection.onNetwork(onLan, moved = false)
         manager.registerDefaultNetworkCallback(callback)
     }
 
@@ -59,10 +59,10 @@ internal class NetworkWatch(context: Context, private val joined: () -> Unit) {
     fun close() = manager.unregisterNetworkCallback(callback)
 
     private fun changed() {
-        Connection.onLan(onLan)
         val now = place()
         val moved = now != null && now != place
         place = now
+        Connection.onNetwork(onLan, moved)
         if (moved) joined()
     }
 
