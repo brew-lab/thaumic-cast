@@ -31,7 +31,7 @@ use crate::utils::now_millis;
 use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionKey, PlaybackSessionStore,
 };
-use super::regroup::{group_rooms, plan_restore, Leaving, OldGroup, RoomRef};
+use super::regroup::{coordinators, group_rooms, plan_restore, Leaving, OldGroup, RoomRef};
 use super::stream_coordinator::StartLevels;
 use super::topology_monitor::OwnMoves;
 
@@ -1357,7 +1357,8 @@ impl SyncGroupManager {
 
     /// Records that a join of ours has just moved `room_ip` to
     /// `coordinator_uuid`, a room put back into its old group as well as a
-    /// room of a cast, for the reads that trail it (see [`Household::moved`]).
+    /// room of a cast, or a promoted room to lead itself, for the reads that
+    /// trail it (see [`Household::moved`]).
     fn note_rejoin(&self, room_ip: &str, coordinator_uuid: &str) -> Instant {
         let now = Instant::now();
         self.moves
@@ -1439,7 +1440,7 @@ impl SyncGroupManager {
         if leaving.is_empty() {
             return 0;
         }
-        let rejoins = plan_restore(leaving, &seen.groups, other_cast_rooms);
+        let rejoins = plan_restore(leaving, &seen.coordinators(), other_cast_rooms);
         let futures = rejoins.iter().map(|rejoin| async move {
             match self
                 .sonos
@@ -2530,6 +2531,9 @@ impl SyncGroupManager {
             old_group: promoted_old_group,
         });
 
+        // It leads a group of its own now, which a read of the grouping can
+        // trail (see `Household::coordinators`).
+        self.note_rejoin(&promoted_ip, &promoted_uuid);
         drop(promoted_start);
         hold.promoted();
 
@@ -2815,14 +2819,28 @@ impl Household {
         }
     }
 
+    /// Each room's coordinator, by primary UUID: as `groups` has it, with
+    /// the moves of ours it may trail. A promoted room's move is to lead
+    /// itself, so a read that still shows it in the group it left does not
+    /// pass for one in which someone regrouped it.
+    fn coordinators(&self) -> HashMap<String, String> {
+        let mut coordinator_of = coordinators(&self.groups);
+        for (ip, coordinator_uuid) in &self.moved {
+            if let Some(uuid) = self.uuid_of(ip) {
+                coordinator_of.insert(uuid, coordinator_uuid.clone());
+            }
+        }
+        coordinator_of
+    }
+
     /// Whether `uuid` leads a group whose rooms are all in `rooms`.
     fn leads_only(&self, uuid: &str, rooms: &HashSet<String>) -> bool {
-        let Some(group) = self.groups.iter().find(|g| g.coordinator_uuid == uuid) else {
-            return false;
-        };
-        super::start_volume::rooms(std::slice::from_ref(group))
-            .iter()
-            .all(|room| rooms.contains(&room.uuid))
+        let coordinator_of = self.coordinators();
+        coordinator_of.get(uuid).is_some_and(|c| c == uuid)
+            && coordinator_of
+                .iter()
+                .filter(|(_, c)| *c == uuid)
+                .all(|(room, _)| rooms.contains(room))
     }
 }
 

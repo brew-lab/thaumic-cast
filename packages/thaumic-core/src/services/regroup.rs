@@ -133,6 +133,20 @@ pub(crate) fn group_rooms(groups: &[ZoneGroup]) -> Vec<GroupRooms> {
     out
 }
 
+/// Each room's coordinator in `groups`, by primary UUID.
+pub(crate) fn coordinators(groups: &[ZoneGroup]) -> HashMap<String, String> {
+    group_rooms(groups)
+        .into_iter()
+        .flat_map(|group| {
+            let coordinator = group.coordinator_uuid;
+            group
+                .rooms
+                .into_iter()
+                .map(move |room| (room.uuid, coordinator.clone()))
+        })
+        .collect()
+}
+
 /// The room a chosen UUID names: a room primary, or the primary of the room a
 /// bonded device (satellite, stereo partner) belongs to.
 fn resolve(groups: &[ZoneGroup], view: &[GroupRooms], uuid: &str) -> Option<(usize, RoomRef)> {
@@ -327,8 +341,9 @@ pub(crate) struct Rejoin {
 /// Where each room leaving a cast goes back to.
 ///
 /// `leaving` are the rooms leaving now, each standing alone by the time it
-/// is put back; `staying` are the cast's rooms that keep playing. `groups`
-/// is the household as read when the rooms left. For each leaving room:
+/// is put back; `staying` are the cast's rooms that keep playing.
+/// `coordinator_of` is each room's coordinator as the household stood when
+/// the rooms left (see [`coordinators`]). For each leaving room:
 ///
 /// - If one of its old partners is still in the household and not in the
 ///   cast, it rejoins that partner's group under whoever coordinates it now
@@ -341,19 +356,9 @@ pub(crate) struct Rejoin {
 /// - Otherwise it stays alone.
 pub(crate) fn plan_restore(
     leaving: &[Leaving],
-    groups: &[ZoneGroup],
+    coordinator_of: &HashMap<String, String>,
     staying: &HashSet<String>,
 ) -> Vec<Rejoin> {
-    let coordinator_of: HashMap<String, String> = group_rooms(groups)
-        .into_iter()
-        .flat_map(|group| {
-            let coordinator = group.coordinator_uuid;
-            group
-                .rooms
-                .into_iter()
-                .map(move |room| (room.uuid, coordinator.clone()))
-        })
-        .collect();
     let gone: HashSet<&str> = leaving.iter().map(|room| room.uuid.as_str()).collect();
     let in_cast = |uuid: &str| gone.contains(uuid) || staying.contains(uuid);
     let present = |uuid: &str| coordinator_of.contains_key(uuid);
@@ -747,7 +752,7 @@ mod tests {
         let groups = household(&[&["Kitchen"], &["Patio"], &["Office"]]);
         let plan = plan_restore(
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
-            &groups,
+            &coordinators(&groups),
             &staying(&["Office"]),
         );
         assert_eq!(rejoins(&plan), [("Patio".into(), "Kitchen".into())]);
@@ -760,7 +765,7 @@ mod tests {
         let groups = household(&[&["Kitchen"], &["Patio", "Dining"]]);
         let plan = plan_restore(
             &[leaving("Kitchen", "Kitchen", &["Patio", "Dining"])],
-            &groups,
+            &coordinators(&groups),
             &HashSet::new(),
         );
         assert_eq!(rejoins(&plan), [("Kitchen".into(), "Patio".into())]);
@@ -771,7 +776,7 @@ mod tests {
         let groups = household(&[&["Patio"]]);
         let plan = plan_restore(
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
-            &groups,
+            &coordinators(&groups),
             &HashSet::new(),
         );
         assert!(plan.is_empty());
@@ -782,7 +787,7 @@ mod tests {
         let groups = household(&[&["Office", "Den"], &["Patio"]]);
         let plan = plan_restore(
             &[leaving("Patio", "Den", &["Den"])],
-            &groups,
+            &coordinators(&groups),
             &staying(&["Office", "Den"]),
         );
         assert!(plan.is_empty());
@@ -798,7 +803,7 @@ mod tests {
                 leaving("Kitchen", "Kitchen", &["Patio"]),
                 leaving("Patio", "Kitchen", &["Kitchen"]),
             ],
-            &groups,
+            &coordinators(&groups),
             &HashSet::new(),
         );
         assert_eq!(
@@ -818,7 +823,7 @@ mod tests {
                 leaving("Den", "Office", &["Office", "Hall"]),
                 leaving("Hall", "Office", &["Office", "Den"]),
             ],
-            &groups,
+            &coordinators(&groups),
             &HashSet::new(),
         );
         assert_eq!(rejoins(&plan), [("Hall".into(), "Den".into())]);
@@ -836,7 +841,7 @@ mod tests {
                 leaving("Bathroom", "Bedroom", &["Bedroom"]),
                 leaving("Bedroom", "Living Room", &["Living Room"]),
             ],
-            &groups,
+            &coordinators(&groups),
             &HashSet::new(),
         );
         assert_eq!(
@@ -855,7 +860,7 @@ mod tests {
         let groups = household(&[&["Office", "Kitchen"], &["Patio"]]);
         let plan = plan_restore(
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
-            &groups,
+            &coordinators(&groups),
             &staying(&["Office"]),
         );
         assert!(plan.is_empty());
