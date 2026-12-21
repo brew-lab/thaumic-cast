@@ -43,9 +43,8 @@ phone, one app does all of it, and no computer need be involved or even switched
 2. Open the app, choose a room or several, and press **Cast**. Android asks your permission at every cast, as it
    would for recording the screen; only the sound is sent.
 
-The phone also asks for notifications (Android 13 and later), for Local network (Android 17 and later), without which
-Android keeps the speakers hidden, and for the microphone, because Android files other apps' sound under it. The
-microphone stays off. Some apps refuse to be captured at all, and Android takes their side.
+The phone also asks for Local network (Android 17 and later), without which Android keeps the speakers hidden, and
+for the microphone, because Android files other apps' sound under it. The microphone stays off. Some apps refuse to be captured at all, and Android takes their side.
 
 > [!NOTE]
 > The speakers fetch the audio from your computer, so its firewall has to let them in: see
