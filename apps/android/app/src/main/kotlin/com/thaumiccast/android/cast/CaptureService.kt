@@ -41,12 +41,15 @@ import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.decode
 import com.thaumiccast.android.rooms.encode
 import com.thaumiccast.android.rooms.listOfNames
+import com.thaumiccast.android.rooms.named
 import com.thaumiccast.android.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import org.json.JSONObject
@@ -133,7 +136,7 @@ class CaptureService : Service() {
             // The rooms may have changed while this waited behind a teardown.
             startForeground(
                 NOTIFICATION_ID,
-                notification(castRooms().ifEmpty { rooms }, token),
+                notification(CastState.flow.value.shown.ifEmpty { rooms }, token),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
             )
             if (consent == null) return@start { stop("no room or consent", null) }
@@ -201,14 +204,15 @@ class CaptureService : Service() {
         override fun rooms(now: RoomSet.Rooms, failed: List<ChosenRoom>) {
             main.post {
                 if (gen != steps.generation) return@post
-                CastState.rooms(now.playing, now.joining, now.joinLevels)
+                // By the names the rooms have now, not those the sender started with.
+                val found = Rooms.list.value
+                CastState.rooms(named(now.playing, found), named(now.joining, found), now.joinLevels)
                 if (failed.isNotEmpty()) CastState.note(CastNote.JoinFailed(failed))
                 // The tile casts to what the user asked for, less the rooms that did not join;
                 // once a room plays, Last cast follows it, so it ends as the rooms the cast ended with.
                 RoomChoice.set(this@CaptureService, now.choice)
                 if (now.playing.isNotEmpty()) RoomSetStore.recordLastCast(this@CaptureService, now.choice)
                 trackLevels()
-                updateNotification()
             }
         }
 
@@ -355,14 +359,25 @@ class CaptureService : Service() {
     }
 
     /**
-     * While the cast lives, takes each new room list's word on whether the playing rooms' outputs
-     * are fixed ([trackLevels]): for a room that led a Sonos group, the list knows only once the
-     * room has left the group for the cast, after it began playing.
+     * While the cast lives: names the cast's rooms in the notification and the tile as they change
+     * (the media card and the routing session follow [CastState] themselves); takes each new room
+     * list's names for them ([CastState.renamed]); and takes its word on whether the playing rooms'
+     * outputs are fixed ([trackLevels]): for a room that led a Sonos group, the list knows only
+     * once the room has left the group for the cast, after it began playing.
      */
     private fun watchRooms() {
         roomWatch?.cancel()
         roomWatch = scope.launch {
-            Rooms.list.collect { if (CastState.flow.value.phase == CastPhase.PLAYING) trackLevels() }
+            launch {
+                CastState.flow.map { cast -> cast.shown.map { it.name } }.distinctUntilChanged().collect {
+                    updateNotification()
+                    requestTileUpdate()
+                }
+            }
+            Rooms.list.collect { list ->
+                CastState.renamed(list)
+                if (CastState.flow.value.phase == CastPhase.PLAYING) trackLevels()
+            }
         }
     }
 
@@ -457,11 +472,8 @@ class CaptureService : Service() {
 
     /** Names the cast's rooms now in its notification. */
     private fun updateNotification() {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(castRooms()))
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(CastState.flow.value.shown))
     }
-
-    /** The cast's rooms as the screen has them: those playing, else those it is joining. */
-    private fun castRooms(): List<ChosenRoom> = CastState.flow.value.let { it.rooms.ifEmpty { it.joining } }
 
     /**
      * The cast's ongoing notification: what it does, the [rooms] by name, and a Stop action.

@@ -1,6 +1,8 @@
 package com.thaumiccast.android.cast
 
 import com.thaumiccast.android.rooms.ChosenRoom
+import com.thaumiccast.android.rooms.Room
+import com.thaumiccast.android.rooms.named
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -113,6 +115,9 @@ data class CastState(
     /** A cast is running, starting or playing. */
     val live: Boolean get() = phase != CastPhase.IDLE
 
+    /** The rooms it is shown by, as the screen has them: those playing, else those it is joining. */
+    val shown: List<ChosenRoom> get() = rooms.ifEmpty { joining }
+
     /** Whether the room with player UUID [id] plays the live cast or is joining it. */
     fun has(id: String): Boolean = live && (rooms.any { it.id == id } || joining.any { it.id == id })
 
@@ -159,6 +164,14 @@ data class CastState(
                     joinLevels = joinLevels,
                 )
             }
+        }
+
+        /**
+         * The live cast's rooms take their names from [found] ([named]), so a room renamed in
+         * Sonos is named anew everywhere the cast shows.
+         */
+        internal fun renamed(found: List<Room>) {
+            current.update { if (it.live) it.copy(rooms = named(it.rooms, found), joining = named(it.joining, found)) else it }
         }
 
         /** Shows [note] about the live cast's rooms, or none. Ignored once the cast has ended. */

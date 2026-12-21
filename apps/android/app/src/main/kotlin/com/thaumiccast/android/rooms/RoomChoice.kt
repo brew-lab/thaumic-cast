@@ -98,6 +98,13 @@ fun chosenOf(room: Room): ChosenRoom = ChosenRoom(room.id, room.name, room.ip)
 internal fun refreshed(chosen: List<ChosenRoom>, found: List<ChosenRoom>): List<ChosenRoom> =
     chosen.map { c -> found.firstOrNull { it.id == c.id } ?: c }
 
+/**
+ * [rooms] with the name each has in [found], where it is found. Only the name, unlike
+ * [refreshed]: a live cast plays at the address it started with, which its levels are kept by.
+ */
+internal fun named(rooms: List<ChosenRoom>, found: List<Room>): List<ChosenRoom> =
+    rooms.map { c -> found.firstOrNull { it.id == c.id }?.let { c.copy(name = it.name) } ?: c }
+
 /** [rooms] as kept: a JSON array of `{id, name, ip}`. */
 internal fun encode(rooms: List<ChosenRoom>): String =
     JSONArray(rooms.map { JSONObject().put("id", it.id).put("name", it.name).put("ip", it.ip) }).toString()

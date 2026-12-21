@@ -19,8 +19,11 @@ import com.thaumiccast.android.ui.MainActivity
 class CastTileService : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
-            state = if (CastState.flow.value.live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            subtitle = RoomChoice.get(this@CastTileService).takeIf { it.isNotEmpty() }?.let { CaptureService.namesOf(this@CastTileService, it) }
+            val cast = CastState.flow.value
+            state = if (cast.live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            // A live cast names the rooms it plays in, by their names now (CastState.renamed).
+            val rooms = if (cast.live) cast.shown else RoomChoice.get(this@CastTileService)
+            subtitle = rooms.takeIf { it.isNotEmpty() }?.let { CaptureService.namesOf(this@CastTileService, it) }
             updateTile()
         }
     }
