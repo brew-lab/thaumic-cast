@@ -299,6 +299,10 @@ class Words(private val res: Resources) {
     val onboardingSoundNote: String get() = res.getString(R.string.onboarding_sound_note)
     /** `onboarding_ready_screen`: "Every cast, Android asks whether this app may share the screen. Say yes: only the sound goes to the speakers.". */
     val onboardingReadyScreen: String get() = res.getString(R.string.onboarding_ready_screen)
+    /** `onboarding_nearly_title`: "Nearly ready to cast". */
+    val onboardingNearlyTitle: String get() = res.getString(R.string.onboarding_nearly_title)
+    /** `onboarding_nearly_subtitle`: "Android is still waiting for a yes". */
+    val onboardingNearlySubtitle: String get() = res.getString(R.string.onboarding_nearly_subtitle)
     /** `onboarding_ready_performance`: "Best for music. The speakers play a little behind the phone, which a song will never find out about and a video will.". */
     val onboardingReadyPerformance: String get() = res.getString(R.string.onboarding_ready_performance)
     /** `tile_offer`: "Next time, Quick Settings can start a cast without opening this app.". */
