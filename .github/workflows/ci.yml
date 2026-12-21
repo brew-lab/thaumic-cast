@@ -380,8 +380,9 @@ jobs:
 
   # The Android app: its generated theme and words are current, the debug APK and the unsigned
   # release APK build for arm64 (Gradle runs cargo-ndk for the embedded core; the release one
-  # runs R8, so a missing keep rule fails here), and its unit tests, lint and the native
-  # crate's Clippy for Android pass.
+  # runs R8, so a missing keep rule fails here), its unit tests, lint and the native crate's
+  # Clippy for Android pass, and the Baseline Profile module compiles (its generator and
+  # benchmark need a phone, so they never run here).
   android:
     name: Android
     needs: changes
@@ -453,7 +454,9 @@ jobs:
 
       - name: Build the debug and release APKs, run the unit tests and lint
         working-directory: apps/android
-        run: ./gradlew --max-workers=4 assembleDebug assembleRelease testDebugUnitTest lint
+        run: >-
+          ./gradlew --max-workers=4 assembleDebug assembleRelease testDebugUnitTest lint
+          :baselineprofile:compileNonMinifiedReleaseKotlin
 
       - name: Run Clippy for Android
         run: >-

@@ -4,6 +4,8 @@ import org.gradle.process.ExecOperations
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    // Packages the Baseline Profile :baselineprofile records on a phone.
+    id("androidx.baselineprofile")
 }
 
 // The ABIs core is built for, and so the only ones the APK carries. Phones are arm64-v8a;
@@ -75,6 +77,16 @@ android {
             isProfileable = true
             matchingFallbacks += "release"
         }
+        // The Baseline Profile plugin's own build types, which it fills in (no R8 for the one it
+        // records from; R8 for the one the startup benchmark measures). Declared only to give
+        // them their own application id: the connected test uninstalls the app it installed, so
+        // under the plain id (or .benchmark) it would take that app and its rooms and sets with it.
+        listOf("nonMinifiedRelease", "benchmarkRelease").forEach {
+            create(it) {
+                initWith(getByName("release"))
+                applicationIdSuffix = ".profile"
+            }
+        }
     }
 
     sourceSets {
@@ -87,6 +99,9 @@ android {
         named("benchmark") {
             kotlin.srcDir("src/probe/kotlin")
             manifest.srcFile("src/probe/AndroidManifest.xml")
+            // The generated Baseline Profile, which the plugin gives release (and its own build
+            // types) only, so traces measure the app as shipped.
+            baselineProfiles.srcDir("src/release/generated/baselineProfiles")
         }
     }
 
@@ -138,6 +153,10 @@ dependencies {
     // never in a release.
     debugImplementation("androidx.metrics:metrics-performance:1.0.0")
     "benchmarkImplementation"("androidx.metrics:metrics-performance:1.0.0")
+
+    // The Baseline Profile, recorded on a connected phone, never in a build or CI: how to run it
+    // and what to commit is in baselineprofile/build.gradle.kts.
+    baselineProfile(project(":baselineprofile"))
 
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is a stub in local unit tests; this is the real one.

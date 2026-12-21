@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -177,7 +178,7 @@ fun RoomPicker(
         PresentColumn(DsSpace.s1) {
             Presences(pickerItems(rooms, empty, sets, saving), ::pickerKey, ROOM_ROWS) { item ->
                 when (item) {
-                    is PickerItem.Wait -> DsEmptyState(item.wait.body, kind = item.wait.kind, stacked = stacked)
+                    is PickerItem.Wait -> DsEmptyState(item.wait.body, Modifier.testTag(ROOMS_WAIT_TAG), kind = item.wait.kind, stacked = stacked)
                     is PickerItem.Set -> SetRow(item.view, enabled) { sets?.onSet?.invoke(item.view) }
                     PickerItem.Divider -> Box(Modifier.padding(vertical = DsSpace.s1)) { DsDivider() }
                     is PickerItem.Row -> PickRow(item.room, item.room.id in chosen, limit, enabled) { onToggle(item.room) }
@@ -220,6 +221,7 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean
     val rowMin = if (hasSub) DsSize.controlMd + DsSpace.s3 else DsSize.controlMd
     Row(
         Modifier
+            .testTag(ROOM_TAG)
             .fillMaxWidth()
             .heightIn(min = rowMin)
             .controlSurface(state, DsShape.radiusControl, DsShape.shapeBevel, { mixOklch(c.onSurface, state.layer, Color.Transparent) }, c.surface, c.focus)
@@ -287,6 +289,12 @@ private fun PickRow(room: Room, selected: Boolean, limit: Int?, enabled: Boolean
         }
     }
 }
+
+/** A room's row's test tag: the Baseline Profile journey waits for the rooms by it. */
+internal const val ROOM_TAG = "room"
+
+/** The test tag of the EmptyState in the rows' place ("Looking for rooms…"), which the journey waits on too. */
+internal const val ROOMS_WAIT_TAG = "rooms-wait"
 
 /** What a room's start level shows and says (packages/ui StartLevel `startShown`/`startWords`). */
 private class StartWords(val text: String, val spoken: String, val sub: String?)

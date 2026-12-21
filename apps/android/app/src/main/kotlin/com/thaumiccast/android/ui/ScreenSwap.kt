@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.ui.theme.LocalDsColors
@@ -68,6 +70,9 @@ internal fun settingsShown(p: Float): Float = window(p, SWAP_THROUGH, 1f)
  * [arrived], come to rest, so a back gesture given up, which shows the main screen for a moment,
  * says nothing, and Settings, which stayed, says nothing again. The one covered at rest holds
  * its ambient loops ([LocalCovered]).
+ *
+ * The few test tags below it are resource ids to UI Automator, which the Baseline Profile
+ * journey (the :baselineprofile module) finds its way by.
  */
 @Composable
 internal fun ScreenSwap(
@@ -78,7 +83,7 @@ internal fun ScreenSwap(
     arrived: Boolean,
 ) {
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    Box(Modifier.fillMaxSize().background(LocalDsColors.current.ground)) {
+    Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }.background(LocalDsColors.current.ground)) {
         Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, main)
         settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, it) }
     }

@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -143,7 +144,7 @@ fun Page(
                         heading?.invoke(Modifier.weight(1f).then(titleFocus)) ?: Heading(title, DsType.text6, Modifier.weight(1f).then(titleFocus))
                         onSettings?.let {
                             val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
-                            DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus, kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                            DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus.testTag(SETTINGS_TAG), kind = IconButtonKind.TONAL, header = true, ringGap = ground)
                         }
                     }
                     content()
@@ -180,6 +181,9 @@ fun Page(
         }
     }
 }
+
+/** The Settings button's test tag, which the Baseline Profile journey opens Settings by. */
+internal const val SETTINGS_TAG = "settings"
 
 private const val SCROLL = "scroll"
 private const val BAR = "bar"
