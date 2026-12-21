@@ -50,6 +50,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # A cold Gradle home fetches a few hundred artifacts, and now and then Maven Central and
+      # the plugin portal answer 404 for ones that exist; Gradle cannot tell that from a missing
+      # artifact, so it does not retry and the build fails before anything compiles (#389).
+      # Caching the Gradle home, as the Android job does, leaves next to nothing to fetch. It
+      # holds no app outputs, and the compile below reruns every task under the tracer anyway.
+      - name: Setup Gradle
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
