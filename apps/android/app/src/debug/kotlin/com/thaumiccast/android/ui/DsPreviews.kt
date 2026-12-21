@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsMotion
 import com.thaumiccast.android.ui.theme.DsSpace
@@ -211,13 +214,31 @@ private fun NoticeLineStates() = Surface {
     )
 }
 
+@Composable
+private fun Toasts() = Surface {
+    Caption("The action fits beside the words")
+    DsToast("Kitchen left this cast", none, action = NoticeAction("Undo", none))
+    Caption("It does not: it starts the next line, flush with the words")
+    DsToast("Kids' Bedroom and Living Room left this cast", none, action = NoticeAction("Undo", none))
+    DsToast("Next time, Quick Settings can start a cast without opening this app.", none, action = NoticeAction("Add the tile", none))
+    Caption("No action")
+    DsToast("Kitchen left this cast", none)
+    DsToast("Cast to Bedroom ended. The cast was stopped at the companion's end.", none)
+}
+
 @LightDark
 @Composable
-fun ToastPreview() = Surface {
-    DsToast("Kitchen left this cast", none, action = NoticeAction("Undo", none))
-    DsToast("Living Room left this cast, and Office carries on without it", none, action = NoticeAction("Undo", none))
-    DsToast("Kitchen left this cast", none)
-}
+fun ToastPreview() = Toasts()
+
+/** A small phone, and font scale 2. */
+@Preview(name = "320dp", widthDp = 320)
+@Preview(name = "font scale 2", widthDp = PHONE, fontScale = 2f)
+@Composable
+fun ToastSizesPreview() = Toasts()
+
+@Preview(name = "rtl", widthDp = PHONE)
+@Composable
+fun ToastRtlPreview() = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { Toasts() }
 
 @LightDark
 @Composable
