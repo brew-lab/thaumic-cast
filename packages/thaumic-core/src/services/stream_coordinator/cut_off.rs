@@ -24,12 +24,12 @@
 //! - **Still playing this stream:** it plays out what it holds. It is
 //!   released once it fetches again, or after [`DRAIN_MAX`]. A fetch that
 //!   closes part way in turn is watched as the first was.
-//! - **Playing a later segment of this stream, at the companion's
-//!   address:** with the network down it moved on to the segment queued
-//!   next, which it could not fetch, and has had none of it since: it holds
-//!   nothing, and would sit silent until it fetches again by itself (4 s in
-//!   one test). It is told to play the segment whose fetch closed, which
-//!   starts it from the live edge as a Play does below.
+//! - **Playing another segment of this stream than the one it last fetched,
+//!   at the companion's address:** with the network down it moved on to the
+//!   segment queued next, which it could not fetch: it holds nothing, and
+//!   would sit silent until it fetches again by itself (4 s in one test). It
+//!   is told to play the segment it last fetched, which starts it from the
+//!   live edge as a Play does below.
 //! - **Playing or paused otherwise:** someone saw to it already; released.
 //! - **Stopped on this stream's URL, at the companion's address now:** it
 //!   starved, and is told to Play. It fetches the same URL again, which
@@ -117,8 +117,8 @@ pub(super) struct CutOffs(Mutex<HashMap<HandoffKey, CutOff>>);
 /// One speaker watched after its fetch closed part way.
 #[derive(Default)]
 struct CutOff {
-    /// The URL segment whose fetch closed.
-    url_segment: u32,
+    /// The URL segment it last fetched, or was told to Play on.
+    last_fetched: u32,
     /// Whether its transport state is held: once it was taken for cut off.
     held: bool,
     /// Whether GENA reported any state for it before it was held, which
@@ -126,31 +126,10 @@ struct CutOff {
     reported: bool,
     /// Whether it is told to Play and has not been cut off again since.
     played: bool,
-    /// The URL segment it was told to play, after it moved on by itself to
-    /// one it never fetched (see [`Answer::MovedOn`]); `None` after a Play.
-    told: Option<u32>,
     /// Whether it needs nothing more: GENA reported it PAUSED, or PLAYING
-    /// other than on a segment it moved on to (see [`CutOff::moved_on`]),
-    /// since the watch began or the last Play was sent, or, before any
-    /// Play, it fetched the stream again.
+    /// on the segment it last fetched, since the watch began or the last
+    /// Play was sent, or, before any Play, it fetched the stream again.
     settled: bool,
-}
-
-impl CutOff {
-    /// Whether a speaker on URL segment `url_segment` of the stream (`None`
-    /// for anything else) is still on a segment it moved on to by itself:
-    /// before any Play, one other than the segment whose fetch closed, as a
-    /// fetch since would have settled it; once told to play a segment, any
-    /// other, as it has not played it yet. After a Play, it is not.
-    fn moved_on(&self, url_segment: Option<u32>) -> bool {
-        let Some(url_segment) = url_segment else {
-            return false;
-        };
-        match self.told {
-            Some(told) => url_segment != told,
-            None => !self.played && url_segment != self.url_segment,
-        }
-    }
 }
 
 impl CutOffs {
@@ -184,11 +163,7 @@ enum Answer {
     Draining { playing: bool },
     /// Stopped on this URL segment of the stream, at the companion's address.
     Starved(u32),
-    /// Playing, or moving to, another URL segment of the stream than the
-    /// one whose fetch closed, at the companion's address, with no fetch
-    /// since: it moved on to the segment queued next while cut off, holds
-    /// none of it, and plays nothing. Once told to play a segment, still on
-    /// another (see [`CutOff::moved_on`]).
+    /// Playing, or moving to, a URL segment it never fetched, at the companion's address.
     MovedOn,
     /// Stopped on this stream at an address the companion does not have.
     Stale,
@@ -232,8 +207,8 @@ fn host_of(authority: &str) -> &str {
 impl StreamCoordinator {
     /// Starts watching `key`'s speaker after its fetch of URL segment
     /// `url_segment` closed part way, if it leads a live cast (see the module
-    /// docs). One watched already is watched on, from this close: if not
-    /// told to Play, a fetch since settled it, and that closed part way too.
+    /// docs). One watched already and not told to Play, whose fetch since
+    /// settled it, is watched on: that fetch closed part way too.
     pub(super) fn watch_cut_off(self: &Arc<Self>, key: HandoffKey, url_segment: u32) {
         if !self.leads_cast(&key) {
             return;
@@ -241,7 +216,7 @@ impl StreamCoordinator {
         {
             let mut cut_offs = self.cut_offs.0.lock();
             if let Some(cut_off) = cut_offs.get_mut(&key) {
-                cut_off.url_segment = url_segment;
+                cut_off.last_fetched = url_segment;
                 if !cut_off.played {
                     cut_off.settled = false;
                 }
@@ -250,7 +225,7 @@ impl StreamCoordinator {
             cut_offs.insert(
                 key.clone(),
                 CutOff {
-                    url_segment,
+                    last_fetched: url_segment,
                     ..CutOff::default()
                 },
             );
@@ -273,18 +248,22 @@ impl StreamCoordinator {
                 cut_off.reported |= !cut_off.held;
                 cut_off.settled |= match state {
                     TransportState::Paused => true,
-                    TransportState::Playing => !cut_off.moved_on(url_segment),
+                    TransportState::Playing => {
+                        url_segment.map_or(true, |s| s == cut_off.last_fetched)
+                    }
                     TransportState::Stopped | TransportState::Transitioning => false,
                 };
             }
         }
     }
 
-    /// Notes that `key`'s speaker fetched its stream again: one watched and
-    /// not yet told to Play needs nothing more. After a Play the fetch is
-    /// the Play's, and GENA's PLAYING is waited for.
-    pub(super) fn note_cut_off_fetch(&self, key: &HandoffKey) {
+    /// Notes that `key`'s speaker fetched URL segment `url_segment` of its
+    /// stream again: one watched and not yet told to Play needs nothing
+    /// more. After a Play the fetch is the Play's, and GENA's PLAYING is
+    /// waited for.
+    pub(super) fn note_cut_off_fetch(&self, key: &HandoffKey, url_segment: u32) {
         if let Some(cut_off) = self.cut_offs.0.lock().get_mut(key) {
+            cut_off.last_fetched = url_segment;
             cut_off.settled |= !cut_off.played;
         }
     }
@@ -310,14 +289,13 @@ impl StreamCoordinator {
                 .map_or(true, |cut_off| cut_off.settled)
     }
 
-    /// Whether `key`'s speaker, on URL segment `url_segment` of its stream,
-    /// moved on by itself (see [`CutOff::moved_on`]).
+    /// Whether `key`'s speaker, on URL segment `url_segment`, is on one other than it last fetched.
     fn cut_off_moved_on(&self, key: &HandoffKey, url_segment: u32) -> bool {
         self.cut_offs
             .0
             .lock()
             .get(key)
-            .is_some_and(|cut_off| cut_off.moved_on(Some(url_segment)))
+            .is_some_and(|cut_off| cut_off.last_fetched != url_segment)
     }
 
     /// Changes `key`'s watch with `change`.
@@ -472,10 +450,7 @@ impl StreamCoordinator {
                 None if plays > 0 => {
                     plays = 0;
                     deadline = now + CUT_OFF_MAX;
-                    self.update_cut_off(key, |cut_off| {
-                        cut_off.played = false;
-                        cut_off.told = None;
-                    });
+                    self.update_cut_off(key, |cut_off| cut_off.played = false);
                     log::info!(
                         "[Stream] Cut off again: stream={} speaker={}",
                         key.stream_id,
@@ -515,11 +490,7 @@ impl StreamCoordinator {
                     Answer::Stale
                 }
             }
-            // TRANSITIONING counts too: one cut off cannot fetch the segment
-            // it moved on to, and may try for as long as it is. One that is
-            // fetching it now, by itself, could still be told to play the
-            // segment whose fetch closed as that fetch comes in; the window
-            // is a request's length, and the play then starts it afresh.
+            // TRANSITIONING too: cut off, it may try to fetch the new segment for as long as it is.
             (TransportState::Playing | TransportState::Transitioning, Some((uri, url_segment)))
                 if self.cut_off_moved_on(key, url_segment) && self.at_our_address(ip, uri) =>
             {
@@ -568,11 +539,15 @@ impl StreamCoordinator {
     /// Tells `key`'s speaker to play again, for the `attempt`th time, as
     /// its `answer` calls for: stopped on a URL segment of its cast
     /// ([`Answer::Starved`]), with a Play; moved on to one it never fetched
-    /// ([`Answer::MovedOn`]), with a play of the segment whose fetch closed.
+    /// ([`Answer::MovedOn`]), with a play of the segment it last fetched.
     /// Whether it needs nothing more: GENA reports it playing or paused, or
     /// the cast on it ends, within [`RESTART_PLAY_TIMEOUT`].
     async fn play_cut_off(&self, key: &HandoffKey, answer: Answer, attempt: u32) -> bool {
-        let (sent, sending) = {
+        let (stopped_on, sending) = match answer {
+            Answer::Starved(url_segment) => (Some(url_segment), "sending Play"),
+            _ => (None, "playing the segment it last fetched"),
+        };
+        let sent = {
             let _start = self
                 .sessions
                 .lock_speaker_start(&key.stream_id, &key.speaker_ip)
@@ -581,23 +556,22 @@ impl StreamCoordinator {
             if self.cut_off_settled(key) {
                 return true;
             }
-            let (url_segment, sending) = {
+            let (Some(stream), Some(session)) = (
+                self.get_stream(&key.stream_id),
+                self.sessions.get(&key.stream_id, &key.speaker_ip),
+            ) else {
+                return true;
+            };
+            let url_segment = {
                 let mut cut_offs = self.cut_offs.0.lock();
                 let Some(cut_off) = cut_offs.get_mut(key) else {
                     return true;
                 };
                 cut_off.played = true;
                 cut_off.settled = false;
-                let (url_segment, told, sending) = match answer {
-                    Answer::Starved(url_segment) => (url_segment, None, "sending Play"),
-                    _ => (
-                        cut_off.url_segment,
-                        Some(cut_off.url_segment),
-                        "playing the segment whose fetch closed",
-                    ),
-                };
-                cut_off.told = told;
-                (url_segment, sending)
+                // A Play fetches the segment it stopped on.
+                cut_off.last_fetched = stopped_on.unwrap_or(cut_off.last_fetched);
+                cut_off.last_fetched
             };
             log::info!(
                 "[Stream] Cut-off resume: stream={} speaker={} url_segment={} attempt={}, {}",
@@ -607,17 +581,10 @@ impl StreamCoordinator {
                 attempt,
                 sending
             );
-            let sent = match answer {
-                Answer::Starved(_) => self.sonos.play(&key.speaker_ip).await,
-                _ => {
-                    // `None`: the cast on it ended meanwhile.
-                    let Some(sent) = self.play_segment(key, url_segment).await else {
-                        return true;
-                    };
-                    sent
-                }
-            };
-            (sent, sending)
+            match stopped_on {
+                Some(_) => self.sonos.play(&key.speaker_ip).await,
+                None => self.play_segment(key, &stream, &session, url_segment).await,
+            }
         };
         if let Err(e) = sent {
             log::warn!(

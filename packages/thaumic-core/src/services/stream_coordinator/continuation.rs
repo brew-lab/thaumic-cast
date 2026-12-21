@@ -70,6 +70,7 @@ use crate::sonos::traits::NextItem;
 use crate::sonos::types::TransportState;
 use crate::stream::{
     parse_stream_uri, PcmContinuation, PcmSegmentDidl, PlayoutChain, PlayoutEvent, PlayoutEvents,
+    StreamState,
 };
 
 /// How long a STOPPED on the segment that ended must last before it is
@@ -363,11 +364,10 @@ impl StreamCoordinator {
             stream_id: chain.stream_id().to_string(),
             speaker_ip: chain.speaker_ip().to_string(),
         };
-        if matches!(
-            event,
-            PlayoutEvent::Continued { .. } | PlayoutEvent::Started { .. }
-        ) {
-            self.note_cut_off_fetch(&key);
+        if let PlayoutEvent::Continued { url_segment, .. } | PlayoutEvent::Started { url_segment } =
+            event
+        {
+            self.note_cut_off_fetch(&key, url_segment);
         }
         match event {
             PlayoutEvent::HandoffNear { seg, url_segment } => {
@@ -1480,9 +1480,7 @@ impl StreamCoordinator {
             ended_at.map_or(0, |t| t.elapsed().as_millis()),
             rejoin
         );
-        let Some(result) = self.play_segment(key, next).await else {
-            return;
-        };
+        let result = self.play_segment(key, &stream, &session, next).await;
         let now = Instant::now();
         let mut handoffs = self.continuations.handoffs.lock();
         let Some(handoff) = handoffs.get_mut(key).filter(|h| h.generation == generation) else {
@@ -1509,21 +1507,18 @@ impl StreamCoordinator {
         }
     }
 
-    /// Tells `key`'s speaker to play URL segment `url_segment` of its cast
-    /// (`SetAVTransportURI` and `Play`). Its followers stay joined to it.
-    /// `None`, with nothing sent, when the cast on it has ended.
+    /// Tells `key`'s speaker to play URL segment `url_segment`; its followers stay joined.
     pub(super) async fn play_segment(
         &self,
         key: &HandoffKey,
+        stream: &StreamState,
+        session: &PlaybackSession,
         url_segment: u32,
-    ) -> Option<SoapResult<()>> {
-        let stream = self.get_stream(&key.stream_id)?;
-        let session = self.sessions.get(&key.stream_id, &key.speaker_ip)?;
+    ) -> SoapResult<()> {
         let url = format!("{}/{}", session.stream_url, url_segment);
         let metadata = stream.metadata.read().clone();
         let artwork_url = self.network.url_builder().artwork_url();
-        let sent = self
-            .sonos
+        self.sonos
             .play_uri(
                 &key.speaker_ip,
                 &url,
@@ -1532,8 +1527,7 @@ impl StreamCoordinator {
                 Some(&metadata),
                 &artwork_url,
             )
-            .await;
-        Some(sent)
+            .await
     }
 
     /// Ends the cast on a speaker that would not play the next segment.
@@ -3051,51 +3045,56 @@ mod tests {
         /// closes, it moves on to the queued segment, which it cannot fetch
         /// while cut off, and comes back PLAYING on it with nothing queued
         /// and no connection open. It holds nothing to play, so it is told
-        /// at once to play the segment whose fetch closed, which starts it
-        /// from the live edge, whether GENA or its answer says so first. It
-        /// is released when GENA says PLAYING.
-        #[tokio::test(start_paused = true)]
-        async fn a_leader_back_playing_a_segment_it_never_fetched_is_played_again() {
-            for gena_first in [true, false] {
-                let rig = cut_rig(true);
-                close_mid(&rig, true).await;
-                sleep_ms(26_000).await;
-                assert!(rig.state.is_transport_held(COORDINATOR), "{gena_first}");
-                rig.sonos.stopped_on(&rig.uri(1));
-                *rig.sonos.transport.lock() = Some(TransportState::Playing);
-                let gena = || {
-                    rig.gena_next(
-                        COORDINATOR,
-                        TransportState::Playing,
-                        Some(&rig.uri(1)),
-                        Some(""),
-                    );
-                };
-                if gena_first {
-                    gena();
-                }
-                rig.sonos.set_cut(false);
-                sleep_ms(1_500).await;
-                if !gena_first {
-                    gena();
-                }
-                assert_eq!(
-                    rig.sonos.played(),
-                    [(COORDINATOR.to_string(), rig.base(0))],
-                    "{gena_first}"
+        /// at once to play the segment it last fetched, which starts it from
+        /// the live edge, whether GENA or its answer says so first. It is
+        /// released when GENA says PLAYING on that segment.
+        async fn moved_on_leader_is_played_again(gena_first: bool) {
+            let rig = cut_rig(true);
+            close_mid(&rig, true).await;
+            sleep_ms(26_000).await;
+            assert!(rig.state.is_transport_held(COORDINATOR));
+            rig.sonos.stopped_on(&rig.uri(1));
+            *rig.sonos.transport.lock() = Some(TransportState::Playing);
+            let gena = || {
+                rig.gena_next(
+                    COORDINATOR,
+                    TransportState::Playing,
+                    Some(&rig.uri(1)),
+                    Some(""),
                 );
-                assert_eq!(plays(&rig), 0, "{gena_first}");
-                assert!(rig.state.is_transport_held(COORDINATOR), "{gena_first}");
-
-                rig.sonos.stopped_on(&rig.uri(0));
-                *rig.sonos.transport.lock() = Some(TransportState::Playing);
-                rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
-                sleep_ms(600).await;
-                assert!(!rig.state.is_transport_held(COORDINATOR), "{gena_first}");
-                sleep_ms(200_000).await;
-                assert_eq!(rig.sonos.played().len(), 1, "{gena_first}");
-                assert!(rig.stop_reasons().is_empty(), "{gena_first}");
+            };
+            if gena_first {
+                gena();
             }
+            rig.sonos.set_cut(false);
+            sleep_ms(1_500).await;
+            if !gena_first {
+                gena();
+            }
+            assert_eq!(rig.sonos.played(), [(COORDINATOR.to_string(), rig.base(0))]);
+            assert_eq!(plays(&rig), 0);
+            assert!(rig.state.is_transport_held(COORDINATOR));
+
+            rig.sonos.stopped_on(&rig.uri(0));
+            *rig.sonos.transport.lock() = Some(TransportState::Playing);
+            rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
+            sleep_ms(600).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            sleep_ms(200_000).await;
+            assert_eq!(rig.sonos.played().len(), 1);
+            assert!(rig.stop_reasons().is_empty());
+        }
+
+        /// GENA's PLAYING on the segment it moved on to comes before its answer.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_back_on_a_segment_it_never_fetched_is_played_again_gena_first() {
+            moved_on_leader_is_played_again(true).await;
+        }
+
+        /// Its answer comes before GENA's PLAYING on the segment it moved on to.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_back_on_a_segment_it_never_fetched_is_played_again_answer_first() {
+            moved_on_leader_is_played_again(false).await;
         }
 
         /// A leader that moved on to the queued segment and stopped on it is
@@ -3163,7 +3162,7 @@ mod tests {
             sleep_ms(2_500).await;
             rig.sonos.stopped_on(&rig.uri(1));
             *rig.sonos.transport.lock() = Some(TransportState::Playing);
-            rig.coordinator.note_cut_off_fetch(&key(&rig));
+            rig.coordinator.note_cut_off_fetch(&key(&rig), 1);
             rig.sonos.set_cut(false);
             sleep_ms(1_500).await;
             assert!(!rig.state.is_transport_held(COORDINATOR));
@@ -3183,7 +3182,7 @@ mod tests {
                 sleep_ms(500).await;
                 assert!(rig.state.is_transport_held(COORDINATOR), "{fetches}");
                 if fetches {
-                    rig.coordinator.note_cut_off_fetch(&key(&rig));
+                    rig.coordinator.note_cut_off_fetch(&key(&rig), 0);
                     sleep_ms(1_000).await;
                 } else {
                     sleep_ms(15_000).await;
@@ -3295,7 +3294,7 @@ mod tests {
             close_mid(&rig, true).await;
             sleep_ms(2_500).await;
             assert!(rig.state.is_transport_held(COORDINATOR));
-            rig.coordinator.note_cut_off_fetch(&key(&rig));
+            rig.coordinator.note_cut_off_fetch(&key(&rig), 1);
             sleep_ms(50).await;
             rig.coordinator.watch_cut_off(key(&rig), 1);
 
