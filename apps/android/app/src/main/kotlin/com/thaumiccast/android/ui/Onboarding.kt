@@ -42,7 +42,7 @@ interface OnboardingActions {
     /** Asks Android for the Local network permission, or opens App info if it will not ask. */
     fun allowNetwork()
 
-    /** Asks Android for the microphone, with notifications the first time; an answer starts no cast. */
+    /** Asks Android for the microphone; an answer starts no cast. */
     fun allowSound()
 
     /** Ends the tour, finished or skipped, for the main screen. */
