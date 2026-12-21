@@ -67,6 +67,15 @@ pub(crate) fn is_upnp_refusal(status: StatusCode, server: Option<&str>, body: &s
 pub type SoapResult<T> = Result<T, SoapError>;
 
 impl SoapError {
+    /// The UPnP fault code this error carries, if it is a fault with one.
+    #[must_use]
+    pub fn fault_code(&self) -> Option<u16> {
+        match self {
+            SoapError::Fault { code, .. } => *code,
+            _ => None,
+        }
+    }
+
     /// Returns true if this error is transient and the operation should be retried.
     ///
     /// Transient Sonos SOAP fault codes:
