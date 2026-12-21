@@ -117,6 +117,7 @@
     <string name="casting_phone_audio">Casting phone audio</string>
     <string name="tile_label">Cast phone audio</string>
     <string name="notification_channel_cast">Casting</string>
+    <string name="notification_channel_room_left">Rooms that leave a cast</string>
     <string name="rooms_looking">Looking for rooms on this Wi-Fi…</string>
     <string name="local_network_needed">Android keeps the speakers hidden until this app has the Local network permission.</string>
     <string name="local_network_allow">Allow</string>

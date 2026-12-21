@@ -2,6 +2,7 @@
   "casting_phone_audio": "Casting phone audio",
   "tile_label": "Cast phone audio",
   "notification_channel_cast": "Casting",
+  "notification_channel_room_left": "Rooms that leave a cast",
   "rooms_looking": "Looking for rooms on this Wi-Fi…",
   "local_network_needed": "Android keeps the speakers hidden until this app has the Local network permission.",
   "local_network_allow": "Allow",

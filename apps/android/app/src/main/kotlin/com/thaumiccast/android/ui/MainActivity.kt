@@ -1,7 +1,9 @@
 package com.thaumiccast.android.ui
 
+import android.app.PendingIntent
 import android.app.StatusBarManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -38,6 +40,7 @@ import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastTileService
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
+import com.thaumiccast.android.cast.RoomLeftNotice
 import com.thaumiccast.android.core.AddedSpeakers
 import com.thaumiccast.android.core.Connection
 import com.thaumiccast.android.core.ConnectionProblem
@@ -514,12 +517,18 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_MAIN) settingsOpen = false
     }
 
+    override fun onStart() {
+        super.onStart()
+        RoomLeftNotice.screen(this, shown = true)
+    }
+
     override fun onResume() {
         super.onResume()
         checkAsks()
     }
 
     override fun onStop() {
+        RoomLeftNotice.screen(this, shown = false)
         if (holdsCore) {
             holdsCore = false
             CoreHost.screenHidden(SCREEN)
@@ -688,3 +697,10 @@ private suspend fun awaitIdle() = suspendCancellableCoroutine { done ->
     queue.addIdleHandler(idle)
     done.invokeOnCancellation { queue.removeIdleHandler(idle) }
 }
+
+/**
+ * Opens the main screen, as tapping the cast's notification, its media card or the notice that
+ * a room left does.
+ */
+internal fun openMainScreen(context: Context): PendingIntent =
+    PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)

@@ -32,7 +32,7 @@ import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
-import com.thaumiccast.android.cast.LeftReason
+import com.thaumiccast.android.cast.leftText
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.Room
@@ -487,20 +487,6 @@ private fun noteLead(note: CastNote, words: Words, locale: Locale): String = whe
     is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
     is CastNote.Left -> words.roomLeftCast(name = note.room.name)
     is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
-}
-
-/**
- * Why a room left, under the lead that names it: the extension's `speaker_removed_<reason>` less
- * the room's name and "The cast carries on without it", which the lead already says. Null for
- * [LeftReason.OTHER], whose extension words name the extension.
- */
-private fun leftText(reason: LeftReason, words: Words): String? = when (reason) {
-    LeftReason.SOURCE_CHANGED -> words.roomLeftSourceChanged
-    LeftReason.SPEAKER_STOPPED -> words.roomLeftSpeakerStopped
-    LeftReason.TAKEN_OVER -> words.roomLeftSpeakerTakenOver
-    LeftReason.CONTINUATION_FAILED -> words.roomLeftContinuationFailed
-    LeftReason.LOST -> words.roomLeftSpeakerLost
-    LeftReason.OTHER -> null
 }
 
 /**

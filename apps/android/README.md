@@ -19,8 +19,10 @@ itself, over JNI, and the speakers fetch the stream from the phone.
 - **Several rooms:** one cast, one stream: core plays the rooms as one Sonos group of their own.
   A room joins with another `START_PLAYBACK` naming it and leaves with `STOP_PLAYBACK_SPEAKER`;
   each call's own answer says which rooms joined (`cast/RoomSet.kt`). A room that stops playing
-  leaves the cast, which carries on until its last room stops.
-- **System controls:** the cast's one notification is its media card (`cast/CastMediaSession.kt`),
+  leaves the cast, which carries on until its last room stops. With the app out of sight, a quiet
+  notification says a room left (`cast/RoomLeftNotice.kt`), if notifications are allowed: the
+  app never asks for them.
+- **System controls:** the cast's own notification is its media card (`cast/CastMediaSession.kt`),
   naming the rooms, with Stop. The volume keys and the volume panel move the cast's level, 2 a
   press, once core has reported it: the room's own Sonos level, or with several rooms the mean of
   theirs, set as one Sonos group. A level change from any of them unmutes, as the screen's line

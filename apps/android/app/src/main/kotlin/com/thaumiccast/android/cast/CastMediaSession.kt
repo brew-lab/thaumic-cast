@@ -1,8 +1,6 @@
 package com.thaumiccast.android.cast
 
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
@@ -18,7 +16,7 @@ import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.routes.RoomScan
 import com.thaumiccast.android.routes.SessionId
-import com.thaumiccast.android.ui.MainActivity
+import com.thaumiccast.android.ui.openMainScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,14 +87,7 @@ internal class CastMediaSession(private val context: Context, private val stop: 
             },
             main,
         )
-        session.setSessionActivity(
-            PendingIntent.getActivity(
-                context,
-                0,
-                Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
+        session.setSessionActivity(openMainScreen(context))
         session.setPlaybackState(state(PlaybackState.STATE_PLAYING))
         show(CastState.flow.value, CastVolume.flow.value, SessionId.flow.value)
         session.isActive = true
