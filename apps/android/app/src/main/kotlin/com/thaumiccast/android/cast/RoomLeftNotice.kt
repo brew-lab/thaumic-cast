@@ -16,6 +16,9 @@ import com.thaumiccast.android.ui.openMainScreen
  */
 internal fun notifiesLeft(screenShown: Boolean, allowed: Boolean): Boolean = allowed && !screenShown
 
+/** The count of started main screens after one starts ([shown]) or stops, never below none. */
+internal fun shownAfter(count: Int, shown: Boolean): Int = if (shown) count + 1 else maxOf(0, count - 1)
+
 /**
  * Why a room left, under the lead that names it: the extension's `speaker_removed_<reason>` less
  * the room's name and "The cast carries on without it", which the lead already says. Null for
@@ -40,19 +43,23 @@ internal object RoomLeftNotice {
     private const val CHANNEL_ID = "room_left"
     private const val NOTIFICATION_ID = 2
 
-    /** Whether the main screen is in sight, from its start to its stop. Main thread only. */
-    private var screenShown = false
+    /**
+     * How many main screens are started: counted, not one flag, as a launch over another activity
+     * can stack two, and going back starts the lower one before the upper one stops. Main thread
+     * only.
+     */
+    private var screensShown = 0
 
-    /** The main screen came into sight ([shown]) or went: in sight, it clears the notification. */
+    /** A main screen came into sight ([shown]) or went: in sight, it clears the notification. */
     fun screen(context: Context, shown: Boolean) {
-        screenShown = shown
+        screensShown = shownAfter(screensShown, shown)
         if (shown) context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 
     /** Posts that [room] left the cast, for [reason], if [notifiesLeft] says to. */
     fun post(context: Context, room: ChosenRoom, reason: LeftReason) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!notifiesLeft(screenShown, manager.areNotificationsEnabled())) return
+        if (!notifiesLeft(screensShown > 0, manager.areNotificationsEnabled())) return
         val words = Words(context.resources)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, words.notificationChannelRoomLeft, NotificationManager.IMPORTANCE_LOW),
