@@ -1,5 +1,53 @@
 # @thaumic-cast/extension
 
+## 0.14.0
+
+### Minor Changes
+
+- [#351](https://github.com/brew-lab/thaumic-cast/pull/351) [`ded2721`](https://github.com/brew-lab/thaumic-cast/commit/ded2721bc4e1276f5191f50e4be27ab675ddc6fb) Thanks [@skezo](https://github.com/skezo)! - feat(core): a room added to a cast in the Sonos app becomes part of the cast
+
+  Adding a room to a cast's group in the Sonos app always made it play the cast, but Thaumic Cast did not know about it: the room was not listed, had no volume, and if the room the cast started in then left the group, the whole cast ended. Now the room joins the cast. The extension and the Android app list it with its own volume and can remove it, and it carries the cast on if the other rooms leave. When the cast stops, the rooms stay grouped as you left them in the Sonos app.
+
+### Patch Changes
+
+- [#304](https://github.com/brew-lab/thaumic-cast/pull/304) [`3eaa09d`](https://github.com/brew-lab/thaumic-cast/commit/3eaa09da7f5a13f87b44ad20a94aaadef377861a) Thanks [@skezo](https://github.com/skezo)! - Cover art and site icons that load very quickly, such as a cached cover when a cast starts, now show instead of staying
+  on the placeholder. A picture that failed is tried again when it comes back.
+
+- [#399](https://github.com/brew-lab/thaumic-cast/pull/399) [`2618883`](https://github.com/brew-lab/thaumic-cast/commit/2618883794c78e95754985f4b444e08440eb60fb) Thanks [@skezo](https://github.com/skezo)! - feat(ui): every Clacks on screen walks in step
+
+  When two or more Clacks show at once (a room's "Joining…" badge beside "Starting…", or a busy button beside the search for rooms), they now walk together, in step, and one that appears joins the walk where it is rather than starting it again. Each step is a touch slower, 133 ms, so it lands on whole frames at 60, 90 and 120 Hz.
+
+- [#306](https://github.com/brew-lab/thaumic-cast/pull/306) [`be77881`](https://github.com/brew-lab/thaumic-cast/commit/be77881fcbe2aae3801c4ecd016be3a2188a58da) Thanks [@skezo](https://github.com/skezo)! - Pressing Cast now moves focus to the new cast's title. It used to land on Settings, or on another cast's volume slider if
+  one was running. Pressing Stop now moves focus to the next cast's title instead of its Stop button, so a second press
+  can't stop that cast too.
+
+- [#370](https://github.com/brew-lab/thaumic-cast/pull/370) [`68816ad`](https://github.com/brew-lab/thaumic-cast/commit/68816ad45bee22e60fde1d491299d0e07488cdc2) Thanks [@skezo](https://github.com/skezo)! - fix(core): hand a cast on when its leading speaker stops answering
+
+  When the speaker leading a cast to several rooms was unplugged or lost power, the other rooms fell silent and stayed that way. Now another room of the cast takes the lead within seconds and carries on, and you are told which room dropped out. A cast to one room whose speaker stops answering, or whose rooms all do, now ends with a message saying so, instead of staying on in silence until you stop it. Removing a speaker that has stopped answering no longer stalls for a quarter of a minute, and a cast stopped mid-handover is no longer handed to a room.
+
+- [#329](https://github.com/brew-lab/thaumic-cast/pull/329) [`d7ca85a`](https://github.com/brew-lab/thaumic-cast/commit/d7ca85a15b907dd1cfbfd79f17d89f8a13745934) Thanks [@skezo](https://github.com/skezo)! - If the extension's offscreen document closes mid-cast, the popup no longer keeps showing casts that have stopped. The background now hears the document go, ends its casts, marks the companion connection lost and reconnects. Casts restored after a background restart are also ended when no offscreen document is left to hold them. Each ended cast is announced like any cast that stops on its own: "Cast to Kitchen ended. The browser shut this extension's listening part, and the audio went with it. Cast again."
+
+- [#304](https://github.com/brew-lab/thaumic-cast/pull/304) [`4f1e029`](https://github.com/brew-lab/thaumic-cast/commit/4f1e0295e86e4d55a5c7ed7e7c3fef307ea4a82d) Thanks [@skezo](https://github.com/skezo)! - The onboarding step's header is now the same height as the popup's header, so it no longer looks cramped.
+
+- [#306](https://github.com/brew-lab/thaumic-cast/pull/306) [`5b993d4`](https://github.com/brew-lab/thaumic-cast/commit/5b993d4f9633a3519cb7ae1d5c4daaf92543e951) Thanks [@skezo](https://github.com/skezo)! - When stopping a cast reports an error, the popup now says so. Before, the button went back to normal with no message.
+
+- [#310](https://github.com/brew-lab/thaumic-cast/pull/310) [`6ad00ce`](https://github.com/brew-lab/thaumic-cast/commit/6ad00cefa8ce0fce0f49c49d92bbb22fddf3dd79) Thanks [@skezo](https://github.com/skezo)! - If the audio engine doesn't stop when you press Stop, the cast now stays in the popup and says so, so you can try again.
+  Before, the cast disappeared as if it had stopped, and the speakers could keep playing with nothing left to stop them.
+
+- [#430](https://github.com/brew-lab/thaumic-cast/pull/430) [`5c8dc27`](https://github.com/brew-lab/thaumic-cast/commit/5c8dc27fb6d72e2da796320d4586c4ba6ed862a4) Thanks [@skezo](https://github.com/skezo)! - A message at the bottom such as "Kitchen left this cast" now shows Undo as an outlined button in the message's own colour, as the buttons in other messages are. When the words are too long to share a line with it, Undo moves to the next line, under the start of the words, instead of squeezing the words into a narrow column. The info icon and the X stay on the first line, and every message at the bottom is a little taller, so the button has room.
+
+- [#324](https://github.com/brew-lab/thaumic-cast/pull/324) [`09a27d3`](https://github.com/brew-lab/thaumic-cast/commit/09a27d3866dba6b8b8b6769bd624a0786abdeab9) Thanks [@skezo](https://github.com/skezo)! - A tab with no title is now shown by its site's name, or as "Untitled page" when that isn't known either, instead of "Unknown Tab". The words now come from the locale file, and `getDisplayTitle` takes them as its second argument.
+
+- [#327](https://github.com/brew-lab/thaumic-cast/pull/327) [`e59c548`](https://github.com/brew-lab/thaumic-cast/commit/e59c548186756c69caf0e370d9bdecb0dc7be6ed) Thanks [@skezo](https://github.com/skezo)! - When video sync can't follow a cast because it isn't PCM, the message now says so and names both ways to get one: the Luxurious preset, or Bespoke with PCM. Before, it pointed only at Bespoke, although Luxurious is already PCM.
+
+- [#377](https://github.com/brew-lab/thaumic-cast/pull/377) [`6e38229`](https://github.com/brew-lab/thaumic-cast/commit/6e3822914b43219cbcc4617c33cdca689e61c171) Thanks [@skezo](https://github.com/skezo)! - fix(core): a cast plays on after the Wi-Fi drops for a moment
+
+  When the phone or computer casting lost its Wi-Fi for a few seconds, the room leading the cast ran out of audio and stopped, and the cast ended, or its other rooms went silent with it. Now that room is started again once the Wi-Fi is back, and the cast carries on in every room. If the Wi-Fi stays off for two minutes, or the room will not start again, the cast ends and says that the network was lost, rather than that the room stopped playing.
+
+- Updated dependencies [[`09a27d3`](https://github.com/brew-lab/thaumic-cast/commit/09a27d3866dba6b8b8b6769bd624a0786abdeab9), [`6e38229`](https://github.com/brew-lab/thaumic-cast/commit/6e3822914b43219cbcc4617c33cdca689e61c171)]:
+  - @thaumic-cast/protocol@0.6.2
+  - @thaumic-cast/ui@4.0.2
+
 ## 0.13.2
 
 ### Patch Changes
