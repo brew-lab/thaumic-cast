@@ -636,11 +636,12 @@ Each entry gives the API, then kinds and states, sizes, tokens and a11y. The ful
 ### M-toast · Toast: FINAL
 
 - **API:** `text action? onDismiss`, where `action` is `{ label, onClick? | onAction?, labels? }` as on Notice and NoticeLine, so Undo can be busy and fail (§11 call 44). The text wraps and is never cut off.
-- **Look:** inverse surface, the info glyph, a quiet action, X. It has no tones.
+- **Look:** inverse surface, the info glyph, the Notice's action (an outline Button sm in the toast's ink), X. It has no tones.
+- **Layout:** the glyph and the X sit on the words' first line. The action ends the words' line when they fit on one line beside it; otherwise it starts the next line, flush with the words, `--space-3` below them, as a Notice's does under 25rem. The test is the words' fit, not Notice's 25rem query: every popup and phone toast is narrower than 25rem. One line of words fills a control-sm row and the toast's block padding is `--space-2-5`, so a one-line toast is 44 tall. Words wrap balanced (`text-wrap: pretty`; `LineBreak.Paragraph` on Android). Focus goes to the action, then the X (§11 call 110).
 - **Rules:**
   - It lives in flow: in a StickyActionBar (the popup and the options page) or in the desktop's toast row. Never in the top layer, so it takes no shadow.
   - One at a time, never on a timer. It goes on the next action, Esc, X or leaving. An Esc that something open takes first (a tooltip, a dialog, a popover, an open select) is not the Toast's.
-  - Undo follows a removal only: a room from a cast (popup), or a set (options › Sets). Never after Stop (P-stop).
+  - The action is Undo after a removal: a room from a cast (popup, Android) or a set (options › Sets, Android Settings). The one other action is Android's one-time Quick Settings tile offer, "Add the tile". Never after Stop (P-stop).
 - **Sizes:** the action is a Button sm and the X an IconButton sm, kept `--gap-target` apart (F-size).
 - **A11y:** the Announcer says it, and it never takes focus.
 
@@ -1306,6 +1307,7 @@ Where the packets disagreed with canon or with each other, these are the calls m
     - **The step:** a 48 (`--size-art-lg`) `--container-high` disc with an `--icon-lg` `--on-surface-variant` glyph (cast, speaker, volume, then check), beside the title at `--text-6` (the screen's one heading) over its subtitle at `--text-3`. A prompt is a paragraph, not an info Notice; a refusal's danger Notice takes its place. Ready keeps one danger Notice per missing permission, each with its own action, and its disc shows `warning` until nothing is missing, so it never says ready over a Notice that says otherwise.
     - **The bar** is Skip and Carry on on every step but Ready, which has That'll do alone: there is nothing left to skip. Skip fades with the step it leaves or comes with.
     - **Rejected:** one combined warning Notice on Ready (the owner prefers a Notice per permission); centring the step in the filled Card (the head would move); octagon dots for now (the octagon is for focus and press only; the debug previews draw both for the owner).
+111. **The Toast's action is the Notice's, and a dropped action starts under the words** (owner, 2026-12: the tile offer on a Pixel 6a was four columns, the words 198dp of 379, three lines with a widow; then, in round 1, a quiet "Undo" alone at the end edge under the words "looks bad"). The glyph and the X sit on line 1. The action is an outline Button sm in the toast's ink, as Notice's; it ends the words' line when they fit beside it and otherwise starts the next line flush with the words. The toast's block padding grows to `--space-2-5` so the outline clears the edge and the corner (one-line toasts 36 to 44). Rejected: a quiet action at the end edge (round 1: no edge and nothing to line up with); keeping a short action beside wrapped words with a width threshold (a magic number, early wraps, and it still drops at large text); an "[action] X" footer (a card's structure for a one-line message, and the X changes home); the action in `--primary-container` (the only outline action not in its container's ink); Notice's 25rem query (every toast would stack). Accepted: every toast is 8 taller; the action sits at the end beside the words and at the start under them, as Notice's does.
 
 ## 12. Still open
 
