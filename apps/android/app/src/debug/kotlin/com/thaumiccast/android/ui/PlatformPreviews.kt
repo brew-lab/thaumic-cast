@@ -55,7 +55,7 @@ private val levels = CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.
 
 @Composable
 private fun Idle() =
-    CastScreen(rooms, listOf("K", "O"), CastState(), CastLevels(), true, null, false, 30, false, null, None)
+    CastScreen(rooms, listOf("K", "O"), CastState(), CastLevels(), Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, null, None)
 
 @Composable
 private fun Live() = CastScreen(
@@ -63,7 +63,8 @@ private fun Live() = CastScreen(
     emptyList(),
     live,
     levels,
-    true,
+    Permit.ALLOWED,
+    Permit.ALLOWED,
     null,
     false,
     30,

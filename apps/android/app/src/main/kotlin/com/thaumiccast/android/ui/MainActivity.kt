@@ -1,8 +1,11 @@
 package com.thaumiccast.android.ui
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.MessageQueue
@@ -31,6 +34,7 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.core.view.WindowCompat
 import com.thaumiccast.android.cast.CaptureService
 import com.thaumiccast.android.cast.CastNote
+import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
@@ -39,6 +43,7 @@ import com.thaumiccast.android.core.Connection
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.core.CoreHost
 import com.thaumiccast.android.core.LocalNetwork
+import com.thaumiccast.android.core.Microphone
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.RemovedSet
@@ -51,6 +56,8 @@ import com.thaumiccast.android.rooms.choiceOnOpen
 import com.thaumiccast.android.rooms.choiceOnceFound
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.refOf
+import com.thaumiccast.android.settings.Asks
+import com.thaumiccast.android.settings.Refusable
 import com.thaumiccast.android.settings.Settings
 import com.thaumiccast.android.words
 import com.thaumiccast.android.ui.theme.DsMotion
@@ -74,14 +81,23 @@ import kotlin.math.roundToInt
  * room's level and the cast's, add rooms, remove them (with Undo), or stop.
  *
  * While it shows, it holds the embedded core ([CoreHost]), so rooms are found before a cast.
- * That needs the Local network permission, which it asks for on its first start; once refused
- * for good, its button opens the app's settings instead.
+ * That needs the Local network permission, and a cast needs the microphone's, under which
+ * Android files hearing other apps. Neither is asked for until a press that follows the words
+ * saying why: the banner's Allow, and Cast, which reads "Allow and cast" until the microphone is
+ * granted. A refusal for good is learnt only from a request's answer, and kept ([Asks]); a press
+ * still asks first, so a permission reset to "Ask every time" is asked for at once. Where each
+ * stands is checked again on every resume, as the capture consent and App info only pause it.
  */
 class MainActivity : ComponentActivity() {
     private var holdsCore = false
-    private var networkAllowed by mutableStateOf(false)
-    private var askedForNetwork = false
-    private var refusedForGood = false
+    private var network by mutableStateOf(Permit.UNASKED)
+    private var microphone by mutableStateOf(Permit.UNASKED)
+    private var asksNotifications by mutableStateOf(false)
+
+    // Refused since the screen opened. Kept across recreation, not launches: Android asks again,
+    // so a new launch says why first, as before the first request.
+    private var networkRefused = false
+    private var microphoneRefused = false
     private var settingsOpen by mutableStateOf(false)
 
     private val version: String by lazy {
@@ -90,12 +106,30 @@ class MainActivity : ComponentActivity() {
     private val askForNetwork = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        networkAllowed = granted
-        if (granted) {
-            holdCore()
-        } else {
-            // No rationale after a refusal means Android will not ask again.
-            refusedForGood = LocalNetwork.permission?.let { !shouldShowRequestPermissionRationale(it) } ?: false
+        val permission = LocalNetwork.permission ?: return@registerForActivityResult
+        val wasForGood = Asks.refusedForGood(this, Refusable.LOCAL_NETWORK)
+        val answer = answered(Refusable.LOCAL_NETWORK, permission, granted)
+        networkRefused = answer != Permit.ALLOWED
+        checkAsks()
+        if (opensAppInfo(answer, wasForGood)) openAppInfo()
+    }
+
+    // The microphone, and notifications with it the first time, behind Cast: once granted, the cast.
+    private val askForSound = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { answers ->
+        // No answers: the request was cut short, so nothing was learnt from it.
+        if (answers.isEmpty()) return@registerForActivityResult
+        // Asked once only, so noted once Android has answered, not when the request went out.
+        if (Build.VERSION.SDK_INT >= 33 && Manifest.permission.POST_NOTIFICATIONS in answers) Asks.keepNotificationsAsked(this)
+        val wasForGood = Asks.refusedForGood(this, Refusable.MICROPHONE)
+        val answer = answered(Refusable.MICROPHONE, Microphone.permission, Microphone.allowed(this))
+        microphoneRefused = answer != Permit.ALLOWED
+        checkAsks()
+        when {
+            answer == Permit.ALLOWED -> startActivity(ConsentActivity.intent(this))
+            // Android refused without asking, so "Allow and cast" opens where it can be allowed.
+            opensAppInfo(answer, wasForGood) -> openAppInfo()
         }
     }
 
@@ -111,7 +145,8 @@ class MainActivity : ComponentActivity() {
         // gets a scrim, as the page can scroll under it; gesture navigation gets none. The
         // status bar stays clear, as Page keeps content below it and only ground shows there.
         window.isNavigationBarContrastEnforced = true
-        askedForNetwork = savedInstanceState?.getBoolean(ASKED_FOR_NETWORK) ?: false
+        networkRefused = savedInstanceState?.getBoolean(NETWORK_REFUSED) ?: false
+        microphoneRefused = savedInstanceState?.getBoolean(MICROPHONE_REFUSED) ?: false
         settingsOpen = savedInstanceState?.getBoolean(SETTINGS_OPEN) ?: false
         if (savedInstanceState == null) MotionTrace.section("chooseOnOpen") { chooseOnOpen() }
         setContent {
@@ -197,7 +232,9 @@ class MainActivity : ComponentActivity() {
                             val present = RoomChoice.get(this@MainActivity).filter { c -> rooms.any { it.id == c.id } }
                             if (present.isEmpty()) return
                             RoomChoice.set(this@MainActivity, present)
-                            startActivity(ConsentActivity.intent(this@MainActivity))
+                            // A cast called off is said until the next Cast.
+                            if (cast.problem == CastProblem.CALLED_OFF) CastState.dismissEnded()
+                            this@MainActivity.cast()
                         }
 
                         override fun stop() {
@@ -214,6 +251,8 @@ class MainActivity : ComponentActivity() {
                         }
 
                         override fun allowNetwork() = this@MainActivity.allowNetwork()
+
+                        override fun openAppInfo() = this@MainActivity.openAppInfo()
 
                         override fun openSettings() {
                             settingsOpen = true
@@ -380,7 +419,8 @@ class MainActivity : ComponentActivity() {
                                 chosen = chosen,
                                 cast = cast,
                                 levels = levels,
-                                networkAllowed = networkAllowed,
+                                network = network,
+                                microphone = microphone,
                                 problem = problem,
                                 noReplyDismissed = noReplyDismissed,
                                 limit = settings.limit,
@@ -389,6 +429,7 @@ class MainActivity : ComponentActivity() {
                                 actions = actions,
                                 arrival = settingsFocus,
                                 roomSets = roomSets,
+                                asksNotifications = asksNotifications,
                             )
                             MotionTrace.endSection()
                     },
@@ -443,15 +484,9 @@ class MainActivity : ComponentActivity() {
         if (intent.action != Intent.ACTION_MAIN) settingsOpen = false
     }
 
-    override fun onStart() {
-        super.onStart()
-        networkAllowed = LocalNetwork.allowed(this)
-        if (networkAllowed) {
-            MotionTrace.section("holdCore") { holdCore() }
-        } else if (!askedForNetwork) {
-            askedForNetwork = true
-            LocalNetwork.permission?.let(askForNetwork::launch)
-        }
+    override fun onResume() {
+        super.onResume()
+        checkAsks()
     }
 
     override fun onStop() {
@@ -464,7 +499,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(ASKED_FOR_NETWORK, askedForNetwork)
+        outState.putBoolean(NETWORK_REFUSED, networkRefused)
+        outState.putBoolean(MICROPHONE_REFUSED, microphoneRefused)
         outState.putBoolean(SETTINGS_OPEN, settingsOpen)
     }
 
@@ -481,21 +517,74 @@ class MainActivity : ComponentActivity() {
         RoomChoice.set(this, ids.mapNotNull { id -> rooms.firstOrNull { it.id == id }?.let(::chosenOf) ?: sets.lastCast.firstOrNull { it.id == id } })
     }
 
-    /** Holds core for this screen, once: a second hold would outlive [onStop]. */
-    private fun holdCore() {
-        if (!holdsCore) holdsCore = CoreHost.screenShown(this, SCREEN)
+    /**
+     * Where each permission stands now ([permitOf]), and core held once Local network is
+     * granted. One found granted is no longer refused, for good or otherwise, so if it is
+     * revoked later the screen says why before asking again; the refusal kept for good is
+     * cleared once only, as a permission found granted is not read from [Asks] again.
+     */
+    private fun checkAsks() {
+        val networkGranted = LocalNetwork.allowed(this)
+        val microphoneGranted = Microphone.allowed(this)
+        if (networkGranted && network != Permit.ALLOWED) {
+            networkRefused = false
+            Asks.keepRefusedForGood(this, Refusable.LOCAL_NETWORK, false)
+        }
+        if (microphoneGranted && microphone != Permit.ALLOWED) {
+            microphoneRefused = false
+            Asks.keepRefusedForGood(this, Refusable.MICROPHONE, false)
+        }
+        network = permitOf(networkGranted, networkRefused, !networkGranted && Asks.refusedForGood(this, Refusable.LOCAL_NETWORK))
+        microphone = permitOf(microphoneGranted, microphoneRefused, !microphoneGranted && Asks.refusedForGood(this, Refusable.MICROPHONE))
+        asksNotifications = !microphoneGranted && notificationsToAsk()
+        // Held once: a second hold would outlive onStop.
+        if (networkGranted && !holdsCore) MotionTrace.section("holdCore") { holdsCore = CoreHost.screenShown(this, SCREEN) }
     }
 
-    /** Asks for the Local network permission, or opens the app's settings once asking is over. */
-    private fun allowNetwork() {
-        val permission = LocalNetwork.permission ?: return
-        if (refusedForGood) {
-            startActivity(
-                Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
-            )
-        } else {
-            askForNetwork.launch(permission)
+    /** What a request for [permission] ([name]) came back as, keeping whether it is refused for good. */
+    private fun answered(permission: Refusable, name: String, granted: Boolean): Permit {
+        val answer = outcomeOf(granted, shouldShowRequestPermissionRationale(name))
+        Asks.keepRefusedForGood(this, permission, answer == Permit.REFUSED_FOR_GOOD)
+        return answer
+    }
+
+    /**
+     * Whether a request for the microphone asks for notifications with it: where Android has
+     * them (13 and up), not yet granted, and never asked for, as they are optional and asked
+     * once only.
+     */
+    private fun notificationsToAsk(): Boolean = Build.VERSION.SDK_INT >= 33 &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+        !Asks.notificationsAsked(this)
+
+    /**
+     * Casts to the chosen rooms ([ConsentActivity]), asking for the microphone first while it is
+     * missing, and for notifications with it if they have never been asked for: they are
+     * optional, and the line above Cast says so, so they are asked once and never pressed for.
+     */
+    private fun cast() {
+        if (microphone == Permit.ALLOWED) {
+            startActivity(ConsentActivity.intent(this))
+            return
         }
+        val asking = buildList {
+            add(Microphone.permission)
+            if (Build.VERSION.SDK_INT >= 33 && asksNotifications) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        askForSound.launch(asking.toTypedArray())
+    }
+
+    /**
+     * Asks for the Local network permission. Refused for good, the banner reads Open App info,
+     * but it still asks first, and opens App info only if Android refuses without asking.
+     */
+    private fun allowNetwork() {
+        LocalNetwork.permission?.let(askForNetwork::launch)
+    }
+
+    /** Opens the app's page in Android's settings, where a permission refused for good is granted. */
+    private fun openAppInfo() {
+        startActivity(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
 
     private companion object {
@@ -507,7 +596,8 @@ class MainActivity : ComponentActivity() {
 
         /** How long the rooms found must hold still before the choice falls back to a free one. */
         const val SEED_SETTLE_MS = 1_500L
-        const val ASKED_FOR_NETWORK = "askedForNetwork"
+        const val NETWORK_REFUSED = "networkRefused"
+        const val MICROPHONE_REFUSED = "microphoneRefused"
         const val SETTINGS_OPEN = "settingsOpen"
     }
 }

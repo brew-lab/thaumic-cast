@@ -22,7 +22,7 @@ enum class CastPhase {
     PLAYING,
 }
 
-/** Why the last cast ended early, for the screen to say. */
+/** Why the last cast ended early, or never started, for the screen to say. */
 enum class CastProblem {
     /** Core did not start, or the connection to it went. */
     CAST_FAILED,
@@ -44,6 +44,12 @@ enum class CastProblem {
 
     /** The last room stopped playing the cast for another reason, or core ended the stream. */
     ROOM_STOPPED,
+
+    /**
+     * The capture consent was cancelled, so no cast started: from the tile too, so the screen
+     * says so when next open.
+     */
+    CALLED_OFF,
 }
 
 /**
@@ -202,6 +208,14 @@ data class CastState(
          */
         fun dismissEnded() {
             current.update { if (!it.live && it.problem != null) CastState() else it }
+        }
+
+        /**
+         * The capture consent was cancelled, so no cast started: said in place of why the last
+         * one ended, which is older news. Ignored while a cast is live.
+         */
+        internal fun calledOff() {
+            current.update { if (it.live) it else CastState(problem = CastProblem.CALLED_OFF) }
         }
 
         /**

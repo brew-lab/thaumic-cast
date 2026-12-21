@@ -82,7 +82,7 @@ private fun Swap(p: Float, open: Boolean = true, rtl: Boolean = false) = DsTheme
         ScreenSwap(
             progress = { p },
             open = open,
-            main = { CastScreen(rooms, listOf("K", "O"), CastState(), CastLevels(), true, null, false, 30, false, null, None) },
+            main = { CastScreen(rooms, listOf("K", "O"), CastState(), CastLevels(), Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, null, None) },
             settings = { SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}) },
             arrived = false,
         )
@@ -106,7 +106,7 @@ private val playing = CastState(
 @Composable
 private fun Change(p: Float, starting: Boolean = true) = DsTheme {
     CompositionLocalProvider(LocalCastStill provides CastStill(p, starting)) {
-        CastScreen(rooms, listOf("K", "O"), playing, CastLevels(), true, null, false, 30, false, null, None)
+        CastScreen(rooms, listOf("K", "O"), playing, CastLevels(), Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, null, None)
     }
 }
 
@@ -140,7 +140,7 @@ private fun AddFold(p: Float, open: Boolean = true) = DsTheme {
         CastScreen(
             more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen)),
             CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
-            true, null, false, 30, false, AddRooms(open, more.drop(1), if (open) listOf("O") else emptyList(), null), None,
+            Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, AddRooms(open, more.drop(1), if (open) listOf("O") else emptyList(), null), None,
         )
     }
 }
@@ -160,7 +160,7 @@ private fun RoomsFold(p: Float, open: Boolean = true) = DsTheme {
         CastScreen(
             more, listOf("K", "O"), CastState(CastPhase.PLAYING, listOf(kitchen, office)),
             CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.0.0.3", 44)), CastLevel(volume = 28)),
-            true, null, false, 30, open, AddRooms(false, more.drop(2), emptyList(), null), None,
+            Permit.ALLOWED, Permit.ALLOWED, null, false, 30, open, AddRooms(false, more.drop(2), emptyList(), null), None,
         )
     }
 }
@@ -200,7 +200,7 @@ private fun Arriving(
         LocalPresenceStill provides PresenceStill(name, arrivalAt(ms), before),
         LocalFillStill provides (1 - springAt(DsMotion.SPRING_CHANGE, ms)).takeIf { unfills },
     ) {
-        CastScreen(found, listOf("K", "O"), CastState(), CastLevels(), true, problem, false, 30, false, null, None)
+        CastScreen(found, listOf("K", "O"), CastState(), CastLevels(), Permit.ALLOWED, Permit.ALLOWED, problem, false, 30, false, null, None)
     }
 }
 
@@ -247,7 +247,7 @@ private fun ToastIn(ms: Int) = DsTheme {
         CastScreen(
             more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen), note = CastNote.Removed(office, 44)),
             CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
-            true, null, false, 30, false, AddRooms(false, more.drop(1), emptyList(), null), None,
+            Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, AddRooms(false, more.drop(1), emptyList(), null), None,
         )
     }
 }

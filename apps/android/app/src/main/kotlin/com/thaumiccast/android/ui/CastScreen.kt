@@ -92,6 +92,9 @@ interface CastActions : GroupActions {
     /** Asks for the Local network permission. */
     fun allowNetwork()
 
+    /** Opens the app's page in Android's settings, for a permission refused for good. */
+    fun openAppInfo()
+
     /** Opens the settings. */
     fun openSettings()
 }
@@ -109,13 +112,16 @@ interface CastActions : GroupActions {
  * Everywhere) above its rooms, or its EmptyState while it searches, found
  * nothing, or cannot reach the speakers ([PickerState]); then the Card reaches down to the bar,
  * the EmptyState stacked and centred in it, and eases back to the rooms' height as they arrive
- * ([PageFill], §11 call 109). The bar holds why the last cast failed
- * (a danger NoticeLine) or the Toast saying why one ended, the line about Sonos groups (or that
- * no room is chosen), and Cast, which reads "Cast to {{count}} rooms" and is disabled until it
- * can start a cast (C-castbar). While a cast starts, all of that stays and Cast is busy, reading
- * "Starting…" with the Clacks, so nothing on the screen moves until a room plays (F-shift); the
- * picker, whose rooms the cast has taken, takes no touch, and the rooms joining are said. As in
- * the popup, Stop arrives with the live card; until then the media card and the tile can stop it.
+ * ([PageFill], §11 call 109). The bar holds one NoticeLine ([castLineOf]): while the microphone
+ * is missing, what Android is about to ask and why, or that it was refused; else why the last
+ * cast failed, or that the capture consent was called off. Or it holds the Toast saying why a
+ * cast ended. Then the line about Sonos groups (or that no room is chosen), and Cast, which reads
+ * "Cast to {{count}} rooms" ("Allow and cast" while the microphone is missing, [castLabelOf])
+ * and is disabled until it can start a cast (C-castbar). While a cast starts, all of that stays
+ * and Cast is busy, reading "Starting…" with the Clacks, so nothing on the screen moves until a
+ * room plays (F-shift); the picker, whose rooms the cast has taken, takes no touch, and the rooms
+ * joining are said. As in the popup, Stop arrives with the live card; until then the media card
+ * and the tile can stop it.
  *
  * Once a room plays the Card holds Stop (tonal danger with the
  * square, named "Stop casting {{title}}", P-stop), the NoticeLine about what became of a room,
@@ -130,7 +136,9 @@ interface CastActions : GroupActions {
  * @param chosen the chosen rooms' ids, in the order chosen.
  * @param cast the cast now.
  * @param levels the cast's levels and mutes ([com.thaumiccast.android.cast.CastVolume]).
- * @param networkAllowed whether the app may reach the LAN.
+ * @param network where the Local network permission stands: the banner before it is granted.
+ * @param microphone where the microphone permission stands: the CastBar's line and Cast's words
+ *   before it is granted.
  * @param problem why the speakers cannot be used, or null.
  * @param noReplyDismissed "No reply from the speakers" was put away.
  * @param limit the level a room starts no louder than, or null.
@@ -138,6 +146,8 @@ interface CastActions : GroupActions {
  * @param add "Add a room" and its list, or null when no room is left to add.
  * @param arrival takes focus to Settings when the screen comes back from it ([Page]).
  * @param roomSets Last cast and the saved sets, which the picker offers above its rooms.
+ * @param asksNotifications Cast's press asks for notifications too, which the line before it
+ *   says are optional.
  */
 @Composable
 fun CastScreen(
@@ -145,7 +155,8 @@ fun CastScreen(
     chosen: List<String>,
     cast: CastState,
     levels: CastLevels,
-    networkAllowed: Boolean,
+    network: Permit,
+    microphone: Permit,
     problem: ConnectionProblem?,
     noReplyDismissed: Boolean,
     limit: Int?,
@@ -154,12 +165,13 @@ fun CastScreen(
     actions: CastActions,
     arrival: FocusRequester? = null,
     roomSets: RoomSets = RoomSets(),
+    asksNotifications: Boolean = false,
 ) {
     val words = words()
     val present = rooms.filter { it.id in chosen }
     val presentIds = present.map { it.id }
     val views = remember(roomSets, rooms, presentIds) { setViews(roomSets, rooms, presentIds) }
-    val picker = pickerState(networkAllowed, problem, rooms.size)
+    val picker = pickerState(network == Permit.ALLOWED, problem, rooms.size)
     val locale = LocalLocale.current.platformLocale
     val view = castView(cast.phase)
     val playing = view == CastView.LIVE
@@ -226,11 +238,12 @@ fun CastScreen(
                 // The rooms joining are said as the cast starts, as the live card says those still to join.
                 if (starting && !playing) SayOnArrival(cast.joining.joinToString(" ") { words.roomJoining(name = it.name) })
                 CastBar(
-                    label = when {
+                    label = when (castLabelOf(starting, microphone, ready)) {
                         // The popup's busyLabel: the shared "Starting…".
-                        starting -> words.starting
-                        ready -> words.castToNRooms(count = present.size)
-                        else -> words.startCasting
+                        CastLabel.STARTING -> words.starting
+                        CastLabel.ALLOW -> words.castAllow
+                        CastLabel.CAST_TO -> words.castToNRooms(count = present.size)
+                        CastLabel.CAST -> words.startCasting
                     },
                     onCast = actions::cast,
                     enabled = ready || starting,
@@ -240,8 +253,8 @@ fun CastScreen(
                         present.isEmpty() -> words.errorNoSpeakersSelected
                         else -> leavingLine(present.map { it.id }, rooms, words, locale)
                     },
-                    failure = ended?.takeUnless(::endsInToast),
-                    onDismiss = actions::dismissEnded,
+                    notice = castLineOf(microphone, asksNotifications, ended?.takeUnless(::endsInToast)),
+                    actions = actions,
                 )
             }
         }
@@ -291,7 +304,7 @@ fun CastScreen(
         },
         heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
     ) {
-        Present(bannerOf(networkAllowed, problem, noReplyDismissed), BANNER) { BannerNotice(it, words, actions) }
+        Present(bannerOf(network, problem, noReplyDismissed), BANNER) { BannerNotice(it, words, actions) }
         DsCard(fill = fill) {
             CardFaces(
                 change,
@@ -475,9 +488,9 @@ private fun leftText(reason: LeftReason, words: Words): String? = when (reason) 
 }
 
 /**
- * The CastBar (C-castbar): a failure line (a danger NoticeLine with its X, said at once) when the
- * last cast did not start, the polite [line] while it has something to say, said once when it
- * changes, then Cast, full width, `--space-3` apart. [busy] while a cast starts: Cast keeps its
+ * The CastBar (C-castbar): its [notice] line ([CastBarNotice]), the polite [line] while it has
+ * something to say, said once when it changes, then Cast, full width, `--space-3` apart, so each
+ * line is read just before the Cast it is about. [busy] while a cast starts: Cast keeps its
  * place and size and shows the Clacks, and a press does nothing (A-button busy, not said).
  */
 @Composable
@@ -487,23 +500,13 @@ private fun CastBar(
     enabled: Boolean,
     busy: Boolean,
     line: String?,
-    failure: CastProblem?,
-    onDismiss: () -> Unit,
+    notice: CastLine?,
+    actions: CastActions,
 ) {
-    val words = words()
     Box {
         DsAnnouncer(line.orEmpty())
         PresentColumn(DsSpace.s3) {
-            Present(failure) {
-                val failed = it == CastProblem.CAST_FAILED
-                DsNoticeLine(
-                    Tone.DANGER,
-                    if (failed) words.castbarLeadCastFailed else words.castbarLeadPlaybackFailed,
-                    text = if (failed) words.errorCastFailed else words.errorPlaybackFailed,
-                    onDismiss = onDismiss,
-                    urgent = true,
-                )
-            }
+            Present(notice) { CastBarNotice(it, actions) }
             Present(line) { BarLine(it) }
             DsButton(
                 label,
@@ -544,6 +547,43 @@ private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
     }
 }
 
+/**
+ * The CastBar's NoticeLine for [line]. A refused microphone, or a cast that did not start, is a
+ * danger line said at once, with no X while the microphone is missing, as Cast cannot work
+ * without it (P-x); Cast asks again, and once Android will not, Open App info is the way back.
+ * What Android is about to ask is an info line with no X, as it is what Cast's press agrees to;
+ * a cast called off is an info line with an X, as putting it away changes nothing.
+ */
+@Composable
+private fun CastBarNotice(line: CastLine, actions: CastActions) {
+    val words = words()
+    when (line) {
+        CastLine.MICROPHONE_REFUSED, CastLine.MICROPHONE_FOR_GOOD -> DsNoticeLine(
+            Tone.DANGER,
+            words.castLeadMicrophone,
+            text = words.audioPermissionNeeded,
+            action = if (line == CastLine.MICROPHONE_FOR_GOOD) NoticeAction(words.openAppInfo, actions::openAppInfo) else null,
+            urgent = true,
+        )
+        CastLine.ASKS, CastLine.ASKS_NOTIFICATIONS -> DsNoticeLine(
+            Tone.INFO,
+            words.castAsksLead,
+            text = if (line == CastLine.ASKS_NOTIFICATIONS) words.castAsksTextNotifications else words.castAsksText,
+        )
+        CastLine.CAST_FAILED, CastLine.PLAYBACK_FAILED -> {
+            val failed = line == CastLine.CAST_FAILED
+            DsNoticeLine(
+                Tone.DANGER,
+                if (failed) words.castbarLeadCastFailed else words.castbarLeadPlaybackFailed,
+                text = if (failed) words.errorCastFailed else words.errorPlaybackFailed,
+                onDismiss = actions::dismissEnded,
+                urgent = true,
+            )
+        }
+        CastLine.CALLED_OFF -> DsNoticeLine(Tone.INFO, words.castLeadCalledOff, text = words.castCalledOff, onDismiss = actions::dismissEnded)
+    }
+}
+
 /** The CastBar's polite line: `--text-2` in `--on-surface-variant`. */
 @Composable
 private fun BarLine(text: String) {
@@ -551,13 +591,15 @@ private fun BarLine(text: String) {
 }
 
 /**
- * The [Banner] (M-notice): its tone, lead and text, Allow for the permission, and an X only for
- * "no reply". A danger banner is said at once.
+ * The [Banner] (M-notice): its tone, lead and text, Allow for the permission (Open App info once
+ * refused for good, though it asks first), and an X only for "no reply". Before Local network is
+ * asked for, it says what Android is about to ask, politely; a danger banner is said at once.
  */
 @Composable
 private fun BannerNotice(banner: Banner, words: Words, actions: CastActions) {
     val (lead, text) = when (banner) {
-        Banner.LOCAL_NETWORK -> words.noticeLeadLocalNetwork to words.localNetworkNeeded
+        Banner.LOCAL_NETWORK_ASK -> words.noticeLeadLocalNetwork to words.localNetworkAsk
+        Banner.LOCAL_NETWORK, Banner.LOCAL_NETWORK_FOR_GOOD -> words.noticeLeadLocalNetwork to words.localNetworkNeeded
         Banner.NO_WIFI -> words.noticeLeadUnreachable to words.connectionNoWifi
         Banner.UNREACHABLE -> words.noticeLeadUnreachable to words.connectionUnreachable
         Banner.UPNP_OFF -> words.noticeLeadUpnpDisabled to words.networkSpeakersUpnpDisabled
@@ -567,7 +609,11 @@ private fun BannerNotice(banner: Banner, words: Words, actions: CastActions) {
         banner.tone,
         lead,
         text = text,
-        action = if (banner == Banner.LOCAL_NETWORK) NoticeAction(words.localNetworkAllow, actions::allowNetwork) else null,
+        action = when (banner) {
+            Banner.LOCAL_NETWORK_ASK, Banner.LOCAL_NETWORK -> NoticeAction(words.localNetworkAllow, actions::allowNetwork)
+            Banner.LOCAL_NETWORK_FOR_GOOD -> NoticeAction(words.openAppInfo, actions::allowNetwork)
+            else -> null
+        },
         onDismiss = if (banner.dismissible) actions::dismissNoReply else null,
         urgent = banner.tone == Tone.DANGER,
     )
@@ -598,7 +644,7 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
     CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
     CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
     CastProblem.NETWORK_LOST -> words.castNetworkLost(name = named)
-    CastProblem.ROOM_STOPPED, CastProblem.CAST_FAILED, CastProblem.PLAYBACK_FAILED -> words.castRoomStopped(name = named)
+    CastProblem.ROOM_STOPPED, CastProblem.CAST_FAILED, CastProblem.PLAYBACK_FAILED, CastProblem.CALLED_OFF -> words.castRoomStopped(name = named)
 }
 
 /**

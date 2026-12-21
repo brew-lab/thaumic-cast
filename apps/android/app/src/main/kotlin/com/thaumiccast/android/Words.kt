@@ -229,6 +229,24 @@ class Words(private val res: Resources) {
     fun castEndedWhy(name: String, why: String): String = res.getString(R.string.cast_ended_why, name, why)
     /** `action_said`: "{{action}}: {{text}}". */
     fun actionSaid(action: String, text: String): String = res.getString(R.string.action_said, action, text)
+    /** `local_network_ask`: "Android will ask whether this app may use your local network. Say yes: the speakers are on it, and there is nowhere else to look.". */
+    val localNetworkAsk: String get() = res.getString(R.string.local_network_ask)
+    /** `open_app_info`: "Open App info". */
+    val openAppInfo: String get() = res.getString(R.string.open_app_info)
+    /** `cast_asks_lead`: "Android has questions first". */
+    val castAsksLead: String get() = res.getString(R.string.cast_asks_lead)
+    /** `cast_asks_text`: "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Only the sound is sent, and only to your speakers.". */
+    val castAsksText: String get() = res.getString(R.string.cast_asks_text)
+    /** `cast_asks_text_notifications`: "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Notifications are optional. Only the sound is sent, and only to your speakers.". */
+    val castAsksTextNotifications: String get() = res.getString(R.string.cast_asks_text_notifications)
+    /** `cast_allow`: "Allow and cast". */
+    val castAllow: String get() = res.getString(R.string.cast_allow)
+    /** `cast_lead_microphone`: "No sound without the microphone". */
+    val castLeadMicrophone: String get() = res.getString(R.string.cast_lead_microphone)
+    /** `cast_lead_called_off`: "Cast called off". */
+    val castLeadCalledOff: String get() = res.getString(R.string.cast_lead_called_off)
+    /** `cast_called_off`: "Android asked about the screen and heard Cancel. Only the sound is ever sent; Cast asks again.". */
+    val castCalledOff: String get() = res.getString(R.string.cast_called_off)
 }
 
 /** The words for the current configuration. */

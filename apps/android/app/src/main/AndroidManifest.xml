@@ -55,8 +55,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Invisible trampoline: runtime permissions, the system's capture consent, then the
-             capture service, which must start while an activity of ours is in the foreground. -->
+        <!-- Invisible trampoline: the system's capture consent, then the capture service, which
+             must start while an activity of ours is in the foreground. -->
         <activity
             android:name=".cast.ConsentActivity"
             android:excludeFromRecents="true"

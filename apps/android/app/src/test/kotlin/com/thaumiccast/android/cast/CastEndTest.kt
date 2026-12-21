@@ -321,4 +321,23 @@ class CastStateEndedTest {
         assertEquals(mapOf(kitchen.id to 12), CastState.flow.value.joinLevels)
         CastState.ended(null, emptyList())
     }
+
+    @Test
+    fun `a cast called off takes the place of why the last one ended, until its X`() {
+        CastState.ended(CastProblem.CAST_FAILED, listOf(office))
+        CastState.calledOff()
+        assertEquals(CastState(problem = CastProblem.CALLED_OFF), CastState.flow.value)
+        CastState.dismissEnded()
+        assertEquals(CastState(), CastState.flow.value)
+    }
+
+    @Test
+    fun `the next cast clears a cast called off, and a live cast is never called off`() {
+        CastState.calledOff()
+        CastState.starting(listOf(office))
+        assertNull(CastState.flow.value.problem)
+        CastState.calledOff()
+        assertEquals(CastState(CastPhase.STARTING, joining = listOf(office)), CastState.flow.value)
+        CastState.ended(null, emptyList())
+    }
 }

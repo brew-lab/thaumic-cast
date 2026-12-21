@@ -38,14 +38,72 @@ internal fun pickerState(networkAllowed: Boolean, problem: ConnectionProblem?, r
 }
 
 /**
+ * Where a permission the screen needs stands ([permitOf]): what its notice says, and whether
+ * pressing it asks Android or sends the user to App info. A request's answer is one of these
+ * too ([outcomeOf]), never [UNASKED].
+ */
+enum class Permit {
+    /** Granted, for good or only this time. */
+    ALLOWED,
+
+    /** Not granted, and not refused since this screen opened: the next press asks, after saying why. */
+    UNASKED,
+
+    /** Refused when last asked: Android will ask again. */
+    REFUSED,
+
+    /** Refused for good: Android answers a request without asking, so App info is the way back. */
+    REFUSED_FOR_GOOD,
+}
+
+/**
+ * Where a permission stands: [granted] now, else refused for good if Android last answered so
+ * ([forGood], kept across launches), else [refused] if it was refused since the screen opened,
+ * else still to ask. An "Only this time" grant that has lapsed was never refused, so it is to ask
+ * again, with the words that come before asking.
+ */
+internal fun permitOf(granted: Boolean, refused: Boolean, forGood: Boolean): Permit = when {
+    granted -> Permit.ALLOWED
+    forGood -> Permit.REFUSED_FOR_GOOD
+    refused -> Permit.REFUSED
+    else -> Permit.UNASKED
+}
+
+/**
+ * What a request's answer means: [granted], else refused, and refused for good when Android
+ * would show no rationale after it ([rationaleAfter]), which is how it says it will not ask
+ * again. Only an answer decides it, never what was kept before: a lapsed "Only this time" grant,
+ * or a permission reset to "Ask every time" in App info, looks refused for good until it is asked.
+ */
+internal fun outcomeOf(granted: Boolean, rationaleAfter: Boolean): Permit = when {
+    granted -> Permit.ALLOWED
+    rationaleAfter -> Permit.REFUSED
+    else -> Permit.REFUSED_FOR_GOOD
+}
+
+/**
+ * Whether the answer to a press that asked again opens App info: only when Android refused
+ * without asking, that is, refused for good when it was already refused for good ([wasForGood]).
+ * A press always asks first, so a permission reset to "Ask every time" is asked for at once.
+ */
+internal fun opensAppInfo(answer: Permit, wasForGood: Boolean): Boolean = wasForGood && answer == Permit.REFUSED_FOR_GOOD
+
+/**
  * The one Notice over the card (the popup's banner, P-notices): why the speakers cannot be used.
  *
- * @property tone danger for what blocks every cast, warning for "no reply", which may pass.
+ * @property tone info before Local network is asked for, as nothing has gone wrong yet; danger
+ *   for what blocks every cast; warning for "no reply", which may pass.
  * @property dismissible only "no reply" has an X: a blocking danger notice has none (M-notice).
  */
 enum class Banner(val tone: Tone, val dismissible: Boolean) {
-    /** No Local network permission: its action asks for it. */
+    /** Local network not asked for yet: its Allow asks, with why before it. */
+    LOCAL_NETWORK_ASK(Tone.INFO, false),
+
+    /** Local network refused: its Allow asks again. */
     LOCAL_NETWORK(Tone.DANGER, false),
+
+    /** Local network refused for good: its action still asks first, and opens App info if Android will not. */
+    LOCAL_NETWORK_FOR_GOOD(Tone.DANGER, false),
 
     /** The phone is not on Wi-Fi. */
     NO_WIFI(Tone.DANGER, false),
@@ -61,19 +119,92 @@ enum class Banner(val tone: Tone, val dismissible: Boolean) {
 }
 
 /**
- * The banner for what stands between the app and the speakers, or null: the permission first,
- * as nothing else can be known without it, then the connection [problem]. "No reply" stays put
- * away once [noReplyDismissed], as the popup keeps it for its session.
+ * The banner for what stands between the app and the speakers, or null: the [network] permission
+ * first, as nothing else can be known without it, then the connection [problem]. "No reply" stays
+ * put away once [noReplyDismissed], as the popup keeps it for its session.
  */
-internal fun bannerOf(networkAllowed: Boolean, problem: ConnectionProblem?, noReplyDismissed: Boolean): Banner? = when {
-    !networkAllowed -> Banner.LOCAL_NETWORK
-    else -> when (problem) {
+internal fun bannerOf(network: Permit, problem: ConnectionProblem?, noReplyDismissed: Boolean): Banner? = when (network) {
+    Permit.UNASKED -> Banner.LOCAL_NETWORK_ASK
+    Permit.REFUSED -> Banner.LOCAL_NETWORK
+    Permit.REFUSED_FOR_GOOD -> Banner.LOCAL_NETWORK_FOR_GOOD
+    Permit.ALLOWED -> when (problem) {
         null -> null
         ConnectionProblem.NO_WIFI -> Banner.NO_WIFI
         ConnectionProblem.UNREACHABLE -> Banner.UNREACHABLE
         ConnectionProblem.UPNP_OFF -> Banner.UPNP_OFF
         ConnectionProblem.NOT_RESPONDING -> Banner.NO_REPLY.takeUnless { noReplyDismissed }
     }
+}
+
+/** The NoticeLine above Cast in the CastBar (C-castbar), of which [castLineOf] picks one. */
+internal enum class CastLine {
+    /** The microphone refused: a danger line, and Cast asks again. */
+    MICROPHONE_REFUSED,
+
+    /** The microphone refused for good: the same, with Open App info. */
+    MICROPHONE_FOR_GOOD,
+
+    /** The microphone not asked for yet: what Android is about to ask, and why (an info line). */
+    ASKS,
+
+    /** The same, with notifications asked for alongside, which are optional. */
+    ASKS_NOTIFICATIONS,
+
+    /** The last cast failed to start. */
+    CAST_FAILED,
+
+    /** The last cast started and no room played it. */
+    PLAYBACK_FAILED,
+
+    /** The capture consent was cancelled. */
+    CALLED_OFF,
+}
+
+/**
+ * The one line above Cast, highest first: the [microphone] refused, then what Android is about
+ * to ask (notifications too when [asksNotifications]), then why the last cast did not start
+ * ([problem]: a failure, or a capture consent called off; one that ends in the Toast has no
+ * line). While the microphone is missing its line comes first, so the words that explain a
+ * request are always in view when Cast makes it, whatever else happened before.
+ */
+internal fun castLineOf(microphone: Permit, asksNotifications: Boolean, problem: CastProblem?): CastLine? = when (microphone) {
+    Permit.REFUSED_FOR_GOOD -> CastLine.MICROPHONE_FOR_GOOD
+    Permit.REFUSED -> CastLine.MICROPHONE_REFUSED
+    Permit.UNASKED -> if (asksNotifications) CastLine.ASKS_NOTIFICATIONS else CastLine.ASKS
+    Permit.ALLOWED -> when (problem) {
+        CastProblem.CAST_FAILED -> CastLine.CAST_FAILED
+        CastProblem.PLAYBACK_FAILED -> CastLine.PLAYBACK_FAILED
+        CastProblem.CALLED_OFF -> CastLine.CALLED_OFF
+        else -> null
+    }
+}
+
+/** What Cast reads ([castLabelOf]). */
+internal enum class CastLabel {
+    /** "Starting…", busy. */
+    STARTING,
+
+    /** "Allow and cast": the press asks Android for the microphone first. */
+    ALLOW,
+
+    /** "Cast to {{count}} rooms". */
+    CAST_TO,
+
+    /** "Cast", with no room to cast to yet. */
+    CAST,
+}
+
+/**
+ * What Cast reads: "Starting…" while a cast is [starting]; "Allow and cast" while the
+ * [microphone] is not granted, whichever line shows, as the press then asks for it, the
+ * agreement that follows the line's explanation; else "Cast to {{count}} rooms" once it is
+ * [ready], or "Cast".
+ */
+internal fun castLabelOf(starting: Boolean, microphone: Permit, ready: Boolean): CastLabel = when {
+    starting -> CastLabel.STARTING
+    microphone != Permit.ALLOWED -> CastLabel.ALLOW
+    ready -> CastLabel.CAST_TO
+    else -> CastLabel.CAST
 }
 
 /**
@@ -84,11 +215,11 @@ internal fun castReady(picker: PickerState, chosen: Int): Boolean = picker == Pi
 
 /**
  * Whether the screen says why a cast ended in the Toast: a cast that played and was then ended
- * (the popup's `CAST_AUTO_STOPPED` Toast). One that never played fails on the CastBar's line,
- * where Cast is the retry.
+ * (the popup's `CAST_AUTO_STOPPED` Toast). One that never played, or was called off, is said on
+ * the CastBar's line, where Cast is the retry.
  */
 internal fun endsInToast(problem: CastProblem): Boolean =
-    problem != CastProblem.CAST_FAILED && problem != CastProblem.PLAYBACK_FAILED
+    problem != CastProblem.CAST_FAILED && problem != CastProblem.PLAYBACK_FAILED && problem != CastProblem.CALLED_OFF
 
 /**
  * The tone of the line about a room of the live cast: danger for a room that did not join or
