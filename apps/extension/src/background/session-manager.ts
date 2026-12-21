@@ -387,13 +387,19 @@ export function addToSession(
 /**
  * Removes a specific speaker from a session.
  * Used for partial speaker removal when one speaker changes source externally.
- * If no speakers remain, the entire session is removed; otherwise the speaker is
- * remembered as having left (see {@link forgetLeftSpeaker}).
+ * If no speakers remain, the entire session is removed; otherwise a speaker the companion
+ * may still hold is remembered as having left (see {@link keepLeftSpeakers}).
  * @param tabId - The tab ID of the session
  * @param speakerIp - The speaker IP address to remove
+ * @param stillHeld - Whether the companion may still hold a session for the speaker: false
+ *   when it stopped the speaker itself
  * @returns True if the speaker was removed, false if not found
  */
-export function removeSpeakerFromSession(tabId: number, speakerIp: string): boolean {
+export function removeSpeakerFromSession(
+  tabId: number,
+  speakerIp: string,
+  stillHeld = true,
+): boolean {
   const session = sessions.get(tabId);
   if (!session) return false;
 
@@ -415,7 +421,9 @@ export function removeSpeakerFromSession(tabId: number, speakerIp: string): bool
     return true;
   }
 
-  if (!session.leftSpeakerIps.includes(speakerIp)) session.leftSpeakerIps.push(speakerIp);
+  if (stillHeld && !session.leftSpeakerIps.includes(speakerIp)) {
+    session.leftSpeakerIps.push(speakerIp);
+  }
   dropReadingsForSpeakers([speakerIp]);
   persistSessions();
   notifySessionsChanged();
@@ -426,28 +434,16 @@ export function removeSpeakerFromSession(tabId: number, speakerIp: string): bool
 }
 
 /**
- * Forgets that a speaker left a cast, once the companion has let it go too: a session it
- * records for the speaker after that is a new join.
+ * Keeps only the speakers that left a cast which the companion may still hold, forgetting
+ * the rest: once the companion has let a speaker go, a session it records for the speaker
+ * after that is a new join.
  * @param tabId - The tab ID of the session
- * @param speakerIp - The speaker IP address
+ * @param keep - Whether the companion may still hold the speaker that left
  */
-export function forgetLeftSpeaker(tabId: number, speakerIp: string): void {
-  const session = sessions.get(tabId);
-  if (!session?.leftSpeakerIps.includes(speakerIp)) return;
-  session.leftSpeakerIps = session.leftSpeakerIps.filter((ip) => ip !== speakerIp);
-  persistSessions();
-}
-
-/**
- * Forgets each speaker that left a cast and that the companion no longer holds, as it has
- * let them go without this client hearing of it (while the control socket was down, say).
- * @param tabId - The tab ID of the session
- * @param heldIps - The speakers the companion holds a session for on the cast's stream
- */
-export function pruneLeftSpeakers(tabId: number, heldIps: readonly string[]): void {
+export function keepLeftSpeakers(tabId: number, keep: (speakerIp: string) => boolean): void {
   const session = sessions.get(tabId);
   if (!session) return;
-  const kept = session.leftSpeakerIps.filter((ip) => heldIps.includes(ip));
+  const kept = session.leftSpeakerIps.filter(keep);
   if (kept.length === session.leftSpeakerIps.length) return;
   session.leftSpeakerIps = kept;
   persistSessions();
