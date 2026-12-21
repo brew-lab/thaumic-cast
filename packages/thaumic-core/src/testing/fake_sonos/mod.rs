@@ -1147,6 +1147,14 @@ impl FakeSonosSystem {
             .insert(self.speaker_named(name).uuid.clone());
     }
 
+    /// Lists `name` again after [`Self::vanish`], as the household does once
+    /// a speaker that restarted is back: standing alone, with a higher
+    /// `BootSeq` and its subscriptions forgotten (see [`Self::reboot`]).
+    pub fn reappear(&self, name: &str) {
+        self.vanished.lock().remove(&self.speaker_named(name).uuid);
+        self.reboot(name);
+    }
+
     /// Unplugs `name`: it stops listening, so a new connection to it is
     /// refused at once (a connect error, as a speaker switched off gives
     /// after the client's connect timeout), its idle connections are closed,
