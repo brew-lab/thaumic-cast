@@ -8,7 +8,6 @@ import {
   canSaveSet,
   castRows,
   inCast,
-  masterLine,
   masterTargets,
   replaceHint,
   scaleLevels,
@@ -289,29 +288,6 @@ describe('masterTargets', () => {
     expect(
       masterTargets({ speakerIps: [BEDROOM.ip, STUDY.ip], syncSpeakers: true }, ROOMS),
     ).toEqual({ joined: [], solo: [BEDROOM.ip, STUDY.ip] });
-  });
-});
-
-describe('masterLine', () => {
-  const kitchen = { name: 'Kitchen', volume: 30, muted: false };
-  const bedroom = { name: 'Bedroom', volume: 50, muted: true };
-
-  it('should show none for a room casting alone', () => {
-    expect(masterLine([kitchen], 0)).toBeUndefined();
-  });
-
-  it('should show one as soon as a room starts joining a one-room cast', () => {
-    // The card changes shape once, as the room starts joining, not again when it has joined.
-    expect(masterLine([kitchen], 1)).toEqual({ name: 'Kitchen', volume: 30, muted: false });
-  });
-
-  it('should be named by, and the level of, only the rooms it moves', () => {
-    expect(masterLine([kitchen, bedroom], 1)).toEqual({
-      name: 'Kitchen + Bedroom',
-      volume: 40,
-      muted: false,
-    });
-    expect(masterLine([{ ...kitchen, muted: true }, bedroom], 0)?.muted).toBe(true);
   });
 });
 

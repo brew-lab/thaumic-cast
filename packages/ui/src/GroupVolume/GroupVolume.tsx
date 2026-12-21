@@ -12,14 +12,17 @@ import {
   type RoomRowPickProps,
 } from '../RoomRow';
 import type { StartLevelStrings } from '../StartLevel/start';
-import { allMuted, meanVolume, volumeSummary, type SummaryStrings } from './summary';
+import { allMuted, masterName, meanVolume, volumeSummary, type SummaryStrings } from './summary';
 import styles from './GroupVolume.module.css';
 
 /** One room of the cast, as a RoomRow `cast` takes it; GroupVolume decides Remove and its slot. */
-export type GroupVolumeRoom = Omit<
+export interface GroupVolumeRoom extends Omit<
   RoomRowCastProps,
   'mode' | 'strings' | 'removable' | 'aligned' | 'index'
->;
+> {
+  /** Outside the cast (it did not join): a row, but the master does not move it. */
+  outside?: boolean;
+}
 
 /** One room of the add list, as a RoomRow `pick` takes it. */
 export type GroupVolumeAddRoom = Omit<RoomRowPickProps, 'mode' | 'strings' | 'index'>;
@@ -41,13 +44,13 @@ export interface GroupVolumeProps {
   /** The cast's rooms, in order. */
   rooms: GroupVolumeRoom[];
   /**
-   * The master, from two rooms: named by the joined names ("Kitchen + TV Room"). Its level
-   * defaults to the mean of the known levels, and it reads muted only when every room is.
+   * The master, from two rooms. By default it is named by, and reads the mean level and
+   * every-muted of, the rooms it moves: those neither joining nor outside the cast.
    */
   master?: {
-    /** The joined names. */
-    name: string;
-    /** Its level, undefined while unknown; the mean of the rooms' when left out. */
+    /** The joined names ("Kitchen + TV Room"). */
+    name?: string;
+    /** Its level; the mean of the known levels by default. */
     volume?: number;
     /** Muted; every room muted by default. */
     muted?: boolean;
@@ -142,6 +145,7 @@ export function GroupVolume({
     volume: r.volume,
     muted: r.muted,
     joining: r.joining,
+    outside: r.outside,
     condition:
       r.badge && (r.badge.tone === 'warning' || r.badge.tone === 'danger')
         ? r.badge.label
@@ -154,8 +158,8 @@ export function GroupVolume({
   // empty slot, and it need not line up with the rows under it (§11 call 94).
   const masterLine = master && (
     <VolumeLine
-      name={master.name}
-      volume={'volume' in master ? master.volume : meanVolume(summaryRooms)}
+      name={master.name ?? masterName(summaryRooms)}
+      volume={master.volume ?? meanVolume(summaryRooms)}
       muted={master.muted ?? allMuted(summaryRooms)}
       onVolume={master.onVolume}
       onMute={master.onMute}

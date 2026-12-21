@@ -43,7 +43,6 @@ import {
   barReplaceHint,
   castRows,
   inCast,
-  masterLine,
   masterTargets,
   replaceHint,
   scaleLevels,
@@ -742,6 +741,7 @@ function MainPopup(): JSX.Element {
           onVolume: (volume) => void sonos.setVolume(room.coordinatorIp, volume),
           onMute: (muted) => void sonos.setMuted(room.coordinatorIp, muted),
           onRemove: forget,
+          outside: true,
           badge: { tone: 'danger', label: t('badge_did_not_join') },
           failure: f.dismissed
             ? undefined
@@ -768,31 +768,29 @@ function MainPopup(): JSX.Element {
     // joining) moves by the same ratio here.
     const { joined, solo } = masterTargets(cast, rooms);
     const [coordinator] = joined;
-    // Joining and did-not-join rows count toward the card's shape (#407), not its level.
-    const line = masterLine(
-      playingRows.map((row) => ({ name: row.room.name, volume: row.volume, muted: row.muted })),
-      failedRows.length + joiningRows.length,
-    );
-    const master = line
-      ? {
-          ...line,
-          onVolume: (volume: number) => {
-            const parts = coordinator === undefined ? solo : [coordinator, ...solo];
-            const next = scaleLevels(
-              parts.map((ip) => sonos.getVolume(ip)),
-              volume,
-            );
-            parts.forEach((ip, i) => {
-              if (ip === coordinator) void sonos.setSyncGroupVolume(ip, next[i]);
-              else void sonos.setVolume(ip, next[i]);
-            });
-          },
-          onMute: (muted: boolean) => {
-            if (coordinator !== undefined) void sonos.setSyncGroupMuted(coordinator, muted, joined);
-            solo.forEach((ip) => void sonos.setMuted(ip, muted));
-          },
-        }
-      : undefined;
+    // Joining and did-not-join rows count toward the card's shape (#407); GroupVolume leaves
+    // them out of the master's name and level.
+    const master =
+      playingRows.length + failedRows.length + joiningRows.length > 1
+        ? {
+            onVolume: (volume: number) => {
+              const parts = coordinator === undefined ? solo : [coordinator, ...solo];
+              const next = scaleLevels(
+                parts.map((ip) => sonos.getVolume(ip)),
+                volume,
+              );
+              parts.forEach((ip, i) => {
+                if (ip === coordinator) void sonos.setSyncGroupVolume(ip, next[i]);
+                else void sonos.setVolume(ip, next[i]);
+              });
+            },
+            onMute: (muted: boolean) => {
+              if (coordinator !== undefined)
+                void sonos.setSyncGroupMuted(coordinator, muted, joined);
+              solo.forEach((ip) => void sonos.setMuted(ip, muted));
+            },
+          }
+        : undefined;
 
     // Every room it could take: none, and there is no "Add a room" (no new string).
     const addable = addableRooms(
