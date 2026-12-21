@@ -44,7 +44,6 @@ phone, one app does all of it, and no computer need be involved or even switched
 2. Open the app, choose a room or several, and tap **Cast**. Android asks at every cast whether the app may share
    the screen; only the sound is sent.
 
-Some apps refuse to be captured, and Android takes their side.
 [Install on Android](https://www.thaumiccast.com/docs/install-on-android/) has the rest.
 
 > [!NOTE]
