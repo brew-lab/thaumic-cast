@@ -53,6 +53,33 @@ class ConnectionTest {
     }
 
     @Test
+    fun `what core said before the phone came back to Wi-Fi waits for core to say it again`() {
+        val away = ConnectionState(onLan = false).afterHealth("speakers_not_responding")
+        val back = away.onNetwork(on = true, moved = true)
+        assertNull(back.problem)
+        assertEquals(ConnectionProblem.UNREACHABLE, back.afterHealth("speakers_unreachable").problem)
+        assertNull(back.after("""{"category":"network","type":"healthChanged","health":"ok"}""").problem)
+        assertEquals(ConnectionProblem.NOT_RESPONDING, back.healthDue().problem)
+    }
+
+    @Test
+    fun `what core said on one Wi-Fi waits on the next, and the initial state is said again`() {
+        val moved = ConnectionState().afterHealth("speakers_unreachable").onNetwork(on = true, moved = true)
+        assertNull(moved.problem)
+        val started = moved.after(
+            """{"type":"INITIAL_STATE","payload":{"groups":[],"networkHealth":"degraded","networkHealthReason":"speakers_unreachable"}}""",
+        )
+        assertEquals(ConnectionProblem.UNREACHABLE, started.problem)
+    }
+
+    @Test
+    fun `no change of network leaves the health as it was`() {
+        val state = ConnectionState().afterHealth("speakers_unreachable")
+        assertSame(state, state.onNetwork(on = true, moved = false))
+        assertEquals(ConnectionProblem.NO_WIFI, state.onNetwork(on = false, moved = false).problem)
+    }
+
+    @Test
     fun `other messages change nothing`() {
         val state = ConnectionState().afterHealth("speakers_unreachable")
         assertSame(state, state.after("""{"category":"network","type":"speakerHealth","state":"low"}"""))
