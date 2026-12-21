@@ -62,6 +62,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::StreamCoordinator;
+use crate::error::SoapResult;
 use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::{GroupRole, PlaybackSession};
 use crate::services::sync_group_manager::tell_released;
@@ -446,7 +447,7 @@ impl StreamCoordinator {
                 }
                 // A pause or a skip answers at once; a speaker cut off from
                 // the companion does not, and is brought back once it can be.
-                self.watch_cut_off(key);
+                self.watch_cut_off(key, url_segment);
             }
             PlayoutEvent::Retired => {
                 // Nothing left to queue for once no playout carries on.
@@ -575,7 +576,7 @@ impl StreamCoordinator {
             self.member_reported(speaker_ip);
             self.sync_group.promotion_reported(speaker_ip);
         }
-        self.note_cut_off_state(speaker_ip, state);
+        self.note_cut_off_state(speaker_ip, state, current_uri);
         // The handoff first: PLAYING on the next segment ends it, and only
         // then is the one after queued.
         self.note_handoff_state(speaker_ip, state, current_uri);
@@ -1468,9 +1469,6 @@ impl StreamCoordinator {
                 self.mark_next_unreliable(chain, &session, reason);
             }
         }
-        let url = format!("{}/{}", session.stream_url, next);
-        let metadata = stream.metadata.read().clone();
-        let artwork_url = self.network.url_builder().artwork_url();
         log::info!(
             "[Stream] Continuation restart: stream={} speaker={} seg={} url_segment={} \
              trigger={} after_end_ms={} rejoin={}",
@@ -1482,17 +1480,7 @@ impl StreamCoordinator {
             ended_at.map_or(0, |t| t.elapsed().as_millis()),
             rejoin
         );
-        let result = self
-            .sonos
-            .play_uri(
-                &key.speaker_ip,
-                &url,
-                session.codec,
-                &stream.audio_format,
-                Some(&metadata),
-                &artwork_url,
-            )
-            .await;
+        let result = self.play_segment(key, next).await;
         let now = Instant::now();
         let mut handoffs = self.continuations.handoffs.lock();
         let Some(handoff) = handoffs.get_mut(key).filter(|h| h.generation == generation) else {
@@ -1517,6 +1505,30 @@ impl StreamCoordinator {
                 handoff.restarted_at = Some(now - RESTART_PLAY_TIMEOUT);
             }
         }
+    }
+
+    /// Tells `key`'s speaker to play URL segment `url_segment` of its cast
+    /// (`SetAVTransportURI` and `Play`). Its followers stay joined to it.
+    pub(super) async fn play_segment(&self, key: &HandoffKey, url_segment: u32) -> SoapResult<()> {
+        let (Some(stream), Some(session)) = (
+            self.get_stream(&key.stream_id),
+            self.sessions.get(&key.stream_id, &key.speaker_ip),
+        ) else {
+            return Ok(());
+        };
+        let url = format!("{}/{}", session.stream_url, url_segment);
+        let metadata = stream.metadata.read().clone();
+        let artwork_url = self.network.url_builder().artwork_url();
+        self.sonos
+            .play_uri(
+                &key.speaker_ip,
+                &url,
+                session.codec,
+                &stream.audio_format,
+                Some(&metadata),
+                &artwork_url,
+            )
+            .await
     }
 
     /// Ends the cast on a speaker that would not play the next segment.
@@ -3030,6 +3042,80 @@ mod tests {
             assert!(rig.told(COORDINATOR).is_empty());
         }
 
+        /// The Wi-Fi drop with the next segment queued: the leader's fetch
+        /// closes, it moves on to the queued segment, which it cannot fetch
+        /// while cut off, and comes back PLAYING on it with nothing queued
+        /// and no connection open. It holds nothing to play, so it is told
+        /// at once to play the segment whose fetch closed, which starts it
+        /// from the live edge, whether GENA or its answer says so first. It
+        /// is released when GENA says PLAYING.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_back_playing_a_segment_it_never_fetched_is_played_again() {
+            for gena_first in [true, false] {
+                let rig = cut_rig(true);
+                close_mid(&rig, true).await;
+                sleep_ms(26_000).await;
+                assert!(rig.state.is_transport_held(COORDINATOR), "{gena_first}");
+                rig.sonos.stopped_on(&rig.uri(1));
+                *rig.sonos.transport.lock() = Some(TransportState::Playing);
+                let gena = || {
+                    rig.gena_next(
+                        COORDINATOR,
+                        TransportState::Playing,
+                        Some(&rig.uri(1)),
+                        Some(""),
+                    );
+                };
+                if gena_first {
+                    gena();
+                }
+                rig.sonos.set_cut(false);
+                sleep_ms(1_500).await;
+                if !gena_first {
+                    gena();
+                }
+                assert_eq!(
+                    rig.sonos.played(),
+                    [(COORDINATOR.to_string(), rig.base(0))],
+                    "{gena_first}"
+                );
+                assert_eq!(plays(&rig), 0, "{gena_first}");
+                assert!(rig.state.is_transport_held(COORDINATOR), "{gena_first}");
+
+                rig.sonos.stopped_on(&rig.uri(0));
+                *rig.sonos.transport.lock() = Some(TransportState::Playing);
+                rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
+                sleep_ms(600).await;
+                assert!(!rig.state.is_transport_held(COORDINATOR), "{gena_first}");
+                sleep_ms(200_000).await;
+                assert_eq!(rig.sonos.played().len(), 1, "{gena_first}");
+                assert!(rig.stop_reasons().is_empty(), "{gena_first}");
+            }
+        }
+
+        /// A leader that moved on to the queued segment and stopped on it is
+        /// starved, not moved on: it is told to Play, and the PLAYING on
+        /// that segment which follows is the Play working, so it is not
+        /// played again from the segment whose fetch closed.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_stopped_on_the_queued_segment_is_played_once() {
+            let rig = cut_rig(false);
+            close_mid(&rig, true).await;
+            sleep_ms(2_500).await;
+            rig.sonos.stopped_on(&rig.uri(1));
+            rig.sonos.set_cut(false);
+            sleep_ms(1_500).await;
+            assert_eq!(plays(&rig), 1);
+            *rig.sonos.transport.lock() = Some(TransportState::Playing);
+            assert!(rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(1))));
+            sleep_ms(600).await;
+            assert!(!rig.state.is_transport_held(COORDINATOR));
+            sleep_ms(200_000).await;
+            assert_eq!(plays(&rig), 1);
+            assert!(rig.sonos.played().is_empty());
+            assert!(rig.stop_reasons().is_empty());
+        }
+
         /// A leader still playing this stream is released once it fetches
         /// again, or, if it neither fetches nor stops, after a while.
         #[tokio::test(start_paused = true)]
@@ -3138,8 +3224,8 @@ mod tests {
         async fn a_second_close_starts_no_second_watch() {
             let rig = cut_rig(false);
             rig.sonos.set_cut(true);
-            rig.coordinator.watch_cut_off(key(&rig));
-            rig.coordinator.watch_cut_off(key(&rig));
+            rig.coordinator.watch_cut_off(key(&rig), 0);
+            rig.coordinator.watch_cut_off(key(&rig), 0);
             sleep_ms(500).await;
             assert_eq!(rig.sonos.polled_at.lock().len(), 1);
         }
@@ -3156,7 +3242,7 @@ mod tests {
             assert!(rig.state.is_transport_held(COORDINATOR));
             rig.coordinator.note_cut_off_fetch(&key(&rig));
             sleep_ms(50).await;
-            rig.coordinator.watch_cut_off(key(&rig));
+            rig.coordinator.watch_cut_off(key(&rig), 1);
 
             rig.sonos.stopped_on(&rig.uri(1));
             assert!(!rig.gena(COORDINATOR, TransportState::Stopped, Some(&rig.uri(1))));
