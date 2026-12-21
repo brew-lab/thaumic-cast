@@ -74,6 +74,11 @@ interface ActiveCastSession {
   roomIds: string[];
   /** The target (a speakerIps entry) each chosen room plays through, keyed by room id. */
   roomTargets: Record<string, string>;
+  /**
+   * Speakers that left the cast here which the companion may still hold for it: one that
+   * stopped from the Sonos side keeps its session there. A reconnect does not add them back.
+   */
+  leftSpeakerIps: string[];
   /** Encoder configuration used */
   encoderConfig: EncoderConfig;
   /** Timestamp when cast started */
@@ -155,6 +160,7 @@ const storage = persistenceManager.register<[number, ActiveCastSession][]>(
         // A session stored before rooms names none
         if (!Array.isArray(session.roomIds)) session.roomIds = [];
         if (!session.roomTargets) session.roomTargets = {};
+        if (!Array.isArray(session.leftSpeakerIps)) session.leftSpeakerIps = [];
         return [tabId, session] as [number, ActiveCastSession];
       });
 
@@ -209,6 +215,7 @@ export function registerSession(
     speakerNames: [...speakerNames],
     roomIds: [...rooms.ids],
     roomTargets: { ...rooms.targets },
+    leftSpeakerIps: [],
     encoderConfig,
     startedAt: Date.now(),
     syncSpeakers,
@@ -379,7 +386,8 @@ export function addToSession(
 /**
  * Removes a specific speaker from a session.
  * Used for partial speaker removal when one speaker changes source externally.
- * If no speakers remain, the entire session is removed.
+ * If no speakers remain, the entire session is removed; otherwise the speaker is
+ * remembered as having left (see {@link forgetLeftSpeaker}).
  * @param tabId - The tab ID of the session
  * @param speakerIp - The speaker IP address to remove
  * @returns True if the speaker was removed, false if not found
@@ -406,6 +414,7 @@ export function removeSpeakerFromSession(tabId: number, speakerIp: string): bool
     return true;
   }
 
+  if (!session.leftSpeakerIps.includes(speakerIp)) session.leftSpeakerIps.push(speakerIp);
   dropReadingsForSpeakers([speakerIp]);
   persistSessions();
   notifySessionsChanged();
@@ -413,6 +422,19 @@ export function removeSpeakerFromSession(tabId: number, speakerIp: string): bool
     `Removed speaker ${speakerIp} from session for tab ${tabId}, ${session.speakerIps.length} speaker(s) remaining`,
   );
   return true;
+}
+
+/**
+ * Forgets that a speaker left a cast, once the companion has let it go too: a session it
+ * records for the speaker after that is a new join.
+ * @param tabId - The tab ID of the session
+ * @param speakerIp - The speaker IP address
+ */
+export function forgetLeftSpeaker(tabId: number, speakerIp: string): void {
+  const session = sessions.get(tabId);
+  if (!session?.leftSpeakerIps.includes(speakerIp)) return;
+  session.leftSpeakerIps = session.leftSpeakerIps.filter((ip) => ip !== speakerIp);
+  persistSessions();
 }
 
 /**

@@ -56,6 +56,7 @@ import {
   speakerHealthBroadcast,
 } from '../speaker-health-state';
 import { clearAllIngestGaps, ingestGapsBroadcast } from '../ingest-gaps-state';
+import { addRoomsJoinedWhileAway } from '../sonos-event-handlers';
 
 const log = createLogger('Background');
 
@@ -133,6 +134,7 @@ export function handleWsConnected(
   setCompanionAudio(companionAudio);
   notifyPopup({ type: 'COMPANION_AUDIO_CHANGED', audio: companionAudio });
   updateSonosState(state);
+  addRoomsJoinedWhileAway(state);
   void markConnectionRecovered();
   log.info('WebSocket connected');
 

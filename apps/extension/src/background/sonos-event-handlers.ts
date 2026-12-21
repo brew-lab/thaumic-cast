@@ -34,6 +34,7 @@ import {
 } from './sonos-state';
 import {
   addToSession,
+  forgetLeftSpeaker,
   getSession,
   getSessionBySpeakerIp,
   getSessionByStreamId,
@@ -644,20 +645,52 @@ async function handleStreamEnded(streamId: string): Promise<void> {
 function handlePlaybackStarted(streamId: string, speakerIp: string): void {
   const session = getSessionByStreamId(streamId);
   if (session) {
-    if (session.speakerIps.includes(speakerIp)) return;
-    const room = roomsOf(getSonosState().groups).find(({ ip }) => ip === speakerIp);
-    if (!room) {
-      log.warn(`Speaker ${speakerIp} joined the cast, but no room is known there`);
-      return;
-    }
-    addToSession(session.tabId, [room.ip], [room.name], {
-      ids: [room.id],
-      targets: { [room.id]: room.ip },
-    });
+    if (!session.speakerIps.includes(speakerIp)) addJoinedRoom(session.tabId, speakerIp);
     return;
   }
   log.info(`Speaker ${speakerIp} is now held by another client of the companion`);
   notifyPopup({ type: 'WS_STATE_CHANGED', state: addRemoteSession(streamId, speakerIp) });
+}
+
+/**
+ * Adds the room at `speakerIp`, which the companion says joined a cast's Sonos group, to the
+ * cast.
+ * @param tabId - The tab ID of the cast
+ * @param speakerIp - The room's IP
+ */
+function addJoinedRoom(tabId: number, speakerIp: string): void {
+  const room = roomsOf(getSonosState().groups).find(({ ip }) => ip === speakerIp);
+  if (!room) {
+    log.warn(`Speaker ${speakerIp} joined the cast, but no room is known there`);
+    return;
+  }
+  addToSession(tabId, [room.ip], [room.name], {
+    ids: [room.id],
+    targets: { [room.id]: room.ip },
+  });
+}
+
+/**
+ * Adds the rooms the companion's snapshot holds for this client's casts that the casts do
+ * not list: rooms that joined in the Sonos app while the control socket was reconnecting,
+ * whose `playbackStarted` never arrived. A room that left a cast here stays out, as the
+ * companion keeps a session for a room stopped from the Sonos side.
+ * @param state - The snapshot from `INITIAL_STATE`, already stored
+ */
+export function addRoomsJoinedWhileAway(state: SonosStateSnapshot): void {
+  for (const { streamId, speakerIp, redacted } of state.sessions ?? []) {
+    if (redacted) continue;
+    const session = getSessionByStreamId(streamId);
+    if (
+      !session ||
+      session.speakerIps.includes(speakerIp) ||
+      session.leftSpeakerIps.includes(speakerIp)
+    ) {
+      continue;
+    }
+    log.info(`Speaker ${speakerIp} joined the cast while the connection was down`);
+    addJoinedRoom(session.tabId, speakerIp);
+  }
 }
 
 /**
@@ -685,6 +718,8 @@ async function handlePlaybackStopped(
     return;
   }
   if (!session.speakerIps.includes(speakerIp)) {
+    // Left already (stopped from the Sonos side, say); the companion has let it go now too.
+    forgetLeftSpeaker(session.tabId, speakerIp);
     log.debug(`PlaybackStopped: stream ${streamId} / speaker ${speakerIp} not found, ignoring`);
     return;
   }
@@ -703,6 +738,8 @@ async function handlePlaybackStopped(
 
   // Delegate to shared removal logic with pre-resolved session
   await handleSpeakerRemoval(speakerIp, normalizeStopReason(reason), session);
+  // The companion stopped it, so it holds no session for it.
+  forgetLeftSpeaker(session.tabId, speakerIp);
 }
 
 /**
