@@ -229,42 +229,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      NDK_VERSION: 30.0.16248370
-      CARGO_NDK_VERSION: 4.1.2
       CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Set up the Android toolchain
+        uses: ./.github/actions/android-setup
         with:
-          distribution: temurin
-          java-version: '21'
+          save-cache: 'false'
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: android
-
-      - name: Install cargo-ndk
-        run: |
-          cargo ndk --version 2>/dev/null | grep -q "$CARGO_NDK_VERSION" ||
-            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
-
-      - name: Install the NDK
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      # The keystore lives in the runner's temp folder only for this job.
+      # The keystore goes in the runner's temp folder, which goes with the runner.
       - name: Write the release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.THAUMIC_ANDROID_KEYSTORE_BASE64 }}
@@ -286,11 +260,11 @@ jobs:
         run: |
           VERSION=$(jq -r '.version' apps/android/package.json)
           NAME=thaumic-cast-android-${VERSION}.apk
+          APK=apps/android/app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
-          "$APKSIGNER" verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk
-          cp apps/android/app/build/outputs/apk/release/app-release.apk "$NAME"
+          "$APKSIGNER" verify --print-certs "$APK"
+          cp "$APK" "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
-          rm -f "$RUNNER_TEMP/release.p12"
 
       - name: Upload the APK to the release
         uses: softprops/action-gh-release@v2
