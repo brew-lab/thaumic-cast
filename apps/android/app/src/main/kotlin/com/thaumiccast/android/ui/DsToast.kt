@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -26,7 +25,6 @@ import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
-import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
 
@@ -61,25 +59,21 @@ fun DsToast(
     // which grows with the line at a large font scale, so both stay on line 1.
     val line = lineHeight(DsType.text4Fixed)
     val pad = maxOf(DsSpace.s1, (DsSize.controlSm - line) / 2)
-    val lineBox = line + pad * 2
     SayOnArrival(text)
     CompositionLocalProvider(LocalDsColors provides c.copy(focus = c.primaryContainer)) {
         Row(
             modifier
                 .fillMaxWidth()
                 .background(bg, RoundedCornerShape(DsShape.radiusNotice))
-                .heightIn(min = DsSize.controlSm)
                 // --space-2-5 above and below: room for the action's outline from the edge and the corner.
                 .padding(start = DsSpace.s4, end = DsSpace.s1, top = DsSpace.s2_5, bottom = DsSpace.s2_5),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
         ) {
-            Box(Modifier.height(lineBox), contentAlignment = Alignment.Center) {
-                Glyph(DsGlyphs.info, c.outlineVariant, DsSize.iconSm)
-            }
+            LineGlyph(DsGlyphs.info, c.outlineVariant, DsType.text4Fixed, DsSize.iconSm, Modifier.padding(vertical = pad))
             ToastBody(
                 Modifier.weight(1f),
-                rowGap = (DsSpace.s3 - pad).coerceAtLeast(0.dp),
+                pad = pad,
                 words = {
                     BasicText(
                         text,
@@ -101,7 +95,7 @@ fun DsToast(
                     }
                 },
             )
-            Box(Modifier.height(lineBox), contentAlignment = Alignment.Center) {
+            Box(Modifier.height(line + pad * 2), contentAlignment = Alignment.Center) {
                 DismissX(onDismiss, dismissLabel, ink, bg, DsSpace.s3)
             }
         }
@@ -112,13 +106,13 @@ fun DsToast(
  * A toast's words, then its action (the web's wrapping flex row). The action ends the words'
  * line, centred on it, when the words fit on one line beside it, `--space-3` apart; otherwise it
  * starts the next line, flush with the words, its edge `--space-3` under their last line box
- * ([rowGap] below their padding). The test is the browser's: the words' max-content, the gap and
+ * (below their [pad]). The test is the browser's: the words' max-content, the gap and
  * the action against the body. Both places mirror right to left.
  */
 @Composable
 private fun ToastBody(
     modifier: Modifier,
-    rowGap: Dp,
+    pad: Dp,
     words: @Composable () -> Unit,
     action: (@Composable () -> Unit)?,
 ) = Layout({ words(); action?.invoke() }, modifier) { m, c ->
@@ -137,7 +131,7 @@ private fun ToastBody(
             }
         }
         else -> {
-            val y = t.height + rowGap.roundToPx()
+            val y = t.height + (DsSpace.s3 - pad).coerceAtLeast(0.dp).roundToPx()
             layout(c.maxWidth, y + a.height) {
                 t.placeRelative(0, 0)
                 a.placeRelative(0, y)

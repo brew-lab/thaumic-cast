@@ -24,7 +24,6 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
     column-gap: var(--space-3);
-    min-block-size: var(--control-sm);
 
     /* Room for the action's outline from the toast's edge and corner. */
     padding-block: var(--space-2-5);
@@ -67,7 +66,6 @@
 
     /* A dropped action's edge sits --space-3 under the words' last line box. */
     gap: calc(max(0rem, var(--space-3) - var(--toast-pad-text))) var(--space-3);
-    min-inline-size: 0;
   }
 
   /* The words grow to fill the line, which ends it with an action that fits. */
@@ -87,7 +85,6 @@
   .action > button {
     --btn-fg: var(--toast-fg);
     --btn-edge: var(--toast-fg);
-    --btn-trail: var(--toast-fg);
   }
 
   /* The X's hit area reaches past its box; keep it --gap-target from the action's. */

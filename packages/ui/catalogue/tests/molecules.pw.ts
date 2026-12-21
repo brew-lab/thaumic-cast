@@ -219,7 +219,7 @@ async function toastGeometry(page: Page, text: string, nth = 0): Promise<ToastGe
   });
 }
 
-const centre = (r: DOMRect): number => r.y + r.height / 2;
+const centre = (r: { y: number; height: number }): number => r.y + r.height / 2;
 
 /**
  * The glyph and the X sit centred on the words' first line.
@@ -279,18 +279,25 @@ test("at 200% text the glyph and the X stay on the words' first line", async ({ 
   ]) {
     const g = await toastGeometry(page, text);
     onLineOne(g);
-    // Wrapped or not, the action never sits above the words' last line.
-    expect(centre(g.action!)).toBeGreaterThanOrEqual(g.words.y);
   }
+  // The tile offer's action drops, flush with the words, --space-3 (16 at 200%) under them.
+  const g = await toastGeometry(
+    page,
+    'Next time, Quick Settings can start a cast without opening this app.',
+  );
+  expect(Math.abs(g.action!.x - g.words.x)).toBeLessThanOrEqual(1);
+  expect(g.action!.y).toBeGreaterThanOrEqual(g.words.y + g.words.height - 1);
+  expect(Math.abs(g.action!.y - (g.words.y + g.words.height - g.pad) - 16)).toBeLessThanOrEqual(1);
 });
 
 test('a busy Undo keeps its place beside the words', async ({ page }) => {
   const section = light(page, 'toast');
-  await expect(section.locator('button[aria-busy="true"]').first()).toBeVisible();
   const busy = section.locator('button[aria-busy="true"]').first();
+  await expect(busy).toBeVisible();
   const words = busy.locator('xpath=ancestor::div[1]/p');
   const [b, w] = await Promise.all([busy.boundingBox(), words.boundingBox()]);
-  expect(Math.abs(b!.y + b!.height / 2 - (w!.y + w!.height / 2))).toBeLessThanOrEqual(1);
+  expect(Math.abs(centre(b!) - centre(w!))).toBeLessThanOrEqual(1);
+  expect(b!.x).toBeGreaterThan(w!.x + w!.width - 1);
 });
 
 test('notice, line and toast actions show busy, then failed', async ({ page }) => {

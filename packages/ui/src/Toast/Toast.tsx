@@ -7,10 +7,7 @@ import { Icon } from '../Icon';
 import { IconButton } from '../IconButton';
 import styles from './Toast.module.css';
 
-/**
- * A toast's one action: Undo after a removal, or Android's tile offer. Its name includes the
- * text.
- */
+/** A toast's one action (DESIGN.md M-toast lists them). Its name includes the text. */
 export interface ToastAction {
   /** The words: "Undo". */
   label: string;
@@ -69,9 +66,9 @@ export interface ToastProps {
  * M-toast). It is neutral (no tones) on the inverse surface, with the info glyph, the Notice's
  * action (an outline Button sm in the toast's ink) and X. The glyph and the X sit on the words'
  * first line; the action ends that line when the words fit beside it, and otherwise starts the
- * next line, flush with the words. It lives in flow, in the StickyActionBar or the desktop's toast row, so it takes no shadow.
- * One at a time and never on a timer: it goes on the next action, Esc, X or leaving. The
- * Announcer says it once, politely; it never takes focus.
+ * next line, flush with the words. It lives in flow, in the StickyActionBar or the desktop's
+ * toast row, so it takes no shadow. One at a time and never on a timer: it goes on the next
+ * action, Esc, X or leaving. The Announcer says it once, politely; it never takes focus.
  * @param props - Component props
  * @param props.text - What happened
  * @param props.action - The one action
