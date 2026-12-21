@@ -177,6 +177,122 @@ test('a toast message is never cut off', async ({ page }) => {
   expect(whole).toBe(true);
 });
 
+/** A toast's parts, measured in CSS pixels, found from its words. */
+interface ToastGeometry {
+  toast: DOMRect;
+  words: DOMRect;
+  pad: number;
+  lineHeight: number;
+  action: DOMRect | null;
+  glyph: DOMRect;
+  x: DOMRect;
+  edge: string;
+  ink: string;
+}
+
+/**
+ * Measures the toast whose words are [text] (DESIGN.md M-toast's layout).
+ * @param page - The test's page
+ * @param text - The toast's words, exactly
+ * @param nth - Which of the toasts with those words, in page order
+ * @returns Its geometry
+ */
+async function toastGeometry(page: Page, text: string, nth = 0): Promise<ToastGeometry> {
+  const words = light(page, 'toast').getByText(text, { exact: true }).nth(nth);
+  return words.evaluate((p) => {
+    const body = p.parentElement!;
+    const toast = body.parentElement!;
+    const button = body.querySelector('button');
+    const style = getComputedStyle(p);
+    const json = (r: DOMRect) => JSON.parse(JSON.stringify(r)) as DOMRect;
+    return {
+      toast: json(toast.getBoundingClientRect()),
+      words: json(p.getBoundingClientRect()),
+      pad: parseFloat(style.paddingBlockStart),
+      lineHeight: parseFloat(style.lineHeight),
+      action: button ? json(button.getBoundingClientRect()) : null,
+      glyph: json(toast.firstElementChild!.querySelector('svg')!.getBoundingClientRect()),
+      x: json(toast.lastElementChild!.querySelector('button')!.getBoundingClientRect()),
+      edge: button ? getComputedStyle(button, '::before').borderBlockStartColor : '',
+      ink: getComputedStyle(toast).color,
+    };
+  });
+}
+
+const centre = (r: DOMRect): number => r.y + r.height / 2;
+
+/**
+ * The glyph and the X sit centred on the words' first line.
+ * @param g - The toast's geometry
+ */
+function onLineOne(g: ToastGeometry): void {
+  const line = g.words.y + g.pad + g.lineHeight / 2;
+  expect(Math.abs(centre(g.glyph) - line)).toBeLessThanOrEqual(1);
+  expect(Math.abs(centre(g.x) - line)).toBeLessThanOrEqual(1);
+}
+
+test("a toast action that fits ends the words' line; the toast is 44 tall", async ({ page }) => {
+  const g = await toastGeometry(page, 'Kitchen left this cast');
+  expect(g.action).not.toBeNull();
+  expect(Math.abs(g.toast.height - 44)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(centre(g.action!) - centre(g.words))).toBeLessThanOrEqual(1);
+  expect(g.action!.x).toBeGreaterThan(g.words.x + g.words.width - 1);
+  onLineOne(g);
+  // The Notice's action: an outline in the toast's own ink.
+  expect(g.edge).toBe(g.ink);
+});
+
+test('a toast action that does not fit starts the next line, flush with the words', async ({
+  page,
+}) => {
+  for (const text of [
+    "Kids' Bedroom and Living Room left this cast",
+    'Next time, Quick Settings can start a cast without opening this app.',
+  ]) {
+    const g = await toastGeometry(page, text);
+    expect(g.action!.y).toBeGreaterThanOrEqual(g.words.y + g.words.height - 1);
+    expect(Math.abs(g.action!.x - g.words.x)).toBeLessThanOrEqual(1);
+    // Its edge sits --space-3 (8) under the words' last line box.
+    expect(Math.abs(g.action!.y - (g.words.y + g.words.height - g.pad) - 8)).toBeLessThanOrEqual(1);
+    onLineOne(g);
+  }
+});
+
+test('a toast mirrors right to left', async ({ page }) => {
+  const beside = await toastGeometry(page, 'Kitchen left this cast', 1);
+  expect(beside.x.x).toBeLessThan(beside.action!.x);
+  expect(beside.action!.x + beside.action!.width).toBeLessThan(beside.words.x + 1);
+  const dropped = await toastGeometry(
+    page,
+    "Kids' Bedroom and Living Room left this cast, and the Garden too",
+  );
+  expect(dropped.action!.y).toBeGreaterThanOrEqual(dropped.words.y + dropped.words.height - 1);
+  const end = (r: DOMRect): number => r.x + r.width;
+  expect(Math.abs(end(dropped.action!) - end(dropped.words))).toBeLessThanOrEqual(1);
+});
+
+test("at 200% text the glyph and the X stay on the words' first line", async ({ page }) => {
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  for (const text of [
+    'Kitchen left this cast',
+    'Next time, Quick Settings can start a cast without opening this app.',
+  ]) {
+    const g = await toastGeometry(page, text);
+    onLineOne(g);
+    // Wrapped or not, the action never sits above the words' last line.
+    expect(centre(g.action!)).toBeGreaterThanOrEqual(g.words.y);
+  }
+});
+
+test('a busy Undo keeps its place beside the words', async ({ page }) => {
+  const section = light(page, 'toast');
+  await expect(section.locator('button[aria-busy="true"]').first()).toBeVisible();
+  const busy = section.locator('button[aria-busy="true"]').first();
+  const words = busy.locator('xpath=ancestor::div[1]/p');
+  const [b, w] = await Promise.all([busy.boundingBox(), words.boundingBox()]);
+  expect(Math.abs(b!.y + b!.height / 2 - (w!.y + w!.height / 2))).toBeLessThanOrEqual(1);
+});
+
 test('notice, line and toast actions show busy, then failed', async ({ page }) => {
   for (const id of ['notice', 'notice-line', 'toast']) {
     const section = light(page, id);
