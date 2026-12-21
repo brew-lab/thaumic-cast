@@ -1,7 +1,9 @@
 name: Chrome Web Store status
 
 # Proves the release's sign-in to the store works, without submitting anything: it prints the
-# published and submitted versions. Main only, because the sign-in trusts main's workflows.
+# published and submitted versions. Main only, like the release job: the Workload Identity
+# provider should accept this repository on refs/heads/main only. Not a workflow file pin:
+# a release signs in from release.yml called by release-pr.yml, and this is a third file.
 on:
   workflow_dispatch:
 
@@ -16,6 +18,18 @@ jobs:
     permissions:
       id-token: write
     steps:
+      # Unlike the release, this fails: it exists to prove the set-up.
+      - name: Check the store is set up
+        env:
+          PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          SERVICE_ACCOUNT: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+        run: |
+          if [ -z "$PUBLISHER_ID" ] || [ -z "$SERVICE_ACCOUNT" ] || [ -z "$WIF_PROVIDER" ]; then
+            echo "::error::Set CWS_PUBLISHER_ID, CWS_SERVICE_ACCOUNT and GCP_WIF_PROVIDER"
+            exit 1
+          fi
+
       - name: Sign in to Google
         id: auth
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
@@ -37,9 +51,11 @@ jobs:
           echo "::add-mask::$TOKEN"
           RESP="$RUNNER_TEMP/status.json"
           URL="https://chromewebstore.googleapis.com/v2/publishers/$PUBLISHER_ID/items/$ITEM_ID:fetchStatus"
-          if ! curl -sS --fail-with-body -o "$RESP" -H "Authorization: Bearer $TOKEN" "$URL"; then
+          if ! curl -sS --fail-with-body --max-time 120 -o "$RESP" \
+            -H "Authorization: Bearer $TOKEN" "$URL"; then
             echo "::error::fetchStatus failed:" \
-              "$(jq -c '.error | {code, status, message}' "$RESP" 2>/dev/null || echo 'no JSON body')"
+              "$(jq -ce '.error | select(.) | {code, status, message}' "$RESP" 2>/dev/null ||
+                echo 'no error body')"
             exit 1
           fi
           jq -r '
