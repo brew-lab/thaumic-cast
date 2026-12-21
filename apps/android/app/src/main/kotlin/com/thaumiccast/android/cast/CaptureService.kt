@@ -42,7 +42,7 @@ import com.thaumiccast.android.rooms.decode
 import com.thaumiccast.android.rooms.encode
 import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.rooms.named
-import com.thaumiccast.android.ui.MainActivity
+import com.thaumiccast.android.ui.openMainScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -217,7 +217,11 @@ class CaptureService : Service() {
         }
 
         override fun roomLeft(room: ChosenRoom, reason: LeftReason) {
-            main.post { if (gen == steps.generation) CastState.note(CastNote.Left(room, reason)) }
+            main.post {
+                if (gen != steps.generation) return@post
+                CastState.note(CastNote.Left(room, reason))
+                RoomLeftNotice.post(this@CaptureService, room, reason)
+            }
         }
 
         override fun stopFailed(room: ChosenRoom) {
@@ -486,17 +490,11 @@ class CaptureService : Service() {
             NotificationChannel(CHANNEL_ID, words.notificationChannelCast, NotificationManager.IMPORTANCE_LOW),
         )
         val stop = PendingIntent.getService(this, 0, stopIntent(this, "notification"), PendingIntent.FLAG_IMMUTABLE)
-        val open = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mark)
             .setContentTitle(words.castingPhoneAudio)
             .setContentText(namesOf(this, rooms))
-            .setContentIntent(open)
+            .setContentIntent(openMainScreen(this))
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             // Android 10 to 12 draw an action's icon in the media card's compact view, so Stop needs

@@ -207,6 +207,8 @@ class Words(private val res: Resources) {
     val tileLabel: String get() = res.getString(R.string.tile_label)
     /** `notification_channel_cast`: "Casting". */
     val notificationChannelCast: String get() = res.getString(R.string.notification_channel_cast)
+    /** `notification_channel_room_left`: "Rooms that leave a cast". */
+    val notificationChannelRoomLeft: String get() = res.getString(R.string.notification_channel_room_left)
     /** `rooms_looking`: "Looking for rooms on this Wi-Fi…". */
     val roomsLooking: String get() = res.getString(R.string.rooms_looking)
     /** `local_network_needed`: "Android keeps the speakers hidden until this app has the Local network permission.". */
