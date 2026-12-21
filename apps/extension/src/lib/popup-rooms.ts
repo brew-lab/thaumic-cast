@@ -8,6 +8,7 @@
 
 import type { ActiveCast, Room, RoomId, SonosStateSnapshot } from '@thaumic-cast/protocol';
 import { roomAvailability, roomLevel } from '@thaumic-cast/protocol';
+import { allMuted, meanVolume, type SummaryRoom } from '@thaumic-cast/ui';
 import { choiceIsSet, setRooms, type RoomRef, type RoomSets } from './room-sets';
 import type { CastPlan } from './cast-plan';
 
@@ -251,6 +252,38 @@ export function masterTargets(
   const joined = cast.speakerIps.filter((ip) => groupOf(ip) === group);
   if (joined.length < 2) return { joined: [], solo: [...cast.speakerIps] };
   return { joined, solo: cast.speakerIps.filter((ip) => !joined.includes(ip)) };
+}
+
+/** A cast's master line, as GroupVolume's `master` takes its words and level. */
+export interface MasterLine {
+  /** The names of the rooms it moves, joined: "Kitchen + Bedroom". */
+  name: string;
+  /** The mean of their known levels; undefined while none is. */
+  volume?: number;
+  /** Muted only when every one of them is. */
+  muted: boolean;
+}
+
+/**
+ * A cast's master line (DESIGN.md M-groupvol), shown from two rows: the cast's own and those
+ * beside them, a room joining or one that did not join. So adding a room to a one-room cast
+ * changes the card once, as the room starts joining, and the lone room's line is never
+ * narrowed by the Remove slot beside a joining row. The master is named by, and is the level
+ * of, only the rows it moves: the cast's own.
+ * @param playing - The cast's own rows, which the master moves
+ * @param others - How many rows are shown beside them
+ * @returns The master line, or undefined for a room alone
+ */
+export function masterLine(
+  playing: readonly Omit<SummaryRoom, 'joining' | 'condition'>[],
+  others: number,
+): MasterLine | undefined {
+  if (playing.length + others < 2) return undefined;
+  return {
+    name: playing.map((row) => row.name).join(' + '),
+    volume: meanVolume(playing),
+    muted: allMuted(playing),
+  };
 }
 
 /**

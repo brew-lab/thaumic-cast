@@ -43,6 +43,7 @@ import {
   barReplaceHint,
   castRows,
   inCast,
+  masterLine,
   masterTargets,
   replaceHint,
   scaleLevels,
@@ -767,28 +768,30 @@ function MainPopup(): JSX.Element {
     // joining) moves by the same ratio here.
     const { joined, solo } = masterTargets(cast, rooms);
     const [coordinator] = joined;
-    const master =
-      rows.length > 1
-        ? {
-            name: rows.map((row) => row.name).join(' + '),
-            onVolume: (volume: number) => {
-              const parts = coordinator === undefined ? solo : [coordinator, ...solo];
-              const next = scaleLevels(
-                parts.map((ip) => sonos.getVolume(ip)),
-                volume,
-              );
-              parts.forEach((ip, i) => {
-                if (ip === coordinator) void sonos.setSyncGroupVolume(ip, next[i]);
-                else void sonos.setVolume(ip, next[i]);
-              });
-            },
-            onMute: (muted: boolean) => {
-              if (coordinator !== undefined)
-                void sonos.setSyncGroupMuted(coordinator, muted, joined);
-              solo.forEach((ip) => void sonos.setMuted(ip, muted));
-            },
-          }
-        : undefined;
+    const line = masterLine(
+      playingRows.map((row) => ({ name: row.room.name, volume: row.volume, muted: row.muted })),
+      failedRows.length + joiningRows.length,
+    );
+    const master = line
+      ? {
+          ...line,
+          onVolume: (volume: number) => {
+            const parts = coordinator === undefined ? solo : [coordinator, ...solo];
+            const next = scaleLevels(
+              parts.map((ip) => sonos.getVolume(ip)),
+              volume,
+            );
+            parts.forEach((ip, i) => {
+              if (ip === coordinator) void sonos.setSyncGroupVolume(ip, next[i]);
+              else void sonos.setVolume(ip, next[i]);
+            });
+          },
+          onMute: (muted: boolean) => {
+            if (coordinator !== undefined) void sonos.setSyncGroupMuted(coordinator, muted, joined);
+            solo.forEach((ip) => void sonos.setMuted(ip, muted));
+          },
+        }
+      : undefined;
 
     // Every room it could take: none, and there is no "Add a room" (no new string).
     const addable = addableRooms(
