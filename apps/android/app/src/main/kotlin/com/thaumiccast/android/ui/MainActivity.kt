@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        warmText(applicationContext)
         // Under transparent system bars on every version, not only from Android 15 (target 35),
         // where it is forced; the bars' icons keep the theme's tone (ds_light_bars), and Page
         // keeps the content clear of them.
