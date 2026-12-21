@@ -1261,7 +1261,9 @@ impl StreamCoordinator {
         let codec = stream_state.codec;
         let audio_format = stream_state.audio_format;
 
-        let restart_deadline = tokio::time::Instant::now() + LEADER_RESTART_WAIT;
+        // Counted from when a restart is first seen, not from the first try
+        // for the lock, so time spent behind another regroup is not lost.
+        let mut restart_deadline = None;
         let (_regroup, groups, cast) = loop {
             let regroup = self.sync_group.lock_regroup().await;
             // A Stop that held the lock ahead of this start has ended the stream.
@@ -1301,33 +1303,38 @@ impl StreamCoordinator {
                     Err(unplaced) => unplaced,
                 },
             };
-            let why = match unplaced {
-                LeaderUnplaced::Changed(why) => why,
+            match unplaced {
+                LeaderUnplaced::Changed(why) => {
+                    log::warn!("[Regroup] The coordinator of stream {stream_id}: {why}");
+                    return fail_all("The cast's group has changed");
+                }
                 LeaderUnplaced::Restarting if abandoned() => {
                     log::info!(
                         "[Regroup] Not adding to stream {stream_id}: nobody is waiting for it"
                     );
                     return fail_all("The cast was stopped");
                 }
-                // A leader that has just restarted is not listed until the
-                // household takes it back. The wait is made with the lock
-                // let go, so a Stop is not held up behind it, and the start
-                // begins again under the lock once the leader is listed.
-                LeaderUnplaced::Restarting if tokio::time::Instant::now() < restart_deadline => {
-                    log::info!(
-                        "[Regroup] The leader of stream {stream_id} answers but is in no \
-                         group, as just after a restart; waiting for it to be listed"
-                    );
-                    drop(regroup);
-                    self.await_leader_listed(stream_id, restart_deadline).await;
-                    continue;
-                }
-                LeaderUnplaced::Restarting => {
-                    "it is in no group yet, as after a restart, and the wait is over".to_string()
-                }
-            };
-            log::warn!("[Regroup] The coordinator of stream {stream_id}: {why}");
-            return fail_all("The cast's group has changed");
+                LeaderUnplaced::Restarting => {}
+            }
+            let deadline = *restart_deadline
+                .get_or_insert_with(|| tokio::time::Instant::now() + LEADER_RESTART_WAIT);
+            if tokio::time::Instant::now() >= deadline {
+                log::warn!(
+                    "[Regroup] The coordinator of stream {stream_id} is in no group yet, as \
+                     after a restart, and the wait is over"
+                );
+                return fail_all("The room leading the cast is still starting up");
+            }
+            // A leader that has just restarted is not listed until the
+            // household takes it back. The wait is made with the lock let go,
+            // so a Stop is not held up behind it, and the start begins again
+            // under the lock once the leader is listed.
+            log::info!(
+                "[Regroup] The leader of stream {stream_id} answers but is in no group, as \
+                 just after a restart; waiting for it to be listed"
+            );
+            drop(regroup);
+            self.await_leader_listed(stream_id, deadline).await;
         };
         let plan = match plan_regroup(rooms, &groups, cast.as_deref()) {
             Ok(plan) => plan,
