@@ -1,23 +1,33 @@
 @layer components {
   /*
-   * M-toast. The inverse surface; the action, the glyph and the ring take the semantic
-   * tokens that read as the other theme's inks on it (--primary-container is the light
-   * purple in light and the deep one in dark; --outline-variant likewise). No tones and no
-   * shadow (it is in flow). The text wraps and is never cut off: it has to be read.
+   * M-toast. The inverse surface; the glyph and the ring take the semantic tokens that read
+   * as the other theme's inks on it (--outline-variant is the light one in light and the deep
+   * one in dark; --primary-container likewise). The action is the Notice's: an outline
+   * Button sm in the toast's own ink. No tones and no shadow (it is in flow). The text wraps
+   * and is never cut off: it has to be read.
+   *
+   * Three columns: glyph | body | X. The glyph and the X sit on the words' first line. The
+   * body is the words, then the action: it ends the words' line when they fit on one line
+   * beside it; otherwise it wraps to the next line, flush with the words.
    */
   .toast {
     --toast-bg: var(--inverse-surface);
     --toast-fg: var(--on-inverse-surface);
-    --toast-action: var(--primary-container);
     --toast-glyph: var(--outline-variant);
+
+    /* One line of words fills a control-sm row. */
+    --toast-pad-text: max(var(--space-1), (var(--control-sm) - 1lh) / 2);
     --ring-gap: var(--toast-bg);
     --focus: var(--primary-container);
 
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: var(--space-3);
     min-block-size: var(--control-sm);
-    padding-block: var(--space-1);
+
+    /* Room for the action's outline from the toast's edge and corner. */
+    padding-block: var(--space-2-5);
     padding-inline: var(--space-4) var(--space-1);
     border-radius: var(--radius-notice);
     background: var(--toast-bg);
@@ -34,10 +44,15 @@
     line-height: var(--leading-4);
   }
 
-  .glyph {
-    flex: none;
+  /* A cell as tall as the words' first line and its padding: centred on line 1 at any size. */
+  .glyph,
+  .dismiss {
     display: inline-grid;
     place-items: center;
+    block-size: calc(1lh + 2 * var(--toast-pad-text));
+  }
+
+  .glyph {
     color: var(--toast-glyph);
   }
 
@@ -45,26 +60,39 @@
     --icon-size: var(--icon-sm);
   }
 
+  .body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+
+    /* A dropped action's edge sits --space-3 under the words' last line box. */
+    gap: calc(max(0rem, var(--space-3) - var(--toast-pad-text))) var(--space-3);
+    min-inline-size: 0;
+  }
+
+  /* The words grow to fill the line, which ends it with an action that fits. */
   .text {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-inline-size: 0;
     margin: 0;
-    padding-block: var(--space-1);
+    padding-block: var(--toast-pad-text);
     text-wrap: pretty;
   }
 
-  .action,
-  .dismiss {
+  .action {
     flex: none;
+  }
+
+  /* The Notice's re-point: the outline and its words in the toast's ink. */
+  .action > button {
+    --btn-fg: var(--toast-fg);
+    --btn-edge: var(--toast-fg);
+    --btn-trail: var(--toast-fg);
   }
 
   /* The X's hit area reaches past its box; keep it --gap-target from the action's. */
   .dismiss {
     margin-inline-start: calc(max(0rem, var(--gap-target) - var(--space-3)));
-  }
-
-  .action > button {
-    --btn-fg: var(--toast-action);
   }
 
   .dismiss > button {

@@ -7,7 +7,10 @@ import { Icon } from '../Icon';
 import { IconButton } from '../IconButton';
 import styles from './Toast.module.css';
 
-/** A toast's one action, only after a removal: "Undo". Its name includes the text. */
+/**
+ * A toast's one action: Undo after a removal, or Android's tile offer. Its name includes the
+ * text.
+ */
 export interface ToastAction {
   /** The words: "Undo". */
   label: string;
@@ -63,8 +66,10 @@ export interface ToastProps {
 
 /**
  * Says what happened when the control that caused it has gone or has no words for it (DESIGN.md
- * M-toast). It is neutral (no tones) on the inverse surface, with the info glyph, a quiet action
- * and X. It lives in flow, in the StickyActionBar or the desktop's toast row, so it takes no shadow.
+ * M-toast). It is neutral (no tones) on the inverse surface, with the info glyph, the Notice's
+ * action (an outline Button sm in the toast's ink) and X. The glyph and the X sit on the words'
+ * first line; the action ends that line when the words fit beside it, and otherwise starts the
+ * next line, flush with the words. It lives in flow, in the StickyActionBar or the desktop's toast row, so it takes no shadow.
  * One at a time and never on a timer: it goes on the next action, Esc, X or leaving. The
  * Announcer says it once, politely; it never takes focus.
  * @param props - Component props
@@ -98,20 +103,22 @@ export function Toast({
       <span class={styles.glyph}>
         <Icon glyph="info" />
       </span>
-      <p class={styles.text}>{text}</p>
-      {action && (
-        <span class={styles.action}>
-          <Button
-            kind="quiet"
-            aria-label={`${action.label}: ${text}`}
-            onClick={action.onClick}
-            onAction={action.onAction}
-            labels={action.labels}
-          >
-            {action.label}
-          </Button>
-        </span>
-      )}
+      <div class={styles.body}>
+        <p class={styles.text}>{text}</p>
+        {action && (
+          <span class={styles.action}>
+            <Button
+              kind="outline"
+              aria-label={`${action.label}: ${text}`}
+              onClick={action.onClick}
+              onAction={action.onAction}
+              labels={action.labels}
+            >
+              {action.label}
+            </Button>
+          </span>
+        )}
+      </div>
       <span class={styles.dismiss}>
         <IconButton glyph="x" size="sm" label={dismissLabel} onPress={onDismiss} />
       </span>

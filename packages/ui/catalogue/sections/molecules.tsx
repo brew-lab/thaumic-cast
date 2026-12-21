@@ -987,8 +987,10 @@ function DismissibleToast(): JSX.Element {
 }
 
 /**
- * Toast: with Undo, and without an action; a long message wraps; Undo busy and failed; one
- * that Esc and X really dismiss.
+ * Toast: with Undo, and without an action; a long message wraps; an action that does not fit
+ * beside the words starts the next line, flush with them (a long room name at the popup's
+ * width, Android's tile offer, right to left); Undo busy and failed; one that Esc and X really
+ * dismiss.
  * @returns The specimen
  */
 export function ToastSpecimen(): JSX.Element {
@@ -1008,6 +1010,33 @@ export function ToastSpecimen(): JSX.Element {
       <div data-density="desktop">
         <Toast
           text="Evenings removed."
+          action={{ label: 'Undo', onClick: noop }}
+          onDismiss={noop}
+        />
+      </div>
+      <p class="label">The words do not fit beside the action: it starts the next line</p>
+      <div class="popup-column" data-toast-dropped="popup">
+        <Toast
+          text="Kids' Bedroom and Living Room left this cast"
+          action={{ label: 'Undo', onClick: noop }}
+          onDismiss={noop}
+        />
+      </div>
+      <div data-toast-dropped="tile">
+        <Toast
+          text="Next time, Quick Settings can start a cast without opening this app."
+          action={{ label: 'Add the tile', onClick: noop }}
+          onDismiss={noop}
+        />
+      </div>
+      <div dir="rtl" class="stack" data-toast-rtl="">
+        <Toast
+          text="Kitchen left this cast"
+          action={{ label: 'Undo', onClick: noop }}
+          onDismiss={noop}
+        />
+        <Toast
+          text="Kids' Bedroom and Living Room left this cast, and the Garden too"
           action={{ label: 'Undo', onClick: noop }}
           onDismiss={noop}
         />
