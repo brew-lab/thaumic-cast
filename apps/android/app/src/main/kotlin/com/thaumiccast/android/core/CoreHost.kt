@@ -45,6 +45,8 @@ object CoreHost {
     private var generation = 0 // Bumped by every start and stop, so a stale start is undone.
     private var running: CoreAddress? = null
     private var control: ControlConnection? = null
+
+    // Only on the core-control thread, where a stop always runs after its start.
     private var multicastLock: WifiManager.MulticastLock? = null
     private var networkWatch: NetworkWatch? = null
 
@@ -111,15 +113,16 @@ object CoreHost {
         main.removeCallbacks(retry)
         wanted = true
         val gen = ++generation
-        val token = newToken()
         Log.i(TAG, "core: $message")
-        holdNetwork()
-        exec.execute { start(gen, token) }
+        exec.execute { start(gen) }
     }
 
     /** Starts core on the core-control thread; on failure, retries while something holds it. */
-    private fun start(gen: Int, token: String) {
-        val context = synchronized(lock) { app }
+    private fun start(gen: Int) {
+        val context = synchronized(lock) { if (gen == generation) app else return }
+        // Before core starts looking for the rooms.
+        holdNetwork(context)
+        val token = newToken()
         val port = try {
             NativeCore.nativeStart(token, context.filesDir.absolutePath)
         } catch (e: Throwable) { // IllegalStateException, a Rust panic, or a missing library.
@@ -128,10 +131,10 @@ object CoreHost {
                 if (gen == generation) {
                     wanted = false
                     generation++
-                    releaseNetwork()
                     if (holders.isNotEmpty()) main.postDelayed(retry, RETRY_MS)
                 }
             }
+            releaseNetwork()
             stopNative()
             return
         }
@@ -156,11 +159,14 @@ object CoreHost {
             running = null
             control?.close()
             control = null
-            releaseNetwork()
             Connection.coreStopped()
             Log.i(TAG, "core: stopping, with no holder for ${GRACE_MS / 1000} s")
+            // Queued under lock, so it runs before any start that follows it.
+            exec.execute {
+                releaseNetwork()
+                stopNative()
+            }
         }
-        exec.execute { stopNative() }
     }
 
     /** Stops core on the core-control thread. */
@@ -186,19 +192,20 @@ object CoreHost {
 
     /**
      * Takes what core needs of the network: multicast replies, which Wi-Fi drops without the
-     * lock, and word of a change. Under lock, once until [releaseNetwork].
+     * lock, and word of a change. On the core-control thread, as each is a call to the system;
+     * once until [releaseNetwork].
      */
-    private fun holdNetwork() {
-        multicastLock = app.getSystemService(WifiManager::class.java)
+    private fun holdNetwork(context: Context) {
+        multicastLock = context.getSystemService(WifiManager::class.java)
             .createMulticastLock("thaumic:discovery")
             .apply {
                 setReferenceCounted(false)
                 acquire()
             }
-        networkWatch = NetworkWatch(app) { refresh("on another network") }
+        networkWatch = NetworkWatch(context) { refresh("on another network") }
     }
 
-    /** Under lock. */
+    /** On the core-control thread. */
     private fun releaseNetwork() {
         multicastLock?.let { if (it.isHeld) it.release() }
         multicastLock = null
@@ -211,6 +218,5 @@ object CoreHost {
         holders.entries.joinToString { (name, n) -> if (n > 1) "$name x$n" else name }
 
     /** A fresh 256-bit token, as hex. */
-    private fun newToken(): String =
-        ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    private fun newToken(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.toHexString()
 }
