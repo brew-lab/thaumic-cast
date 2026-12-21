@@ -50,13 +50,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # A cold Gradle home fetches a few hundred artifacts, and now and then Maven Central and
-      # the plugin portal answer 404 for ones that exist; Gradle cannot tell that from a missing
-      # artifact, so it does not retry and the build fails before anything compiles (#389).
-      # Caching the Gradle home with setup-gradle, as the Android job does, leaves little to
-      # fetch; a PR that adds or bumps a dependency still fetches it cold, so the compile below
-      # also gets a second attempt. The cache holds no app outputs, and the compile reruns every
-      # task under the tracer anyway.
+      # Cache the Gradle home, as the Android job does, so fewer fetches can flake (#389).
       - name: Setup Gradle
         if: matrix.language == 'java-kotlin'
         uses: gradle/actions/setup-gradle@v4
@@ -75,16 +69,11 @@ jobs:
       - name: Compile the Android app
         if: matrix.language == 'java-kotlin'
         working-directory: apps/android
-        run: |
-          for attempt in 1 2; do
-            ./gradlew --no-daemon --no-build-cache --no-configuration-cache --rerun-tasks \
-              -Pkotlin.compiler.execution.strategy=in-process :app:compileDebugKotlin && exit 0
-            if [ "$attempt" = 1 ]; then
-              echo "::warning::Gradle failed; retrying once (#389)"
-              sleep 30
-            fi
-          done
-          exit 1
+        env:
+          ARGS: >-
+            --no-daemon --no-build-cache --no-configuration-cache --rerun-tasks
+            -Pkotlin.compiler.execution.strategy=in-process :app:compileDebugKotlin
+        run: ./gradlew $ARGS || { echo "::warning::Gradle failed; retrying once (#389)"; sleep 30; ./gradlew $ARGS; }
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
