@@ -35,12 +35,14 @@ import {
 import {
   addToSession,
   forgetLeftSpeaker,
+  getAllSessions,
   getSession,
   getSessionBySpeakerIp,
   getSessionByStreamId,
   removeSession,
   removeSpeakerFromSession,
   hasSession,
+  pruneLeftSpeakers,
 } from './session-manager';
 import { notifyPopup } from './notification-service';
 import {
@@ -673,23 +675,25 @@ function addJoinedRoom(tabId: number, speakerIp: string): void {
 /**
  * Adds the rooms the companion's snapshot holds for this client's casts that the casts do
  * not list: rooms that joined in the Sonos app while the control socket was reconnecting,
- * whose `playbackStarted` never arrived. A room that left a cast here stays out, as the
- * companion keeps a session for a room stopped from the Sonos side.
+ * whose `playbackStarted` never arrived. A room that left a cast here stays out while the
+ * companion still holds it, as it keeps a session for a room stopped from the Sonos side;
+ * once the snapshot no longer lists it, the companion has let it go and a later join counts.
  * @param state - The snapshot from `INITIAL_STATE`, already stored
  */
 export function addRoomsJoinedWhileAway(state: SonosStateSnapshot): void {
-  for (const { streamId, speakerIp, redacted } of state.sessions ?? []) {
-    if (redacted) continue;
-    const session = getSessionByStreamId(streamId);
-    if (
-      !session ||
-      session.speakerIps.includes(speakerIp) ||
-      session.leftSpeakerIps.includes(speakerIp)
-    ) {
-      continue;
+  const own = (state.sessions ?? []).filter(({ redacted }) => !redacted);
+  for (const session of getAllSessions()) {
+    const held = own
+      .filter(({ streamId }) => streamId === session.streamId)
+      .map(({ speakerIp }) => speakerIp);
+    pruneLeftSpeakers(session.tabId, held);
+    for (const speakerIp of held) {
+      if (session.speakerIps.includes(speakerIp) || session.leftSpeakerIps.includes(speakerIp)) {
+        continue;
+      }
+      log.info(`Speaker ${speakerIp} joined the cast while the connection was down`);
+      addJoinedRoom(session.tabId, speakerIp);
     }
-    log.info(`Speaker ${speakerIp} joined the cast while the connection was down`);
-    addJoinedRoom(session.tabId, speakerIp);
   }
 }
 
