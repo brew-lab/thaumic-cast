@@ -47,7 +47,7 @@ export interface GroupVolumeProps {
   master?: {
     /** The joined names. */
     name: string;
-    /** Its level; the mean of the rooms' by default. */
+    /** Its level, undefined while unknown; the mean of the rooms' when left out. */
     volume?: number;
     /** Muted; every room muted by default. */
     muted?: boolean;
@@ -155,7 +155,7 @@ export function GroupVolume({
   const masterLine = master && (
     <VolumeLine
       name={master.name}
-      volume={master.volume ?? meanVolume(summaryRooms)}
+      volume={'volume' in master ? master.volume : meanVolume(summaryRooms)}
       muted={master.muted ?? allMuted(summaryRooms)}
       onVolume={master.onVolume}
       onMute={master.onMute}

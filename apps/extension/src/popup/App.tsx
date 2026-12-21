@@ -768,6 +768,7 @@ function MainPopup(): JSX.Element {
     // joining) moves by the same ratio here.
     const { joined, solo } = masterTargets(cast, rooms);
     const [coordinator] = joined;
+    // Joining and did-not-join rows count toward the card's shape (#407), not its level.
     const line = masterLine(
       playingRows.map((row) => ({ name: row.room.name, volume: row.volume, muted: row.muted })),
       failedRows.length + joiningRows.length,
