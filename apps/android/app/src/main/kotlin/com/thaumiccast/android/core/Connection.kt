@@ -33,8 +33,11 @@ object Connection {
     /** The problem now, and each change. */
     val problem: StateFlow<ConnectionProblem?> = current.asStateFlow()
 
-    /** How long core has to report its health after a change of network: a search takes up to 5 s. */
-    private const val HEALTH_DUE_MS = 5_000L
+    /**
+     * How long core has to report its health after a change of network: a search runs a full 5 s,
+     * then reading the rooms can take a few seconds more.
+     */
+    private const val HEALTH_DUE_MS = 10_000L
 
     private val lock = Any()
     private var state = ConnectionState() // Under lock.
