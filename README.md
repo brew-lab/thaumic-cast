@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://www.thaumiccast.com/download/">Download</a> · <a href="https://www.thaumiccast.com/docs/">Docs</a> · <a href="https://chromewebstore.google.com/detail/thaumic-cast/hpemmkbecklfacogdidaoncjmfadgedm">Browser extension</a> · <a href="#quick-start">Quick start</a> · <a href="#development">Development</a>
+  <a href="https://www.thaumiccast.com/download/">Download</a> · <a href="https://www.thaumiccast.com/docs/">Docs</a> · <a href="#quick-start">Quick start</a> · <a href="#development">Development</a>
 </p>
 
 <p align="center">
@@ -12,104 +12,86 @@
 <h1 align="center">Thaumic Cast</h1>
 
 <h3 align="center">
-  Plays what your browser is playing on your Sonos speakers, over your own network. Private, local, and entirely your
-  problem.
+  Plays what your browser or phone is playing on your Sonos speakers, over your own network. Private, local, and
+  entirely your problem.
 </h3>
 
 A Sonos speaker will play almost anything, provided fetching it was the speaker's idea. Thaumic Cast arranges for your
-browser's audio to be the speaker's idea. It does so over your own network and nobody else's. There is no account,
-because there is nobody to have an account with.
+audio to be the speaker's idea. It does so over your own network and nobody else's. There is no account, because there
+is nobody to have an account with.
 
 ## Quick start
 
-It comes in two pieces. The extension lives in your browser (Chrome, Edge, Brave and others built on Chrome) and is
-where you press Cast. The other piece finds the speakers and serves them the audio: either the desktop app, or Thaumic
-Cast Server, which is the same machinery with the window taken off, for the sort of computer that is kept in a cupboard
-and visited twice a year.[^1]
+There are two ways in. On a computer, the extension lives in your browser (Chrome, Edge, Brave and others built on
+Chrome) and is where you press Cast, while the desktop app finds the speakers and serves them the audio.[^1] On an
+Android phone, one app does all of it, and no computer need be involved or even switched on.
 
-1. Download and run the **desktop app** from the [download page](https://www.thaumiccast.com/download/). If the computer in question
-   has no screen to show it on, run the server instead: see [`apps/server/README.md`](apps/server/README.md).
-2. Install the **extension** from the [Chrome Web Store](https://chromewebstore.google.com/detail/thaumic-cast/hpemmkbecklfacogdidaoncjmfadgedm). To load it yourself, download
-   `thaumic-cast-extension-vX.Y.Z.zip` from the [download page](https://www.thaumiccast.com/download/#step-ext), unzip it, then load it via
-   `chrome://extensions` → Developer mode → **Load unpacked**.
+**On a computer**
+
+1. Download and run the **desktop app** from the [download page](https://www.thaumiccast.com/download/). For a
+   computer with no screen, run [Thaumic Cast Server](https://www.thaumiccast.com/docs/run-thaumic-cast-server/)
+   instead: the same machinery with the window taken off.
+2. Install the **extension** from the [Chrome Web Store](https://chromewebstore.google.com/detail/thaumic-cast/hpemmkbecklfacogdidaoncjmfadgedm),
+   or load the zip from the [download page](https://www.thaumiccast.com/download/#step-ext) via `chrome://extensions` →
+   Developer mode → **Load unpacked**.
 3. Open a tab that is playing something, click the extension, choose a room or several, and press **Cast**.
 
+**On an Android phone** (Android 10 or later)
+
+1. Download the **APK** from the [download page](https://www.thaumiccast.com/download/) and install it. It is not in
+   the Play Store yet, so Android will ask you to allow installs from your browser first.
+2. Open the app, choose a room or several, and press **Cast**. Android asks for the screen-capture consent at every
+   cast; only the sound is sent.
+
+The phone also asks for Local network (Android 17 and later), without which Android keeps the speakers hidden, and for
+the microphone, because Android files other apps' sound under it. The microphone stays off. Some apps refuse to be
+captured at all, and Android takes their side.
+
 > [!NOTE]
-> The desktop app listens on `http://localhost:49400`, or on the first free port up to `49410` if that one is taken.
-> If this computer runs a firewall, open `49400–49410/tcp`: the speakers fetch the audio from this computer, and have
-> to be let in to do it.
-
-## Downloads
-
-- Desktop app (Windows/macOS/Linux): [Download page](https://www.thaumiccast.com/download/)
-- Browser extension: [Chrome Web Store](https://chromewebstore.google.com/detail/thaumic-cast/hpemmkbecklfacogdidaoncjmfadgedm), or the zip from the [download page](https://www.thaumiccast.com/download/#step-ext) (look for `thaumic-cast-extension-vX.Y.Z.zip`)
-- Thaumic Cast Server (Linux x64/arm64): [Download page](https://www.thaumiccast.com/download/#all-files) (look for `thaumic-server-vX.Y.Z-linux-*.tar.gz`), setup in [`apps/server/README.md`](apps/server/README.md) or the [server docs](https://www.thaumiccast.com/docs/run-thaumic-cast-server/)
-
-> [!NOTE]
-> Desktop app releases are not signed, and macOS Gatekeeper and Windows SmartScreen will each say so in their own
-> way. Check that your copy came from the [download page](https://www.thaumiccast.com/download/), then let it through.
+> The speakers fetch the audio from your computer or phone, so a firewall has to let them in: see
+> [Firewall and ports](https://www.thaumiccast.com/docs/firewall-and-ports/). The desktop app is not signed yet, and
+> macOS and Windows will each say so in their own way. Check that your copy came from the download page, then let it
+> through.
 
 ## What it does
 
-- Casts the audio of a browser tab to Sonos speakers on your own network.
-- Sends different tabs to different rooms: jazz in the kitchen, “focus noise” in the office, and neither
-  room need know about the other.
-- Keeps the audio in the house. It goes from your computer to your speakers, and that is the whole of the journey.
-- Runs as the desktop app, or as Thaumic Cast Server on a NAS, in Docker, or on anything else that has no screen.
-- Works with whatever plays in a tab: YouTube Music, the Spotify web player, Bandcamp, web radio. Thaumic Cast is not
-  particular about what the audio is, only about where it is going.
+- Casts a browser tab, or everything an Android phone plays, to Sonos speakers on your own network.
+- Sends different tabs to different rooms: jazz in the kitchen, “focus noise” in the office, and neither room need
+  know about the other.
+- Keeps the audio in the house. It goes from your computer or phone to your speakers, and that is the whole of the
+  journey.
+- Runs as the desktop app, as Thaumic Cast Server on a NAS or in Docker, or as the Android app, with a Quick Settings
+  tile and saved sets of rooms.
 
 ## Documentation
 
-- [Architecture overview](docs/ARCHITECTURE.md)
-- [Thaumic Cast Server](apps/server/README.md)
-- [Core library](packages/thaumic-core/README.md)
-- [Privacy policy](PRIVACY.md)
+- [Docs](https://www.thaumiccast.com/docs/) and [Privacy policy](PRIVACY.md)
+- [Architecture overview](docs/ARCHITECTURE.md), [Core library](packages/thaumic-core/README.md)
+- [Thaumic Cast Server](apps/server/README.md), [Android app](apps/android/README.md)
 
 ## Development
 
-### Prerequisites
-
-- [Rust](https://rustup.rs/) (latest stable)
-- [Bun](https://bun.sh/) 1.0+
+You need [Rust](https://rustup.rs/) (latest stable) and [Bun](https://bun.sh/) 1.0+. The Android app needs a JDK and
+the Android SDK and NDK as well: see [`apps/android/README.md`](apps/android/README.md).
 
 ```bash
-# Install dependencies
-bun install
-
-# Run desktop app in development
-bun run dev:desktop
-
-# Build extension
-bun run build:extension
-
-# Build Thaumic Cast Server
-cargo build --release -p thaumic-server
+bun install                                    # install dependencies
+bun run dev:desktop                            # run the desktop app in development
+bun run build:extension                        # build the extension
+cargo build --release -p thaumic-server        # build Thaumic Cast Server
+(cd apps/android && ./gradlew assembleDebug)   # build the Android app
 ```
 
-## Repository layout
-
-```
-apps/
-  desktop/           # Tauri desktop app with GUI
-  extension/         # Chrome Extension (MV3)
-  server/            # Headless server binary
-packages/
-  thaumic-core/      # Shared Rust library (Sonos, streaming, API)
-  protocol/          # Shared TypeScript types
-  shared/            # Shared TypeScript utilities (logger)
-  ui/                # Shared Preact components
-```
-
-| Package                 | Description                                    |
-| ----------------------- | ---------------------------------------------- |
-| `apps/desktop`          | Tauri + Rust + Preact desktop application      |
-| `apps/extension`        | Chrome Extension with AudioWorklet + WebCodecs |
-| `apps/server`           | Thaumic Cast Server, for NAS/Docker            |
-| `packages/thaumic-core` | Core Rust library shared by desktop and server |
-| `packages/protocol`     | TypeScript types for WebSocket protocol        |
-| `packages/shared`       | Shared TypeScript utilities (logger)           |
-| `packages/ui`           | Shared Preact components and design system     |
+| Package                 | Description                                             |
+| ----------------------- | ------------------------------------------------------- |
+| `apps/desktop`          | Tauri + Rust + Preact desktop application               |
+| `apps/extension`        | Chrome Extension (MV3) with AudioWorklet + WebCodecs    |
+| `apps/server`           | Thaumic Cast Server, for NAS/Docker                     |
+| `apps/android`          | Kotlin + Compose Android app, with the core embedded    |
+| `packages/thaumic-core` | Core Rust library shared by desktop, server and Android |
+| `packages/protocol`     | TypeScript types for WebSocket protocol                 |
+| `packages/shared`       | Shared TypeScript utilities (logger)                    |
+| `packages/ui`           | Shared Preact components and design system              |
 
 ## License
 
