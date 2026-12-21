@@ -48,4 +48,11 @@ class RoomChoiceTest {
         assertEquals(listOf(study, moved), refreshed(listOf(study, kitchen), listOf(moved, ChosenRoom("RINCON_A", "Attic", "10.0.0.4"))))
         assertEquals(listOf(kitchen), refreshed(listOf(kitchen), emptyList()))
     }
+
+    @Test
+    fun `a live cast's room takes the name it has now and keeps its address`() {
+        val found = listOf(Room("RINCON_K", "Kitchen 2", "10.0.0.9"))
+        assertEquals(listOf(kitchen.copy(name = "Kitchen 2"), study), named(listOf(kitchen, study), found))
+        assertEquals(listOf(kitchen), named(listOf(kitchen), emptyList()))
+    }
 }
