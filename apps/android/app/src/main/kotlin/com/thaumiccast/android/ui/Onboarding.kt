@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
@@ -275,7 +276,7 @@ private fun StepBar(onSkip: () -> Unit, onCarryOn: () -> Unit) {
     val words = words()
     Layout(
         content = {
-            DsButton(words.onboardingSkip, onSkip, Modifier.semantics { traversalIndex = 0f }, kind = ButtonKind.QUIET, flush = true)
+            DsButton(words.onboardingSkip, onSkip, Modifier.semantics { traversalIndex = 0f }.testTag(SKIP_TAG), kind = ButtonKind.QUIET, flush = true)
             DsButton(words.onboardingNext, onCarryOn, Modifier.semantics { traversalIndex = 1f })
         },
         modifier = Modifier.fillMaxWidth().semantics { isTraversalGroup = true },
@@ -300,3 +301,6 @@ private fun StepBar(onSkip: () -> Unit, onCarryOn: () -> Unit) {
         }
     }
 }
+
+/** The tour's Skip, for the Baseline Profile journey (ScreenSwap shows it as a resource id). */
+internal const val SKIP_TAG = "skip"
