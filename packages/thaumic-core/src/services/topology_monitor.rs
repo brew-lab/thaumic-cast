@@ -103,7 +103,8 @@ pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
 /// Each room a regroup of ours has just moved into another room's group, to
 /// the UUID of that group's coordinator and when it was moved. A read of the
 /// groups can trail such a move by seconds, more so one from another speaker,
-/// and still show the room leading a group of its own.
+/// and still show the room leading a group of its own. A promoted room's move
+/// is to lead itself: any read that shows it leading a group has shown it.
 pub type OwnMoves = HashMap<String, (String, Instant)>;
 
 /// Where the topology monitor takes [`OwnMoves`] from.
@@ -1488,6 +1489,8 @@ impl TopologyMonitor {
     /// has shown the move, or the move is no longer trusted over a read, a
     /// room that `groups` shows leading a group is subscribed: someone may
     /// have taken it out in the Sonos app.
+    /// A move to lead itself (a promotion) is shown by any read in which
+    /// the room leads.
     fn coordinator_ips(&self, groups: &[ZoneGroup]) -> HashSet<String> {
         let moves = self
             .own_moves

@@ -2787,7 +2787,7 @@ struct Household {
     /// coordinator's UUID: a read can trail such a move, and a room it shows
     /// elsewhere must not be taken for one regrouped in the Sonos app. A read
     /// that does show the move says nothing of the next, which may come from
-    /// a speaker further behind.
+    /// a speaker further behind. A promoted room's move is to lead itself.
     moved: HashMap<String, String>,
 }
 
@@ -2822,7 +2822,9 @@ impl Household {
     /// Each room's coordinator, by primary UUID: as `groups` has it, with
     /// the moves of ours it may trail. A promoted room's move is to lead
     /// itself, so a read that still shows it in the group it left does not
-    /// pass for one in which someone regrouped it.
+    /// pass for one in which someone regrouped it. The other side: a room
+    /// regrouped in the Sonos app within [`OWN_MOVE_SETTLE`] of a move of
+    /// ours is taken to be where we put it, as [`Self::still_follows`] does.
     fn coordinators(&self) -> HashMap<String, String> {
         let mut coordinator_of = coordinators(&self.groups);
         for (ip, coordinator_uuid) in &self.moved {
@@ -3022,6 +3024,7 @@ pub(crate) fn tell_released(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sonos::types::ZoneGroupMember;
 
     #[test]
     fn rincon_uuid_names_the_room_followed_and_nothing_else() {
@@ -3039,5 +3042,73 @@ mod tests {
         assert_eq!(rincon_uuid("http://host:49400/stream/abc/live.wav"), None);
         assert!(is_rincon("x-rincon:RINCON_ABC01400"));
         assert!(!is_rincon("http://host:49400/stream/abc/live"));
+    }
+
+    /// A household read: each group led by its first room, named `RINCON_<n>`
+    /// at `ip-<n>`, with our recent `moved` rooms by name.
+    fn household(groups: &[&[&str]], moved: &[(&str, &str)]) -> Household {
+        let groups = groups
+            .iter()
+            .map(|names| ZoneGroup {
+                id: format!("RINCON_{}:1", names[0]),
+                name: names[0].to_string(),
+                coordinator_uuid: format!("RINCON_{}", names[0]),
+                coordinator_ip: format!("ip-{}", names[0]),
+                members: names
+                    .iter()
+                    .map(|n| ZoneGroupMember {
+                        uuid: format!("RINCON_{n}"),
+                        ip: format!("ip-{n}"),
+                        zone_name: n.to_string(),
+                        model: "One".to_string(),
+                        invisible: false,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let moved = moved
+            .iter()
+            .map(|(room, to)| (format!("ip-{room}"), format!("RINCON_{to}")))
+            .collect();
+        Household { groups, moved }
+    }
+
+    fn rooms(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| format!("RINCON_{n}")).collect()
+    }
+
+    #[test]
+    fn a_room_is_put_back_where_we_moved_its_old_partner_before_a_read_shows_it() {
+        // Patio was in Kitchen's group. Kitchen has just been put back into
+        // Hall's group, but the read still shows Kitchen alone.
+        let seen = household(
+            &[&["Kitchen"], &["Hall"], &["Patio"]],
+            &[("Kitchen", "Hall")],
+        );
+        let leaving = [Leaving {
+            uuid: "RINCON_Patio".to_string(),
+            ip: "ip-Patio".to_string(),
+            old_group: OldGroup {
+                coordinator_uuid: "RINCON_Kitchen".to_string(),
+                partners: vec!["RINCON_Kitchen".to_string()],
+                kept: false,
+            },
+        }];
+        let plan = plan_restore(&leaving, &seen.coordinators(), &HashSet::new());
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].ip, "ip-Patio");
+        assert_eq!(plan[0].coordinator_uuid, "RINCON_Hall");
+    }
+
+    #[test]
+    fn a_promoted_room_leads_before_a_read_shows_it() {
+        // Den was promoted to lead Attic, but the read still shows both
+        // following Office.
+        let seen = household(
+            &[&["Office", "Den", "Attic"]],
+            &[("Den", "Den"), ("Attic", "Den")],
+        );
+        assert!(seen.leads_only("RINCON_Den", &rooms(&["Den", "Attic"])));
+        assert!(!seen.leads_only("RINCON_Den", &rooms(&["Den"])));
     }
 }
