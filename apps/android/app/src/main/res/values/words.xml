@@ -52,7 +52,7 @@
     <string name="set_remove_named">Remove %1$s</string>
     <string name="set_removed">%1$s removed.</string>
     <string name="room_grouped_with">Grouped with %1$s</string>
-    <string name="room_level_now">at %1$s now</string>
+    <string name="room_level_now" tools:ignore="PluralsCandidate">at %1$d now</string>
     <string name="speaker_availability_in_use">In use</string>
     <string name="network_speakers_not_responding">The speakers were found, but nothing is getting back from them. That is nearly always a VPN or a firewall: pause it, or let Thaumic Cast through.</string>
     <string name="network_speakers_upnp_disabled">The speakers answered, and the answer was no. In the Sonos app, switch on Account &gt; Privacy &amp; Security &gt; Connection Security &gt; UPnP.</string>
@@ -70,8 +70,8 @@
     <string name="volume_not_known">Not known yet</string>
     <string name="volume_fixed">Fixed</string>
     <string name="volume_fixed_hint">fixed level; turn the amplifier instead</string>
-    <string name="start_level_unknown">not known yet; starts no louder than %1$s</string>
-    <string name="start_level_starts_at">starts at %1$s</string>
+    <string name="start_level_unknown" tools:ignore="PluralsCandidate">not known yet; starts no louder than %1$d</string>
+    <string name="start_level_starts_at" tools:ignore="PluralsCandidate">starts at %1$d</string>
     <string name="notice_lead_unreachable">No speaker can be reached</string>
     <string name="notice_lead_no_reply">No reply from the speakers</string>
     <string name="notice_lead_upnp_disabled">Sonos UPnP is switched off</string>
@@ -81,7 +81,7 @@
     <string name="room_join_failed">%1$s did not join</string>
     <string name="remove_speaker">Remove %1$s</string>
     <string name="settings_title">Settings</string>
-    <string name="audio_option_ms">%1$s ms</string>
+    <string name="audio_option_ms" tools:ignore="PluralsCandidate">%1$d ms</string>
     <string name="audio_head_start">Speaker head start</string>
     <string name="audio_head_start_value_off">Off</string>
     <string name="about_version">Version %1$s</string>
@@ -121,8 +121,11 @@
     <string name="rooms_none_found">No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.</string>
     <string name="rooms_waiting">Rooms are listed here once this phone can reach them.</string>
     <string name="casting">Casting</string>
+    <string name="casting_named">Casting: %1$s</string>
     <string name="state_muted">Muted</string>
     <string name="state_not_muted">Not muted</string>
-    <string name="saved_sets_hint">Kept on this phone. Make one on the main screen with Save these rooms as a set.</string>
+    <string name="saved_sets_hint">Kept on this phone. Make one on the main screen with %1$s.</string>
     <string name="saved_sets_empty_body">Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.</string>
+    <string name="cast_ended_why">Cast to %1$s ended. %2$s</string>
+    <string name="action_said">%1$s: %2$s</string>
 </resources>

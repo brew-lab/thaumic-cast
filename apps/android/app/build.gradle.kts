@@ -57,6 +57,12 @@ android {
     }
 
     buildTypes {
+        // The en-XA and ar-XB pseudolocales (Developer options, then Languages), which show a word
+        // that skipped the resources, a string cut short when translated, and a layout that does
+        // not mirror. Compose has no lint for hard-coded text, so these are the guard.
+        getByName("debug") {
+            isPseudoLocalesEnabled = true
+        }
         // Minified and resource-shrunk with R8; signed only when a keystore is given (above). No
         // ndk.debugSymbolLevel: the android Cargo profile strips the library (strip = true), so
         // there is no symbol table to hand Play.

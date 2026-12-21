@@ -90,7 +90,7 @@ fun SettingsScreen(
             AddressField(added, lastTry, onAdd, onRemove)
         }
         sets?.let {
-            DsCard(words.setsSectionTitle, subtitle = words.savedSetsHint) {
+            DsCard(words.setsSectionTitle, subtitle = words.savedSetsHint(action = words.saveSet)) {
                 SetList(it.saved, it.onRename, it.onRemove, onEdit = it.onDismiss)
             }
         }
@@ -119,7 +119,7 @@ private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onL
 @Composable
 private fun HeadStart(headStartMs: Int, onHeadStart: (Int) -> Unit) {
     val words = words()
-    val shown = { ms: Int -> if (ms == 0) words.audioHeadStartValueOff else words.audioOptionMs(value = ms.toString()) }
+    val shown = { ms: Int -> if (ms == 0) words.audioHeadStartValueOff else words.audioOptionMs(value = ms) }
     Column(verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
         SettingRow(words.audioHeadStart, words.headStartDescription, Modifier.clearAndSetSemantics { }) {
             BasicText(

@@ -44,13 +44,19 @@ fun toneGlyph(tone: Tone): List<String> = when (tone) {
 }
 
 /**
+ * The marks that already close a lead, so it takes no "." of its own: Latin's, the full-width
+ * CJK ones, Arabic's question mark and Devanagari's danda.
+ */
+private const val CLOSING_MARKS = ".!?:。！？：؟।"
+
+/**
  * What a notice says when it arrives (packages/ui Notice `noticeAnnouncement`): the lead and the
  * text as one message, with a full stop after a lead that has no closing mark of its own, so
  * TalkBack pauses between them. Null when there is nothing to say.
  */
 fun noticeSaid(lead: String?, text: String?): String? {
     val head = lead.orEmpty()
-    val stop = head.isNotEmpty() && !text.isNullOrEmpty() && head.last() !in ".!?:"
+    val stop = head.isNotEmpty() && !text.isNullOrEmpty() && head.last() !in CLOSING_MARKS
     return listOf(if (stop) "$head." else head, text.orEmpty()).filter { it.isNotEmpty() }.joinToString(" ")
         .ifEmpty { null }
 }

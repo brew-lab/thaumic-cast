@@ -21,8 +21,11 @@
   "rooms_none_found": "No speaker answered. Check they are switched on, and on the same Wi-Fi as this phone.",
   "rooms_waiting": "Rooms are listed here once this phone can reach them.",
   "casting": "Casting",
+  "casting_named": "Casting: {{names}}",
   "state_muted": "Muted",
   "state_not_muted": "Not muted",
-  "saved_sets_hint": "Kept on this phone. Make one on the main screen with Save these rooms as a set.",
-  "saved_sets_empty_body": "Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed."
+  "saved_sets_hint": "Kept on this phone. Make one on the main screen with {{action}}.",
+  "saved_sets_empty_body": "Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.",
+  "cast_ended_why": "Cast to {{name}} ended. {{why}}",
+  "action_said": "{{action}}: {{text}}"
 }

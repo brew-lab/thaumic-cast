@@ -91,6 +91,8 @@ fun DsDisclosure(
                     Modifier.alignByBaseline(),
                     style = body(DsType.text4Fixed, c.onSurface, strong = true),
                     maxLines = 1,
+                    // A translation longer than the row ends in "…" rather than being cut.
+                    overflow = TextOverflow.Ellipsis,
                 )
                 BasicText(
                     summary,

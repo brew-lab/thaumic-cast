@@ -307,15 +307,15 @@ private fun startWords(room: Room, limit: Int?): StartWords {
         room.fixed -> StartWords(words.volumeFixed, ", " + words.volumeFixedHint, null)
         now == null -> StartWords(
             "…",
-            ", " + (limit?.let { words.startLevelUnknown(limit = it.toString()) } ?: words.volumeNotKnown),
+            ", " + (limit?.let { words.startLevelUnknown(limit = it) } ?: words.volumeNotKnown),
             null,
         )
         limit != null && now > limit -> StartWords(
-            limit.toString(),
-            ", " + words.startLevelStartsAt(start = limit.toString()),
-            words.roomLevelNow(level = now.toString()),
+            limit.shown(),
+            ", " + words.startLevelStartsAt(start = limit),
+            words.roomLevelNow(level = now),
         )
-        else -> StartWords(now.toString(), ", " + words.startLevelStartsAt(start = now.toString()), null)
+        else -> StartWords(now.shown(), ", " + words.startLevelStartsAt(start = now), null)
     }
 }
 
