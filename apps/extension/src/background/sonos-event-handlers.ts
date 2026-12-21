@@ -54,6 +54,7 @@ import {
 import { offscreenBroker } from './offscreen-broker';
 import { noop } from '../lib/noop';
 import {
+  isRemoteSession,
   roomsOf,
   SpeakerRemovalReasonSchema,
   StreamEventSchema,
@@ -703,7 +704,7 @@ function addJoinedRooms(
  * @param state - The snapshot from `INITIAL_STATE`, already stored
  */
 export function addRoomsJoinedWhileAway(state: SonosStateSnapshot): void {
-  const own = (state.sessions ?? []).filter(({ redacted }) => !redacted);
+  const own = (state.sessions ?? []).filter((session) => !isRemoteSession(session));
   const rooms = roomsByIp();
   for (const session of getAllSessions()) {
     const held = own
