@@ -134,8 +134,12 @@ impl SubscriptionArbiter {
     /// once the reply is in, or the session marked it after this
     /// subscription was recorded and its unsubscribes find it.
     ///
-    /// Returns whether the subscription was kept.
+    /// Returns whether the subscription was kept. A speaker already in a
+    /// sync session is not subscribed at all.
     async fn subscribe_group_rendering(&self, ip: &str, callback_url: &str) -> GenaResult<bool> {
+        if self.sync_ips.contains(ip) {
+            return Ok(false);
+        }
         self.gena
             .subscribe(
                 ip.to_string(),
