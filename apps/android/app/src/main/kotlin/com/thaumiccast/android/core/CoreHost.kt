@@ -34,6 +34,9 @@ object CoreHost {
     /** How long after a failed start core is tried again, while something still holds it. */
     private const val RETRY_MS = 5_000L
 
+    /** The screens' name among core's holders. */
+    private const val SCREEN = "screen"
+
     /** Runs every start and stop in order, off the main thread, for the life of the process. */
     private val exec = Executors.newSingleThreadExecutor { Thread(it, "core-control") }
     private val main = Handler(Looper.getMainLooper())
@@ -46,6 +49,9 @@ object CoreHost {
     private var generation = 0 // Bumped by every start and stop, so a stale start is undone.
     private var running: CoreAddress? = null
     private var control: ControlConnection? = null
+
+    // Main thread only: whether the screens hold core, once at most.
+    private var screensHold = false
 
     // Only on the core-control thread, where a stop always runs after its start.
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -93,19 +99,21 @@ object CoreHost {
     }
 
     /**
-     * Holds core for [screen] while it shows, so rooms are found before a cast, if the app may
-     * reach the LAN. [screenHidden] lets go.
-     *
-     * @return true if [screen] now holds core, so it must call [screenHidden] once.
+     * Holds core once while the app is in sight ([InSight]), so rooms are found before a cast,
+     * if the app may reach the LAN; asked again once it may. [screenHidden] lets go. Main thread.
      */
-    fun screenShown(context: Context, screen: String): Boolean {
-        if (!LocalNetwork.allowed(context)) return false
-        acquire(context, screen)
-        return true
+    fun screenShown(context: Context) {
+        if (screensHold || !InSight.shown || !LocalNetwork.allowed(context)) return
+        screensHold = true
+        acquire(context, SCREEN)
     }
 
-    /** Lets go of [screen]'s hold. */
-    fun screenHidden(screen: String) = release(screen)
+    /** Lets go of the screens' hold once no activity of the app is in sight. Main thread. */
+    fun screenHidden() {
+        if (!screensHold || InSight.shown) return
+        screensHold = false
+        release(SCREEN)
+    }
 
     /** Has a running core take a changed head start of [ms]; a start takes the setting itself. */
     fun headStart(ms: Int) = exec.execute { setHeadStart(ms) }

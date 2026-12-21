@@ -6,18 +6,9 @@ import android.app.NotificationManager
 import android.content.Context
 import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
+import com.thaumiccast.android.core.InSight
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.ui.openMainScreen
-
-/**
- * Whether a room leaving the cast is told in a notification: only with the main screen out of
- * sight, as on it the cast screen's line says so, and only when Android lets the app post one,
- * as it never asks.
- */
-internal fun notifiesLeft(screenShown: Boolean, allowed: Boolean): Boolean = allowed && !screenShown
-
-/** The count of started main screens after one starts ([shown]) or stops, never below none. */
-internal fun shownAfter(count: Int, shown: Boolean): Int = if (shown) count + 1 else maxOf(0, count - 1)
 
 /**
  * Why a room left, under the lead that names it: the extension's `speaker_removed_<reason>` less
@@ -43,27 +34,32 @@ internal object RoomLeftNotice {
     private const val CHANNEL_ID = "room_left"
     private const val NOTIFICATION_ID = 2
 
-    /**
-     * How many main screens are started: counted, not one flag, as a launch over another activity
-     * can stack two, and going back starts the lower one before the upper one stops. Main thread
-     * only.
-     */
-    private var screensShown = 0
+    // Main thread only.
+    private var channelMade = false
 
-    /** A main screen came into sight ([shown]) or went: in sight, it clears the notification. */
-    fun screen(context: Context, shown: Boolean) {
-        screensShown = shownAfter(screensShown, shown)
-        if (shown) context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+    /**
+     * Clears the notification, as the main screen coming into sight says the same. Always, not
+     * only after a post: one from a process since ended outlives it.
+     */
+    fun clear(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 
-    /** Posts that [room] left the cast, for [reason], if [notifiesLeft] says to. */
+    /**
+     * Posts that [room] left the cast, for [reason]: only with the app out of sight ([InSight]),
+     * as on the screen its line says so, and only when Android lets the app post, as it never
+     * asks.
+     */
     fun post(context: Context, room: ChosenRoom, reason: LeftReason) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!notifiesLeft(screensShown > 0, manager.areNotificationsEnabled())) return
+        if (InSight.shown || !manager.areNotificationsEnabled()) return
         val words = Words(context.resources)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, words.notificationChannelRoomLeft, NotificationManager.IMPORTANCE_LOW),
-        )
+        if (!channelMade) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, words.notificationChannelRoomLeft, NotificationManager.IMPORTANCE_LOW),
+            )
+            channelMade = true
+        }
         val text = leftText(reason, words)
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mark)

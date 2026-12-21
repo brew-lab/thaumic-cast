@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import com.thaumiccast.android.core.CoreHost
+import com.thaumiccast.android.core.InSight
 import com.thaumiccast.android.core.LocalNetwork
 import com.thaumiccast.android.core.Microphone
 import com.thaumiccast.android.core.TAG
@@ -57,6 +59,18 @@ class ConsentActivity : ComponentActivity() {
             return
         }
         askForConsent()
+    }
+
+    // In sight while it asks, so the screen's hold on core lasts and no room-left notice posts.
+    override fun onStart() {
+        super.onStart()
+        InSight.started()
+    }
+
+    override fun onStop() {
+        InSight.stopped()
+        CoreHost.screenHidden()
+        super.onStop()
     }
 
     private fun askForConsent() {
