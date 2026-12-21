@@ -1279,13 +1279,18 @@ impl StreamCoordinator {
                     Err(unplaced) => unplaced,
                 },
             };
+            if abandoned() {
+                log::info!("[Regroup] Not adding to stream {stream_id}: nobody is waiting for it");
+                return rooms
+                    .iter()
+                    .map(|uuid| failed(&named(uuid), "The cast was stopped"))
+                    .collect();
+            }
             let why = match unplaced {
                 // A leader that has just restarted is not listed until the
                 // household takes it back; the lock is let go meanwhile, so a
                 // Stop is not held up behind the wait.
-                LeaderUnplaced::Restarting
-                    if std::time::Instant::now() < restart_deadline && !abandoned() =>
-                {
+                LeaderUnplaced::Restarting if std::time::Instant::now() < restart_deadline => {
                     if !waiting {
                         log::info!(
                             "[Regroup] The leader of stream {stream_id} answers but is in \
@@ -1299,6 +1304,9 @@ impl StreamCoordinator {
                     if self.get_stream(stream_id).is_none() {
                         return ended();
                     }
+                    // Another start may have made one of these rooms lead a
+                    // cast while the lock was let go.
+                    self.sync_group.hand_on_taken(stream_id, room_ips).await;
                     continue;
                 }
                 LeaderUnplaced::Restarting => {
