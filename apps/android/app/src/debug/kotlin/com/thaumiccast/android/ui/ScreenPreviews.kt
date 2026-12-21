@@ -2,7 +2,10 @@ package com.thaumiccast.android.ui
 
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastNote
@@ -144,28 +147,52 @@ private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
 // The Quick Settings tile's offer, once the first cast plays.
 @Screen @Narrow @Composable fun TileOffer() = Show(cast = live2, levels = two, tileOffer = true)
 
-// The first-run tour's steps on Android 17, before and after each refusal, and its bar stacked
-// at twice the font size.
-private object NoTour : OnboardingActions {
+// The first-run tour's steps on Android 17, before and after each refusal, its bar stacked at
+// twice the font size, right to left, and its dots round beside octagons, for the owner's choice.
+internal object NoTour : OnboardingActions {
     override fun allowNetwork() = Unit
     override fun allowSound() = Unit
     override fun finish() = Unit
 }
 
+private val tour = listOf(OnboardingStep.WELCOME, OnboardingStep.NETWORK, OnboardingStep.SOUND, OnboardingStep.READY)
+
+/** The tour at rest on [step], [rtl] or not, its dots octagons while [octagon]. */
 @Composable
-private fun Tour(step: OnboardingStep, number: Int, network: Permit = Permit.UNASKED, microphone: Permit = Permit.UNASKED) =
-    DsTheme { StepPage(step, number, 4, network, microphone, NoTour, {}, null) }
+private fun Tour(
+    step: OnboardingStep,
+    network: Permit = Permit.UNASKED,
+    microphone: Permit = Permit.UNASKED,
+    rtl: Boolean = false,
+    octagon: Boolean = false,
+) = DsTheme {
+    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        val at = tour.indexOf(step)
+        TourPage(tour, at, at, at, { 0f }, true, network, microphone, NoTour, {}, null, octagonDots = octagon)
+    }
+}
 
 @Preview(name = "largest", widthDp = 360, heightDp = 800, fontScale = 2f)
 annotation class LargeText
 
-@Screen @Narrow @LargeText @Composable fun TourWelcome() = Tour(OnboardingStep.WELCOME, 1)
-@Screen @Narrow @Composable fun TourNetwork() = Tour(OnboardingStep.NETWORK, 2)
-@Screen @Composable fun TourNetworkRefused() = Tour(OnboardingStep.NETWORK, 2, network = Permit.REFUSED)
-@Screen @Narrow @LargeText @Composable fun TourSound() = Tour(OnboardingStep.SOUND, 3, network = Permit.ALLOWED)
-@Screen @Composable fun TourSoundForGood() = Tour(OnboardingStep.SOUND, 3, network = Permit.ALLOWED, microphone = Permit.REFUSED_FOR_GOOD)
-@Screen @Narrow @Composable fun TourReady() = Tour(OnboardingStep.READY, 4, network = Permit.ALLOWED, microphone = Permit.ALLOWED)
-@Screen @Composable fun TourReadyMissing() = Tour(OnboardingStep.READY, 4, network = Permit.ALLOWED, microphone = Permit.REFUSED)
+/** The narrowest phone at twice the font size, where a title wraps and Ready scrolls. */
+@Preview(name = "smallest largest", widthDp = 320, heightDp = 640, fontScale = 2f)
+annotation class SmallestLargeText
+
+@Screen @Narrow @LargeText @Composable fun TourWelcome() = Tour(OnboardingStep.WELCOME)
+@Screen @Narrow @Composable fun TourNetwork() = Tour(OnboardingStep.NETWORK)
+@Screen @Composable fun TourNetworkRefused() = Tour(OnboardingStep.NETWORK, network = Permit.REFUSED)
+@Screen @Narrow @LargeText @Composable fun TourSound() = Tour(OnboardingStep.SOUND, network = Permit.ALLOWED)
+@Screen @Composable fun TourSoundForGood() = Tour(OnboardingStep.SOUND, network = Permit.ALLOWED, microphone = Permit.REFUSED_FOR_GOOD)
+@Screen @Narrow @Composable fun TourReady() = Tour(OnboardingStep.READY, network = Permit.ALLOWED, microphone = Permit.ALLOWED)
+@Screen @Composable fun TourReadyMissing() = Tour(OnboardingStep.READY, network = Permit.ALLOWED, microphone = Permit.REFUSED)
+@Screen @SmallestLargeText @Composable fun TourReadyBothMissing() = Tour(OnboardingStep.READY, network = Permit.REFUSED, microphone = Permit.REFUSED)
+@Screen @Composable fun TourNetworkRtl() = Tour(OnboardingStep.NETWORK, rtl = true)
+@Screen @Composable fun TourReadyMissingRtl() = Tour(OnboardingStep.READY, network = Permit.ALLOWED, microphone = Permit.REFUSED, rtl = true)
+
+// Round dots (built) and octagon dots (the owner's comparison only), on the same step.
+@Screen @Composable fun TourDotsRound() = Tour(OnboardingStep.SOUND, network = Permit.ALLOWED)
+@Screen @Composable fun TourDotsOctagon() = Tour(OnboardingStep.SOUND, network = Permit.ALLOWED, octagon = true)
 
 /** The settings, with a speaker added by hand. */
 @Screen @Narrow @Composable fun SettingsPage() = DsTheme {

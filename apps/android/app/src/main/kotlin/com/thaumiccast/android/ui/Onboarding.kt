@@ -2,9 +2,19 @@ package com.thaumiccast.android.ui
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,16 +32,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import com.thaumiccast.android.Words
+import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsMotion
+import com.thaumiccast.android.ui.theme.DsShape
+import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
+import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.PROGRESS_THRESHOLD
 import com.thaumiccast.android.words
@@ -51,23 +80,26 @@ interface OnboardingActions {
 
 /**
  * The first-run tour, the extension's compact wizard moved to the phone: each of its steps,
- * worked out from [network] and [microphone] as it opens ([stepsFor]), is a Page headed "Step
- * {{current}} of {{total}}", with the step in a Card (its title, subtitle, body and a quieter
- * note) and Skip the formalities and Carry on in the bar ([StepBar]); Ready has only That'll do. On a permission step Carry on is what makes Android
- * ask, after the step has said why, as the desktop's network step does; once [network] or
- * [microphone] is refused, the step's notice says so with Allow (Open App info once Android will
- * not ask), and Carry on moves on without asking. A step whose permission is granted, in the
- * dialog or from App info, moves on by itself, and Back passes over it ([stepBack]).
+ * worked out from [network] and [microphone] as it opens ([stepsFor]), in one Page ([TourPage])
+ * headed by the step dots, with one Card that reaches down to the bar, the step kept to its top
+ * (a disc, the title and subtitle, the body and a quieter note), and Skip the formalities and
+ * Carry on in the bar ([StepBar]); Ready has only That'll do. On a permission step Carry on is
+ * what makes Android ask, after the step has said why, as the desktop's network step does; once
+ * [network] or [microphone] is refused, a notice takes the prompt's place to say so, with Allow
+ * (Open App info once Android will not ask), and Carry on moves on without asking. A step whose
+ * permission is granted, in the dialog or from App info, moves on by itself, and Back passes over
+ * it ([stepBack]).
  *
- * Steps change as the main screen and Settings do ([ScreenSwap]): forward like opening
- * Settings, Back like closing it, which Android's back gesture scrubs. There is no Back button;
- * Back on the first step leaves the app, or, on a tour shown again from Settings ([replay]),
- * ends it. The steps and the one shown are kept through recreation, not a new launch, which
- * starts again at the first, as the web's does.
+ * Steps change inside the still Card as the main screen and Settings do ([ScreenSwap]'s shared
+ * axis): forward like opening Settings, Back like closing it, which Android's back gesture
+ * scrubs; the header, the Card's frame and the bar stay where they are, and only the step and the
+ * dots' pill move. There is no Back button; Back on the first step leaves the app, or, on a tour
+ * shown again from Settings ([replay]), ends it. The steps and the one shown are kept through
+ * recreation, not a new launch, which starts again at the first, as the web's does.
  *
- * TalkBack hears each step as a pane, "Step 2 of 4: Network". On a step change, not on first
- * open, focus goes to the Card's title; a refusal moves it to the notice that says so, which is
- * said at once.
+ * TalkBack hears each step as a pane, "Step 2 of 4: Network", which the dots are named too. On a
+ * step change, not on first open, focus goes to the step's title; a refusal moves it to the
+ * notice that says so, which is said at once.
  */
 @Composable
 fun Onboarding(network: Permit, microphone: Permit, replay: Boolean, actions: OnboardingActions) {
@@ -118,33 +150,16 @@ fun Onboarding(network: Permit, microphone: Permit, replay: Boolean, actions: On
     val settled by remember { derivedStateOf { swap.progress.value == restOf(swap, at) } }
     val titleFocus = remember { FocusRequester() }
     LaunchedEffect(settled, at) { if (settled && moved) runCatching { titleFocus.requestFocus() } }
-    val page = @Composable { index: Int ->
-        StepPage(
-            steps[index],
-            number = index + 1,
-            total = steps.size,
-            network = network,
-            microphone = microphone,
-            actions = actions,
-            onCarryOn = {
-                when (steps[index]) {
-                    OnboardingStep.WELCOME -> forward()
-                    OnboardingStep.NETWORK -> if (network == Permit.UNASKED) actions.allowNetwork() else forward()
-                    OnboardingStep.SOUND -> if (microphone == Permit.UNASKED) actions.allowSound() else forward()
-                    OnboardingStep.READY -> actions.finish()
-                }
-            },
-            titleFocus = titleFocus.takeIf { index == at },
-        )
+    val onCarryOn: () -> Unit = {
+        when (steps[at]) {
+            OnboardingStep.WELCOME -> forward()
+            OnboardingStep.NETWORK -> if (network == Permit.UNASKED) actions.allowNetwork() else forward()
+            OnboardingStep.SOUND -> if (microphone == Permit.UNASKED) actions.allowSound() else forward()
+            OnboardingStep.READY -> actions.finish()
+        }
     }
     val pair = swap
-    ScreenSwap(
-        progress = { pair.progress.value },
-        open = pair.from != pair.to && at == pair.to,
-        main = { page(pair.from) },
-        settings = if (pair.from == pair.to) null else { { page(pair.to) } },
-        arrived = settled,
-    )
+    TourPage(steps, at, pair.from, pair.to, { pair.progress.value }, settled, network, microphone, actions, onCarryOn, titleFocus)
 }
 
 /**
@@ -164,58 +179,155 @@ private val stepsSaver = listSaver<List<OnboardingStep>, String>(save = { it.map
 private fun restOf(swap: StepSwap, at: Int): Float = if (swap.from != swap.to && at == swap.to) 1f else 0f
 
 /**
- * One step's Page: "Step [number] of [total]" over its Card, and the bar. [titleFocus] is the
- * shown step's, which its title takes on a step change.
+ * The tour's one Page with the tour on step [at] of [steps], [progress] of the way through the
+ * swap from step [from] to [to] (the same one at rest), [settled] once it has come to rest. Its
+ * header holds the step dots ([StepDots], [octagonDots] for the debug comparison only), and its
+ * one Card fills down to the bar ([PageFill.top]); inside it, clipped to it, the two steps'
+ * content swap ([StepsInCard]). The bar is the same on every step: Skip, which fades with the
+ * step on the way to or from Ready, which has none, and Carry on, which turns to That'll do on
+ * Ready ([onCarryOn]). [titleFocus] is the shown step's, which its title takes on a step change.
  */
 @Composable
-internal fun StepPage(
-    step: OnboardingStep,
-    number: Int,
-    total: Int,
+internal fun TourPage(
+    steps: List<OnboardingStep>,
+    at: Int,
+    from: Int,
+    to: Int,
+    progress: () -> Float,
+    settled: Boolean,
     network: Permit,
     microphone: Permit,
     actions: OnboardingActions,
     onCarryOn: () -> Unit,
     titleFocus: FocusRequester?,
+    octagonDots: Boolean = false,
 ) {
     val words = words()
-    val current = number.shown()
-    val count = total.shown()
-    Page(
-        words.onboardingStepOf(current = current, total = count),
-        pane = words.onboardingStepOfNamed(current = current, label = labelOf(step, words), total = count),
-        bar = {
-            if (step == OnboardingStep.READY) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { DsButton(words.onboardingFinish, onCarryOn) }
-            } else {
-                StepBar(actions::finish, onCarryOn)
+    val step = steps[at]
+    val pane = words.onboardingStepOfNamed(current = (at + 1).shown(), label = labelOf(step, words), total = steps.size.shown())
+    val open = from != to && at == to
+    val skips = { index: Int -> steps[index] != OnboardingStep.READY }
+    // Kept while it fades with a swap to or from Ready, then gone, so Ready's bar is That'll do alone.
+    val skip = skips(at) || !settled && (skips(from) || skips(to))
+    // Skip's test tag is a resource id to UI Automator, for the Baseline Profile journey.
+    Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+        Page(
+            pane,
+            heading = { modifier -> StepDots(steps.size, at, from, to, progress, pane, modifier, octagonDots) },
+            bar = {
+                StepBar(
+                    if (step == OnboardingStep.READY) words.onboardingFinish else words.onboardingNext,
+                    onCarryOn,
+                    onSkip = actions::finish.takeIf { skip },
+                    skipLive = skips(at),
+                    skipShown = { skipShown(skips(from), skips(to), progress()) },
+                )
+            },
+        ) {
+            DsCard(fill = rememberPageFill(filled = true, top = true), clip = true) {
+                val content = @Composable { index: Int ->
+                    StepContent(steps[index], network, microphone, actions, titleFocus?.takeIf { index == at })
+                }
+                StepsInCard(open, progress, settled, { content(from) }, if (from == to) null else { { content(to) } })
             }
+        }
+    }
+}
+
+/**
+ * The two steps of a swap inside the still Card, [progress] of the way from [first] to [second]
+ * on ScreenSwap's shared axis X ([Posed]), [open] when [second] is the one shown. The Card's clip
+ * keeps them inside it. It is as tall as the step shown, so one left behind, taller, never
+ * stretches the Card.
+ */
+@Composable
+private fun StepsInCard(open: Boolean, progress: () -> Float, arrived: Boolean, first: @Composable () -> Unit, second: (@Composable () -> Unit)?) {
+    val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    Layout(
+        content = {
+            Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, Modifier.fillMaxWidth(), first)
+            second?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, Modifier.fillMaxWidth(), it) }
         },
-    ) {
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+        val height = placeables[if (open) placeables.lastIndex else 0].height
+        layout(constraints.maxWidth, height) { placeables.forEach { it.place(0, 0) } }
+    }
+}
+
+/**
+ * One step's content in the Card, `--space-4` apart: its head ([StepHead]), then its body. On a
+ * permission step the prompt is a paragraph, and a refusal's notice takes its place
+ * ([PermitAsk]). Ready says any permission still missing, each with its own way back, as its
+ * disc does ([readyDone]). [titleFocus] is the shown step's.
+ */
+@Composable
+private fun StepContent(step: OnboardingStep, network: Permit, microphone: Permit, actions: OnboardingActions, titleFocus: FocusRequester?) {
+    val words = words()
+    PresentColumn(DsSpace.s4, Modifier.fillMaxWidth()) {
         when (step) {
-            OnboardingStep.WELCOME -> DsCard(words.onboardingWelcomeTitle, words.onboardingWelcomeSubtitle, titleFocus = titleFocus) {
+            OnboardingStep.WELCOME -> {
+                StepHead(words.onboardingWelcomeTitle, words.onboardingWelcomeSubtitle, titleFocus) { DiscGlyph(DsGlyphs.cast) }
                 Paragraph(words.onboardingWelcomeBodyPhone)
                 QuietLine(words.onboardingWelcomeFootnote)
             }
-            OnboardingStep.NETWORK -> DsCard(words.onboardingNetworkTitle, words.onboardingNetworkSubtitle, titleFocus = titleFocus) {
-                PermitNotice(network, words.onboardingNetworkPrompt, words.noticeLeadLocalNetwork, words.localNetworkNeeded, actions::allowNetwork)
+            OnboardingStep.NETWORK -> {
+                StepHead(words.onboardingNetworkTitle, words.onboardingNetworkSubtitle, titleFocus) { DiscGlyph(DsGlyphs.speaker) }
+                PermitAsk(network, words.onboardingNetworkPrompt, words.noticeLeadLocalNetwork, words.localNetworkNeeded, actions::allowNetwork)
                 QuietLine(words.onboardingFirewallReason3)
             }
-            OnboardingStep.SOUND -> DsCard(words.onboardingSoundTitle, words.onboardingSoundSubtitle, titleFocus = titleFocus) {
-                PermitNotice(microphone, words.onboardingSoundPrompt, words.castLeadMicrophone, words.audioPermissionNeeded, actions::allowSound)
+            OnboardingStep.SOUND -> {
+                StepHead(words.onboardingSoundTitle, words.onboardingSoundSubtitle, titleFocus) { DiscGlyph(DsGlyphs.volume) }
+                PermitAsk(microphone, words.onboardingSoundPrompt, words.castLeadMicrophone, words.audioPermissionNeeded, actions::allowSound)
                 Paragraph(words.onboardingSoundBody)
                 QuietLine(words.onboardingSoundNote)
             }
-            OnboardingStep.READY -> DsCard(words.onboardingReadyTitle, words.onboardingReadySubtitle, titleFocus = titleFocus) {
+            OnboardingStep.READY -> {
+                StepHead(words.onboardingReadyTitle, words.onboardingReadySubtitle, titleFocus) { ReadyGlyph(readyDone(network, microphone)) }
                 // A permission still missing says so here, with its way back, in place of the
                 // desktop's checklist. Below Android 17 Local network is always allowed.
-                PermitNotice(network, null, words.noticeLeadLocalNetwork, words.localNetworkNeeded, actions::allowNetwork)
-                PermitNotice(microphone, null, words.castLeadMicrophone, words.audioPermissionNeeded, actions::allowSound)
+                PermitAsk(network, null, words.noticeLeadLocalNetwork, words.localNetworkNeeded, actions::allowNetwork)
+                PermitAsk(microphone, null, words.castLeadMicrophone, words.audioPermissionNeeded, actions::allowSound)
                 Paragraph(words.onboardingReadyScreen)
                 Paragraph(words.onboardingReadyPerformance)
             }
         }
     }
+}
+
+/**
+ * A step's head (M-wizardstep): the [disc] beside the [title], the screen's one heading at
+ * `--text-6`, which takes focus on a step change ([titleFocus]), and the [subtitle] `--space-3`
+ * under it in `--text-3`. The disc is `--size-art-lg`, `--space-2` clear of the row's ends.
+ */
+@Composable
+private fun StepHead(title: String, subtitle: String, titleFocus: FocusRequester?, disc: @Composable BoxScope.() -> Unit) {
+    val c = LocalDsColors.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DsSpace.s4)) {
+        Box(
+            Modifier.padding(vertical = DsSpace.s2).size(DsSize.sizeArtLg).background(c.containerHigh, CircleShape),
+            contentAlignment = Alignment.Center,
+            content = disc,
+        )
+        Column(Modifier.weight(1f).padding(top = DsSpace.s2), verticalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
+            Heading(title, DsType.text6, Modifier.arrivalFocus(titleFocus))
+            BasicText(subtitle, style = body(DsType.text3, c.onSurfaceVariant))
+        }
+    }
+}
+
+/** A disc's glyph: `--icon-lg` in `--on-surface-variant`, decorative. */
+@Composable
+private fun DiscGlyph(paths: List<String>, modifier: Modifier = Modifier) {
+    Glyph(paths, LocalDsColors.current.onSurfaceVariant, DsSize.iconLg, modifier)
+}
+
+/** Ready's glyph: the check once nothing is missing ([done]), else the warning, cross-faded on `SPRING_EFFECTS`. */
+@Composable
+private fun ReadyGlyph(done: Boolean) {
+    val check = rememberSpringTo(if (done) 1f else 0f, DsMotion.SPRING_EFFECTS)
+    DiscGlyph(DsGlyphs.check, Modifier.graphicsLayer { alpha = check.value })
+    DiscGlyph(DsGlyphs.warning, Modifier.graphicsLayer { alpha = 1 - check.value })
 }
 
 /** The step's name in its pane title: "Network". */
@@ -227,16 +339,15 @@ private fun labelOf(step: OnboardingStep, words: Words): String = when (step) {
 }
 
 /**
- * A permission's notice ([permit]): before it is refused, the [prompt] saying what Android is
- * about to ask, in the info tone with no lead or action, said politely; once refused (or with no
- * prompt, on Ready), the danger notice, [lead] and [text], with Allow, which asks again, or Open
- * App info once Android will not ask, though it still asks first ([onAllow], [permitAction]). A
- * new refusal takes focus to it and is said at once, so the user hears that Carry on now moves
- * on. On Ready, with no prompt, an allowed permission has nothing to say.
+ * A permission's ask ([permit]): before it is refused, the [prompt], a paragraph saying what
+ * Android is about to ask; once refused (or with no prompt, on Ready, whenever it is missing),
+ * the danger notice, [lead] and [text], with Allow, which asks again, or Open App info once
+ * Android will not ask, though it still asks first ([onAllow], [permitAction]). The two take
+ * turns in their slots ([Present]), so what is below glides. A new refusal takes focus to the
+ * notice and is said at once, so the user hears that Carry on now moves on.
  */
 @Composable
-private fun PermitNotice(permit: Permit, prompt: String?, lead: String, text: String, onAllow: () -> Unit) {
-    if (permit == Permit.ALLOWED && prompt == null) return
+private fun PermitAsk(permit: Permit, prompt: String?, lead: String, text: String, onAllow: () -> Unit) {
     val focus = remember { FocusRequester() }
     val refused = permit != Permit.ALLOWED && (prompt == null || permit != Permit.UNASKED)
     // Only an answer that changes it moves focus: not arriving at a step already refused.
@@ -245,18 +356,17 @@ private fun PermitNotice(permit: Permit, prompt: String?, lead: String, text: St
         if (was != permit && refused) runCatching { focus.requestFocus() }
         was = permit
     }
-    if (!refused) {
-        DsNotice(Tone.INFO, null, text = prompt)
-        return
+    prompt?.let { Present(it.takeUnless { refused }) { words -> Paragraph(words) } }
+    Present(permit.takeIf { refused }) { shown ->
+        DsNotice(
+            Tone.DANGER,
+            lead,
+            Modifier.focusRequester(focus).focusable(),
+            text = text,
+            action = permitAction(shown == Permit.REFUSED_FOR_GOOD, words(), onAllow),
+            urgent = true,
+        )
     }
-    DsNotice(
-        Tone.DANGER,
-        lead,
-        Modifier.focusRequester(focus).focusable(),
-        text = text,
-        action = permitAction(permit == Permit.REFUSED_FOR_GOOD, words(), onAllow),
-        urgent = true,
-    )
 }
 
 /** A paragraph of a step's body, in the rows' type. */
@@ -266,25 +376,122 @@ private fun Paragraph(text: String) {
 }
 
 /**
- * The tour's bar (L-wizard): Skip the formalities ([onSkip], quiet and flush, so its words start
- * on the bar's edge) at the start and Carry on ([onCarryOn], filled) at the end, `--space-3`
- * apart. Where they do not fit side by side, as at large text sizes, Carry on goes first, full
- * width, and Skip under it; TalkBack still reads Skip first, as the row does.
+ * The tour's progress (A-step), centred in the header row ([modifier]): a dot per step of
+ * [count], `--space-2` apart, the shown one ([at]) a pill three dots wide in `--primary`, those
+ * done filled in it, those to come a `--line-hair` `--outline` ring. The pill moves with the swap
+ * from [from] to [to] ([progress], read in the draw), its width passing from one dot to the next
+ * ([dotWidth], [dotFilled]), so the row keeps its width and a frame recomposes nothing. It starts
+ * at the start edge, so it mirrors in right-to-left. TalkBack reads it as a progress bar [named]
+ * "Step 2 of 4: Network"; it is no focus stop. [octagon] draws octagons in place of the round dots,
+ * for the debug comparison only: DESIGN.md keeps the octagon for focus and press.
  */
 @Composable
-private fun StepBar(onSkip: () -> Unit, onCarryOn: () -> Unit) {
+private fun StepDots(count: Int, at: Int, from: Int, to: Int, progress: () -> Float, named: String, modifier: Modifier, octagon: Boolean) {
+    val c = LocalDsColors.current
+    val dot = DsSize.sizeDotMd
+    val gap = DsSpace.s2
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier
+                .size(dot * (count + PILL_DOTS - 1) + gap * (count - 1), dot)
+                .semantics {
+                    contentDescription = named
+                    progressBarRangeInfo = ProgressBarRangeInfo((at + 1).toFloat(), 1f..count.toFloat(), steps = (count - 2).coerceAtLeast(0))
+                },
+        ) {
+            val d = dot.toPx()
+            val g = gap.toPx()
+            val hair = DsShape.lineHair.toPx()
+            val p = progress()
+            var x = 0f
+            for (i in 0 until count) {
+                val w = dotWidth(i, from, to, p) * d
+                val start = if (layoutDirection == LayoutDirection.Rtl) size.width - x - w else x
+                drawDot(Offset(start, 0f), Size(w, d), dotFilled(i, from, to, p), c.primary, c.outline, hair, octagon)
+                x += w + g
+            }
+        }
+    }
+}
+
+/**
+ * One of the [StepDots] at [at], [size]: [filled] of the way from a [ring] of [hair] (drawn
+ * inside its edge) to a [fill]. Round as rects, so no small path waits on the path atlas.
+ */
+private fun DrawScope.drawDot(at: Offset, size: Size, filled: Float, fill: Color, ring: Color, hair: Float, octagon: Boolean) {
+    val inset = Offset(hair / 2, hair / 2)
+    val ringSize = Size(size.width - hair, size.height - hair)
+    if (octagon) {
+        if (filled < 1f) drawPath(octagonPath(at + inset, ringSize), ring, alpha = 1 - filled, style = Stroke(hair))
+        if (filled > 0f) drawPath(octagonPath(at, size), fill, alpha = filled)
+        return
+    }
+    if (filled < 1f) drawRoundRect(ring, at + inset, ringSize, CornerRadius(ringSize.height / 2), Stroke(hair), alpha = 1 - filled)
+    if (filled > 0f) drawRoundRect(fill, at, size, CornerRadius(size.height / 2), alpha = filled)
+}
+
+/** An octagon's corner cut, of its height: a regular octagon's in a square. */
+private const val OCTAGON_CUT = 0.2929f
+
+/** A rectangle at [at], [size], with its corners cut at 45 degrees ([OCTAGON_CUT]). */
+private fun octagonPath(at: Offset, size: Size): Path {
+    val k = size.height * OCTAGON_CUT
+    val (x, y) = at
+    val w = size.width
+    val h = size.height
+    return Path().apply {
+        moveTo(x + k, y)
+        lineTo(x + w - k, y)
+        lineTo(x + w, y + k)
+        lineTo(x + w, y + h - k)
+        lineTo(x + w - k, y + h)
+        lineTo(x + k, y + h)
+        lineTo(x, y + h - k)
+        lineTo(x, y + k)
+        close()
+    }
+}
+
+/**
+ * The tour's bar (L-wizard): Skip the formalities ([onSkip], quiet and flush, so its words start
+ * on the bar's edge) at the start and the filled [label] ([onCarryOn]) at the end, `--space-3`
+ * apart. Where they do not fit side by side, as at large text sizes, Carry on goes first, full
+ * width, and Skip under it; TalkBack still reads Skip first, as the row does. With no Skip (Ready)
+ * the label sits at the end alone. Skip shows [skipShown] of itself while it fades with a swap,
+ * and only while [skipLive] is it read or touched.
+ */
+@Composable
+private fun StepBar(label: String, onCarryOn: () -> Unit, onSkip: (() -> Unit)?, skipLive: Boolean, skipShown: () -> Float) {
     val words = words()
     Layout(
         content = {
-            DsButton(words.onboardingSkip, onSkip, Modifier.semantics { traversalIndex = 0f }.testTag(SKIP_TAG), kind = ButtonKind.QUIET, flush = true)
-            DsButton(words.onboardingNext, onCarryOn, Modifier.semantics { traversalIndex = 1f })
+            onSkip?.let {
+                DsButton(
+                    words.onboardingSkip,
+                    it,
+                    Modifier
+                        .layoutId(SKIP_TAG)
+                        .semantics { traversalIndex = 0f }
+                        .graphicsLayer { alpha = skipShown() }
+                        .seenOnly(skipLive, skipShown)
+                        .testTag(SKIP_TAG),
+                    kind = ButtonKind.QUIET,
+                    flush = true,
+                )
+            }
+            DsButton(label, onCarryOn, Modifier.layoutId(NEXT).semantics { traversalIndex = 1f })
         },
         modifier = Modifier.fillMaxWidth().semantics { isTraversalGroup = true },
-    ) { (skip, next), constraints ->
+    ) { measurables, constraints ->
         val width = constraints.maxWidth
         val gap = DsSpace.s3.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val skipped = skip.measure(loose)
+        val next = measurables.first { it.layoutId == NEXT }
+        val skipped = measurables.firstOrNull { it.layoutId == SKIP_TAG }?.measure(loose)
+        if (skipped == null) {
+            val carried = next.measure(loose)
+            return@Layout layout(width, carried.height) { carried.placeRelative(width - carried.width, 0) }
+        }
         val row = barFits(skipped.width, next.maxIntrinsicWidth(constraints.maxHeight), gap, width)
         val carried = next.measure(if (row) loose else Constraints.fixedWidth(width))
         if (row) {
@@ -302,5 +509,8 @@ private fun StepBar(onSkip: () -> Unit, onCarryOn: () -> Unit) {
     }
 }
 
-/** The tour's Skip, for the Baseline Profile journey (ScreenSwap shows it as a resource id). */
+/** Carry on's place in the bar's layout. */
+private const val NEXT = "next"
+
+/** The tour's Skip, for the Baseline Profile journey (the tour shows it as a resource id). */
 internal const val SKIP_TAG = "skip"

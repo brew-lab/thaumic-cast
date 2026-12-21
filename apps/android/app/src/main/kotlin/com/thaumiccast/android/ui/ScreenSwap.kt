@@ -134,17 +134,27 @@ internal fun ScreenSwap(
 ) {
     val towardEnd = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }.background(LocalDsColors.current.ground)) {
-        Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, main)
-        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, it) }
+        Posed(towardEnd, { mainShift(progress()) }, { mainShown(progress()) }, shown = !open, arrived, Modifier.fillMaxSize(), main)
+        settings?.let { Posed(towardEnd, { settingsShift(progress()) }, { settingsShown(progress()) }, shown = open, arrived, Modifier.fillMaxSize(), it) }
     }
 }
 
 /**
- * One screen of the swap, [shift] [SWAP_SHIFT]s toward the end at the opacity [alpha], in the
- * accessibility tree while [shown] ([seenOnly]), and holding no focus while not ([letsGoOfFocus]).
+ * One screen of the swap, [shift] [SWAP_SHIFT]s toward the end ([towardEnd] being 1, or -1 in
+ * right-to-left) at the opacity [alpha], in the accessibility tree while [shown] ([seenOnly]),
+ * and holding no focus while not ([letsGoOfFocus]). [modifier] sizes it: the whole screen, or a
+ * tour step's content inside its still Card ([Onboarding]).
  */
 @Composable
-private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, shown: Boolean, arrived: Boolean, content: @Composable () -> Unit) {
+internal fun Posed(
+    towardEnd: Float,
+    shift: () -> Float,
+    alpha: () -> Float,
+    shown: Boolean,
+    arrived: Boolean,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
     var hasFocus by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -154,8 +164,7 @@ private fun Posed(towardEnd: Float, shift: () -> Float, alpha: () -> Float, show
         keyboard?.hide()
     }
     Box(
-        Modifier
-            .fillMaxSize()
+        modifier
             .onFocusChanged { hasFocus = it.hasFocus }
             .placedWhile(shown, alpha)
             .graphicsLayer {

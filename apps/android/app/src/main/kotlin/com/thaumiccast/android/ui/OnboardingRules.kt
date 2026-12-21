@@ -68,3 +68,47 @@ private const val TILE_REQUEST_SDK = 33
  * apart, in [width]; else they stack ([StepBar]), as large text makes them too wide to share it.
  */
 internal fun barFits(skip: Int, next: Int, gap: Int, width: Int): Boolean = skip + gap + next <= width
+
+/** How many dots wide the current step's pill is (A-step): the others are a dot each. */
+internal const val PILL_DOTS = 3f
+
+/**
+ * How many dots wide dot [index] of the tour's StepDots is at [p] of the swap from step [from] to
+ * [to] (the same one at rest): the pill on the step shown, a dot on the rest, the pill shrinking
+ * on [from] as it grows on [to]. The dots' total never changes, so the row keeps its width.
+ */
+internal fun dotWidth(index: Int, from: Int, to: Int, p: Float): Float = when {
+    from == to -> if (index == from) PILL_DOTS else 1f
+    index == from -> PILL_DOTS - (PILL_DOTS - 1) * p
+    index == to -> 1 + (PILL_DOTS - 1) * p
+    else -> 1f
+}
+
+/**
+ * How filled dot [index] is at [p] of the swap from [from] to [to] (A-step): 1 for a step done
+ * or shown, 0 for a step to come (a ring); a step the swap passes on to, or over, fills with it.
+ */
+internal fun dotFilled(index: Int, from: Int, to: Int, p: Float): Float = when {
+    index <= from -> 1f
+    index <= to -> p
+    else -> 0f
+}
+
+/**
+ * Whether Ready's disc shows the check: only once nothing is missing, so it never says ready over
+ * a notice that says a permission is not ([network] being always allowed below Android 17).
+ * Otherwise it shows the warning glyph.
+ */
+internal fun readyDone(network: Permit, microphone: Permit): Boolean = network == Permit.ALLOWED && microphone == Permit.ALLOWED
+
+/**
+ * How much of the bar's Skip shows at [p] of the swap from a step that has it ([from]) or not to
+ * one that has it ([to]) or not: Ready has none, so Skip fades out with the step it leaves, or in
+ * with the step it comes with, as the steps' content does ([mainShown], [settingsShown]).
+ */
+internal fun skipShown(from: Boolean, to: Boolean, p: Float): Float = when {
+    from && to -> 1f
+    from -> mainShown(p)
+    to -> settingsShown(p)
+    else -> 0f
+}

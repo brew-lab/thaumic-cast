@@ -57,6 +57,8 @@ const SELF = 'apps/android/scripts/compose-tokens.ts';
 /** The glyphs the app draws. */
 export const APP_GLYPHS = [
   'check',
+  'cast',
+  'speaker',
   'warning',
   'volume',
   'volume-off',

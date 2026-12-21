@@ -97,6 +97,23 @@ private fun Swap(p: Float, open: Boolean = true, rtl: Boolean = false) = DsTheme
 /** A back gesture 30 % of the way: Settings follows the finger, the main screen shows behind. */
 @Phone @Composable fun SwapBack30() = Swap(0.7f)
 
+/**
+ * The tour [p] of the way from Sound to Ready, as Carry on or a back gesture shows it: the header,
+ * the Card's frame and the bar stay; the step, the pill and Skip move.
+ */
+@Composable
+private fun TourSwap(p: Float, rtl: Boolean = false) = DsTheme {
+    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        val steps = listOf(OnboardingStep.WELCOME, OnboardingStep.NETWORK, OnboardingStep.SOUND, OnboardingStep.READY)
+        TourPage(steps, 3, 2, 3, { p }, false, Permit.ALLOWED, Permit.REFUSED, NoTour, {}, null)
+    }
+}
+
+@Phone @Composable fun TourSwapAt20() = TourSwap(0.2f)
+@Phone @Composable fun TourSwapAt50() = TourSwap(0.5f)
+@Phone @Composable fun TourSwapAt80() = TourSwap(0.8f)
+@Phone @Composable fun TourSwapAt50Rtl() = TourSwap(0.5f, rtl = true)
+
 private val playing = CastState(
     CastPhase.PLAYING,
     listOf(ChosenRoom("K", "Kitchen", "10.0.0.2"), ChosenRoom("O", "Office", "10.0.0.3")),

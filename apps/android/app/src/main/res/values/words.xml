@@ -91,7 +91,6 @@
     <string name="onboarding_step_welcome">Welcome</string>
     <string name="onboarding_step_speakers">Speakers</string>
     <string name="onboarding_step_ready">Ready</string>
-    <string name="onboarding_step_of">Step %1$s of %2$s</string>
     <string name="onboarding_step_of_named">Step %1$s of %3$s: %2$s</string>
     <string name="onboarding_welcome_title">Welcome to Thaumic Cast</string>
     <string name="onboarding_welcome_subtitle">A short tour. There is not much to see.</string>
