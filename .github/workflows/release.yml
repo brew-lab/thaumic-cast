@@ -160,8 +160,8 @@ jobs:
       - name: Build extension
         run: bun run --filter @thaumic-cast/extension build
 
-      # The store keys on the manifest's version, so a mismatch stops here, before the
-      # release goes public. A dry run's manifest has the version without -dry.
+      # The store keys on the manifest's version, so a mismatch stops a real release here,
+      # before it goes public. A dry run (-dry) keeps the branch's manifest, so it is not checked.
       - name: Create extension zip
         id: zip
         env:
@@ -171,8 +171,8 @@ jobs:
           ZIP="thaumic-cast-extension-v$VERSION.zip"
           (cd apps/extension/dist && zip -r "../../../$ZIP" .)
           MANIFEST_VERSION=$(unzip -p "$ZIP" manifest.json | jq -r '.version')
-          if [ "$MANIFEST_VERSION" != "${VERSION%-dry}" ]; then
-            echo "::error::$ZIP's manifest says $MANIFEST_VERSION, not ${VERSION%-dry}"
+          if [[ "$VERSION" != *-dry && "$MANIFEST_VERSION" != "$VERSION" ]]; then
+            echo "::error::$ZIP's manifest says $MANIFEST_VERSION, not $VERSION"
             exit 1
           fi
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
