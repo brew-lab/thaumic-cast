@@ -1,5 +1,15 @@
 # @thaumic-cast/protocol
 
+## 0.6.2
+
+### Patch Changes
+
+- [#324](https://github.com/brew-lab/thaumic-cast/pull/324) [`09a27d3`](https://github.com/brew-lab/thaumic-cast/commit/09a27d3866dba6b8b8b6769bd624a0786abdeab9) Thanks [@skezo](https://github.com/skezo)! - A tab with no title is now shown by its site's name, or as "Untitled page" when that isn't known either, instead of "Unknown Tab". The words now come from the locale file, and `getDisplayTitle` takes them as its second argument.
+
+- [#377](https://github.com/brew-lab/thaumic-cast/pull/377) [`6e38229`](https://github.com/brew-lab/thaumic-cast/commit/6e3822914b43219cbcc4617c33cdca689e61c171) Thanks [@skezo](https://github.com/skezo)! - fix(core): a cast plays on after the Wi-Fi drops for a moment
+
+  When the phone or computer casting lost its Wi-Fi for a few seconds, the room leading the cast ran out of audio and stopped, and the cast ended, or its other rooms went silent with it. Now that room is started again once the Wi-Fi is back, and the cast carries on in every room. If the Wi-Fi stays off for two minutes, or the room will not start again, the cast ends and says that the network was lost, rather than that the room stopped playing.
+
 ## 0.6.1
 
 ### Patch Changes

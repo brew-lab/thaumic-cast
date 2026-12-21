@@ -1,6 +1,6 @@
 [package]
 name = "thaumic-android"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 description = "Thaumic Cast's core, embedded in the Android app through JNI."
 license = "AGPL-3.0"
