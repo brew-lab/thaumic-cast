@@ -343,6 +343,8 @@ object DsType {
 ${steps.join('\n')}
     /** \`--text-4-fixed\`: labels in fixed-height controls. */
     val text4Fixed = DsTextStep(14.sp, 20.sp, 0.em)
+    /** Every step above. */
+    val steps = listOf(${TYPE_STEPS.map((_, i) => `text${i + 1}`).join(', ')}, text4Fixed)
     /** \`--weight-body\`. */
     const val WEIGHT_BODY = ${plainValue('weight-body')}
     /** \`--weight-strong\` and \`--weight-head\`. */
