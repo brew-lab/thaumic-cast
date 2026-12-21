@@ -12,6 +12,8 @@ export interface SummaryRoom {
   muted: boolean;
   /** Joining: added at the end of the summary. */
   joining?: unknown;
+  /** Outside the cast (it did not join): the master does not move it. */
+  outside?: boolean;
   /** A condition word ("May cut out"), which replaces the level and leads the summary. */
   condition?: string;
 }
@@ -27,14 +29,33 @@ export interface SummaryStrings {
 }
 
 /**
- * The master's level: the mean of the levels that are known, rounded; undefined while none
- * is (the Slider shows "…").
+ * The rooms the master moves: neither joining nor outside the cast.
+ * @param rooms - The cast's rooms
+ * @returns The rooms it moves
+ */
+function moved(rooms: readonly SummaryRoom[]): SummaryRoom[] {
+  return rooms.filter((r) => !r.joining && !r.outside);
+}
+
+/**
+ * The master's name: the names of the rooms it moves, joined ("Kitchen + TV Room").
+ * @param rooms - The cast's rooms
+ * @returns The name
+ */
+export function masterName(rooms: readonly SummaryRoom[]): string {
+  return moved(rooms)
+    .map((r) => r.name)
+    .join(' + ');
+}
+
+/**
+ * The master's level: the mean of the known levels of the rooms it moves, rounded;
+ * undefined while none is (the Slider shows "…").
  * @param rooms - The cast's rooms
  * @returns The mean, or undefined
  */
 export function meanVolume(rooms: readonly SummaryRoom[]): number | undefined {
-  const known = rooms
-    .filter((r) => !r.joining)
+  const known = moved(rooms)
     .map((r) => r.volume)
     .filter((v): v is number => v !== undefined);
   if (!known.length) return undefined;
@@ -42,12 +63,12 @@ export function meanVolume(rooms: readonly SummaryRoom[]): number | undefined {
 }
 
 /**
- * The master reads muted only when every room is muted.
+ * The master reads muted only when every room it moves is muted.
  * @param rooms - The cast's rooms
  * @returns Whether the master is muted
  */
 export function allMuted(rooms: readonly SummaryRoom[]): boolean {
-  const playing = rooms.filter((r) => !r.joining);
+  const playing = moved(rooms);
   return playing.length > 0 && playing.every((r) => r.muted);
 }
 

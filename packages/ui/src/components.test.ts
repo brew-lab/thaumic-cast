@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { allMuted, meanVolume, volumeSummary } from './GroupVolume/summary';
+import { allMuted, masterName, meanVolume, volumeSummary } from './GroupVolume/summary';
 import { filterRooms } from './RoomPicker/filter';
 import { artBand, GREY_SEED } from './MediaHeader/band';
 import { startSettable, startShown, startWords, type StartLevelStrings } from './StartLevel/start';
@@ -155,6 +155,19 @@ describe('the group volume (M-groupvol)', () => {
         { name: 'C', muted: false },
       ]),
     ).toBe(false);
+  });
+
+  it('should name the master by, and read the level of, only the rooms it moves', () => {
+    // A one-room cast with a room joining and one that did not join (#407).
+    const rooms = [
+      { name: 'Kitchen', muted: true },
+      { name: 'Bedroom', volume: 80, muted: false, outside: true },
+      { name: 'Study', volume: 60, muted: false, joining: { level: 60 } },
+    ];
+    expect(masterName(rooms)).toBe('Kitchen');
+    expect(meanVolume(rooms)).toBeUndefined();
+    expect(allMuted(rooms)).toBe(true);
+    expect(masterName([...rooms, { name: 'TV Room', muted: false }])).toBe('Kitchen + TV Room');
   });
 
   it('should list conditions first, then levels, then joining rooms', () => {
