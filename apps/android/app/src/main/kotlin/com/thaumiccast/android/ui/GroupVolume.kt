@@ -268,10 +268,11 @@ internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, limit: 
  * ("Kitchen 30", "Study muted", "…" while not known), then each joining room ("Patio is
  * joining…"), joined with " · ".
  */
+@Composable
 private fun summaryOf(playing: List<ChosenRoom>, joining: List<ChosenRoom>, levels: CastLevels, words: Words): String {
     val shown = playing.map { room ->
         val level = levels.of(room.ip)
-        "${room.name} ${if (level?.muted == true) words.volumeSummaryMuted else level?.volume?.toString() ?: "…"}"
+        "${room.name} ${if (level?.muted == true) words.volumeSummaryMuted else level?.volume?.shown() ?: "…"}"
     }
     return (shown + joining.map { words.roomJoining(name = it.name) }).joinToString(" · ")
 }

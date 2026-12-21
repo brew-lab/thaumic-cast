@@ -517,7 +517,8 @@ private fun DrawScope.drawControl(shape: MorphShape, fill: Color, focused: Boole
  * It draws as a bitmap ([glyphMask]), never as a path: the GPU draws a small path through
  * Skia's path atlas, and the first one a run draws stalls a frame by some 30 ms while the atlas
  * is set up, the frame the rooms first appear in. Its [size] must not animate: each new size
- * rasterises and uploads a new mask, so scale it with a graphicsLayer instead.
+ * rasterises and uploads a new mask, so scale it with a graphicsLayer instead. A glyph in
+ * [MIRRORED] turns in a right-to-left layout.
  */
 @Composable
 fun Glyph(
@@ -528,6 +529,7 @@ fun Glyph(
     weight: Float = 1f,
     filled: Boolean = false,
 ) {
+    val flip = remember(paths) { paths in MIRRORED }
     // Read at draw time, so an animated colour redraws without looking the mask up again.
     val ink by rememberUpdatedState(color)
     Spacer(
@@ -541,11 +543,19 @@ fun Glyph(
                     tinted = ink
                     tint = ColorFilter.tint(ink)
                 }
-                drawImage(mask, colorFilter = tint)
+                scale(if (flip && layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
+                    drawImage(mask, colorFilter = tint)
+                }
             }
         },
     )
 }
+
+/**
+ * The glyphs that point along the line (the volume's sound waves), and so turn in a right-to-left
+ * layout.
+ */
+private val MIRRORED = setOf(DsGlyphs.volume, DsGlyphs.volumeOff)
 
 /** What decides a glyph's mask: the glyph, its size in device pixels, and how it is drawn. */
 private data class GlyphKey(val paths: List<String>, val width: Int, val height: Int, val weight: Float, val filled: Boolean)

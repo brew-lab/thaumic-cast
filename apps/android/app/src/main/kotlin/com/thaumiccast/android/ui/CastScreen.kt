@@ -205,7 +205,7 @@ fun CastScreen(
         removed != null && !idleSide ->
             ToastSays(words.roomLeftCast(name = removed.room.name), actions::dismiss, NoticeAction(words.undo) { actions.undo(removed) })
         // As the popup says an auto-stop: "Cast to Kitchen ended. Kitchen stopped answering."
-        ended != null && endsInToast(ended) -> ToastSays("${words.castEnded(name = named)}. ${endedText(ended, named, words)}", actions::dismissEnded)
+        ended != null && endsInToast(ended) -> ToastSays(words.castEndedWhy(name = named, why = endedText(ended, named, words)), actions::dismissEnded)
         else -> null
     }
     // The Toast rises in as it opens its room, and stays shown while it leaves; one that comes
@@ -272,7 +272,7 @@ fun CastScreen(
         if (!onScreen) return@LaunchedEffect
         if (playing) {
             runCatching { stopFocus.requestFocus() }
-            announcements.say("${words.casting}: $liveNamed", urgent = false)
+            announcements.say(words.castingNamed(names = liveNamed), urgent = false)
         } else if (!toastSays) {
             announcements.say(words.castEnded(name = liveNamed), urgent = false)
         }

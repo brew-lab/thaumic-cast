@@ -91,7 +91,7 @@ fun VolumeLine(
             value = level,
             onChange = control::change,
             modifier = Modifier.weight(1f),
-            valueText = if (fixed) { _ -> words.volumeFixedHint } else Int::toString,
+            valueText = if (fixed) { _ -> words.volumeFixedHint } else null,
             unknownText = words.volumeNotKnown,
             enabled = !fixed && !disabled,
             readout = DsCh.CH_VOLUME,

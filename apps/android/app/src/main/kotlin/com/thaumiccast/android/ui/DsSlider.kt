@@ -89,7 +89,7 @@ import kotlin.math.roundToInt
  * @param value the value, or null while it is not known: no handle and no fill, and inert. When
  *   it arrives, the fill and the handle fade in on `SPRING_EFFECTS`.
  * @param onChange called with each new value, on every step of a drag, a tap or a key.
- * @param valueText the words read for a value; its number by default.
+ * @param valueText the words read for a value; null reads its number, in the locale's digits.
  * @param unknownText read while the value is not known ("Not known yet").
  * @param enabled false draws it disabled, its inks changing on `SPRING_EFFECTS`, and ignores
  *   input; the value stays readable.
@@ -106,7 +106,7 @@ fun DsSlider(
     min: Int = 0,
     max: Int = 100,
     step: Int = 1,
-    valueText: (Int) -> String = Int::toString,
+    valueText: ((Int) -> String)? = null,
     unknownText: String = "…",
     enabled: Boolean = true,
     readout: Int? = null,
@@ -118,6 +118,7 @@ fun DsSlider(
     val known = value != null
     val live = enabled && known
     val shown = value ?: min
+    val number = shown.shown()
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val hovered by source.collectIsHoveredAsState()
@@ -164,7 +165,7 @@ fun DsSlider(
                             min.toFloat()..max.toFloat(),
                             steps = ((max - min) / step - 1).coerceAtLeast(0),
                         )
-                        stateDescription = valueText(shown)
+                        stateDescription = valueText?.invoke(shown) ?: number
                     } else {
                         stateDescription = unknownText
                     }
@@ -252,7 +253,7 @@ fun DsSlider(
         if (readout != null) {
             val style = body(DsType.text4Fixed, c.onSurface, tabular = true)
             BasicText(
-                if (known) shown.toString() else "…",
+                if (known) number else "…",
                 Modifier
                     .widthIn(min = chWidth(readout, style))
                     .clearAndSetSemantics { },

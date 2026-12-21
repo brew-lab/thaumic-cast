@@ -11,13 +11,15 @@
  * It writes `res/values/words.xml` for English, `res/values-<qualifier>/words.xml` for each other
  * language, and `Words.kt`, a Kotlin accessor per word with a named parameter per slot.
  *
- * Slots become positional arguments: `count` first (an Int), then the rest in alphabetical order
- * (Strings, as i18next stringifies values), so an index never depends on the wording or on a
- * translation's word order, and call sites pass them by name. A key whose English source has an
- * `_other` form becomes a `<plurals>`, one item per CLDR category its JSON has. A language that
- * lacks a key leaves it out, so Android falls back to English, as i18next's fallbackLng does.
- * Once a second language exists it also writes `res/resources.properties`; turn on
- * `androidResources { generateLocaleConfig = true }` then, for the per-app language picker.
+ * Slots become positional arguments: `count` first, then the rest in alphabetical order, so an
+ * index never depends on the wording or on a translation's word order, and call sites pass them by
+ * name. The slots in {@link NUMERIC_SLOTS} are Ints (`%1$d`), so Android writes them in the
+ * language's own digits; the rest are Strings, as i18next stringifies values. A key whose English
+ * source has an `_other` form becomes a `<plurals>`, one item per CLDR category its JSON has; each
+ * language's categories are checked against CLDR's, as lint does. A language that lacks a key
+ * leaves it out, so Android falls back to English, as i18next's fallbackLng does. It always writes
+ * `res/resources.properties`, and once a second language exists `--check` fails until
+ * `androidResources { generateLocaleConfig = true }` is on, for the per-app language picker.
  *
  * Because `Words.kt` refers to every word, lint's UnusedResources cannot see an unused one, so
  * `--check` also fails when an accessor is used nowhere in the app's Kotlin (or a resource
@@ -32,6 +34,7 @@ const RES = join(ROOT, 'app/src/main/res');
 const KOTLIN = join(ROOT, 'app/src/main/kotlin');
 const WORDS_KT = join(KOTLIN, 'com/thaumiccast/android/Words.kt');
 const MANIFEST = join(ROOT, 'app/src/main/AndroidManifest.xml');
+const GRADLE = join(ROOT, 'app/build.gradle.kts');
 const SELF = 'apps/android/scripts/android-strings.ts';
 
 /**
@@ -145,6 +148,22 @@ export const SOURCES: Source[] = [
 const CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'] as const;
 const PLURAL_SUFFIX = new RegExp(`_(${CATEGORIES.join('|')})$`);
 
+/**
+ * The slots that hold a number. They become Ints formatted with `%d`, so Android writes them in
+ * the language's digits rather than as a String the caller made with `Int.toString()`.
+ */
+export const NUMERIC_SLOTS: ReadonlySet<string> = new Set([
+  // A slot named value, start, limit or level must hold a number in every source.
+  'count',
+  'level',
+  'limit',
+  'start',
+  'value',
+]);
+
+/** The number each exact category is named for, which its text may say in words. */
+const EXACT: Partial<Record<string, number>> = { zero: 0, one: 1, two: 2 };
+
 /** Kotlin's hard keywords, which a parameter name has to backtick. */
 const KOTLIN_KEYWORDS = new Set(
   'as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while'.split(
@@ -201,7 +220,9 @@ export function valuesDir(lang: string): string {
 export function slots(text: string, where: string): string[] {
   if (/\$t\(/.test(text)) throw new Error(`${where}: nesting ($t) is not supported`);
   if (/<\/?\d+>/.test(text)) throw new Error(`${where}: Trans tags (<0>) are not supported`);
-  if (/^\s|\s$|\s\s/.test(text)) {
+  // Only the whitespace Android's resource parser collapses: French typography's no-break spaces
+  // (U+00A0, U+202F) survive, so they are allowed even at the ends.
+  if (/^[ \t\n]|[ \t\n]$|[ \t\n]{2}/.test(text)) {
     throw new Error(`${where}: leading, trailing or doubled whitespace collapses on Android`);
   }
   const found: string[] = [];
@@ -249,7 +270,7 @@ export function escape(text: string, args: readonly string[], formatted: boolean
   if (formatted) out = out.replace(/%/g, '%%');
   return out.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
     const i = args.indexOf(name) + 1;
-    return `%${i}$${name === 'count' ? 'd' : 's'}`;
+    return `%${i}$${NUMERIC_SLOTS.has(name) ? 'd' : 's'}`;
   });
 }
 
@@ -270,14 +291,60 @@ function splitKey(key: string, english: Locale): [string, string] {
 }
 
 /**
+ * Checks a plural's forms in one language against CLDR's categories for it, as lint's
+ * UnusedQuantity, MissingQuantity and ImpliedQuantity do on the generated XML.
+ * @param forms - The word's texts in the language, by category
+ * @param lang - The language
+ * @param where - The source file and key, for the messages
+ * @returns The problems that fail the build, and the ones that only warn
+ */
+export function pluralProblems(
+  forms: ReadonlyMap<string, string>,
+  lang: string,
+  where: string,
+): { errors: string[]; warnings: string[] } {
+  const rules = new Intl.PluralRules(lang);
+  const used = new Set<string>(rules.resolvedOptions().pluralCategories);
+  const errors: string[] = [];
+  for (const category of forms.keys()) {
+    if (used.has(category)) continue;
+    const note = category === 'zero' ? " (i18next's _zero works in any language)" : '';
+    errors.push(
+      `${where}_${category}: ${lang} has no ${category} category, so Android never shows it${note}`,
+    );
+  }
+  // A `one` that also covers 21 (Russian) has to say which number it is.
+  for (const [category, n] of Object.entries(EXACT)) {
+    const text = forms.get(category);
+    if (text === undefined || !used.has(category) || /\{\{count\}\}/.test(text)) continue;
+    for (let i = 0; i <= 1000; i++) {
+      if (i !== n && rules.select(i) === category) {
+        errors.push(
+          `${where}_${category}: ${lang} uses ${category} for ${i} too, so it needs {{count}}`,
+        );
+        break;
+      }
+    }
+  }
+  const missing = [...used].filter((c) => c !== 'other' && !forms.has(c));
+  const warnings =
+    missing.length > 0
+      ? [`${where}: ${lang} has no ${missing.map((c) => `_${c}`).join(', ')}`]
+      : [];
+  return { errors, warnings };
+}
+
+/**
  * Builds the words from every source's locales, checking them.
  * @param sources - Each source's directory and its locales by language
- * @returns The words in source order, and the languages
+ * @returns The words in source order, the languages, and the warnings that do not fail the build
  */
 export function collect(sources: { source: Source; locales: Map<string, Locale> }[]): {
   words: Word[];
   langs: string[];
+  warnings: string[];
 } {
+  const warnings: string[] = [];
   const words = new Map<string, Word>();
   const kotlinNames = new Map<string, string>();
   const langs = new Set<string>();
@@ -358,15 +425,20 @@ export function collect(sources: { source: Source; locales: Map<string, Locale> 
     }
     for (const word of mine.values()) {
       for (const [lang, forms] of word.texts) {
-        if (word.plural && !forms.has('other')) {
+        if (!word.plural) continue;
+        if (!forms.has('other')) {
           throw new Error(`${source.dir}/${lang}.json: ${word.key} has no _other form`);
         }
+        const found = pluralProblems(forms, lang, `${source.dir}/${lang}.json: ${word.key}`);
+        if (found.errors.length > 0) throw new Error(found.errors.join('\n'));
+        warnings.push(...found.warnings);
       }
     }
   }
   return {
     words: [...words.values()],
     langs: ['en', ...[...langs].filter((l) => l !== 'en').sort()],
+    warnings,
   };
 }
 
@@ -378,12 +450,13 @@ export function collect(sources: { source: Source; locales: Map<string, Locale> 
  * @returns The XML
  */
 export function wordsXml(words: readonly Word[], lang: string, from: readonly string[]): string {
+  const tools = '<resources xmlns:tools="http://schemas.android.com/tools"';
+  const measured = (w: Word) =>
+    !w.plural && w.args.some((a) => a !== 'count' && NUMERIC_SLOTS.has(a));
   const lines = [
     '<?xml version="1.0" encoding="utf-8"?>',
     `<!-- Generated by ${SELF} from ${from.join(' and ')}. Do not edit: run \`bun ${SELF}\`. -->`,
-    lang === 'en'
-      ? '<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">'
-      : '<resources>',
+    lang === 'en' ? `${tools} tools:ignore="MissingTranslation">` : `${tools}>`,
   ];
   for (const word of words) {
     const forms = word.texts.get(lang);
@@ -399,7 +472,10 @@ export function wordsXml(words: readonly Word[], lang: string, from: readonly st
       lines.push('    </plurals>');
     } else {
       const text = forms.get('')!;
-      const attr = !formatted && text.includes('%') ? ' formatted="false"' : '';
+      // A level or a length in ms is not a count of things, so it takes no plural forms.
+      const attr =
+        (!formatted && text.includes('%') ? ' formatted="false"' : '') +
+        (measured(word) ? ' tools:ignore="PluralsCandidate"' : '');
       lines.push(
         `    <string name="${word.name}"${attr}>${escape(text, word.args, formatted)}</string>`,
       );
@@ -444,7 +520,10 @@ export function wordsKotlin(words: readonly Word[]): string {
     const shown = [...english.values()].map(doc).join(' / ');
     const fn = camel(word.name);
     const params = word.args
-      .map((a) => `${KOTLIN_KEYWORDS.has(a) ? `\`${a}\`` : a}: ${a === 'count' ? 'Int' : 'String'}`)
+      .map(
+        (a) =>
+          `${KOTLIN_KEYWORDS.has(a) ? `\`${a}\`` : a}: ${NUMERIC_SLOTS.has(a) ? 'Int' : 'String'}`,
+      )
       .join(', ');
     const passed = word.args.map((a) => (KOTLIN_KEYWORDS.has(a) ? `\`${a}\`` : a));
     out.push(`    /** \`${word.key}\`: ${shown}. */`);
@@ -517,7 +596,8 @@ function main(): void {
     }
     return { source, locales };
   });
-  const { words, langs } = collect(read);
+  const { words, langs, warnings } = collect(read);
+  for (const w of warnings) console.warn(w);
   const from = SOURCES.map((s) => `${s.dir}/en.json`);
 
   const outputs = new Map<string, string>();
@@ -529,9 +609,8 @@ function main(): void {
         console.log(`${lang}: ${missing} of ${words.length} words fall back to English`);
     }
   }
-  if (langs.length > 1) {
-    outputs.set(join(RES, 'resources.properties'), 'unqualifiedResLocale=en\n');
-  }
+  // Written even for English alone, so the per-app language picker is one switch away.
+  outputs.set(join(RES, 'resources.properties'), 'unqualifiedResLocale=en\n');
   outputs.set(WORDS_KT, wordsKotlin(words));
 
   const kotlin = filesUnder(KOTLIN, '.kt')
@@ -542,6 +621,10 @@ function main(): void {
     .map((f) => readFileSync(f, 'utf8'))
     .join('\n');
   const idle = unused(words, kotlin, xml);
+  const noLocaleConfig =
+    langs.length > 1 && !/generateLocaleConfig\s*=\s*true/.test(readFileSync(GRADLE, 'utf8'))
+      ? `${langs.length} languages, but ${relative(ROOT, GRADLE)} has no androidResources { generateLocaleConfig = true }`
+      : null;
   const stale = filesUnder(RES, '.xml')
     .filter((f) => f.endsWith('/words.xml') && !outputs.has(f))
     .map((f) => relative(ROOT, f));
@@ -553,6 +636,7 @@ function main(): void {
         .map(([f]) => `${relative(ROOT, f)} is out of date`),
       ...stale.map((f) => `${f} has no source language any more`),
       ...idle.map((n) => `${n} is used nowhere in the app; drop it from its source`),
+      ...(noLocaleConfig ? [noLocaleConfig] : []),
     ];
     if (problems.length > 0) {
       for (const p of problems) console.error(p);
@@ -566,6 +650,7 @@ function main(): void {
     }
     for (const f of stale) console.warn(`${f} has no source language any more; delete it`);
     for (const n of idle) console.warn(`${n} is used nowhere in the app; drop it from its source`);
+    if (noLocaleConfig) console.warn(noLocaleConfig);
     console.log(`${words.length} words in ${langs.join(', ')}`);
   }
 }

@@ -84,7 +84,7 @@ class Words(private val res: Resources) {
     /** `room_grouped_with`: "Grouped with {{names}}". */
     fun roomGroupedWith(names: String): String = res.getString(R.string.room_grouped_with, names)
     /** `room_level_now`: "at {{level}} now". */
-    fun roomLevelNow(level: String): String = res.getString(R.string.room_level_now, level)
+    fun roomLevelNow(level: Int): String = res.getString(R.string.room_level_now, level)
     /** `speaker_availability_in_use`: "In use". */
     val speakerAvailabilityInUse: String get() = res.getString(R.string.speaker_availability_in_use)
     /** `network.speakers_not_responding`: "The speakers were found, but nothing is getting back from them. That is nearly always a VPN or a firewall: pause it, or let Thaumic Cast through.". */
@@ -114,9 +114,9 @@ class Words(private val res: Resources) {
     /** `volume_fixed_hint`: "fixed level; turn the amplifier instead". */
     val volumeFixedHint: String get() = res.getString(R.string.volume_fixed_hint)
     /** `start_level_unknown`: "not known yet; starts no louder than {{limit}}". */
-    fun startLevelUnknown(limit: String): String = res.getString(R.string.start_level_unknown, limit)
+    fun startLevelUnknown(limit: Int): String = res.getString(R.string.start_level_unknown, limit)
     /** `start_level_starts_at`: "starts at {{start}}". */
-    fun startLevelStartsAt(start: String): String = res.getString(R.string.start_level_starts_at, start)
+    fun startLevelStartsAt(start: Int): String = res.getString(R.string.start_level_starts_at, start)
     /** `notice_lead_unreachable`: "No speaker can be reached". */
     val noticeLeadUnreachable: String get() = res.getString(R.string.notice_lead_unreachable)
     /** `notice_lead_no_reply`: "No reply from the speakers". */
@@ -136,7 +136,7 @@ class Words(private val res: Resources) {
     /** `settings_title`: "Settings". */
     val settingsTitle: String get() = res.getString(R.string.settings_title)
     /** `audio_option_ms`: "{{value}} ms". */
-    fun audioOptionMs(value: String): String = res.getString(R.string.audio_option_ms, value)
+    fun audioOptionMs(value: Int): String = res.getString(R.string.audio_option_ms, value)
     /** `audio_head_start`: "Speaker head start". */
     val audioHeadStart: String get() = res.getString(R.string.audio_head_start)
     /** `audio_head_start_value_off`: "Off". */
@@ -215,14 +215,20 @@ class Words(private val res: Resources) {
     val roomsWaiting: String get() = res.getString(R.string.rooms_waiting)
     /** `casting`: "Casting". */
     val casting: String get() = res.getString(R.string.casting)
+    /** `casting_named`: "Casting: {{names}}". */
+    fun castingNamed(names: String): String = res.getString(R.string.casting_named, names)
     /** `state_muted`: "Muted". */
     val stateMuted: String get() = res.getString(R.string.state_muted)
     /** `state_not_muted`: "Not muted". */
     val stateNotMuted: String get() = res.getString(R.string.state_not_muted)
-    /** `saved_sets_hint`: "Kept on this phone. Make one on the main screen with Save these rooms as a set.". */
-    val savedSetsHint: String get() = res.getString(R.string.saved_sets_hint)
+    /** `saved_sets_hint`: "Kept on this phone. Make one on the main screen with {{action}}.". */
+    fun savedSetsHint(action: String): String = res.getString(R.string.saved_sets_hint, action)
     /** `saved_sets_empty_body`: "Choose some rooms on the main screen and save them as a set. They turn up here, to be renamed or removed.". */
     val savedSetsEmptyBody: String get() = res.getString(R.string.saved_sets_empty_body)
+    /** `cast_ended_why`: "Cast to {{name}} ended. {{why}}". */
+    fun castEndedWhy(name: String, why: String): String = res.getString(R.string.cast_ended_why, name, why)
+    /** `action_said`: "{{action}}: {{text}}". */
+    fun actionSaid(action: String, text: String): String = res.getString(R.string.action_said, action, text)
 }
 
 /** The words for the current configuration. */

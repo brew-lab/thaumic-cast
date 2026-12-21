@@ -42,6 +42,12 @@ class ToneTest {
     }
 
     @Test
+    fun `a lead that ends in another script's closing mark takes no Latin stop`() {
+        assertEquals("准备好了？ 开始。", noticeSaid("准备好了？", "开始。"))
+        assertEquals("جاهز؟ ابدأ", noticeSaid("جاهز؟", "ابدأ"))
+    }
+
+    @Test
     fun `a badge's tone is never colour alone`() {
         val c = LightDsColors
         assertEquals(BadgePaint(Color.Transparent, c.onSurfaceVariant, c.outline, null), badgePaint(BadgeTone.NEUTRAL, c))

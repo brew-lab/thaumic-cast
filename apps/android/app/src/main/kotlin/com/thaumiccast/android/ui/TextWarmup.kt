@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.motion.MotionTrace
 import com.thaumiccast.android.ui.theme.DsType
@@ -43,9 +44,11 @@ private fun measureStyles(context: Context) {
     val direction = if (config.layoutDirection == View.LAYOUT_DIRECTION_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
     val locales = LocaleList(config.locales.toLanguageTags())
     val measurer = TextMeasurer(createFontFamilyResolver(context), locales, Density(context), direction)
+    // In the app's language, so its script's font and shaping are the ones paged in.
+    val sample = "${Words(context.resources).startCasting} ${12.shown(config.locales[0])}"
     for (step in DsType.steps) {
         for (style in listOf(body(step, Color.Black), body(step, Color.Black, strong = true), heading(step, Color.Black))) {
-            measurer.measure("Cast 12", style)
+            measurer.measure(sample, style)
         }
     }
 }

@@ -44,6 +44,7 @@ fun DsToast(
     dismissLabel: String = words().dismiss,
 ) {
     val c = LocalDsColors.current
+    val words = words()
     val bg = c.inverseSurface
     SayOnArrival(text)
     CompositionLocalProvider(LocalDsColors provides c.copy(focus = c.primaryContainer)) {
@@ -68,7 +69,7 @@ fun DsToast(
                 DsButton(
                     it.label,
                     it.onClick,
-                    Modifier.semantics { contentDescription = "${it.label}: $text" },
+                    Modifier.semantics { contentDescription = words.actionSaid(action = it.label, text = text) },
                     kind = ButtonKind.QUIET,
                     small = true,
                     onInk = c.primaryContainer,

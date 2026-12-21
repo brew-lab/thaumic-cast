@@ -6,6 +6,7 @@ import {
   argOrder,
   collect,
   escape,
+  pluralProblems,
   slots,
   unused,
   valuesDir,
@@ -59,8 +60,24 @@ describe('positional arguments', () => {
     expect(argOrder([], true)).toEqual(['count']);
   });
 
+  it('should make a number slot an Int the formatter writes', () => {
+    const { words } = build({
+      en: { level: 'at {{level}} now, starts at {{start}} for {{name}}' },
+    });
+    expect(wordsXml(words, 'en', [])).toContain('>at %1$d now, starts at %3$d for %2$s<');
+    expect(wordsKotlin(words)).toContain('fun level(level: Int, name: String, start: Int): String');
+  });
+
+  it('should keep lint from asking a level to be a plural', () => {
+    const { words } = build({ en: { at: 'at {{level}} now', n: '{{count}} of them' } });
+    expect(wordsXml(words, 'en', [])).toContain(
+      '<string name="at" tools:ignore="PluralsCandidate">at %1$d now</string>',
+    );
+    expect(wordsXml(words, 'en', [])).toContain('<string name="n">%1$d of them</string>');
+  });
+
   it('should number by name, not by position in the text', () => {
-    expect(escape('{{start}} after {{now}}', ['now', 'start'], true)).toBe('%2$s after %1$s');
+    expect(escape('{{start}} after {{now}}', ['now', 'start'], true)).toBe('%2$d after %1$s');
     expect(escape('{{count}} of {{total}}', ['count', 'total'], true)).toBe('%1$d of %2$s');
   });
 
@@ -69,8 +86,8 @@ describe('positional arguments', () => {
       en: { caption: 'Now {{now}}; starts at {{start}}' },
       de: { caption: 'Startet bei {{start}}, jetzt {{now}}' },
     });
-    expect(wordsXml(words, 'en', [])).toContain('>Now %1$s; starts at %2$s<');
-    expect(wordsXml(words, 'de', [])).toContain('>Startet bei %2$s, jetzt %1$s<');
+    expect(wordsXml(words, 'en', [])).toContain('>Now %1$s; starts at %2$d<');
+    expect(wordsXml(words, 'de', [])).toContain('>Startet bei %2$d, jetzt %1$s<');
   });
 });
 
@@ -116,6 +133,63 @@ describe('plurals', () => {
   it('should not take a key ending in _one for a plural without an _other', () => {
     const { words } = build({ en: { step_one: 'First' } });
     expect(words[0]).toMatchObject({ name: 'step_one', plural: false });
+  });
+
+  it('should reject a category the language does not use', () => {
+    expect(() =>
+      build({
+        en: { n_one: '{{count}} n', n_other: '{{count}} ns' },
+        ja: { n_one: '{{count}} 件', n_other: '{{count}} 件' },
+      }),
+    ).toThrow('ja has no one category');
+  });
+
+  it("should reject i18next's _zero where CLDR has no zero", () => {
+    expect(() =>
+      build({ en: { n_zero: 'No rooms', n_one: '{{count}} room', n_other: '{{count}} rooms' } }),
+    ).toThrow('en has no zero category');
+  });
+
+  it('should take every category Arabic uses', () => {
+    const forms = Object.fromEntries(
+      ['zero', 'one', 'two', 'few', 'many', 'other'].map((c) => [`n_${c}`, `{{count}} ${c}`]),
+    );
+    const { words, warnings } = build({
+      en: { n_one: '{{count}} n', n_other: '{{count}} ns' },
+      ar: forms,
+    });
+    expect(warnings).toEqual([]);
+    expect(wordsXml(words, 'ar', [])).toContain('<item quantity="zero">%1$d zero</item>');
+  });
+
+  it('should warn of a category the language needs and lacks', () => {
+    const { warnings } = build({
+      en: { n_one: '{{count}} n', n_other: '{{count}} ns' },
+      pl: { n_one: '{{count}} plik', n_other: '{{count}} pliku' },
+    });
+    expect(warnings).toEqual(['own/pl.json: n: pl has no _few, _many']);
+  });
+
+  it('should require {{count}} in a one that covers more than 1', () => {
+    const forms = new Map([
+      ['one', 'Одна комната'],
+      ['few', '{{count}} комнаты'],
+      ['many', '{{count}} комнат'],
+      ['other', '{{count}} комнаты'],
+    ]);
+    expect(pluralProblems(forms, 'ru', 'k').errors).toEqual([
+      'k_one: ru uses one for 21 too, so it needs {{count}}',
+    ]);
+    expect(
+      pluralProblems(
+        new Map([
+          ['one', 'One room'],
+          ['other', 'x'],
+        ]),
+        'en',
+        'k',
+      ).errors,
+    ).toEqual([]);
   });
 
   it('should reject a translated plural without _other', () => {
@@ -195,6 +269,11 @@ describe('rejected syntax', () => {
     ['two  spaces', 'whitespace'],
   ])('should reject %p', (text, message) => {
     expect(() => slots(text, 'k')).toThrow(message);
+  });
+
+  it('should allow the no-break spaces French typography uses', () => {
+    expect(slots('Pièce\u00a0: {{name}}\u202f!', 'k')).toEqual(['name']);
+    expect(slots('« {{name}}\u00a0»', 'k')).toEqual(['name']);
   });
 
   it('should reject a translation slot English does not have', () => {
