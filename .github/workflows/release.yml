@@ -175,6 +175,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
+          # Without this, softprops publishes the draft it uploads to.
+          draft: true
           files: thaumic-cast-extension-v${{ needs.create-release.outputs.version }}.zip
 
   build-server:
@@ -218,6 +220,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
+          # Without this, softprops publishes the draft it uploads to.
+          draft: true
           files: thaumic-server-v${{ needs.create-release.outputs.version }}-${{ matrix.name }}.tar.gz*
 
   # The Android app: a release APK for arm64 phones, signed with the release key from the
@@ -270,6 +274,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
+          # Without this, softprops publishes the draft it uploads to.
+          draft: true
           files: thaumic-cast-android-v*.apk*
 
   publish-release:
