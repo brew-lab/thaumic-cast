@@ -36,7 +36,9 @@
 //!   segment, it is released at once; each member stays held until it
 //!   reports PLAYING or PAUSED itself, or for [`MEMBER_GRACE`] at most, as a
 //!   member's own events can lag the coordinator's by seconds and the
-//!   STOPPED it recorded at the segment's end is not news.
+//!   STOPPED it recorded at the segment's end is not news. Clients are then
+//!   told only what it reported while held (see
+//!   [`SonosState::release_follower_transport`]).
 //! - **When to restart:** only on a STOPPED on segment `k` that has lasted
 //!   [`STOP_CONFIRM`] and that `GetTransportInfo` and `GetPositionInfo` then
 //!   confirm. With no word from GENA, the speaker is asked once its reserve
@@ -63,7 +65,7 @@ use tokio::time::Instant;
 
 use super::StreamCoordinator;
 use crate::error::SoapResult;
-use crate::events::SpeakerRemovalReason;
+use crate::events::{SonosEvent, SpeakerRemovalReason};
 use crate::services::playback_session_store::{GroupRole, PlaybackSession};
 use crate::services::sync_group_manager::tell_released;
 use crate::sonos::traits::NextItem;
@@ -309,19 +311,6 @@ impl PlayoutEvents for EventsBridge {
     }
 }
 
-/// The level a member's grace ending is logged at, given the transport
-/// state GENA last recorded for it. A member joined to its coordinator
-/// reports nothing at all through a gapless switch, and its recorded state
-/// is still PLAYING: the normal path, logged at debug. Any other state (say
-/// STOPPED after a restart), or none, is what clients are now shown instead
-/// of PLAYING, and is logged at info.
-fn member_grace_log_level(recorded: Option<TransportState>) -> log::Level {
-    match recorded {
-        Some(TransportState::Playing) => log::Level::Debug,
-        _ => log::Level::Info,
-    }
-}
-
 /// Why the next segment was not queued, for the log, given how much of the
 /// segment being served is left: `None` when no connection of it is served
 /// (the speaker closed it, for a pause or a cut off), which says nothing of
@@ -443,7 +432,7 @@ impl StreamCoordinator {
                         seg,
                         url_segment
                     );
-                    self.finish_handoff(handoff);
+                    self.finish_handoff(&key, handoff);
                 }
                 // A pause or a skip answers at once; a speaker cut off from
                 // the companion does not, and is brought back once it can be.
@@ -544,7 +533,7 @@ impl StreamCoordinator {
                 .unwrap_or_default();
             old.notify.notify_one();
             for ip in old.held.iter().filter(|ip| !still.contains(ip)) {
-                self.release_transport(ip);
+                self.release_held(key, ip);
             }
         }
         if let Some((generation, notify)) = spawn {
@@ -1055,11 +1044,11 @@ impl StreamCoordinator {
 
     /// Ends a handoff taken out of the map: wakes its watch so it stops, and
     /// releases the speakers it held.
-    fn finish_handoff(&self, handoff: Handoff) {
+    fn finish_handoff(&self, key: &HandoffKey, handoff: Handoff) {
         handoff.notify.notify_one();
         let still_held = self.held_speakers();
         for ip in handoff.held.iter().filter(|ip| !still_held.contains(ip)) {
-            self.release_transport(ip);
+            self.release_held(key, ip);
         }
     }
 
@@ -1123,7 +1112,7 @@ impl StreamCoordinator {
     }
 
     /// Releases the members of grace `token` that never reported PLAYING or
-    /// PAUSED, telling clients the state GENA last recorded for each.
+    /// PAUSED (see [`Self::release_member`]).
     fn end_member_grace(&self, members: &[String], token: u64) {
         let expired: Vec<&String> = {
             let mut lingering = self.continuations.lingering.lock();
@@ -1143,20 +1132,31 @@ impl StreamCoordinator {
         }
         let still_held = self.held_speakers();
         for ip in expired.into_iter().filter(|ip| !still_held.contains(ip)) {
-            let recorded = self
-                .sonos_state
-                .transport_states
-                .get(ip.as_str())
-                .map(|s| *s);
-            log::log!(
-                member_grace_log_level(recorded),
-                "[Stream] Handoff: speaker {} joined to a coordinator that switched segments did \
-                 not report PLAYING within {} ms; showing its recorded state ({})",
-                ip,
-                MEMBER_GRACE.as_millis(),
-                recorded.map_or_else(|| "none".to_string(), |s| s.to_string())
+            self.release_member(ip);
+        }
+    }
+
+    /// Stops holding a member's transport state, and tells clients the state
+    /// it reported meanwhile, if any (see
+    /// [`SonosState::release_follower_transport`]).
+    fn release_member(&self, speaker_ip: &str) {
+        if let Some(state) = self.sonos_state.release_follower_transport(speaker_ip) {
+            log::info!(
+                "[Stream] Handoff: speaker {speaker_ip} did not play on with its coordinator; \
+                 showing the state it reported ({state})"
             );
-            self.release_transport(ip);
+            self.emitter
+                .emit_sonos(SonosEvent::transport_read(speaker_ip.to_string(), state));
+        }
+    }
+
+    /// Releases a speaker held by the handoff of `key`: its coordinator, or
+    /// a member (see [`Self::release_member`]).
+    fn release_held(&self, key: &HandoffKey, speaker_ip: &str) {
+        if speaker_ip == key.speaker_ip {
+            self.release_transport(speaker_ip);
+        } else {
+            self.release_member(speaker_ip);
         }
     }
 
@@ -1217,7 +1217,7 @@ impl StreamCoordinator {
                     }
                     Confirmation::Gone => {
                         if let Some(handoff) = self.take_handoff(&key, generation) {
-                            self.finish_handoff(handoff);
+                            self.finish_handoff(&key, handoff);
                         }
                         return;
                     }
@@ -1263,7 +1263,7 @@ impl StreamCoordinator {
                         ": the cast on the speaker ended"
                     }
                 );
-                self.finish_handoff(handoff);
+                self.finish_handoff(key, handoff);
             }
             return Step::Done;
         }
@@ -1552,7 +1552,7 @@ impl StreamCoordinator {
             Some(SpeakerRemovalReason::ContinuationFailed),
         )
         .await;
-        self.finish_handoff(handoff);
+        self.finish_handoff(key, handoff);
     }
 
     /// Runs a handoff's watch or a member's grace on the control runtime
@@ -1609,29 +1609,6 @@ mod tests {
 
     const COORDINATOR: &str = "192.168.1.100";
     const MEMBER: &str = "192.168.1.101";
-
-    #[test]
-    fn a_member_still_recorded_playing_ends_its_grace_at_debug() {
-        // Members of a gapless handover report no change at all: the normal
-        // path, not worth an info line after every switch.
-        assert_eq!(
-            member_grace_log_level(Some(TransportState::Playing)),
-            log::Level::Debug
-        );
-        // Anything else is what clients are shown now instead of PLAYING.
-        for recorded in [
-            Some(TransportState::Stopped),
-            Some(TransportState::Paused),
-            Some(TransportState::Transitioning),
-            None,
-        ] {
-            assert_eq!(
-                member_grace_log_level(recorded),
-                log::Level::Info,
-                "{recorded:?}"
-            );
-        }
-    }
 
     /// A speaker whose answers the test sets, recording what it is told.
     #[derive(Default)]
@@ -2223,6 +2200,41 @@ mod tests {
         sleep_ms(1_000).await;
         assert_eq!(rig.told(MEMBER), vec![TransportState::Stopped]);
         assert!(!rig.state.is_transport_held(MEMBER));
+    }
+
+    /// A member reports nothing through a gapless switch, and what is
+    /// recorded for it can be a STOPPED from before it joined the cast:
+    /// clients are not told that one when its grace ends, as they would drop a
+    /// room that plays on (#472).
+    #[tokio::test(start_paused = true)]
+    async fn a_member_is_not_shown_a_stop_from_before_it_joined() {
+        let rig = Rig::new(true);
+        rig.state
+            .record_transport_state(MEMBER, TransportState::Stopped);
+        rig.play_first_segment(PcmContinuation::Restart).await;
+        let _next = rig.fetch(1).await;
+        assert!(rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(1))));
+        assert!(rig.state.is_transport_held(MEMBER));
+
+        sleep_ms(MEMBER_GRACE.as_millis() as u64 + 500).await;
+        assert!(!rig.state.is_transport_held(MEMBER));
+        assert!(rig.told(MEMBER).is_empty(), "{:?}", rig.told(MEMBER));
+    }
+
+    /// The same when the switch is given up: the coordinator's STOPPED is
+    /// shown, the member's from before it joined is not.
+    #[tokio::test(start_paused = true)]
+    async fn a_member_is_not_shown_an_old_stop_when_the_switch_ends() {
+        let rig = Rig::new(true);
+        rig.state
+            .record_transport_state(MEMBER, TransportState::Stopped);
+        rig.play_first_segment(PcmContinuation::Restart).await;
+        rig.sonos.stopped_on("");
+        rig.gena(COORDINATOR, TransportState::Stopped, None);
+        sleep_ms(5_000).await;
+        assert_eq!(rig.told(COORDINATOR), vec![TransportState::Stopped]);
+        assert!(!rig.state.is_transport_held(MEMBER));
+        assert!(rig.told(MEMBER).is_empty(), "{:?}", rig.told(MEMBER));
     }
 
     /// With no STOPPED from GENA, a STOPPED found by asking must last
