@@ -2560,6 +2560,8 @@ impl StreamCoordinator {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
+        self.sync_group
+            .note_shown_joins(&self.sonos_state.groups.read());
         let mut look = self.household_look.lock();
         if let Some(again) = look.as_mut() {
             *again = true;

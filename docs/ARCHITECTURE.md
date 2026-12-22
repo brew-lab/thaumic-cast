@@ -310,7 +310,10 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   Nothing is sent to the room, and when the cast stops it stays in the group. The second read keeps
   out a room the companion has just removed, which Sonos lists in its old group for a moment. A cast
   by an older client, which names a speaker for its whole group, gains no rooms. The same look ends
-  the session of a room taken out of the group that has stopped, whose own report may name no track.
+  the session of a room taken out of the group that has stopped, whose own report may name no track,
+  and of one moved straight into the group of a room outside the cast, which reports nothing. The
+  grouping can trail the companion's own join and look the same, so the second counts only once a
+  read has shown the join.
 - **The extension**: the plan names the chosen rooms that leave their groups (`leaving`) and the
   unchosen rooms whose playing group's coordinator is chosen, whose music Sonos restarts from the
   top (`restarting`); the CastBar says both before Cast. `ADD_ROOMS` sends the new rooms the same
