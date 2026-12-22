@@ -123,6 +123,11 @@ pub const PROTOCOL_VERSION: &str = "0.6.2";
 /// desktop app and standalone server.
 pub const SERVICE_ID: &str = "thaumic-cast";
 
+/// The network health reason while the HTTP server has no port, so nothing can
+/// connect and no speaker has been looked for. Only the desktop app's own window
+/// can be told. Kept in sync with `SERVER_NO_PORT` in `@thaumic-cast/protocol`.
+pub const SERVER_NO_PORT: &str = "server_no_port";
+
 /// The network health reason when speakers were found, but a question to them
 /// failed, or none of the events we subscribed to arrive.
 pub const SPEAKERS_NOT_RESPONDING: &str = "speakers_not_responding";

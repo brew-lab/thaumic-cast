@@ -114,6 +114,13 @@ export type PlaybackResult = z.infer<typeof PlaybackResultSchema>;
 export const SPEAKERS_UPNP_DISABLED = 'speakers_upnp_disabled';
 
 /**
+ * The network health reason while the companion's server has no port, so
+ * nothing can connect and no speaker has been looked for. Kept in sync with
+ * `SERVER_NO_PORT` in the core's `protocol_constants.rs`.
+ */
+export const SERVER_NO_PORT = 'server_no_port';
+
+/**
  * An active cast session with its current state.
  * Used for displaying in the popup's active casts list.
  * Supports multi-group casting (one stream to multiple speaker groups).

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { Link } from 'wouter-preact';
-import { SPEAKERS_UPNP_DISABLED } from '@thaumic-cast/protocol';
 import { Trans, useTranslation } from 'react-i18next';
 import {
   groups,
@@ -10,6 +9,7 @@ import {
   castingCasts,
   castingStreams,
   networkHealth,
+  noRoomsExplained,
   fetchGroups,
   debouncedFetchGroups,
   refreshTopology,
@@ -78,8 +78,6 @@ export function Speakers() {
 
   const cards = roomCards(groups.value, castingSpeakers.value, transportStates.value);
   const readings = currentReadings(speakerNoticeReadings.value, castingStreams.value);
-  // The speakers refused: the Notice says why, and "returned none" would contradict it.
-  const upnpOff = networkHealth.value.reason === SPEAKERS_UPNP_DISABLED;
 
   return (
     <>
@@ -128,7 +126,7 @@ export function Speakers() {
       <SpeakerNotices />
 
       {cards.length === 0 ? (
-        !upnpOff && (
+        !noRoomsExplained.value && (
           <Card>
             <EmptyState
               body={`${t('speakers.none')} ${t('speakers.scan_hint')}`}

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import {
   stats,
   fetchStats,
+  fetchNetworkHealth,
+  networkHealth,
   clearAllConnections,
   restartServer,
   anythingCasting,
@@ -11,10 +13,12 @@ import {
   CopyField,
   DescriptionList,
   Dialog,
+  Notice,
   PageHeader,
   SettingsRow,
   SettingsSection,
 } from '@thaumic-cast/ui';
+import { SERVER_NO_PORT } from '@thaumic-cast/protocol';
 import { useTranslation } from 'react-i18next';
 import { StopAllDialog } from '../components/StopAllDialog';
 
@@ -29,23 +33,31 @@ export function Server() {
   const [confirm, setConfirm] = useState<'disconnect' | 'stop' | null>(null);
 
   useEffect(() => {
-    fetchStats();
-    const interval = setInterval(fetchStats, 5000);
+    const refresh = (): void => {
+      fetchStats();
+      fetchNetworkHealth();
+    };
+    refresh();
+    const interval = setInterval(refresh, 5000);
     return () => clearInterval(interval);
   }, []);
 
-  const address = stats.value ? `${stats.value.localIp}:${stats.value.port}` : undefined;
+  // There is no address until the server has a port.
+  const address = stats.value?.port ? `${stats.value.localIp}:${stats.value.port}` : undefined;
 
   /**
    * The address with its scheme, as copied: what a browser or a player can open.
    * @returns The address, or nothing while it is not known
    */
-  const copyValue = async (): Promise<string> =>
-    stats.value ? `http://${stats.value.localIp}:${stats.value.port}` : '';
+  const copyValue = async (): Promise<string> => (address ? `http://${address}` : '');
 
   return (
     <>
       <PageHeader title={t('nav.server')} />
+
+      {networkHealth.value.reason === SERVER_NO_PORT && (
+        <Notice tone="warning" text={t('network.server_no_port')} />
+      )}
 
       <SettingsSection title={t('server.running')}>
         <DescriptionList

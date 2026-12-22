@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { NetworkEventSchema } from '@thaumic-cast/protocol';
+import { NetworkEventSchema, SERVER_NO_PORT, SPEAKERS_UPNP_DISABLED } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import {
   currentReadings,
@@ -89,6 +89,7 @@ export interface AppStats {
   subscriptionCount: number;
   streamCount: number;
   localIp: string;
+  /** The server's port, 0 until it has one. */
   port: number;
   maxStreams: number;
 }
@@ -251,6 +252,13 @@ export const stopAll = async (): Promise<StopAllOutcome> => {
   await fetchGroups();
   return outcome;
 };
+
+/** Whether network health already says why there are no rooms, so no other reason is given. */
+export const noRoomsExplained = computed(
+  () =>
+    networkHealth.value.reason === SPEAKERS_UPNP_DISABLED ||
+    networkHealth.value.reason === SERVER_NO_PORT,
+);
 
 /** Whether anything casts: a stream is open or a speaker plays one of ours. */
 export const anythingCasting = computed(
