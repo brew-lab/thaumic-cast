@@ -48,6 +48,9 @@ pub fn host_of(websocket_url: &str) -> Option<&str> {
 pub mod code {
     /// No reply within the call's timeout.
     pub const TIMEOUT: &str = "LAN_TIMEOUT";
+    /// No reply to a load within the call's timeout: a speaker answers one
+    /// only once it has reached the stream, so it may still be trying to.
+    pub const LOAD_TIMEOUT: &str = "LAN_LOAD_TIMEOUT";
     /// The socket closed before the reply arrived, or was already closed.
     pub const SOCKET_CLOSED: &str = "LAN_SOCKET_CLOSED";
     /// The socket could not be opened (TCP, TLS or the WebSocket handshake).

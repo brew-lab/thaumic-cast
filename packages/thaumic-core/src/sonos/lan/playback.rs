@@ -337,6 +337,23 @@ impl LanClient {
         }
     }
 
+    /// Sends the load `command` to session `session_id`.
+    async fn send_load(
+        &self,
+        ip: &str,
+        session_id: &str,
+        command: &'static str,
+        body: Value,
+    ) -> SoapResult<()> {
+        match self.on_session(ip, session_id, command, body).await {
+            Ok(_) => Ok(()),
+            Err(SoapError::Lan { code: c, message }) if c == code::TIMEOUT => {
+                Err(transport_error(code::LOAD_TIMEOUT, message))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Loads the stream at `url` into session `session_id`.
     async fn load_stream(
         &self,
@@ -350,9 +367,7 @@ impl LanClient {
             "playOnCompletion": true,
             "stationMetadata": { "name": title },
         });
-        self.on_session(ip, session_id, "loadStreamUrl", body)
-            .await
-            .map(drop)
+        self.send_load(ip, session_id, "loadStreamUrl", body).await
     }
 
     /// The session of the cast on `ip`, or a new one on its group for
@@ -486,9 +501,7 @@ impl LanClient {
             "positionMillis": 0,
             "playOnCompletion": true,
         });
-        self.on_session(ip, session_id, "loadCloudQueue", body)
-            .await
-            .map(drop)
+        self.send_load(ip, session_id, "loadCloudQueue", body).await
     }
 
     /// Starts `uri` on the coordinator at `ip`: a session on its group if it
