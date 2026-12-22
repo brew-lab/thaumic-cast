@@ -437,6 +437,7 @@ export function placeNotices(inputs: NoticeInputs): PopupNotices {
 export const CASTBAR_LEADS: Readonly<Record<string, string>> = {
   error_cast_failed: 'castbar_lead_cast_failed',
   error_playback_failed: 'castbar_lead_playback_failed',
+  error_not_answering: 'speaker_lead_not_answering',
   error_capture_denied: 'castbar_lead_capture_denied',
   error_capture_denied_reason: 'castbar_lead_capture_denied',
   error_max_sessions: 'castbar_lead_max_sessions',

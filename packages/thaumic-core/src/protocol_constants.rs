@@ -147,6 +147,12 @@ pub const SPEAKERS_UPNP_DISABLED: &str = "speakers_upnp_disabled";
 /// `SPEAKER_NEVER_FETCHED` in `@thaumic-cast/protocol`.
 pub const SPEAKER_NEVER_FETCHED: &str = "never_fetched";
 
+/// The `error` of a room's `PlaybackResult` when it was to be given the
+/// stream and its speaker did not answer: it is off, or still starting up, which look the same from here (a Play:1
+/// answers nothing for about a minute after it is plugged in, 2026-12-22).
+/// Kept in sync with `SPEAKER_NOT_ANSWERING` in `@thaumic-cast/protocol`.
+pub const SPEAKER_NOT_ANSWERING: &str = "not_answering";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Streaming Configuration Constants
 // ─────────────────────────────────────────────────────────────────────────────

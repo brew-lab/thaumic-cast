@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::events::SonosEvent;
-use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
+use crate::protocol_constants::{SPEAKERS_UPNP_DISABLED, SPEAKER_NOT_ANSWERING};
 use crate::services::start_volume::StartVolumeRequest;
 use crate::services::GroupRole;
 use crate::sonos::services::SonosService;
@@ -1123,10 +1123,7 @@ async fn a_cast_with_no_fresh_grouping_moves_nothing() {
         let results = sys.start_rooms(&stream, &["Kitchen", "Patio"], None).await;
 
         assert!(results.iter().all(|r| !r.success), "{results:?}");
-        assert_eq!(
-            results[0].error.as_deref(),
-            Some("Could not read the Sonos grouping")
-        );
+        assert_eq!(results[0].error.as_deref(), Some(SPEAKER_NOT_ANSWERING));
         for room in ["Kitchen", "Patio", "Den"] {
             assert!(actions(&sys, &sys.fake.calls_since(seq), room).is_empty());
         }

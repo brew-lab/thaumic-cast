@@ -30,6 +30,9 @@ enum class CastProblem {
     /** Core offered the stream and no room played it. */
     PLAYBACK_FAILED,
 
+    /** No room played it, and one did not answer (core's `not_answering`): off, or still starting up. */
+    ROOM_NOT_ANSWERING,
+
     /** The last room started playing something else (core's `source_changed`). */
     ROOM_SOURCE_CHANGED,
 
@@ -102,8 +105,8 @@ sealed interface CastNote {
  *
  * @property phase where the cast is.
  * @property rooms the rooms that play it, in the order they joined; when [phase] is
- *   [CastPhase.IDLE], the rooms that stopped playing the last cast if it ended with a [problem]
- *   that names them, else empty.
+ *   [CastPhase.IDLE], the rooms that stopped playing the last cast, or did not answer it, if it
+ *   ended with a [problem] that names them, else empty.
  * @property joining the rooms asked to play it that have not answered yet.
  * @property joinLevels the level each joining room was asked to start at, by player UUID, when
  *   one was given (Undo); a room not in it starts at its own level, no louder than the limit.

@@ -269,7 +269,7 @@ fun CastScreen(
                         present.isEmpty() -> words.errorNoSpeakersSelected
                         else -> leavingLine(present.map { it.id }, rooms, words, locale)
                     },
-                    notice = castLineOf(microphone, ended?.takeUnless(::endsInToast)),
+                    notice = castLineOf(microphone, ended)?.let { it to named },
                     actions = actions,
                 )
             }
@@ -502,13 +502,13 @@ private fun CastBar(
     enabled: Boolean,
     busy: Boolean,
     line: String?,
-    notice: CastLine?,
+    notice: Pair<CastLine, String>?,
     actions: CastActions,
 ) {
     Box {
         DsAnnouncer(line.orEmpty())
         PresentColumn(DsSpace.s3) {
-            Present(notice) { CastBarNotice(it, actions) }
+            Present(notice) { (line, named) -> CastBarNotice(line, named, actions) }
             Present(line) { QuietLine(it) }
             DsButton(
                 label,
@@ -550,14 +550,14 @@ private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
 }
 
 /**
- * The CastBar's NoticeLine for [line]. A refused microphone, or a cast that did not start, is a
- * danger line said at once, with no X while the microphone is missing, as Cast cannot work
- * without it (P-x); Cast asks again, and once Android will not, Open App info is the way back.
+ * The CastBar's NoticeLine for [line], about the room [named] if it is about one. A refused
+ * microphone, or a cast that did not start, is a danger line said at once, with no X while the
+ * microphone is missing, as Cast cannot work without it (P-x); Cast asks again, and once Android will not, Open App info is the way back.
  * What Android is about to ask is an info line with no X, as it is what Cast's press agrees to;
  * a cast called off is an info line with an X, as putting it away changes nothing.
  */
 @Composable
-private fun CastBarNotice(line: CastLine, actions: CastActions) {
+private fun CastBarNotice(line: CastLine, named: String, actions: CastActions) {
     val words = words()
     when (line) {
         CastLine.MICROPHONE_REFUSED, CastLine.MICROPHONE_FOR_GOOD -> DsNoticeLine(
@@ -568,15 +568,13 @@ private fun CastBarNotice(line: CastLine, actions: CastActions) {
             urgent = true,
         )
         CastLine.ASKS -> DsNoticeLine(Tone.INFO, words.castAsksLead, text = words.castAsksText)
-        CastLine.CAST_FAILED, CastLine.PLAYBACK_FAILED -> {
-            val failed = line == CastLine.CAST_FAILED
-            DsNoticeLine(
-                Tone.DANGER,
-                if (failed) words.castbarLeadCastFailed else words.castbarLeadPlaybackFailed,
-                text = if (failed) words.errorCastFailed else words.errorPlaybackFailed,
-                onDismiss = actions::dismissEnded,
-                urgent = true,
-            )
+        CastLine.CAST_FAILED, CastLine.PLAYBACK_FAILED, CastLine.ROOM_NOT_ANSWERING -> {
+            val (lead, text) = when (line) {
+                CastLine.CAST_FAILED -> words.castbarLeadCastFailed to words.errorCastFailed
+                CastLine.ROOM_NOT_ANSWERING -> words.speakerLeadNotAnswering(name = named) to words.errorNotAnswering
+                else -> words.castbarLeadPlaybackFailed to words.errorPlaybackFailed
+            }
+            DsNoticeLine(Tone.DANGER, lead, text = text, onDismiss = actions::dismissEnded, urgent = true)
         }
         CastLine.CALLED_OFF -> DsNoticeLine(Tone.INFO, words.castLeadCalledOff, text = words.castCalledOff, onDismiss = actions::dismissEnded)
     }
@@ -649,7 +647,7 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
     CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
     CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
     CastProblem.NETWORK_LOST -> words.castNetworkLost(name = named)
-    CastProblem.ROOM_STOPPED, CastProblem.CAST_FAILED, CastProblem.PLAYBACK_FAILED, CastProblem.CALLED_OFF -> words.castRoomStopped(name = named)
+    CastProblem.ROOM_STOPPED, CastProblem.CAST_FAILED, CastProblem.PLAYBACK_FAILED, CastProblem.ROOM_NOT_ANSWERING, CastProblem.CALLED_OFF -> words.castRoomStopped(name = named)
 }
 
 /**

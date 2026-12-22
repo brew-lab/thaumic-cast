@@ -153,21 +153,25 @@ describe('handleStartCast with a companion that regroups', () => {
     expect(getSession(1)).toBeUndefined();
   });
 
-  it('should name the room that never fetched the audio when no room starts', async () => {
+  it.each([
+    ['never_fetched', 'auto_stop_never_fetched'],
+    ['not_answering', 'error_not_answering'],
+  ] as const)('should name the room when no room starts (%s)', async (reason, key) => {
     brokerReplies.playbackResult = (speakerIp) => ({
       speakerIp,
       success: false,
-      error: speakerIp === STUDY ? 'never_fetched' : 'No',
+      error: speakerIp === STUDY ? reason : 'No',
     });
 
     const response = await cast(['RINCON_STUDY', 'RINCON_PATIO']);
 
     expect(response).toMatchObject({
       success: false,
-      error: 'auto_stop_never_fetched',
+      error: key,
       errorParams: { name: 'Study' },
     });
     expect(brokerCalls.stoppedTabs).toEqual([1]);
+    expect(getSession(1)).toBeUndefined();
   });
 });
 

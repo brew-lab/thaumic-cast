@@ -24,7 +24,7 @@ use crate::context::NetworkContext;
 use crate::error::ThaumicResult;
 use crate::events::{EventEmitter, SpeakerRemovalReason, StreamEvent};
 use crate::protocol_constants::{
-    HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED, SPEAKER_NEVER_FETCHED,
+    HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED, SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING,
 };
 use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
@@ -484,6 +484,17 @@ fn failed(speaker_ip: &str, error: impl Into<String>) -> PlaybackResult {
         success: false,
         stream_url: None,
         error: Some(error.into()),
+    }
+}
+
+/// The `error` of a room that could not be started: a word clients know where
+/// `e` has one, else its own text.
+fn start_error(e: &SoapError) -> String {
+    match e {
+        SoapError::UpnpDisabled => SPEAKERS_UPNP_DISABLED.to_string(),
+        // No answer came, however the request failed.
+        SoapError::Http(_) => SPEAKER_NOT_ANSWERING.to_string(),
+        e => e.to_string(),
     }
 }
 
@@ -1309,7 +1320,7 @@ impl StreamCoordinator {
                     );
                     return fail_all(match unread {
                         GroupsUnread::UpnpDisabled => SPEAKERS_UPNP_DISABLED,
-                        GroupsUnread::NoAnswer => "Could not read the Sonos grouping",
+                        GroupsUnread::NoAnswer => SPEAKER_NOT_ANSWERING,
                     });
                 }
             };
@@ -1885,10 +1896,7 @@ impl StreamCoordinator {
                 // after pausing from Sonos app.
                 if let Err(e) = self.ensure_playing(speaker_ip).await {
                     log::warn!("Failed to resume playback on {}: {}", speaker_ip, e);
-                    return outcome(
-                        failed(speaker_ip, format!("Failed to resume: {}", e)),
-                        false,
-                    );
+                    return outcome(failed(speaker_ip, start_error(&e)), false);
                 }
 
                 return outcome(
@@ -1960,13 +1968,7 @@ impl StreamCoordinator {
                     e
                 );
                 self.sessions.clear_superseded(speaker_ip);
-                return outcome(
-                    failed(
-                        speaker_ip,
-                        format!("Could not leave its Sonos group: {}", e),
-                    ),
-                    false,
-                );
+                return outcome(failed(speaker_ip, start_error(&e)), false);
             }
             left_group = true;
         }
@@ -2053,20 +2055,18 @@ impl StreamCoordinator {
             Err(e) => {
                 log::warn!("Failed to start playback on {}: {}", speaker_ip, e);
                 self.sessions.clear_superseded(speaker_ip);
-                let error = match e {
-                    SoapError::UpnpDisabled => SPEAKERS_UPNP_DISABLED.to_string(),
-                    _ if never_fetched => {
-                        self.report_never_fetched(stream_id, speaker_ip);
-                        // The desktop app hears only events, not this result.
-                        self.emit_event(StreamEvent::PlaybackStopped {
-                            stream_id: stream_id.to_string(),
-                            speaker_ip: speaker_ip.to_string(),
-                            reason: Some(SpeakerRemovalReason::NeverFetched),
-                            timestamp: now_millis(),
-                        });
-                        SPEAKER_NEVER_FETCHED.to_string()
-                    }
-                    e => e.to_string(),
+                let error = if never_fetched {
+                    self.report_never_fetched(stream_id, speaker_ip);
+                    // The desktop app hears only events, not this result.
+                    self.emit_event(StreamEvent::PlaybackStopped {
+                        stream_id: stream_id.to_string(),
+                        speaker_ip: speaker_ip.to_string(),
+                        reason: Some(SpeakerRemovalReason::NeverFetched),
+                        timestamp: now_millis(),
+                    });
+                    SPEAKER_NEVER_FETCHED.to_string()
+                } else {
+                    start_error(&e)
                 };
                 outcome(failed(speaker_ip, error), left_group)
             }
