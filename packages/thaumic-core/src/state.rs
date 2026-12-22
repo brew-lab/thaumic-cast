@@ -279,7 +279,16 @@ pub struct SonosState {
     /// Speakers moving from one PCM segment of a cast to the next, and the
     /// transport state shown for each meanwhile (see
     /// [`Self::hold_transport`]). `transport_states` keeps what GENA said.
-    transport_holds: DashMap<String, TransportState>,
+    transport_holds: DashMap<String, TransportHold>,
+}
+
+/// A speaker whose transport is held (see [`SonosState::hold_transport`]).
+#[derive(Debug)]
+struct TransportHold {
+    /// The state clients are shown.
+    shown: TransportState,
+    /// When the hold began.
+    since: Instant,
 }
 
 impl SonosState {
@@ -291,7 +300,7 @@ impl SonosState {
     pub fn to_json(&self) -> serde_json::Value {
         let mut transport_states = dashmap_to_json(&self.transport_states);
         for hold in self.transport_holds.iter() {
-            transport_states.insert(hold.key().clone(), json!(*hold.value()));
+            transport_states.insert(hold.key().clone(), json!(hold.shown));
         }
         json!({
             "groups": *self.groups.read(),
@@ -355,9 +364,12 @@ impl SonosState {
         let now = self.transport_states.get(speaker_ip).map(|s| *s);
         self.transport_holds
             .entry(speaker_ip.to_string())
-            .or_insert(match now {
-                Some(state @ (TransportState::Playing | TransportState::Paused)) => state,
-                _ => TransportState::Playing,
+            .or_insert_with(|| TransportHold {
+                shown: match now {
+                    Some(state @ (TransportState::Playing | TransportState::Paused)) => state,
+                    _ => TransportState::Playing,
+                },
+                since: Instant::now(),
             });
     }
 
@@ -366,13 +378,13 @@ impl SonosState {
     /// state is STOPPED or TRANSITIONING. A state that is shown while held
     /// becomes the one snapshots show.
     pub fn screen_transport(&self, speaker_ip: &str, state: TransportState) -> bool {
-        let Some(mut shown) = self.transport_holds.get_mut(speaker_ip) else {
+        let Some(mut hold) = self.transport_holds.get_mut(speaker_ip) else {
             return true;
         };
         match state {
             TransportState::Stopped | TransportState::Transitioning => false,
             TransportState::Playing | TransportState::Paused => {
-                *shown = state;
+                hold.shown = state;
                 true
             }
         }
@@ -382,9 +394,21 @@ impl SonosState {
     /// reported for it if that differs from the one shown, so the caller
     /// can tell clients.
     pub fn release_transport(&self, speaker_ip: &str) -> Option<TransportState> {
-        let (_, shown) = self.transport_holds.remove(speaker_ip)?;
+        let (_, hold) = self.transport_holds.remove(speaker_ip)?;
         let recorded = self.transport_states.get(speaker_ip).map(|s| *s)?;
-        (recorded != shown).then_some(recorded)
+        (recorded != hold.shown).then_some(recorded)
+    }
+
+    /// [`Self::release_transport`] for a speaker that follows another: returns
+    /// only a state heard since the hold began. A follower is usually not
+    /// subscribed to, so an older one can be a STOPPED from before it joined
+    /// the cast, while it plays (issue #472).
+    pub fn release_follower_transport(&self, speaker_ip: &str) -> Option<TransportState> {
+        let (_, hold) = self.transport_holds.remove(speaker_ip)?;
+        // The time first: it is recorded last, so a new one has its state.
+        let heard = self.transport_heard_at(speaker_ip)?;
+        let recorded = self.transport_states.get(speaker_ip).map(|s| *s)?;
+        (heard > hold.since && recorded != hold.shown).then_some(recorded)
     }
 
     /// Every speaker's transport state as clients are shown it: what GENA
@@ -398,7 +422,7 @@ impl SonosState {
             .map(|entry| (entry.key().clone(), *entry.value()))
             .collect();
         for hold in self.transport_holds.iter() {
-            states.insert(hold.key().clone(), *hold.value());
+            states.insert(hold.key().clone(), hold.shown);
         }
         states
     }
@@ -628,6 +652,17 @@ mod tests {
         state.record_transport_state(ip, TransportState::Transitioning);
         state.hold_transport(ip);
         assert_eq!(state.to_json()["transportStates"][ip], "Playing");
+        assert_eq!(
+            state.release_follower_transport(ip),
+            None,
+            "heard before the hold"
+        );
+        state.hold_transport(ip);
+        state.record_transport_state(ip, TransportState::Stopped);
+        assert_eq!(
+            state.release_follower_transport(ip),
+            Some(TransportState::Stopped)
+        );
     }
 
     #[test]
