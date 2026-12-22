@@ -461,6 +461,8 @@ export const CASTBAR_LEADS: Readonly<Record<string, string>> = {
   error_no_active_tab: 'castbar_lead_no_active_tab',
   error_stop_tab_capture_first: 'castbar_lead_stop_tab_capture_first',
   error_stop_browser_capture_first: 'castbar_lead_stop_browser_capture_first',
+  error_browser_unsupported: 'castbar_lead_browser_unsupported',
+  error_browser_not_running: 'castbar_lead_browser_not_running',
   error_offscreen_unavailable: 'castbar_lead_offscreen_unavailable',
   error_codec_detection_failed: 'castbar_lead_codec_detection_failed',
   error_unsupported_sample_rate: 'castbar_lead_rate',

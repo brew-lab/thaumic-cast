@@ -75,8 +75,18 @@ export const WsHandshakeAckPayloadSchema = z.object({
 });
 export type WsHandshakeAckPayload = z.infer<typeof WsHandshakeAckPayloadSchema>;
 
+/**
+ * The `code` of the `ERROR` that refuses a browser capture because the browser
+ * is not running. Kept in sync with `BROWSER_NOT_RUNNING` in the core's
+ * `protocol_constants.rs`.
+ */
+export const BROWSER_NOT_RUNNING = 'browser_not_running';
+
 export const WsErrorPayloadSchema = z.object({
+  /** Why the companion refused, in words that can be shown. */
   message: z.string(),
+  /** Which refusal it was, where a client has words of its own for it. */
+  code: z.string().optional(),
 });
 export type WsErrorPayload = z.infer<typeof WsErrorPayloadSchema>;
 

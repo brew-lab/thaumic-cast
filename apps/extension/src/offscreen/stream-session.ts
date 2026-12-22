@@ -277,7 +277,7 @@ export class StreamSession {
    * @param baseUrl - Desktop app base URL
    * @param onDisconnected - Optional callback when worker WebSocket disconnects
    * @param onError - Optional callback when server reports a capture error
-   * @param browserName - Optional browser executable name for PID lookup
+   * @param browserName - Browser executable name; the companion refuses without one
    * @returns A new StreamSession configured for browser-wide WASAPI capture
    */
   static forBrowserCapture(

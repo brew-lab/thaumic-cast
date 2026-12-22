@@ -34,6 +34,8 @@ export const brokerCalls = {
   startedPlayback: [] as StartPlaybackCall[],
   /** Tab ids passed to `startCapture`. */
   startedCapture: [] as number[],
+  /** Browser names passed to `startBrowserCapture`. */
+  capturedBrowsers: [] as string[],
 };
 
 /** One speaker's answer to a `startPlayback` call. */
@@ -62,6 +64,7 @@ export function resetBrokerCalls(): void {
   brokerCalls.syncedStates.length = 0;
   brokerCalls.startedPlayback.length = 0;
   brokerCalls.startedCapture.length = 0;
+  brokerCalls.capturedBrowsers.length = 0;
   brokerReplies.playbackResult = undefined;
   brokerReplies.stopError = undefined;
 }
@@ -70,6 +73,15 @@ mock.module('../background/offscreen-broker', () => ({
   offscreenBroker: {
     async startCapture(tabId: number): Promise<{ success: boolean; streamId: string }> {
       brokerCalls.startedCapture.push(tabId);
+      return { success: true, streamId: `stream-${tabId}` };
+    },
+    async startBrowserCapture(
+      tabId: number,
+      _baseUrl: string,
+      _encoderConfig: unknown,
+      browserName: string,
+    ): Promise<{ success: boolean; streamId: string }> {
+      brokerCalls.capturedBrowsers.push(browserName);
       return { success: true, streamId: `stream-${tabId}` };
     },
     async stopSession(tabId: number): Promise<void> {

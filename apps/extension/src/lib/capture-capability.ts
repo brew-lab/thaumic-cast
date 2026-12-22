@@ -49,31 +49,35 @@ export interface CaptureToggleState {
  * Decides how the browser-wide capture control is shown.
  *
  * A companion that can capture, or one nothing is known about, leaves the
- * control as it is. Against a companion known not to capture, the control
- * cannot be turned on and says why; a control that is already on stays
+ * control as it is. Against a companion known not to capture, or in a browser
+ * no companion captures, the control cannot be turned on and says why; a control that is already on stays
  * enabled so it can always be turned off; and it is hidden only when it is
  * off and the companion is a server, which never captures.
  *
  * @param stored - The stored capture mode
  * @param appType - Which companion is connected; null when unknown
  * @param capability - What the companion can do
+ * @param supportedBrowser - Whether this is a browser companions capture
  * @returns Whether the control shows, whether it is disabled, and its notes
  */
 export function captureToggleState(
   stored: ExtensionSettings['captureMode'],
   appType: AppType | null,
   capability: CompanionCapability,
+  supportedBrowser: boolean,
 ): CaptureToggleState {
-  if (capability.browserCapture !== false) {
+  if (supportedBrowser && capability.browserCapture !== false) {
     return { visible: true, disabled: false, noteKeys: [] };
   }
 
   const reason =
     appType === 'server'
       ? 'capture_mode_unavailable_server'
-      : appType === 'desktop'
-        ? 'capture_mode_unavailable_desktop'
-        : 'capture_mode_unavailable_companion';
+      : !supportedBrowser
+        ? 'capture_mode_unavailable_browser'
+        : appType === 'desktop'
+          ? 'capture_mode_unavailable_desktop'
+          : 'capture_mode_unavailable_companion';
 
   if (stored === 'browser') {
     return { visible: true, disabled: false, noteKeys: [reason, 'capture_mode_untick'] };

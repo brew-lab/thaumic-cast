@@ -17,13 +17,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::ws_connection::{is_loopback_ip, ConnectionGuard, WsConnectionManager};
 use crate::api::AppState;
+use crate::capture::{capturable_browser, AudioSource, CaptureError, CaptureSourceFactory};
 use crate::events::{
     BroadcastEvent, LatencyEvent, NetworkEvent, SonosEvent, SpeakerRemovalReason, StreamEvent,
 };
 use crate::protocol_constants::{
-    DEFAULT_JITTER_BUFFER_MS, DEFAULT_SAMPLE_RATE, MAX_FRAME_DURATION_MS, MAX_JITTER_BUFFER_MS,
-    MIN_FRAME_DURATION_MS, MIN_JITTER_BUFFER_MS, SILENCE_FRAME_DURATION_MS, SOAP_TIMEOUT_SECS,
-    SUPPORTED_SAMPLE_RATES, WS_HEARTBEAT_CHECK_INTERVAL_SECS, WS_HEARTBEAT_TIMEOUT_SECS,
+    BROWSER_NOT_RUNNING, DEFAULT_JITTER_BUFFER_MS, DEFAULT_SAMPLE_RATE, MAX_FRAME_DURATION_MS,
+    MAX_JITTER_BUFFER_MS, MIN_FRAME_DURATION_MS, MIN_JITTER_BUFFER_MS, SILENCE_FRAME_DURATION_MS,
+    SOAP_TIMEOUT_SECS, SUPPORTED_SAMPLE_RATES, WS_HEARTBEAT_CHECK_INTERVAL_SECS,
+    WS_HEARTBEAT_TIMEOUT_SECS,
 };
 use crate::services::start_volume::StartVolumeRequest;
 use crate::services::stream_coordinator::{RoomsRequest, StartLevels};
@@ -175,7 +177,7 @@ impl StartPlaybackRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StartBrowserCaptureRequest {
-    /// Browser executable name (e.g., "chrome.exe"). Auto-detects if omitted.
+    /// Browser executable name (e.g., "chrome.exe"). Refused if omitted.
     browser_name: Option<String>,
     /// Encoder config from extension (sample rate, channels, bit depth, etc.).
     encoder_config: Option<EncoderConfig>,
@@ -333,6 +335,9 @@ struct StreamReadyPayload {
 struct ErrorPayload {
     /// Why the request was refused, in words the client can show.
     message: String,
+    /// Which refusal it was, for a client with words of its own for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 /// Payload for playback error notification.
@@ -378,6 +383,18 @@ impl WsOutgoing {
         Self::Error {
             payload: ErrorPayload {
                 message: message.into(),
+                code: None,
+            },
+        }
+    }
+
+    /// The refusal of a browser capture that could not start.
+    fn capture_refused(error: &CaptureError) -> Self {
+        Self::Error {
+            payload: ErrorPayload {
+                message: error.to_string(),
+                code: matches!(error, CaptureError::BrowserNotRunning(_))
+                    .then_some(BROWSER_NOT_RUNNING),
             },
         }
     }
@@ -1513,6 +1530,14 @@ pub(super) fn is_companion_host(local_ip: &str, peer: IpAddr) -> bool {
             .is_ok_and(|local| local.to_canonical() == peer)
 }
 
+/// The source that records the browser the client named, and nothing else.
+fn browser_source(
+    factory: &dyn CaptureSourceFactory,
+    browser_name: Option<&str>,
+) -> Result<Arc<dyn AudioSource>, CaptureError> {
+    factory.create_source(capturable_browser(browser_name)?)
+}
+
 /// Handles a START_BROWSER_CAPTURE message: starts capture and creates a stream.
 ///
 /// Uses the `CaptureSourceFactory` from `AppState` to create a platform-specific
@@ -1570,10 +1595,11 @@ async fn handle_start_browser_capture(
     };
 
     // Create capture source via factory
-    let source = match factory.create_source(payload.browser_name.as_deref()) {
+    let source = match browser_source(factory.as_ref(), payload.browser_name.as_deref()) {
         Ok(s) => s,
         Err(e) => {
-            let msg = WsOutgoing::error(format!("Failed to create capture source: {}", e));
+            log::warn!("[WS] Rejected START_BROWSER_CAPTURE: {e}");
+            let msg = WsOutgoing::capture_refused(&e);
             if let Some(msg) = msg.to_message() {
                 let _ = sender.send(msg).await;
             }
@@ -2855,6 +2881,50 @@ mod tests {
         .unwrap();
         assert!(!current.uses_legacy_speaker_ip());
         assert_eq!(current.get_speaker_ips(), ["192.168.1.31", "192.168.1.32"]);
+    }
+
+    /// Records what it is asked to capture, and finds no browser running.
+    #[derive(Default)]
+    struct NoneRunning(parking_lot::Mutex<Vec<&'static str>>);
+
+    impl CaptureSourceFactory for NoneRunning {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn create_source(
+            &self,
+            browser: &'static str,
+        ) -> Result<Arc<dyn AudioSource>, CaptureError> {
+            self.0.lock().push(browser);
+            Err(CaptureError::BrowserNotRunning(browser))
+        }
+    }
+
+    /// The code of the refusal of a capture of `name`, and what the factory was asked for.
+    fn capture_refusal(name: Option<&str>) -> (serde_json::Value, Vec<&'static str>) {
+        let factory = NoneRunning::default();
+        let error = browser_source(&factory, name).err().expect("a refusal");
+        let sent = serde_json::to_value(WsOutgoing::capture_refused(&error)).expect("json");
+        assert_eq!(sent["type"], "ERROR");
+        assert_eq!(sent["payload"]["message"], error.to_string());
+        let asked = factory.0.lock().clone();
+        (sent["payload"]["code"].clone(), asked)
+    }
+
+    #[test]
+    fn a_capture_of_anything_but_a_supported_browser_is_refused_unasked() {
+        for name in [Some("spotify.exe"), None] {
+            assert_eq!(capture_refusal(name), (serde_json::Value::Null, vec![]));
+        }
+    }
+
+    #[test]
+    fn a_browser_that_is_not_running_is_refused_and_no_other_is_tried() {
+        assert_eq!(
+            capture_refusal(Some("Brave.exe")),
+            (BROWSER_NOT_RUNNING.into(), vec!["brave.exe"])
+        );
     }
 
     #[test]

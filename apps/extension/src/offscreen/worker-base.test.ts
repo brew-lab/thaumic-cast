@@ -19,6 +19,7 @@ import {
   FRAME_QUEUE_TARGET_BYTES,
   isWsBackpressured,
   parseServerMessage,
+  refusalKey,
   sendOrEnqueue,
   type WorkerState,
 } from './worker-base';
@@ -243,7 +244,24 @@ const WS_ERROR_FIXTURE: unknown = JSON.parse(
   ),
 );
 
+describe('refusalKey', () => {
+  it('should use this extension’s words for a refusal it knows', () => {
+    const message = "'brave.exe' is not running";
+    expect(refusalKey({ message, code: 'browser_not_running' })).toBe('error_browser_not_running');
+  });
+
+  it('should show the companion’s own words for any other refusal', () => {
+    expect(refusalKey({ message: 'Invalid channels: 6' })).toBe('Invalid channels: 6');
+    expect(refusalKey({ message: 'Not today', code: 'new_reason' })).toBe('Not today');
+  });
+});
+
 describe('parseServerMessage', () => {
+  it('should keep the code of a refusal', () => {
+    const payload = { message: 'not running', code: 'browser_not_running' };
+    expect(parseServerMessage({ type: 'ERROR', payload })).toEqual({ type: 'ERROR', payload });
+  });
+
   it('should read the ERROR message core sends', () => {
     expect(parseServerMessage(WS_ERROR_FIXTURE)).toEqual({
       type: 'ERROR',

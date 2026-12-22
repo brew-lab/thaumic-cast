@@ -124,6 +124,18 @@ pub enum CaptureError {
     #[error("Target process exited")]
     ProcessExited,
 
+    /// The client did not name the browser to capture.
+    #[error("The extension did not say which browser to capture. It may need updating.")]
+    BrowserUnnamed,
+
+    /// The program to capture is not one of [`CAPTURABLE_BROWSERS`].
+    #[error("Only Chrome, Edge and Brave can be captured, not '{0}'")]
+    BrowserUnsupported(String),
+
+    /// The browser to capture is not running.
+    #[error("'{0}' is not running, so it cannot be captured")]
+    BrowserNotRunning(&'static str),
+
     /// Platform-specific error.
     #[error("Platform error: {0}")]
     Platform(String),
@@ -137,6 +149,24 @@ pub enum CaptureError {
     ThreadSpawn(String),
 }
 
+/// The browsers browser-wide capture may record, by executable name. Others have not been tried
+/// with process loopback. The extension's `BrowserExecutable` names the same ones.
+pub const CAPTURABLE_BROWSERS: [&str; 3] = ["chrome.exe", "brave.exe", "msedge.exe"];
+
+/// The browser of [`CAPTURABLE_BROWSERS`] a client named as `name`, in any case.
+///
+/// # Errors
+///
+/// [`CaptureError::BrowserUnsupported`] for any other program, and [`CaptureError::BrowserUnnamed`]
+/// when none was named: guessing could record a browser the user did not choose.
+pub fn capturable_browser(name: Option<&str>) -> Result<&'static str, CaptureError> {
+    let name = name.ok_or(CaptureError::BrowserUnnamed)?;
+    CAPTURABLE_BROWSERS
+        .into_iter()
+        .find(|browser| browser.eq_ignore_ascii_case(name))
+        .ok_or_else(|| CaptureError::BrowserUnsupported(name.to_owned()))
+}
+
 /// Factory trait for creating browser capture sources.
 ///
 /// Implemented by the desktop app using `thaumic-capture` to avoid a cyclic
@@ -147,11 +177,47 @@ pub trait CaptureSourceFactory: Send + Sync {
     /// Check whether browser capture is available on this platform.
     fn available(&self) -> bool;
 
-    /// Create a capture source for the given browser.
+    /// Create a capture source for `browser`, one of [`CAPTURABLE_BROWSERS`].
     ///
-    /// If `browser_name` is `None`, auto-detects the first running browser.
-    fn create_source(
-        &self,
-        browser_name: Option<&str>,
-    ) -> Result<Arc<dyn AudioSource>, CaptureError>;
+    /// # Errors
+    ///
+    /// [`CaptureError::BrowserNotRunning`] when it is not running. Never captures another instead.
+    fn create_source(&self, browser: &'static str) -> Result<Arc<dyn AudioSource>, CaptureError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_supported_browser_is_capturable_in_any_case() {
+        for browser in CAPTURABLE_BROWSERS {
+            assert_eq!(capturable_browser(Some(browser)).unwrap(), browser);
+            assert_eq!(
+                capturable_browser(Some(&browser.to_uppercase())).unwrap(),
+                browser
+            );
+        }
+    }
+
+    #[test]
+    fn another_program_is_refused() {
+        for name in ["spotify.exe", "chrome", "chrome.exe ", ""] {
+            assert!(
+                matches!(
+                    capturable_browser(Some(name)),
+                    Err(CaptureError::BrowserUnsupported(asked)) if asked == name
+                ),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_name_is_refused() {
+        assert!(matches!(
+            capturable_browser(None),
+            Err(CaptureError::BrowserUnnamed)
+        ));
+    }
 }

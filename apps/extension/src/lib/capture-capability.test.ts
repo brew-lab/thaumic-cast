@@ -19,9 +19,13 @@ const COMPANIONS: Record<string, CaptureCompanion> = {
   server: { connected: true, appType: 'server', browserCapture: false },
 };
 
-function toggle(stored: 'tab' | 'browser', companion: CaptureCompanion): CaptureToggleState {
+function toggle(
+  stored: 'tab' | 'browser',
+  companion: CaptureCompanion,
+  supportedBrowser = true,
+): CaptureToggleState {
   const appType: AppType | null = companion.connected ? companion.appType : null;
-  return captureToggleState(stored, appType, companionCapability(companion));
+  return captureToggleState(stored, appType, companionCapability(companion), supportedBrowser);
 }
 
 describe('companionCapability', () => {
@@ -108,10 +112,26 @@ describe('captureToggleState', () => {
     });
   });
 
+  it('should not be turned on in a browser no companion captures', () => {
+    const capable = COMPANIONS['desktop-local']!;
+    expect(toggle('tab', capable, false)).toEqual({
+      visible: true,
+      disabled: true,
+      noteKeys: ['capture_mode_unavailable_browser'],
+    });
+    expect(toggle('browser', capable, false)).toEqual({
+      visible: true,
+      disabled: false,
+      noteKeys: ['capture_mode_unavailable_browser', 'capture_mode_untick'],
+    });
+  });
+
   it('should have a string for every note it can show', () => {
     const untyped: CaptureCompanion = { connected: true, appType: null, browserCapture: false };
     const keys = [...Object.values(COMPANIONS), untyped].flatMap((companion) =>
-      (['tab', 'browser'] as const).flatMap((stored) => toggle(stored, companion).noteKeys),
+      (['tab', 'browser'] as const).flatMap((stored) =>
+        [true, false].flatMap((supported) => toggle(stored, companion, supported).noteKeys),
+      ),
     );
     for (const key of keys) {
       expect(strings[key]).toBeString();

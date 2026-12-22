@@ -30,6 +30,7 @@ const FILES_THAT_SEND_ERROR_KEYS = [
   'offscreen/handlers.ts',
   'offscreen/pcm-rate.ts',
   'offscreen/stream-session.ts',
+  'offscreen/worker-base.ts',
   'popup/hooks/useConnectionStatus.ts',
 ];
 

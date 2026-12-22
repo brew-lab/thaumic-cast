@@ -9,6 +9,7 @@ import {
   resetBrokerCalls,
 } from '../../test-support/offscreen-broker-mock';
 import { setCachedCodecSupport } from '../../lib/codec-cache';
+import { saveExtensionSettings } from '../../lib/settings';
 import { clearConnectionState, setConnected, setDesktopApp } from '../connection-state';
 import { clearAllSessions, getActiveCasts, getSession } from '../session-manager';
 import { setSonosState } from '../sonos-state';
@@ -201,5 +202,43 @@ describe('handleStartCast with an older companion', () => {
     expect(brokerCalls.startedPlayback).toHaveLength(1);
     expect(brokerCalls.startedPlayback[0].rooms).toBeUndefined();
     expect([...brokerCalls.startedPlayback[0].speakerIps].sort()).toEqual([KITCHEN, STUDY]);
+  });
+});
+
+describe('handleStartCast with browser-wide capture', () => {
+  const realUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+
+  /** Runs the extension in the browser with this user agent. */
+  function runIn(userAgent: string): void {
+    Object.defineProperty(navigator, 'userAgent', { value: userAgent, configurable: true });
+  }
+
+  beforeEach(async () => {
+    companion(true);
+    brokerReplies.playbackResult = (speakerIp) => ({ speakerIp, success: true });
+    await saveExtensionSettings({ captureMode: 'browser' });
+  });
+
+  afterEach(() => {
+    if (realUserAgent) Object.defineProperty(navigator, 'userAgent', realUserAgent);
+    else delete (navigator as unknown as Record<string, unknown>).userAgent;
+  });
+
+  it('should name the browser it runs in', async () => {
+    runIn('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/129.0.0.0 Safari/537.36 Edg/129.0.0.0');
+
+    expect(await cast(['RINCON_KITCHEN'])).toMatchObject({ success: true });
+    expect(brokerCalls.capturedBrowsers).toEqual(['msedge.exe']);
+  });
+
+  it('should refuse a browser the companion cannot capture, and ask for nothing', async () => {
+    runIn('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/129.0.0.0 Safari/537.36 Vivaldi/6.9');
+
+    expect(await cast(['RINCON_KITCHEN'])).toMatchObject({
+      success: false,
+      error: 'error_browser_unsupported',
+    });
+    expect(brokerCalls.capturedBrowsers).toEqual([]);
+    expect(brokerCalls.startedCapture).toEqual([]);
   });
 });
