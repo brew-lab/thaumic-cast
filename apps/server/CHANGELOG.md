@@ -1,5 +1,17 @@
 # @thaumic-cast/server
 
+## 0.14.1
+
+### Patch Changes
+
+- [#439](https://github.com/brew-lab/thaumic-cast/pull/439) [`dc4437c`](https://github.com/brew-lab/thaumic-cast/commit/dc4437c72c97b3c9b4f22f0548582ce99e42cddf) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep one volume subscription on a room that joins a cast as it is being subscribed
+
+  A room is listened to for volume in one of two ways: by its own volume while it is in a cast, or by its group's volume otherwise. If a room joined a cast just as its group's volume subscription was being made, that subscription arrived after the cast had cleared it away, so the room was listened to both ways. A room leading a group was put right at the next check of the household, but a room following another kept both for the rest of the cast. The group's volume subscription is now dropped as soon as it arrives if the room has joined a cast in the meantime.
+
+- [#446](https://github.com/brew-lab/thaumic-cast/pull/446) [`f101f9b`](https://github.com/brew-lab/thaumic-cast/commit/f101f9bb009f4127d9493b71febf40d4ebbf5306) Thanks [@skezo](https://github.com/skezo)! - fix(core): let a room that lost power join the cast again when it is added
+
+  A room that lost power while it followed a cast could come back standing alone before the cast had let it go. Adding it back then failed with "Regrouped outside the cast", and it stayed out. Adding a room now ends whatever session it has left over and joins it to the cast. Resuming a cast still leaves alone a room someone moved to another group in the Sonos app.
+
 ## 0.14.0
 
 ## 0.13.2

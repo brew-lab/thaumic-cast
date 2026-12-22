@@ -1,5 +1,25 @@
 # @thaumic-cast/extension
 
+## 0.14.1
+
+### Patch Changes
+
+- [#455](https://github.com/brew-lab/thaumic-cast/pull/455) [`5f5994b`](https://github.com/brew-lab/thaumic-cast/commit/5f5994b11bb7bab76839b55005e8c5243745f35a) Thanks [@skezo](https://github.com/skezo)! - fix: keep a new cast going when a speaker says it has stopped before its first audio
+
+  A speaker can report that it is stopped while it waits for the first audio of a cast. The cast could then end within a second of starting. A room that has just joined now has 5 seconds to start playing before a stop counts.
+
+- [#436](https://github.com/brew-lab/thaumic-cast/pull/436) [`92c3505`](https://github.com/brew-lab/thaumic-cast/commit/92c3505c46cff4ce324d3fc2fd77abe7d48794d8) Thanks [@skezo](https://github.com/skezo)! - fix(extension): list a room added in the Sonos app while the connection was coming back
+
+  A room added to a cast's group in the Sonos app now joins the cast in the extension even when it was added in the few seconds the extension was reconnecting to the desktop app. When the connection is back, the extension compares its casts with the rooms the desktop app holds for them and adds the ones it missed. A room that stopped from the Sonos side and left the cast is not added back.
+
+- [#460](https://github.com/brew-lab/thaumic-cast/pull/460) [`b256b48`](https://github.com/brew-lab/thaumic-cast/commit/b256b48d736892ba97549651c82517192263a575) Thanks [@skezo](https://github.com/skezo)! - fix(core): say when a speaker never fetched the audio, and why
+
+  A firewall or VPN can stop a speaker reaching the computer that sends the audio, although every command to the speaker succeeds. The cast then looked as if it was playing, in silence. It now ends once the speaker has given up, usually within about 10 seconds, and the extension and the desktop app name the room and the usual cause. The log also gives the address and port the speaker must be able to reach.
+
+- [#435](https://github.com/brew-lab/thaumic-cast/pull/435) [`307087c`](https://github.com/brew-lab/thaumic-cast/commit/307087c23b58bf22e0bb086722fb15e3ae08b704) Thanks [@skezo](https://github.com/skezo)! - fix(extension): change the cast card once when a room joins a one-room cast
+
+  Adding a room to a cast playing in one room first showed the joining room's row beside the playing room's, which narrowed the playing room's volume slider, and then, once the room had joined, changed the card again into the main volume line and the rooms list. The card now takes its several-rooms form as soon as the room starts joining, and keeps it if the join fails. Until the new room plays, the main volume line is named by and shows the level of the room already playing.
+
 ## 0.14.0
 
 ### Minor Changes
