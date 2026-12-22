@@ -124,6 +124,28 @@ impl SonosPlayback for SonosClientImpl {
         .await
     }
 
+    async fn set_uri(
+        &self,
+        ip: &str,
+        uri: &str,
+        codec: AudioCodec,
+        audio_format: &AudioFormat,
+        metadata: Option<&StreamMetadata>,
+        artwork_url: &str,
+    ) -> SoapResult<()> {
+        playback::set_uri(
+            &self.client,
+            ip,
+            self.speaker_port,
+            uri,
+            codec,
+            audio_format,
+            metadata,
+            artwork_url,
+        )
+        .await
+    }
+
     async fn set_next_uri(&self, ip: &str, item: &NextItem<'_>) -> SoapResult<()> {
         playback::set_next_uri(&self.client, ip, self.speaker_port, item).await
     }

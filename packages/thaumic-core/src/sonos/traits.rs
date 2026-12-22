@@ -54,6 +54,21 @@ pub trait SonosPlayback: Send + Sync {
         artwork_url: &str,
     ) -> SoapResult<()>;
 
+    /// Sets the audio URI a speaker plays (`SetAVTransportURI`), without the
+    /// Play that [`SonosPlayback::play_uri`] follows it with.
+    ///
+    /// # Arguments
+    /// As for [`SonosPlayback::play_uri`].
+    async fn set_uri(
+        &self,
+        ip: &str,
+        uri: &str,
+        codec: AudioCodec,
+        audio_format: &AudioFormat,
+        metadata: Option<&StreamMetadata>,
+        artwork_url: &str,
+    ) -> SoapResult<()>;
+
     /// Queues an item to play when the current one ends
     /// (`SetNextAVTransportURI`), without touching what plays now.
     ///

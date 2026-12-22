@@ -226,6 +226,17 @@ mod polling {
         ) -> SoapResult<()> {
             Ok(())
         }
+        async fn set_uri(
+            &self,
+            _: &str,
+            _: &str,
+            _: AudioCodec,
+            _: &AudioFormat,
+            _: Option<&StreamMetadata>,
+            _: &str,
+        ) -> SoapResult<()> {
+            Ok(())
+        }
         async fn set_next_uri(
             &self,
             _: &str,
