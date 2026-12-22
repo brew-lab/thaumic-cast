@@ -7,10 +7,11 @@
 //! at its address, so later sockets can be checked for it, and the read is
 //! kept: a group's commands name its group id, which only `getGroups` gives.
 //!
-//! Each read also makes sure every room's own level and every group's level
-//! is subscribed to, so their events reach the event pump (see
-//! [`super::events`]); a socket that closed loses its subscriptions, and the
-//! pump asks for them again when it reopens.
+//! A read only reads. Each topology refresh then has every room's own level
+//! and every group's level subscribed to
+//! ([`LanClient::ensure_subscriptions`]), so their events reach the event
+//! pump (see [`super::events`]); a socket that closed loses its
+//! subscriptions, and the pump asks for them again when it reopens.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -53,7 +54,7 @@ pub struct LanClient {
     household_id: RwLock<Option<String>>,
     /// The last groups read.
     groups: RwLock<Groups>,
-    /// The event subscriptions held.
+    /// The event subscriptions held, or being asked for.
     subscribed: Mutex<HashSet<Subscription>>,
     /// The queues casts are loaded from, served by the API.
     pub(super) queues: Arc<CloudQueues>,
@@ -200,7 +201,6 @@ impl LanClient {
             None => self.detect(ip, player_id).await?,
         };
         let groups = self.read_groups(ip, &household_id).await?;
-        self.ensure_subscriptions().await;
         Ok(ZoneGroupSnapshot {
             groups: zone_groups(&groups),
             household: HouseholdTopology::default(),
@@ -232,7 +232,9 @@ impl LanClient {
 
     /// Subscribes to every level the last groups read calls for that is not
     /// subscribed to yet, and forgets the ones it no longer calls for. A
-    /// failure is logged and tried again on the next call.
+    /// failure is logged and tried again on the next call. Each is held from
+    /// before it is asked for, so two runs do not ask twice: run it to its
+    /// end, in a task of its own.
     pub async fn ensure_subscriptions(&self) {
         let Some(household_id) = self.household_id() else {
             return;
@@ -241,7 +243,10 @@ impl LanClient {
         let missing: Vec<Subscription> = {
             let mut held = self.subscribed.lock();
             held.retain(|s| wanted.contains(s));
-            wanted.into_iter().filter(|s| !held.contains(s)).collect()
+            wanted
+                .into_iter()
+                .filter(|s| held.insert(s.clone()))
+                .collect()
         };
         let calls = missing.into_iter().map(|sub| {
             let household_id = household_id.clone();
@@ -253,11 +258,9 @@ impl LanClient {
                     _ => Target::Player(id.clone()),
                 };
                 let cmd = Command::new(namespace, "subscribe", target);
-                match self.hub.call(ip, &household_id, &cmd).await {
-                    Ok(_) => {
-                        self.subscribed.lock().insert(sub);
-                    }
-                    Err(e) => log::warn!("[Lan] {ip}: {namespace} subscribe for {id}: {e}"),
+                if let Err(e) = self.hub.call(ip, &household_id, &cmd).await {
+                    log::warn!("[Lan] {ip}: {namespace} subscribe for {id}: {e}");
+                    self.subscribed.lock().remove(&sub);
                 }
             }
         });
@@ -541,10 +544,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_read_subscribes_each_room_s_level_and_each_group_s_on_its_coordinator() {
+    async fn each_room_s_level_and_each_group_s_on_its_coordinator_is_subscribed_once() {
         let (connector, speaker) = office().await;
         let lan = LanClient::new(connector.clone());
+        // A read only reads.
         lan.zone_groups(OFFICE, OFFICE_ID).await.unwrap();
+        assert_eq!(speaker.received.lock().len(), 1);
+        // Two runs at once ask for each only once.
+        tokio::join!(lan.ensure_subscriptions(), lan.ensure_subscriptions());
 
         let subscribed: Vec<(String, Option<String>, Option<String>)> = speaker
             .received
@@ -572,15 +579,15 @@ mod tests {
         assert_eq!(connector.attempts("192.168.1.11"), 1);
         assert_eq!(connector.attempts("192.168.1.12"), 1);
 
-        // Held now: a second read asks for nothing more on Office.
+        // Held now: another run asks for nothing more on Office.
         let before = speaker.received.lock().len();
-        lan.zone_groups(OFFICE, OFFICE_ID).await.unwrap();
-        assert_eq!(speaker.received.lock().len(), before + 1);
+        lan.ensure_subscriptions().await;
+        assert_eq!(speaker.received.lock().len(), before);
 
         // A closed socket loses them, and they are asked for again.
         lan.socket_closed(OFFICE);
         lan.ensure_subscriptions().await;
-        assert_eq!(speaker.received.lock().len(), before + 4);
+        assert_eq!(speaker.received.lock().len(), before + 3);
     }
 
     #[tokio::test]

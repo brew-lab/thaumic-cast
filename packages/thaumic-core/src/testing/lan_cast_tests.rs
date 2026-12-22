@@ -1084,3 +1084,39 @@ async fn a_move_to_port_1443_survives_a_socket_that_died_unnoticed() {
     })
     .await;
 }
+
+/// Proves: on port 1443 a cast starts though another room's speaker, listed
+/// but not answering, has a subscription to be made: the grouping is read
+/// without waiting for it.
+#[tokio::test]
+async fn a_cast_starts_while_another_speaker_does_not_answer_its_subscription() {
+    within("start beside a silent speaker", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Office"]).await;
+        let office = sys.ip("Office");
+        let subscribes = || {
+            lan_commands(&sys, &office)
+                .iter()
+                .filter(|(_, c)| c == "subscribe")
+                .count()
+        };
+        // Its own level and its group's.
+        until(|| subscribes() == 2).await;
+        sys.fake
+            .fail(&office, "playerVolume:1 subscribe", Failure::Hang);
+        sys.fake.drop_lan_sockets("Office");
+        // The close reaches the services, which lose the subscriptions.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let stream = sys.new_stream();
+        let started = std::time::Instant::now();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results[0].success, "{results:?}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        // The next refresh asks for them again, and does not wait either.
+        sys.refresh_topology().await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        until(|| subscribes() >= 4).await;
+    })
+    .await;
+}

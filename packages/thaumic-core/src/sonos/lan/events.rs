@@ -226,6 +226,7 @@ mod tests {
             &TokioSpawner::new(tokio::runtime::Handle::current()),
             cancel.clone(),
         );
+        // Opens the socket the events come on.
         lan.zone_groups(OFFICE, OFFICE_ID).await.unwrap();
 
         speaker.push(volume_event("playerVolume:1", "playerId", OFFICE_ID, 11));

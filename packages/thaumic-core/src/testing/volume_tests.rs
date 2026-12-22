@@ -10,7 +10,7 @@ use crate::services::start_volume::StartVolumeRequest;
 use crate::sonos::Route;
 
 use super::fake_sonos::Failure;
-use super::harness::{both_routes, within, TestSystem};
+use super::harness::{both_routes, eventually, within, TestSystem};
 
 fn limit(level: u8) -> StartVolumeRequest {
     StartVolumeRequest {
@@ -209,6 +209,41 @@ async fn on_port_1443_pushed_levels_reach_the_services_from_the_source_that_coun
             "groupVolume:1".to_string(),
             Some(format!("{}:1", sys.uuid("Kitchen")))
         )));
+    })
+    .await;
+}
+
+/// Proves: as a household moves to port 1443, the level and mute each
+/// speaker pushes when it is subscribed to reach the services, with nothing
+/// changed since.
+#[tokio::test]
+async fn the_levels_pushed_as_the_household_moves_to_port_1443_are_kept() {
+    within("first levels", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let state = &sys.services.sonos_state;
+        assert!(state.group_volumes.is_empty() && state.group_mutes.is_empty());
+        // Every level is pushed before the last subscription is made.
+        sys.fake.fail(
+            &sys.ip("Kitchen"),
+            "groups:1 subscribe",
+            Failure::Delay(Duration::from_millis(200)),
+        );
+
+        sys.fake.set_upnp_enabled(false);
+        sys.refresh_topology().await;
+        assert_eq!(sys.route(), Route::Lan);
+        eventually(Duration::from_secs(5), "the pushed levels", || {
+            ["Kitchen", "Office"].iter().all(|room| {
+                let ip = sys.ip(room);
+                let level = sys.fake.speaker_named(room).group_volume();
+                state.group_volumes.get(&ip).map(|v| *v) == Some(level)
+                    && state.group_mutes.get(&ip).map(|m| *m) == Some(false)
+            })
+        })
+        .await;
     })
     .await;
 }
