@@ -1115,6 +1115,7 @@ impl TopologyMonitor {
         if household.groups.is_empty() {
             return;
         }
+        self.sonos_state.remember_uuids(&household);
         let mut diff = self.topology_diff.lock();
         let first = diff.current().is_none();
         let changes = diff.observe(household, Instant::now());

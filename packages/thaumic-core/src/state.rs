@@ -17,7 +17,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::DriftMode;
-use crate::sonos::types::{TransportState, ZoneGroup};
+use crate::sonos::types::{HouseholdTopology, TransportState, ZoneGroup};
 
 /// Configuration for audio streaming behavior.
 ///
@@ -255,6 +255,11 @@ pub struct SonosState {
     ///
     /// Updated atomically during topology discovery; read as a complete list.
     pub groups: RwLock<Vec<ZoneGroup>>,
+    /// Map of speaker IP to its UUID, for every speaker any read of the
+    /// household has listed. A later read can leave a speaker that plays on
+    /// out of `groups`, or out altogether: speakers may disagree about the
+    /// grouping, and some report a group with no coordinator (issue #469).
+    known_uuids: DashMap<String, String>,
     /// Map of coordinator IP to their current transport state (from GENA).
     pub transport_states: DashMap<String, TransportState>,
     /// When each entry of `transport_states` last arrived in a GENA NOTIFY.
@@ -417,8 +422,9 @@ impl SonosState {
 
     /// Looks up any speaker's UUID by their IP address.
     ///
-    /// Searches all members across all groups, not just coordinators.
-    /// Returns the RINCON_xxx UUID if found, None if no matching member.
+    /// Searches all members across all groups, not just coordinators, then
+    /// the speakers earlier reads listed (see [`Self::remember_uuids`]).
+    /// Returns the RINCON_xxx UUID if found, None if no matching speaker.
     #[must_use]
     pub fn get_member_uuid_by_ip(&self, ip: &str) -> Option<String> {
         self.groups
@@ -427,6 +433,15 @@ impl SonosState {
             .flat_map(|g| g.members.iter())
             .find(|m| m.ip == ip)
             .map(|m| m.uuid.clone())
+            .or_else(|| self.known_uuids.get(ip).map(|uuid| uuid.clone()))
+    }
+
+    /// Remembers the UUID of every speaker in `household`, whichever group it
+    /// is in, for [`Self::get_member_uuid_by_ip`].
+    pub fn remember_uuids(&self, household: &HouseholdTopology) {
+        for (ip, uuid) in household.uuid_by_ip() {
+            self.known_uuids.insert(ip, uuid);
+        }
     }
 }
 
