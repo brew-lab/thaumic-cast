@@ -110,7 +110,9 @@ pub enum SonosEvent {
         expected_uri: Option<String>,
         timestamp: u64,
     },
-    /// Zone group topology changed.
+    /// Zone group topology changed. Asks for a refresh; not sent to clients,
+    /// which get [`TopologyEvent::GroupsDiscovered`](crate::events::TopologyEvent)
+    /// from that.
     ZoneGroupsUpdated {
         groups: Vec<ZoneGroup>,
         timestamp: u64,

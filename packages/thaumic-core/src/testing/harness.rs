@@ -156,7 +156,8 @@ impl EventLog {
         .await
     }
 
-    async fn wait_for<T>(&self, pick: impl Fn(&BroadcastEvent) -> Option<T>) -> T {
+    /// Waits for an event `pick` returns something for, and returns that.
+    pub async fn wait_for<T>(&self, pick: impl Fn(&BroadcastEvent) -> Option<T>) -> T {
         let wait = async {
             loop {
                 let changed = self.changed.notified();
@@ -558,6 +559,12 @@ impl TestSystem {
         self.try_refresh_topology()
             .await
             .expect("quick topology refresh");
+    }
+
+    /// Drops a refresh already asked for, so that the next one can be told.
+    pub async fn forget_refresh_asked(&self) {
+        let monitor = self.services.discovery_service.topology_monitor();
+        let _ = tokio::time::timeout(Duration::from_millis(50), monitor.refresh_asked()).await;
     }
 
     /// [`Self::refresh_topology`], for a refresh that may fail.

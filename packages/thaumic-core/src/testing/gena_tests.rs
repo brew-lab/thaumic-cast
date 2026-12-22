@@ -276,10 +276,10 @@ async fn an_address_change_rebuilds_subscriptions_against_the_new_callback() {
 
 /// Proves: the fake's other NOTIFY bodies parse through the real parsers —
 /// a GroupRenderingControl NOTIFY updates the cached group volume and mute,
-/// and a ZoneGroupTopology NOTIFY yields `ZoneGroupsUpdated` with the
-/// household's groups.
+/// and a ZoneGroupTopology NOTIFY asks for a refresh of the groups without its
+/// own body reaching clients (issue #477).
 #[tokio::test]
-async fn volume_and_topology_notifies_reach_state_and_clients() {
+async fn a_topology_notify_only_asks_for_a_refresh_and_volume_reaches_clients() {
     within("notifies", async {
         let sys = TestSystem::builder()
             .speakers(["Kitchen", "Office"])
@@ -314,22 +314,20 @@ async fn volume_and_topology_notifies_reach_state_and_clients() {
             Some(true)
         );
 
+        sys.forget_refresh_asked().await;
         assert_eq!(sys.fake.notify_zone_group_topology().await, 200);
-        let updated = sys
-            .events
-            .wait_for_sonos(|event| {
-                matches!(event, SonosEvent::ZoneGroupsUpdated { groups, .. } if groups.len() == 2)
-            })
+        sys.services
+            .discovery_service
+            .topology_monitor()
+            .refresh_asked()
             .await;
-        match updated {
-            SonosEvent::ZoneGroupsUpdated { groups, .. } => {
-                let names: Vec<String> = groups.iter().map(|g| g.name.clone()).collect();
-                assert_eq!(names, ["Kitchen", "Office"]);
-                assert_eq!(groups[0].coordinator_ip, kitchen);
-                assert_eq!(groups[0].coordinator_uuid, sys.uuid("Kitchen"));
-            }
-            other => panic!("unexpected {other:?}"),
-        }
+        // Events are handled in order: once this one is out, so is the other.
+        sys.fake.notify_group_rendering(&kitchen, 34, false).await;
+        sys.events
+            .wait_for_sonos(|event| matches!(event, SonosEvent::GroupMute { muted: false, .. }))
+            .await;
+        let raw = |event: &SonosEvent| matches!(event, SonosEvent::ZoneGroupsUpdated { .. });
+        assert!(!sys.events.sonos_events().iter().any(raw));
     })
     .await;
 }

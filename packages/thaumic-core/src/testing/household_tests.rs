@@ -6,7 +6,7 @@
 //! services through a ZoneGroupTopology NOTIFY on UPnP, and through the
 //! speakers' own `groups` event on port 1443.
 
-use crate::events::SonosEvent;
+use crate::events::{BroadcastEvent, SonosEvent, TopologyEvent};
 use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 
@@ -187,15 +187,25 @@ async fn a_regroup_from_outside_reaches_the_services(route) {
             .build()
             .await;
 
+        sys.forget_refresh_asked().await;
         sys.fake.regroup_externally("Patio", "Kitchen");
         if route == Route::Upnp {
             assert_eq!(sys.fake.notify_zone_group_topology().await, 200);
         }
+        sys.services.discovery_service.topology_monitor().refresh_asked().await;
+        sys.refresh_topology().await;
+        assert_eq!(sys.services.sonos_state.groups.read().len(), 1);
+        // Clients are told of the grouping read, not of the speakers' event.
         sys.events
-            .wait_for_sonos(|event| {
-                matches!(event, SonosEvent::ZoneGroupsUpdated { groups, .. } if groups.len() == 1)
+            .wait_for(|event| match event {
+                BroadcastEvent::Topology(TopologyEvent::GroupsDiscovered { groups, .. }) => {
+                    (groups.len() == 1).then_some(())
+                }
+                _ => None,
             })
             .await;
+        let raw = |event: &SonosEvent| matches!(event, SonosEvent::ZoneGroupsUpdated { .. });
+        assert!(!sys.events.sonos_events().iter().any(raw));
 
         sys.fake.make_standalone_externally("Patio");
         assert_eq!(sys.fake.grouping().len(), 2);
