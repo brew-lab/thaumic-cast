@@ -14,14 +14,16 @@ const ROOMS: [&str; 3] = ["Kitchen", "Office", "Bedroom"];
 const HAND_OVER: &str = "DelegateGroupCoordinationTo";
 
 /// Casts `codec` to three rooms, Kitchen leading, takes Kitchen out after
-/// `before`, checks that the other two play on as one group, and returns the
-/// system with what the speakers were told meanwhile.
+/// `before` and a topology refresh, checks that the other two play on as one
+/// group, and returns the system with what the speakers were told meanwhile.
 async fn remove_kitchen(
     codec: AudioCodec,
     before: impl FnOnce(&TestSystem),
 ) -> (TestSystem, Vec<Call>) {
     let sys = TestSystem::builder()
-        .speakers(ROOMS)
+        // The Den keeps the household from having no groups when the cast's own
+        // is reported without a leader.
+        .speakers(ROOMS.into_iter().chain(["Den"]))
         .codec(codec)
         .build()
         .await;
@@ -31,6 +33,7 @@ async fn remove_kitchen(
     let kitchen = sys.ip("Kitchen");
     assert_eq!(results[0].speaker_ip, kitchen);
     before(&sys);
+    sys.refresh_topology().await;
 
     let from = sys.fake.next_seq();
     let stopped = sys
@@ -130,6 +133,25 @@ async fn a_cast_that_is_not_pcm_is_started_afresh() {
         assert!(
             !told(&calls, HAND_OVER) && told(&calls, "Play"),
             "{calls:?}"
+        );
+    })
+    .await;
+}
+
+/// Proves: the cast goes on in the other rooms when the speakers report its
+/// group with no coordinator, which leaves its rooms out of the groups
+/// (issue #469).
+#[tokio::test]
+async fn a_cast_goes_on_when_its_group_is_reported_without_a_leader() {
+    within("leaderless group", async {
+        let (sys, _calls) = remove_kitchen(AudioCodec::Pcm, |sys| {
+            sys.fake.hold_leaderless_grouping("Kitchen");
+        })
+        .await;
+        let groups = sys.services.sonos_state.groups.read();
+        assert!(
+            groups.iter().all(|g| g.coordinator_ip == sys.ip("Den")),
+            "{groups:?}"
         );
     })
     .await;
