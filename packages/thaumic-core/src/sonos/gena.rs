@@ -124,6 +124,20 @@ pub enum SonosEvent {
     },
 }
 
+impl SonosEvent {
+    /// The transport state a speaker gave when asked, as the event it would
+    /// have sent. It names no track.
+    pub fn transport_read(speaker_ip: String, state: TransportState) -> Self {
+        Self::TransportState {
+            speaker_ip,
+            state,
+            current_uri: None,
+            next_uri: None,
+            timestamp: crate::utils::now_millis(),
+        }
+    }
+}
+
 /// Manages GENA (Universal Plug and Play event) subscriptions for Sonos speakers.
 ///
 /// This is a thin coordinator that composes:
