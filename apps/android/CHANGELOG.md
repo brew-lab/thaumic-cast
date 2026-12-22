@@ -1,5 +1,33 @@
 # @thaumic-cast/android
 
+## 0.1.2
+
+### Patch Changes
+
+- [#463](https://github.com/brew-lab/thaumic-cast/pull/463) [`079cd48`](https://github.com/brew-lab/thaumic-cast/commit/079cd48e9ec5761130965f6b72619d06efc0eba8) Thanks [@skezo](https://github.com/skezo)! - fix(core): remove a cast's leading room without silence in the others
+
+  Removing the room that leads a cast left about 0.7 seconds of silence in the rooms that played on. Sonos now hands an uncompressed cast to the next room itself, and it plays on without a stop. If the speakers do not manage it, the cast is started again in the next room, as before.
+
+- [#470](https://github.com/brew-lab/thaumic-cast/pull/470) [`2ca38b1`](https://github.com/brew-lab/thaumic-cast/commit/2ca38b18a0e9ce31c3063ddd7fdadec566063eb7) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep a cast going when speakers disagree about their group
+
+  Removing the room that led a cast could stop the music in every room. It happened when a speaker reported a group with no leader, because the app then lost track of the rooms in it. The app now remembers them, so the cast carries on in the rooms that are left.
+
+- [#474](https://github.com/brew-lab/thaumic-cast/pull/474) [`fd8df69`](https://github.com/brew-lab/thaumic-cast/commit/fd8df692d741ad89a6863d625ead788eca13034e) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep rooms listed while speakers catch up after a regroup
+
+  For a while after rooms are grouped or ungrouped, a speaker can list a group without saying which room leads it. Its rooms no longer disappear from the apps meanwhile, and stopping a cast no longer pulls a room out of a group it has since been moved to.
+
+- [#467](https://github.com/brew-lab/thaumic-cast/pull/467) [`ec85ca5`](https://github.com/brew-lab/thaumic-cast/commit/ec85ca526c573b0f9821e8d93c027b5c1102af5b) Thanks [@skezo](https://github.com/skezo)! - fix(core): say which room did not answer when a cast cannot start
+
+  A cast to a speaker that is switched off, or has just been plugged in, ended with "No speaker began playing". The extension and the Android app now name the room that is not answering, and suggest giving it a minute if it has just been plugged in.
+
+- [#473](https://github.com/brew-lab/thaumic-cast/pull/473) [`ba58e76`](https://github.com/brew-lab/thaumic-cast/commit/ba58e76d06960ea2ac1e47da5b0e9590d8bb9bdd) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep every room in a cast that plays for more than six hours
+
+  About six hours into a cast to several rooms, a room could be dropped while it was still playing, because the app went by an old report that it had stopped. The app now ignores such old reports.
+
+- [#478](https://github.com/brew-lab/thaumic-cast/pull/478) [`edf9d30`](https://github.com/brew-lab/thaumic-cast/commit/edf9d309e81f39be5b8aff19749a41cc87d8d8fa) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep a room in the cast when it takes over the lead
+
+  When the leading room was taken out of a cast in the Sonos app, the room that took over could be dropped from the cast while it was still playing, because the app went by an old report that it had stopped. The app now ignores reports from before the room was in the cast.
+
 ## 0.1.1
 
 ### Patch Changes

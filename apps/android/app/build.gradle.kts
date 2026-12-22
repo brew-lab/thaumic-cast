@@ -38,8 +38,8 @@ android {
         minSdk = 29
         targetSdk = 37
         // Set at release from apps/android/package.json by scripts/sync-versions.ts (Changesets).
-        versionCode = 101
-        versionName = "0.1.1"
+        versionCode = 102
+        versionName = "0.1.2"
         ndk {
             abiFilters += rustAbis
         }
