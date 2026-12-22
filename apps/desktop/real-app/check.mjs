@@ -808,6 +808,28 @@ try {
       }
     }
   });
+  // ── Rooms, after a cast its speaker never fetched ─────────────────────────
+  await section('A speaker that never fetches', async () => {
+    const a = await openApp('default');
+    await a.goto();
+    const said = lib.t('dashboard.never_fetched', { name: 'Kitchen' });
+    // Two at first: the card, and its copy for screen readers.
+    const notice = () => a.page.getByText(said).count();
+    await lib.control('/cast?rooms=Kitchen&codec=pcm&blocked=3000');
+    const shown = await until(notice, 8000);
+    await a.page.waitForTimeout(400);
+    await a.shot(`08-never-fetched-${tag}`);
+    check('a room that never fetched its cast is named, with the usual cause', Boolean(shown));
+    check('its cast has ended', (await sessions()).length === 0, await sessions());
+    await checkAxe(a, 'Rooms with a speaker that never fetched');
+    await cast(a, 'Kitchen');
+    check(
+      'the notice goes when the room is cast to again',
+      Boolean(await until(async () => (await notice()) === 0)),
+    );
+    await stopEverything();
+  });
+
   // ── Server ────────────────────────────────────────────────────────────────
   await section(lib.t('nav.server'), async () => {
     for (const size of ['default', 'narrow']) {

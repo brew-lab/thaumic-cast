@@ -16,7 +16,12 @@
 
 import { createLogger } from '@thaumic-cast/shared';
 import type { Room, StreamMetadata } from '@thaumic-cast/protocol';
-import { SPEAKERS_UPNP_DISABLED, countRemoteStreams, roomsOf } from '@thaumic-cast/protocol';
+import {
+  SPEAKER_NEVER_FETCHED,
+  SPEAKERS_UPNP_DISABLED,
+  countRemoteStreams,
+  roomsOf,
+} from '@thaumic-cast/protocol';
 import type {
   StartCastMessage,
   StopCastMessage,
@@ -283,6 +288,11 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         // The speakers refused control: the Sonos app's UPnP switch is off.
         if (playbackResponse.results.some((r) => r.error === SPEAKERS_UPNP_DISABLED)) {
           throw new Error('error_upnp_disabled');
+        }
+        const unfetched = playbackResponse.results.find((r) => r.error === SPEAKER_NEVER_FETCHED);
+        if (unfetched) {
+          const { names } = namedTargets([unfetched.speakerIp], regroup ? plan.rooms : undefined);
+          throw new KeyedError('auto_stop_never_fetched', { name: names[0]! });
         }
         throw new Error('error_playback_failed');
       }

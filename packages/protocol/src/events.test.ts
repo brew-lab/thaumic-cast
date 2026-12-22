@@ -276,6 +276,7 @@ describe('SpeakerRemovalReasonSchema', () => {
       'continuation_failed',
       'speaker_lost',
       'network_lost',
+      'never_fetched',
     ]) {
       expect(SpeakerRemovalReasonSchema.safeParse(reason).success).toBe(true);
     }

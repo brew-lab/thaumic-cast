@@ -141,6 +141,12 @@ pub const SPEAKERS_UNREACHABLE: &str = "speakers_unreachable";
 /// sync with `SPEAKERS_UPNP_DISABLED` in `@thaumic-cast/protocol`.
 pub const SPEAKERS_UPNP_DISABLED: &str = "speakers_upnp_disabled";
 
+/// The `error` of a room's `PlaybackResult` when its speaker did not answer
+/// Play in time and never requested the stream. The same word is the removal
+/// reason `SpeakerRemovalReason::NeverFetched`. Kept in sync with
+/// `SPEAKER_NEVER_FETCHED` in `@thaumic-cast/protocol`.
+pub const SPEAKER_NEVER_FETCHED: &str = "never_fetched";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Streaming Configuration Constants
 // ─────────────────────────────────────────────────────────────────────────────

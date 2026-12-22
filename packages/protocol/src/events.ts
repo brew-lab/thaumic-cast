@@ -16,6 +16,8 @@ import { TransportStateSchema, ZoneGroupSchema } from './sonos.js';
  *   took it on, or, with no room of the cast left to take it, the cast ended
  * - `network_lost`: The companion lost its network, and the cast's leading speaker, which
  *   starved meanwhile, could not be started again, so the whole cast ended
+ * - `never_fetched`: The speaker was told to play and never requested the stream, which a
+ *   firewall or VPN on the companion's computer usually causes
  */
 export const SpeakerRemovalReasonSchema = z.enum([
   'source_changed',
@@ -26,6 +28,7 @@ export const SpeakerRemovalReasonSchema = z.enum([
   'continuation_failed',
   'speaker_lost',
   'network_lost',
+  'never_fetched',
 ]);
 export type SpeakerRemovalReason = z.infer<typeof SpeakerRemovalReasonSchema>;
 

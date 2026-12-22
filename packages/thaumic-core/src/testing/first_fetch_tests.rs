@@ -1,0 +1,196 @@
+//! A speaker told to play a stream it cannot reach the companion for, end to
+//! end against the fake household: the cast ends on it, saying why, and only
+//! when no request came.
+//!
+//! These run on the real clock (see `failure_tests` for why).
+
+use std::time::Duration;
+
+use crate::events::SpeakerRemovalReason;
+use crate::protocol_constants::SPEAKER_NEVER_FETCHED;
+use crate::sonos::types::TransportState;
+
+use super::fake_sonos::Failure;
+use super::harness::{eventually, TestSystem};
+
+/// How soon a refused speaker gives up (measured: 3.3 s).
+const REFUSED: Duration = Duration::from_secs(3);
+
+/// Past the point where a speaker that gave up at [`REFUSED`] is noticed.
+const NOTICED_BY: Duration = Duration::from_secs(5);
+
+async fn household() -> (TestSystem, String) {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen", "Office"])
+        .soap_timeout(Duration::from_secs(1))
+        .build()
+        .await;
+    let stream = sys.new_stream();
+    (sys, stream)
+}
+
+/// The rooms told they stopped, in order, with the reasons.
+fn stopped(sys: &TestSystem) -> Vec<(String, Option<SpeakerRemovalReason>)> {
+    sys.events
+        .playback_stopped()
+        .into_iter()
+        .map(|(_, ip, reason)| (sys.fake.speaker_at(&ip).name.clone(), reason))
+        .collect()
+}
+
+/// Waits up to `limit` for the room `name` to stop as never fetched.
+async fn never_fetched_within(sys: &TestSystem, name: &str, limit: Duration) {
+    let told = (name.to_string(), Some(SpeakerRemovalReason::NeverFetched));
+    eventually(limit, "never_fetched", || stopped(sys).contains(&told)).await;
+}
+
+/// Proves: a speaker that answers Play and gives up without a request ends
+/// the cast as `never_fetched`.
+#[tokio::test]
+async fn a_speaker_that_never_connects_ends_the_cast_and_says_why() {
+    let (sys, stream) = household().await;
+    sys.fake.firewall("Kitchen", REFUSED);
+    let results = sys.start(&stream, &["Kitchen"], false).await;
+    assert!(results[0].success, "{results:?}");
+
+    never_fetched_within(&sys, "Kitchen", NOTICED_BY).await;
+    assert!(sys.sessions().is_empty());
+}
+
+/// Proves: a speaker that keeps trying for longer than any was seen to is
+/// not waited for without end.
+#[tokio::test]
+async fn a_speaker_that_never_stops_trying_ends_the_cast_too() {
+    let (sys, stream) = household().await;
+    sys.fake.firewall("Kitchen", Duration::from_secs(60));
+    sys.start(&stream, &["Kitchen"], false).await;
+
+    never_fetched_within(&sys, "Kitchen", Duration::from_secs(18)).await;
+}
+
+/// Proves: a speaker that connects late, before it gives up, plays on, and
+/// no audio need have been sent for its request to count (none is here).
+#[tokio::test]
+async fn a_speaker_that_connects_late_plays_on() {
+    let (sys, stream) = household().await;
+    sys.fake.firewall("Kitchen", REFUSED);
+    sys.start(&stream, &["Kitchen"], false).await;
+    tokio::time::sleep(REFUSED - Duration::from_millis(500)).await;
+    sys.fake.lift_firewall("Kitchen").await;
+
+    tokio::time::sleep(NOTICED_BY / 2).await;
+    assert!(sys.session(&stream, "Kitchen").is_some());
+    assert!(stopped(&sys).is_empty(), "{:?}", stopped(&sys));
+}
+
+/// Proves: a room that follows the leader is not expected to fetch.
+#[tokio::test]
+async fn a_room_that_follows_need_not_fetch() {
+    let (sys, stream) = household().await;
+    let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    assert!(sys.fake.speaker_named("Office").fetches().is_empty());
+    tokio::time::sleep(NOTICED_BY).await;
+    assert!(stopped(&sys).is_empty(), "{:?}", stopped(&sys));
+}
+
+/// Proves: a leader that never fetches ends its whole grouped cast, its
+/// reason last.
+#[tokio::test]
+async fn a_leader_that_never_connects_ends_the_grouped_cast() {
+    let (sys, stream) = household().await;
+    sys.fake.firewall("Kitchen", REFUSED);
+    sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+    never_fetched_within(&sys, "Kitchen", NOTICED_BY).await;
+    assert_eq!(
+        stopped(&sys).last(),
+        Some(&(
+            "Kitchen".to_string(),
+            Some(SpeakerRemovalReason::NeverFetched)
+        ))
+    );
+    assert!(sys.sessions().is_empty());
+}
+
+/// Proves: a cast stopped, or a speaker given another source, before it would
+/// have been noticed is not reported, and the other source plays on.
+#[tokio::test]
+async fn a_speaker_that_left_first_is_not_reported() {
+    let (sys, stream) = household().await;
+    sys.fake.firewall("Kitchen", REFUSED);
+    sys.fake.firewall("Office", REFUSED);
+    sys.start(&stream, &["Kitchen", "Office"], false).await;
+    sys.coordinator()
+        .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+        .await;
+    sys.fake
+        .play_music("Office", "x-sonos-spotify:spotify%3atrack%3a1");
+
+    tokio::time::sleep(NOTICED_BY).await;
+    let reported = |(_, reason): &(String, Option<SpeakerRemovalReason>)| {
+        *reason == Some(SpeakerRemovalReason::NeverFetched)
+    };
+    assert!(!stopped(&sys).iter().any(reported), "{:?}", stopped(&sys));
+    assert_eq!(
+        sys.fake.speaker_named("Office").transport_state(),
+        TransportState::Playing
+    );
+}
+
+/// Proves: a speaker that does not answer Play in time and never requested
+/// the stream fails to start with that reason, which the desktop app hears
+/// too.
+#[tokio::test]
+async fn an_unanswered_play_with_no_request_says_why() {
+    let (sys, stream) = household().await;
+    sys.fake.fail(&sys.ip("Kitchen"), "Play", Failure::Hang);
+    let results = sys.start(&stream, &["Kitchen"], false).await;
+
+    assert!(!results[0].success);
+    assert_eq!(results[0].error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
+    never_fetched_within(&sys, "Kitchen", NOTICED_BY).await;
+}
+
+/// Proves: a speaker that hangs before it is told to play is not said to be
+/// blocked.
+#[tokio::test]
+async fn a_speaker_never_told_to_play_is_not_said_to_be_blocked() {
+    let (sys, stream) = household().await;
+    sys.fake
+        .fail(&sys.ip("Kitchen"), "SetAVTransportURI", Failure::Hang);
+    let results = sys.start(&stream, &["Kitchen"], false).await;
+
+    assert!(!results[0].success);
+    assert_ne!(results[0].error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
+}
+
+/// Proves: a room that takes a cast over from its leader is watched too.
+#[tokio::test]
+async fn a_room_that_takes_over_and_never_connects_ends_the_cast() {
+    let (sys, stream) = household().await;
+    sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+    sys.fake.firewall("Office", REFUSED);
+    sys.coordinator()
+        .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+        .await;
+
+    never_fetched_within(&sys, "Office", NOTICED_BY).await;
+    assert!(sys.sessions().is_empty());
+}
+
+/// Proves: a speaker that fetched the stream in an earlier part of the cast
+/// is watched afresh when it is added again.
+#[tokio::test]
+async fn a_speaker_blocked_since_it_last_played_ends_the_cast() {
+    let (sys, stream) = household().await;
+    sys.start(&stream, &["Kitchen", "Office"], false).await;
+    assert_eq!(sys.fake.speaker_named("Kitchen").fetches().len(), 1);
+    sys.coordinator()
+        .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+        .await;
+    sys.fake.firewall("Kitchen", REFUSED);
+    let results = sys.start(&stream, &["Kitchen"], false).await;
+    assert!(results[0].success, "{results:?}");
+
+    never_fetched_within(&sys, "Kitchen", NOTICED_BY).await;
+}

@@ -118,6 +118,7 @@
   "dashboard.speaker_notice_drift_saturated": "The clock in {{name}} is further out than clock drift correction is permitted to correct, so it will run low in about {{minutes}} min.",
   "dashboard.speaker_notice_drift_turn_on_desktop": "Turn on clock drift correction; it starts work when the speaker next connects.",
   "dashboard.speaker_notice_restart_refills": "Stop the cast and start it again; that refills the reserve.",
+  "dashboard.never_fetched": "{{name}} never came to fetch the audio, usually because of a firewall or VPN on this computer. Allow Thaumic Cast on private networks, then cast again.",
   "dashboard.speaker_notice_open_settings": "Open Settings",
   "dashboard.speaker_notice_dismiss": "Dismiss",
 

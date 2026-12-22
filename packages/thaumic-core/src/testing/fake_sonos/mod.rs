@@ -235,6 +235,9 @@ struct SpeakerState {
     /// Task draining the body of the current stream fetch, if one is open.
     fetch: Option<JoinHandle<()>>,
     fetches: Vec<FetchRecord>,
+    /// While set, it cannot connect to the companion, and gives up trying
+    /// after this long (see [`FakeSonosSystem::firewall`]).
+    firewalled: Option<Duration>,
 }
 
 /// One fake speaker: identity plus the state its SOAP surface reads and writes.
@@ -296,6 +299,7 @@ impl FakeSpeaker {
                 group_mute: false,
                 fetch: None,
                 fetches: Vec::new(),
+                firewalled: None,
             }),
             fetcher,
             plug: Mutex::new(CancellationToken::new()),
@@ -396,6 +400,22 @@ impl FakeSpeaker {
     /// there is one: see [`Self::drain_and_follow_queue`].
     async fn start_fetch(self: &Arc<Self>, system: &Arc<FakeSonosSystem>, url: String) {
         self.abort_fetch();
+        let firewalled = self.state.lock().firewalled;
+        if let Some(gives_up_after) = firewalled {
+            let speaker = Arc::clone(self);
+            let trying = tokio::spawn(async move {
+                tokio::time::sleep(gives_up_after).await;
+                let mut state = speaker.state.lock();
+                // Unless given something else to play meanwhile.
+                if state.transport == TransportState::Transitioning {
+                    state.transport = TransportState::Stopped;
+                }
+            });
+            let mut state = self.state.lock();
+            state.transport = TransportState::Transitioning;
+            state.fetch = Some(trying);
+            return;
+        }
         let response = self.fetch_once(system, url).await;
         let drain = response.map(|response| {
             tokio::spawn(Arc::clone(self).drain_and_follow_queue(Arc::downgrade(system), response))
@@ -990,6 +1010,32 @@ impl FakeSonosSystem {
         self.failures
             .lock()
             .insert((speaker_ip.to_string(), action.to_string()), failure);
+    }
+
+    /// Keeps `name` from connecting to the companion, as a firewall there
+    /// does: Play is answered at once, and the speaker is TRANSITIONING until
+    /// it goes to STOPPED after `gives_up_after`, or connects if
+    /// [`Self::lift_firewall`] comes first.
+    pub fn firewall(&self, name: &str, gives_up_after: Duration) {
+        self.speaker_named(name).state.lock().firewalled = Some(gives_up_after);
+    }
+
+    /// Lets `name` connect to the companion again, which it does at once
+    /// if it is still trying.
+    pub async fn lift_firewall(self: &Arc<Self>, name: &str) {
+        let speaker = self.speaker_named(name);
+        let uri = {
+            let mut state = speaker.state.lock();
+            let blocked = state.firewalled.take().is_some();
+            if !blocked || state.transport != TransportState::Transitioning {
+                return;
+            }
+            state.transport = TransportState::Playing;
+            state.current_uri.clone()
+        };
+        if let Some(url) = stream_fetch_url(&uri) {
+            speaker.start_fetch(self, url).await;
+        }
     }
 
     /// Makes every `x-rincon:` join of the speaker at `speaker_ip` fail as

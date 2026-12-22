@@ -506,6 +506,26 @@ describe('stream events for this client’s own cast', () => {
     });
   });
 
+  it('should end the cast with its own reason when the speaker never fetched the audio', async () => {
+    const speakerIp = freshIp();
+    registerOwnCast(1, 'own-stream', [speakerIp]);
+    notifications.length = 0;
+
+    await handleSonosEvent(
+      streamEvent({
+        type: 'playbackStopped',
+        streamId: 'own-stream',
+        speakerIp,
+        reason: 'never_fetched',
+      }),
+    );
+
+    expect(getSession(1)).toBeUndefined();
+    expect(notifications).toContainEqual(
+      expect.objectContaining({ type: 'CAST_AUTO_STOPPED', reason: 'never_fetched' }),
+    );
+  });
+
   it('should keep the cast with its own reason when its lost leader is handed on', async () => {
     const lost = freshIp();
     const kept = freshIp();

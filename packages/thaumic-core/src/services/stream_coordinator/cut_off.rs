@@ -199,7 +199,7 @@ enum Witnesses {
 /// request failed on the way (no connection, a timeout) or took longer than
 /// [`CUT_PROBE_TIMEOUT`]. A fault, a bad status or a reply that cannot be
 /// read came from the speaker, so it is reachable, and is returned.
-async fn ask<T>(call: impl Future<Output = SoapResult<T>>) -> Option<SoapResult<T>> {
+pub(super) async fn ask<T>(call: impl Future<Output = SoapResult<T>>) -> Option<SoapResult<T>> {
     match tokio::time::timeout(CUT_PROBE_TIMEOUT, call).await {
         Err(_) | Ok(Err(SoapError::Http(_))) => None,
         Ok(result) => Some(result),
@@ -281,7 +281,7 @@ impl StreamCoordinator {
     }
 
     /// Whether `key`'s speaker still leads its cast, which is still live.
-    fn leads_cast(&self, key: &HandoffKey) -> bool {
+    pub(super) fn leads_cast(&self, key: &HandoffKey) -> bool {
         self.get_stream(&key.stream_id).is_some()
             && self
                 .sessions

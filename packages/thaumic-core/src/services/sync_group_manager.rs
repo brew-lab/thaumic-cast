@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::stream::{FuturesUnordered, StreamExt};
-use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, Notify};
+use tokio::sync::{mpsc, Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, Notify};
 
 use crate::context::NetworkContext;
 use crate::events::{EventEmitter, SonosEvent, SpeakerRemovalReason, StreamEvent};
@@ -86,6 +86,21 @@ pub(crate) struct SyncGroupManager {
     settle_lock: AsyncMutex<()>,
     /// Rooms whose transport is held while they are promoted to lead a cast.
     promotions: Arc<PromotionHolds>,
+    /// Each speaker told to play a stream as a cast's leader, for the watch
+    /// that ends a cast its leader never fetches (see [`LeaderTold`]).
+    leaders_told: mpsc::UnboundedSender<LeaderTold>,
+    /// The watch's end, until it is taken.
+    leaders_told_rx: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<LeaderTold>>>,
+}
+
+/// A speaker that has been told to play a stream as its cast's leader.
+#[derive(Debug)]
+pub(crate) struct LeaderTold {
+    pub stream_id: String,
+    pub speaker_ip: String,
+    /// From before it was told: a request of its for the stream from then on
+    /// answers this.
+    pub since: Instant,
 }
 
 /// How long a promoted room's transport stays held after it is told to
@@ -221,7 +236,10 @@ impl SyncGroupManager {
         stream_registry: Arc<StreamRegistry>,
         network: NetworkContext,
     ) -> Self {
+        let (leaders_told, leaders_told_rx) = mpsc::unbounded_channel();
         Self {
+            leaders_told,
+            leaders_told_rx: parking_lot::Mutex::new(Some(leaders_told_rx)),
             sessions,
             sonos,
             arbiter,
@@ -244,6 +262,22 @@ impl SyncGroupManager {
             sonos_state,
             emitter,
         }
+    }
+
+    /// Notes that `speaker_ip` was told, after `since`, to play `stream_id` as
+    /// its cast's leader, once its session says so.
+    pub(crate) fn note_leader_told(&self, stream_id: &str, speaker_ip: &str, since: Instant) {
+        // Fails only when nothing watches any more.
+        let _ = self.leaders_told.send(LeaderTold {
+            stream_id: stream_id.to_string(),
+            speaker_ip: speaker_ip.to_string(),
+            since,
+        });
+    }
+
+    /// Takes the reports of [`Self::note_leader_told`]. `None` once taken.
+    pub(crate) fn take_leaders_told(&self) -> Option<mpsc::UnboundedReceiver<LeaderTold>> {
+        self.leaders_told_rx.lock().take()
     }
 
     /// Sets what tells whether another owner holds a speaker's transport
@@ -2628,6 +2662,7 @@ impl SyncGroupManager {
         self.cast_ended(stream_id, promotion)?;
 
         hold.told_to_play();
+        let since = Instant::now();
         self.sonos
             .play_uri(
                 &promoted_ip,
@@ -2662,6 +2697,7 @@ impl SyncGroupManager {
         self.note_rejoin(&promoted_ip, &promoted_uuid);
         drop(promoted_start);
         hold.promoted();
+        self.note_leader_told(stream_id, &promoted_ip, since);
 
         log::info!(
             "[GroupSync] Promoted {} to coordinator successfully",

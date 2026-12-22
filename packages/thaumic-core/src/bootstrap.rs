@@ -328,6 +328,7 @@ pub(crate) fn bootstrap_services_with_speaker_port(
         Some(leader_loss_tx),
     ));
     stream_coordinator.spawn_leader_watch(leader_loss_rx, Arc::clone(&speaker_monitor));
+    stream_coordinator.spawn_first_fetch_watch();
 
     // Wire up discovery service with its dependencies (gena_manager is passed in, not created internally)
     let discovery_service = Arc::new(DiscoveryService::new(
