@@ -26,7 +26,10 @@
 //!   `Play` needed (hardware: in the group and PLAYING 0.2 s later). Each
 //!   such join is recorded with how many speakers followed the joining one
 //!   at that moment ([`FakeSonosSystem::joins`]). Any other URI makes a
-//!   member its own coordinator; a coordinator keeps its group.
+//!   member its own coordinator; a coordinator keeps its group. A speaker
+//!   whose own `GetZoneGroupState` does not list the coordinator refuses
+//!   the join with fault 800, as a room does that has not yet heard of a
+//!   leader that just restarted.
 //! * `BecomeCoordinatorOfStandaloneGroup` leaves the group. When the speaker
 //!   coordinated others, the first remaining member (in speaker order) is
 //!   promoted: it keeps the group's URI and transport state, the rest follow
@@ -256,6 +259,14 @@ pub(crate) struct FakeSpeaker {
 }
 
 impl FakeSpeaker {
+    /// The grouping this speaker answers `GetZoneGroupState` with: its own
+    /// held view, else the household's held one, else the current one.
+    fn zone_group_state(&self, system: &FakeSonosSystem) -> String {
+        let own = system.held_views.lock().get(&self.uuid).cloned();
+        let held = own.or_else(|| system.held_grouping.lock().clone());
+        held.unwrap_or_else(|| system.zone_group_state_xml())
+    }
+
     fn new(name: &str, ip: Ipv4Addr) -> Self {
         let tag: String = name
             .chars()
@@ -505,7 +516,11 @@ impl FakeSpeaker {
                 let joining = uri.strip_prefix("x-rincon:").map(str::to_string);
                 if let Some(coordinator) = &joining {
                     let refused = (self.ip_string(), coordinator.clone());
-                    if system.refused_joins.lock().contains(&refused) {
+                    if system.refused_joins.lock().contains(&refused)
+                        || !self
+                            .zone_group_state(system)
+                            .contains(&format!(r#"UUID="{coordinator}""#))
+                    {
                         return Err(800);
                     }
                 }
@@ -617,10 +632,7 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::ZoneGroupTopology, "GetZoneGroupState") => {
-                let own = system.held_views.lock().get(&self.uuid).cloned();
-                let held = own.or_else(|| system.held_grouping.lock().clone());
-                let state = held.unwrap_or_else(|| system.zone_group_state_xml());
-                pairs(&[("ZoneGroupState", &state)])
+                pairs(&[("ZoneGroupState", &self.zone_group_state(system))])
             }
             _ => return Err(401),
         };

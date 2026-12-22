@@ -316,20 +316,23 @@ const HOUSEHOLD_CONFIRM: std::time::Duration = std::time::Duration::from_secs(1)
 const CLEAR_ALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// How long a room added to a cast waits for the household to list the
-/// cast's leader again after it restarted. A leader that restarted was listed
-/// in no group for 13 s, then came back (issue 376).
+/// cast's leader again after it restarted. A leader that restarted answered
+/// listing itself as a group of its own while the room to join it listed it
+/// nowhere for 13 s (Kitchen and Office, 2026-12-22; issue 376).
 const LEADER_RESTART_WAIT: Duration = Duration::from_secs(20);
 
-/// How often a restarted leader is asked whether it is listed again.
+/// How often the room that does not list a restarted leader is asked again.
 const LEADER_RESTART_POLL: Duration = Duration::from_secs(1);
 
 /// Why a running cast's leader leads no group in the grouping read for a
 /// start (see [`StreamCoordinator::as_the_leader_sees_it`]).
 enum LeaderUnplaced {
-    /// The leader answers, but neither it nor the room asked first lists it
-    /// in any group: it has just restarted and the household has not taken
-    /// it back yet. It has not been moved, so the start can wait for it.
-    Restarting,
+    /// The leader answers, but the speaker at this IP, the room asked first
+    /// (normally one joining the cast), lists it in no group, whatever the
+    /// leader says of itself: it has just restarted and that room has not
+    /// heard of it yet, and would refuse to join it. It has not been moved,
+    /// so the start can wait for that room to list it.
+    Restarting(String),
     /// The cast's group is taken to have changed, and why.
     Changed(String),
 }
@@ -1106,8 +1109,8 @@ impl StreamCoordinator {
     /// can trail too, and every other room is placed as `groups` has it.
     ///
     /// # Errors
-    /// [`LeaderUnplaced::Restarting`] when the leader answers but neither
-    /// view lists it in any group, as just after it restarted. Otherwise why
+    /// [`LeaderUnplaced::Restarting`] when the leader answers but `answered`
+    /// lists it in no group, as just after it restarted. Otherwise why
     /// the cast's group is taken to have changed: the speaker whose view has
     /// the leader leading no group (the leader itself, or, when it does not
     /// answer, the one `groups` came from), or the two views disagreeing too
@@ -1118,32 +1121,28 @@ impl StreamCoordinator {
         groups: Vec<ZoneGroup>,
         answered: Option<String>,
     ) -> Result<(Vec<ZoneGroup>, Option<String>), LeaderUnplaced> {
-        let first = answered.unwrap_or_else(|| "the cached grouping".to_string());
+        let first = answered.as_deref().unwrap_or("the cached grouping");
         let leads_none =
             |by: &str| LeaderUnplaced::Changed(format!("it leads no group, as {by} reports it"));
         let Some(leader) = self.cast_leader(stream_id) else {
-            return Err(leads_none(&first));
+            return Err(leads_none(first));
         };
         let leader_ip = &leader.speaker_ip;
-        // The leader leads no group in `views`: moved into another, as `by`
-        // reports it, or, as just after a restart, listed in none.
-        let unplaced = |views: &[&[ZoneGroup]], by: &str| {
-            if views.iter().any(|groups| lists_room(groups, &leader)) {
-                leads_none(by)
-            } else {
-                LeaderUnplaced::Restarting
-            }
+        let leader_first = first == leader_ip.as_str();
+        let own = if leader_first {
+            None
+        } else {
+            self.sync_group.read_groups_from(leader_ip).await
         };
-        if first == *leader_ip {
-            return Err(unplaced(&[&groups], &first));
+        // A leader that answers but that `answered` lists nowhere has just
+        // restarted, even when it lists itself leading its own group.
+        let leader_answers = leader_first || own.is_some();
+        if answered.is_some() && leader_answers && !lists_room(&groups, &leader) {
+            return Err(LeaderUnplaced::Restarting(first.to_string()));
         }
-        let own = self
-            .sync_group
-            .read_groups_from(leader_ip)
-            .await
-            .ok_or_else(|| leads_none(&first))?;
+        let own = own.ok_or_else(|| leads_none(first))?;
         let Ok(Some(uuid)) = self.cast_coordinator_uuid(stream_id, &own) else {
-            return Err(unplaced(&[&groups, &own], leader_ip));
+            return Err(leads_none(leader_ip));
         };
         let led = own
             .into_iter()
@@ -1170,11 +1169,12 @@ impl StreamCoordinator {
             .find(|s| s.stream_id == stream_id && s.role == GroupRole::Coordinator)
     }
 
-    /// Waits, with the regroup lock not held, for `stream_id`'s leader to be
-    /// listed in a group again after a restart. Only the leader is asked,
-    /// each [`LEADER_RESTART_POLL`], until its own grouping lists it, it does
-    /// not answer, the stream ends, the start is abandoned, or `deadline`.
-    async fn await_leader_listed(&self, stream_id: &str, deadline: tokio::time::Instant) {
+    /// Waits, with the regroup lock not held, for the speaker at `by` to
+    /// list `stream_id`'s leader in a group again after a restart. Only `by`
+    /// is asked, each [`LEADER_RESTART_POLL`], until its grouping lists the
+    /// leader, it does not answer, the stream ends, the start is abandoned,
+    /// or `deadline`.
+    async fn await_leader_listed(&self, stream_id: &str, by: &str, deadline: tokio::time::Instant) {
         loop {
             tokio::time::sleep_until(
                 deadline.min(tokio::time::Instant::now() + LEADER_RESTART_POLL),
@@ -1186,7 +1186,7 @@ impl StreamCoordinator {
             let Some(leader) = self.cast_leader(stream_id) else {
                 return;
             };
-            match self.sync_group.read_groups_from(&leader.speaker_ip).await {
+            match self.sync_group.read_groups_from(by).await {
                 Some(groups) if !lists_room(&groups, &leader) => {}
                 _ => return,
             }
@@ -1303,38 +1303,39 @@ impl StreamCoordinator {
                     Err(unplaced) => unplaced,
                 },
             };
-            match unplaced {
+            let by = match unplaced {
                 LeaderUnplaced::Changed(why) => {
                     log::warn!("[Regroup] The coordinator of stream {stream_id}: {why}");
                     return fail_all("The cast's group has changed");
                 }
-                LeaderUnplaced::Restarting if abandoned() => {
+                LeaderUnplaced::Restarting(_) if abandoned() => {
                     log::info!(
                         "[Regroup] Not adding to stream {stream_id}: nobody is waiting for it"
                     );
                     return fail_all("The cast was stopped");
                 }
-                LeaderUnplaced::Restarting => {}
-            }
+                LeaderUnplaced::Restarting(by) => by,
+            };
             let deadline = *restart_deadline
                 .get_or_insert_with(|| tokio::time::Instant::now() + LEADER_RESTART_WAIT);
             if tokio::time::Instant::now() >= deadline {
                 log::warn!(
-                    "[Regroup] The coordinator of stream {stream_id} is in no group yet, as \
-                     after a restart, and the wait is over"
+                    "[Regroup] {by} lists the coordinator of stream {stream_id} in no group \
+                     yet, as after a restart, and the wait is over"
                 );
                 return fail_all("The room leading the cast is still starting up");
             }
-            // A leader that has just restarted is not listed until the
-            // household takes it back. The wait is made with the lock let go,
-            // so a Stop is not held up behind it, and the start begins again
-            // under the lock once the leader is listed.
+            // A leader that has just restarted is not listed by other rooms
+            // until they take it back, though it may list itself already. The
+            // wait is made with the lock let go, so a Stop is not held up
+            // behind it, and the start begins again under the lock once `by`
+            // lists the leader.
             log::info!(
-                "[Regroup] The leader of stream {stream_id} answers but is in no group, as \
-                 just after a restart; waiting for it to be listed"
+                "[Regroup] The leader of stream {stream_id} answers but {by} lists it in no \
+                 group, as just after a restart; waiting for it to be listed"
             );
             drop(regroup);
-            self.await_leader_listed(stream_id, deadline).await;
+            self.await_leader_listed(stream_id, &by, deadline).await;
         };
         let plan = match plan_regroup(rooms, &groups, cast.as_deref()) {
             Ok(plan) => plan,

@@ -596,7 +596,9 @@ impl SyncGroupManager {
     ///
     /// - nowhere, or the room does not answer: the leader has just restarted
     ///   and the room has not heard of it yet, so the room is asked every
-    ///   [`JOIN_RETRY_SETTLE`] and told again as soon as it lists the leader;
+    ///   [`JOIN_RETRY_SETTLE`] and told again as soon as it lists the leader.
+    ///   A start waits for the room it read the grouping from to list the
+    ///   leader before any join; this covers the other rooms of the start;
     /// - leading a group, the room having heard of it before it refused:
     ///   once more, after [`JOIN_UNKNOWN_LEADER_SETTLE`], as a refusal can
     ///   outlast the leader being listed by a moment. Nothing tells that from

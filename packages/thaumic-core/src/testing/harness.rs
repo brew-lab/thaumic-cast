@@ -39,6 +39,16 @@ use super::fake_sonos::FakeSonosSystem;
 /// How long an event or a whole scenario may take before the test fails.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How many times the speaker at `ip` was told to join a group at or after
+/// `from`.
+pub(crate) fn joins_since(sys: &TestSystem, from: usize, ip: &str) -> usize {
+    sys.fake
+        .calls_since(from)
+        .iter()
+        .filter(|call| call.sets_uri_starting_with(ip, "x-rincon:"))
+        .count()
+}
+
 /// Runs `future`, failing the test with `what` if it takes longer than
 /// [`WAIT_TIMEOUT`] doubled. Use it around whole scenarios so a hang shows up
 /// as a named failure rather than a stuck test binary.

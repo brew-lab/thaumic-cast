@@ -23,7 +23,7 @@ use crate::sonos::types::TransportState;
 use crate::sonos::zone_groups::get_zone_group_state;
 
 use super::fake_sonos::{Failure, FakeSonosSystem};
-use super::harness::{within, TestSystem};
+use super::harness::{joins_since, within, TestSystem};
 
 /// AVTransport SOAP actions the speaker at `ip` received at or after `seq`.
 fn av_actions_since(sys: &TestSystem, ip: &str, seq: usize) -> Vec<String> {
@@ -780,16 +780,6 @@ async fn timed_removal(sys: &TestSystem, stream: &str, ip: &str) -> Duration {
         .stop_playback_speaker(stream, ip, Some(SpeakerRemovalReason::UserRemoved))
         .await;
     started.elapsed()
-}
-
-/// How many times the speaker at `ip` was told to join a group at or after
-/// `from`.
-fn joins_since(sys: &TestSystem, from: usize, ip: &str) -> usize {
-    sys.fake
-        .calls_since(from)
-        .iter()
-        .filter(|call| call.sets_uri_starting_with(ip, "x-rincon:"))
-        .count()
 }
 
 /// Proves: a room that refuses to follow the room promoted to lead a cast
