@@ -681,6 +681,41 @@ async fn stop_leaves_rooms_someone_else_regrouped_alone() {
     .await;
 }
 
+/// Proves: a room someone moved into another group is left there when the
+/// speakers asked first, or all of them, list that group without a leader
+/// (issue #469).
+#[tokio::test]
+async fn stop_leaves_a_room_in_a_group_without_a_leader_alone() {
+    within("leaderless answer", async {
+        for unsure in [&["Kitchen", "Den"][..], &["Kitchen", "Den", "Office"]] {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office", "Den"])
+                .build()
+                .await;
+            let stream = sys.new_stream();
+            let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            sys.coordinator().settle_moves();
+
+            sys.fake.regroup_externally("Office", "Den");
+            for speaker in unsure {
+                sys.fake.hold_leaderless_grouping_on(speaker, "Den");
+            }
+
+            let seq = sys.fake.next_seq();
+            sys.coordinator().remove_stream_async(&stream).await;
+
+            assert!(
+                !sent(&sys, seq, "Office", "BecomeCoordinatorOfStandaloneGroup"),
+                "{unsure:?}: {}",
+                sys.fake.format_log()
+            );
+            assert_eq!(sys.fake.coordinator_name_of("Office"), "Den");
+        }
+    })
+    .await;
+}
+
 /// Proves: a room whose old partners have all gone is left standing alone.
 #[tokio::test]
 async fn a_room_whose_old_group_is_gone_stays_alone() {

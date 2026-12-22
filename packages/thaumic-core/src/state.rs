@@ -257,8 +257,8 @@ pub struct SonosState {
     pub groups: RwLock<Vec<ZoneGroup>>,
     /// Map of speaker IP to its UUID, for every speaker any read of the
     /// household has listed. A later read can leave a speaker that plays on
-    /// out of `groups`, or out altogether: speakers may disagree about the
-    /// grouping, and some report a group with no coordinator (issue #469).
+    /// out, a room new to us can be listed in a group without a leader, and
+    /// `groups` is cleared when no speaker answers (issue #469).
     known_uuids: DashMap<String, String>,
     /// Map of coordinator IP to their current transport state (from GENA).
     pub transport_states: DashMap<String, TransportState>,
@@ -604,6 +604,7 @@ fn write_json(dir: &Path, file: &str, value: &impl Serialize) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sonos::types::{HouseholdDevice, HouseholdGroup, HouseholdMember};
 
     /// While a speaker moves from one PCM segment to the next, the STOPPED
     /// and TRANSITIONING of the switch are recorded but neither broadcast
@@ -739,5 +740,29 @@ mod tests {
             .expect("parses");
             assert_eq!(config.drift_compensation, mode);
         }
+    }
+
+    /// Proves: a speaker's UUID is still known once the groups no longer list
+    /// it (issue #469).
+    #[test]
+    fn a_uuid_is_remembered_when_the_groups_lose_the_speaker() {
+        let state = SonosState::default();
+        state.remember_uuids(&HouseholdTopology {
+            groups: vec![HouseholdGroup {
+                members: vec![HouseholdMember {
+                    device: HouseholdDevice {
+                        uuid: "RINCON_A".to_string(),
+                        ip: "192.168.1.10".to_string(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        let known = state.get_member_uuid_by_ip("192.168.1.10");
+        assert_eq!(known.as_deref(), Some("RINCON_A"));
     }
 }

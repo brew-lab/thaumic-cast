@@ -4,6 +4,7 @@
 //! via UPnP/SOAP. They are used throughout the application for state management
 //! and API responses.
 
+use crate::sonos::zone_groups::group_name;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -201,6 +202,23 @@ pub struct HouseholdGroup {
     pub members: Vec<HouseholdMember>,
 }
 
+impl HouseholdGroup {
+    /// Every device: each member, followed by its satellites.
+    pub fn devices(&self) -> impl Iterator<Item = &HouseholdDevice> {
+        self.members
+            .iter()
+            .flat_map(|m| std::iter::once(&m.device).chain(m.satellites.iter().map(|s| &s.device)))
+    }
+
+    /// Whether it names one of its members as its coordinator. A speaker can
+    /// list a group without one for a while after a regroup.
+    pub fn has_leader(&self) -> bool {
+        self.members
+            .iter()
+            .any(|m| m.device.uuid == self.coordinator_uuid)
+    }
+}
+
 /// A device Sonos lists under `VanishedDevices`: known to the household but
 /// gone from it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -229,11 +247,7 @@ pub struct HouseholdTopology {
 impl HouseholdTopology {
     /// Every device: each member, followed by its satellites.
     pub fn devices(&self) -> impl Iterator<Item = &HouseholdDevice> {
-        self.groups.iter().flat_map(|g| {
-            g.members.iter().flat_map(|m| {
-                std::iter::once(&m.device).chain(m.satellites.iter().map(|s| &s.device))
-            })
-        })
+        self.groups.iter().flat_map(HouseholdGroup::devices)
     }
 
     /// Every member of every group.
@@ -249,11 +263,10 @@ impl HouseholdTopology {
     /// The coordinator of the group the device with this UUID plays in,
     /// whether it is a member or a member's satellite.
     pub fn coordinator_of(&self, uuid: &str) -> Option<&HouseholdDevice> {
-        let group = self.groups.iter().find(|g| {
-            g.members.iter().any(|m| {
-                m.device.uuid == uuid || m.satellites.iter().any(|s| s.device.uuid == uuid)
-            })
-        })?;
+        let group = self
+            .groups
+            .iter()
+            .find(|g| g.devices().any(|d| d.uuid == uuid))?;
         self.device(&group.coordinator_uuid)
     }
 
@@ -281,10 +294,56 @@ impl HouseholdTopology {
 #[derive(Debug, Clone, Default)]
 pub struct ZoneGroupSnapshot {
     /// The zone groups, satellites flattened into members and zone bridges
-    /// left out.
+    /// left out. A group listed without a leader is left out too.
     pub groups: Vec<ZoneGroup>,
     /// The household with its structure kept.
     pub household: HouseholdTopology,
+}
+
+impl ZoneGroupSnapshot {
+    /// Whether every group listed names its leader, so that no room is left
+    /// out of `groups`.
+    pub fn is_complete(&self) -> bool {
+        self.household.groups.iter().all(HouseholdGroup::has_leader)
+    }
+
+    /// Adds each group listed without a leader to `groups`, with its rooms as
+    /// `known` has them, so that they are not taken to be gone. It is led by
+    /// the room that led them in `known` if that is still one of them, else by
+    /// the first of them. Which rooms are together is what was reported; who
+    /// leads them can be a guess, so a cast is not started from it.
+    pub fn keep_leaderless_rooms(&mut self, known: &[ZoneGroup]) {
+        let leaderless = self.household.groups.iter().filter(|g| !g.has_leader());
+        for group in leaderless {
+            let listed = |uuid: &str| group.devices().any(|d| d.uuid == uuid);
+            let members: Vec<ZoneGroupMember> = known
+                .iter()
+                .flat_map(|g| &g.members)
+                .filter(|m| listed(&m.uuid))
+                .cloned()
+                .collect();
+            let led_before =
+                |m: &&ZoneGroupMember| known.iter().any(|g| g.coordinator_uuid == m.uuid);
+            let Some(leader) = members
+                .iter()
+                .find(led_before)
+                .or_else(|| members.iter().find(|m| !m.invisible))
+            else {
+                continue;
+            };
+            log::info!(
+                "[Sonos] A group of {} was reported without a leader; keeping its rooms",
+                members.len()
+            );
+            self.groups.push(ZoneGroup {
+                id: group.id.clone(),
+                name: group_name(Some(&leader.zone_name), &members),
+                coordinator_uuid: leader.uuid.clone(),
+                coordinator_ip: leader.ip.clone(),
+                members,
+            });
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

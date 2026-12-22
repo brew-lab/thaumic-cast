@@ -139,7 +139,7 @@ async fn a_cast_that_is_not_pcm_is_started_afresh() {
 }
 
 /// Proves: the cast goes on in the other rooms when the speakers report its
-/// group with no coordinator, which leaves its rooms out of the groups
+/// group with no coordinator, and no room is lost from the groups meanwhile
 /// (issue #469).
 #[tokio::test]
 async fn a_cast_goes_on_when_its_group_is_reported_without_a_leader() {
@@ -149,10 +149,8 @@ async fn a_cast_goes_on_when_its_group_is_reported_without_a_leader() {
         })
         .await;
         let groups = sys.services.sonos_state.groups.read();
-        assert!(
-            groups.iter().all(|g| g.coordinator_ip == sys.ip("Den")),
-            "{groups:?}"
-        );
+        let known: usize = groups.iter().map(|g| g.members.len()).sum();
+        assert_eq!(known, ROOMS.len() + 1, "{groups:?}");
     })
     .await;
 }

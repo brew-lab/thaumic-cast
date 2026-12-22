@@ -1216,9 +1216,22 @@ impl FakeSonosSystem {
     /// Like [`Self::hold_grouping`], but with no coordinator named for the
     /// group `name` leads, as speakers that disagree about a regroup do.
     pub fn hold_leaderless_grouping(&self, name: &str) {
+        *self.held_grouping.lock() = Some(self.leaderless_view(name));
+    }
+
+    /// Like [`Self::hold_leaderless_grouping`], but only `on` answers so.
+    pub fn hold_leaderless_grouping_on(&self, on: &str, name: &str) {
+        let uuid = self.speaker_named(on).uuid.clone();
+        let view = self.leaderless_view(name);
+        self.held_views.lock().insert(uuid, view);
+    }
+
+    /// The grouping as it is now, with no coordinator named for the group
+    /// `name` leads.
+    fn leaderless_view(&self, name: &str) -> String {
         let led = format!("Coordinator=\"{}\"", self.speaker_named(name).uuid);
-        let view = self.zone_group_state_xml();
-        *self.held_grouping.lock() = Some(view.replace(&led, "Coordinator=\"\""));
+        self.zone_group_state_xml()
+            .replace(&led, "Coordinator=\"\"")
     }
 
     /// Has every speaker answer `GetZoneGroupState` with the grouping as it
