@@ -420,6 +420,17 @@ mod tests {
         ) -> SoapResult<()> {
             self.call("play_uri", ip).await
         }
+        async fn set_uri(
+            &self,
+            ip: &str,
+            _: &str,
+            _: AudioCodec,
+            _: &AudioFormat,
+            _: Option<&StreamMetadata>,
+            _: &str,
+        ) -> SoapResult<()> {
+            self.call("set_uri", ip).await
+        }
         async fn set_next_uri(&self, ip: &str, _: &NextItem<'_>) -> SoapResult<()> {
             self.call("set_next_uri", ip).await
         }

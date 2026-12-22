@@ -18,7 +18,38 @@ use crate::sonos::types::{PositionInfo, TransportState};
 use crate::sonos::utils::{build_sonos_stream_uri, extract_xml_text};
 use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 
-/// Commands a Sonos speaker to play a specific audio URI.
+/// Commands a Sonos speaker to play a specific audio URI: [`set_uri`], then
+/// [`play`].
+///
+/// # Arguments
+/// See [`set_uri`].
+#[allow(clippy::too_many_arguments)]
+pub async fn play_uri(
+    client: &Client,
+    ip: &str,
+    port: u16,
+    uri: &str,
+    codec: AudioCodec,
+    audio_format: &AudioFormat,
+    metadata: Option<&StreamMetadata>,
+    artwork_url: &str,
+) -> SoapResult<()> {
+    set_uri(
+        client,
+        ip,
+        port,
+        uri,
+        codec,
+        audio_format,
+        metadata,
+        artwork_url,
+    )
+    .await?;
+    play(client, ip, port).await
+}
+
+/// Sets the audio URI a Sonos speaker plays (`SetAVTransportURI`), without
+/// a Play.
 ///
 /// Optionally includes metadata for display on the Sonos UI.
 /// Retries transient SOAP faults (701, 714, 716) with exponential backoff.
@@ -33,7 +64,7 @@ use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 /// * `metadata` - Optional stream metadata for display (title, artist, source)
 /// * `artwork_url` - URL to the static app icon for album art display
 #[allow(clippy::too_many_arguments)]
-pub async fn play_uri(
+pub async fn set_uri(
     client: &Client,
     ip: &str,
     port: u16,
@@ -66,23 +97,7 @@ pub async fn play_uri(
     })
     .await?;
 
-    log::info!("[Sonos] SetAVTransportURI succeeded, sending Play command");
-
-    let play_args = [("InstanceID", "0"), ("Speed", "1")];
-    with_retry("Play", || {
-        soap_request(
-            client,
-            ip,
-            port,
-            SonosService::AVTransport,
-            "Play",
-            &play_args,
-        )
-    })
-    .await?;
-
-    log::info!("[Sonos] Play command succeeded");
-
+    log::info!("[Sonos] SetAVTransportURI succeeded: ip={}", ip);
     Ok(())
 }
 
