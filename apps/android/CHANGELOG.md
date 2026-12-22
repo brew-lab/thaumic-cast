@@ -1,5 +1,53 @@
 # @thaumic-cast/android
 
+## 0.1.1
+
+### Patch Changes
+
+- [#452](https://github.com/brew-lab/thaumic-cast/pull/452) [`8321840`](https://github.com/brew-lab/thaumic-cast/commit/8321840c8d17e19759a72a95bef55ddb952da503) Thanks [@skezo](https://github.com/skezo)! - feat(android): link to the privacy policy, and say plainly what a cast captures
+
+  Settings now links to the privacy policy. Before Android asks for the microphone permission, the app now says that a cast captures the sound of other apps and sends it to your speakers, even in the background.
+
+- [#438](https://github.com/brew-lab/thaumic-cast/pull/438) [`a0f0566`](https://github.com/brew-lab/thaumic-cast/commit/a0f05666028654bd8e54c85c508d5ad7b5f1246e) Thanks [@skezo](https://github.com/skezo)! - fix(android): say when a room leaves the cast while the app is out of sight
+
+  When a room leaves a cast that carries on, and the app is not on screen, a quiet notification now says so in the same words the cast screen uses. It appears only if notifications are already allowed for the app, which never asks for them. A second room leaving replaces it rather than adding another, tapping it opens the app, and opening the app clears it.
+
+- [#437](https://github.com/brew-lab/thaumic-cast/pull/437) [`047a32b`](https://github.com/brew-lab/thaumic-cast/commit/047a32bbf4c9948efa0d44e97226343ada938571) Thanks [@skezo](https://github.com/skezo)! - fix(android): wait for fresh word on the speakers after the Wi-Fi comes back
+
+  When the phone came back to Wi-Fi or moved to another network, the app could briefly say the speakers were not responding or could not be reached, because it went by what it had heard on the network before. It now waits for news from the new network, for up to 10 seconds, before it says anything is wrong.
+
+- [#440](https://github.com/brew-lab/thaumic-cast/pull/440) [`15dd013`](https://github.com/brew-lab/thaumic-cast/commit/15dd0139adf1f71f236698748cbf7db8817c833b) Thanks [@skezo](https://github.com/skezo)! - fix(core): let a room added to a cast wait for a leader that is still starting up
+
+  When the room leading a cast has just restarted, other rooms do not list it for a few seconds (13 s on a device test), though it already lists itself as a group of its own, and they refuse to join it in that time. Adding a room to the cast failed with "the cast's group has changed", or the room refused to join with fault 800, and the add had to be tried again by hand until the household settled.
+
+  An add now waits, for about 20 s, while the room being added does not list a leader that answers, whatever the leader says of itself, and fails with "The room leading the cast is still starting up" if it is still not listed by then. A room that refuses a join with fault 800 is told again as soon as it lists a leader it had not heard of, or once more after 3 s if it had, within about 8 s. A leader that does not answer, or that was moved into another group, still fails the add at once.
+
+- [#441](https://github.com/brew-lab/thaumic-cast/pull/441) [`31c7ac5`](https://github.com/brew-lab/thaumic-cast/commit/31c7ac52c8ecaf8a2db871c45fb7bc3fb9e71e6a) Thanks [@skezo](https://github.com/skezo)! - fix(core): put a cast's new leader back when the cast stops just after it took over
+
+  When a cast's leading room is removed, another room of the cast takes over and plays the stream. If the cast was stopped within a few seconds of that, Sonos could still show the rooms grouped as they were before, with no group led by the new leader. The room was taken for one regrouped in the Sonos app and left standing alone, instead of going back to the group it was in before the cast.
+
+  A room that has just taken over a cast is now known to lead its own group until Sonos shows it, for up to 5 s, as rooms just moved into a group already are. Rooms put back as a cast stops also go to the room that leads their old group now, even when Sonos has not shown that move yet.
+
+- [#442](https://github.com/brew-lab/thaumic-cast/pull/442) [`2b8539c`](https://github.com/brew-lab/thaumic-cast/commit/2b8539ccca7f43b54c90e743dac060898dc2ba8f) Thanks [@skezo](https://github.com/skezo)! - fix(core): start the leading room again if it comes back on the next part of the cast and stays silent
+
+  When the phone or computer casting lost its Wi-Fi, the room leading the cast could move on to the next part of the cast, which it could not fetch while the Wi-Fi was off. Once the Wi-Fi was back, it said it was playing but played nothing until it fetched that part by itself, about 4 s later. Those few seconds are the speaker reconnecting, and they stay. A room that never fetched, though, could be left silent with nothing to start it again. Now a room that has not fetched within 8 s is started again from the live edge, and the cast's other rooms come back with it. A room that does fetch by itself is left alone, so it is not interrupted a second time.
+
+- [#455](https://github.com/brew-lab/thaumic-cast/pull/455) [`5f5994b`](https://github.com/brew-lab/thaumic-cast/commit/5f5994b11bb7bab76839b55005e8c5243745f35a) Thanks [@skezo](https://github.com/skezo)! - fix: keep a new cast going when a speaker says it has stopped before its first audio
+
+  A speaker can report that it is stopped while it waits for the first audio of a cast. The cast could then end within a second of starting. A room that has just joined now has 5 seconds to start playing before a stop counts.
+
+- [#439](https://github.com/brew-lab/thaumic-cast/pull/439) [`dc4437c`](https://github.com/brew-lab/thaumic-cast/commit/dc4437c72c97b3c9b4f22f0548582ce99e42cddf) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep one volume subscription on a room that joins a cast as it is being subscribed
+
+  A room is listened to for volume in one of two ways: by its own volume while it is in a cast, or by its group's volume otherwise. If a room joined a cast just as its group's volume subscription was being made, that subscription arrived after the cast had cleared it away, so the room was listened to both ways. A room leading a group was put right at the next check of the household, but a room following another kept both for the rest of the cast. The group's volume subscription is now dropped as soon as it arrives if the room has joined a cast in the meantime.
+
+- [#446](https://github.com/brew-lab/thaumic-cast/pull/446) [`f101f9b`](https://github.com/brew-lab/thaumic-cast/commit/f101f9bb009f4127d9493b71febf40d4ebbf5306) Thanks [@skezo](https://github.com/skezo)! - fix(core): let a room that lost power join the cast again when it is added
+
+  A room that lost power while it followed a cast could come back standing alone before the cast had let it go. Adding it back then failed with "Regrouped outside the cast", and it stayed out. Adding a room now ends whatever session it has left over and joins it to the cast. Resuming a cast still leaves alone a room someone moved to another group in the Sonos app.
+
+- [#462](https://github.com/brew-lab/thaumic-cast/pull/462) [`02a6173`](https://github.com/brew-lab/thaumic-cast/commit/02a617375ac9a096081d7ea64bff27f2d6881a98) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep a room that is playing when the speaker is late to say so
+
+  A new cast could end after about 5 seconds although the room was playing it, when the speaker's report that it had started came late. When the room leading a cast reports that it has stopped, the speaker is now asked whether it has, and the cast goes on if it is playing.
+
 ## 0.1.0
 
 ### Minor Changes
