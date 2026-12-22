@@ -591,6 +591,26 @@ impl FakeSonosSystem {
         set_transport(self, self.speaker_named(name), TransportState::Paused);
     }
 
+    /// Cuts the companion off from every speaker (see [`Self::unplug`]), as a
+    /// Wi-Fi drop on its side does, until each is plugged in again. The one in
+    /// room `name`, playing a cast's queue, plays out what it holds and closes
+    /// its fetch part way: it is left PAUSED on the next segment, which it
+    /// could not fetch.
+    pub fn cut_companion_off(&self, name: &str) {
+        for speaker in self.speakers() {
+            self.unplug(&speaker.name);
+        }
+        let speaker = self.speaker_named(name);
+        speaker.abort_fetch();
+        let mut state = speaker.state.lock();
+        let (next, media_url, duration_ms) = state.lan.next.take().expect("a next segment");
+        state.lan.previous_item_id = state.lan.item_id.replace(next);
+        state.lan.duration_ms = duration_ms;
+        state.lan.position_ms = 0;
+        state.current_uri = media_url;
+        state.transport = TransportState::Paused;
+    }
+
     /// The playback session on the group the speaker in room `name` leads.
     pub fn lan_session(&self, name: &str) -> Option<String> {
         let group = group_id(self.speaker_named(name));

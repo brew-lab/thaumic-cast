@@ -2,7 +2,8 @@
 //! household: the cast is handed on to another of its rooms, or ended when
 //! it has no other room, only when the leader cannot be reached and another
 //! speaker can; the lost leader is sent nothing more, and a hand-on whose
-//! cast has ended gives no room the stream.
+//! cast has ended gives no room the stream. A leader that starved because the
+//! companion was the one cut off plays again instead.
 //!
 //! These run on the real clock (see `failure_tests` for why) with the speaker
 //! monitor running, so a leader is noticed after its real poll cadence: a
@@ -15,10 +16,11 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::SpeakerRemovalReason;
+use crate::events::{SonosEvent, SpeakerRemovalReason};
 use crate::services::GroupRole;
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
+use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 use crate::stream::{AudioCodec, AudioFormat, LoggingStreamGuard};
 
@@ -312,6 +314,62 @@ async fn a_lost_speaker_does_not_keep_the_household_on_port_1443() {
         .await
         .expect("the groups, over UPnP");
     assert_eq!(sys.route(), Route::Upnp);
+}
+
+/// Longer than the hub waits for a reply (5 s), so the open sockets are given
+/// up during the outage.
+const OUTAGE: Duration = Duration::from_secs(7);
+
+/// Longest a starved leader takes to play again once the network is back: the
+/// wait before its socket is dialled again (up to 5 s), and a few looks at it.
+const PLAYS_AGAIN_WITHIN: Duration = Duration::from_secs(20);
+
+/// Proves: over port 1443 a cast whose companion loses its network for a
+/// while, starving the leader, plays again by itself once that is back: the
+/// segment is loaded once, into the session the cast had, and clients are
+/// never told that the room stopped.
+#[tokio::test]
+async fn a_cast_on_port_1443_rides_out_the_companions_network_loss() {
+    let (sys, stream) = cast_on(Route::Lan, &["Kitchen", "Office"], AudioCodec::Pcm).await;
+    let kitchen = sys.ip("Kitchen");
+    let session = sys.fake.lan_session("Kitchen");
+    let states = &sys.services.sonos_state.transport_states;
+    let playing = || states.get(&kitchen).map(|s| *s) == Some(TransportState::Playing);
+    eventually(NOTICED_WITHIN, "Kitchen playing", playing).await;
+    let shown = sys.events.sonos_events().len();
+    let before = sys.fake.lan_calls().len();
+
+    sys.fake.cut_companion_off("Kitchen");
+    tokio::time::sleep(OUTAGE).await;
+    for room in ["Kitchen", "Office"] {
+        sys.fake.plug_in(room).await;
+    }
+
+    let speaker = sys.fake.speaker_named("Kitchen");
+    eventually(PLAYS_AGAIN_WITHIN, "Kitchen playing again", || {
+        speaker.is_fetching() && playing()
+    })
+    .await;
+    // Long enough for a second load, or a late stop, to show.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(speaker.is_fetching());
+    let loads = sys.fake.lan_calls()[before..]
+        .iter()
+        .filter(|c| c.command == "loadCloudQueue")
+        .count();
+    assert_eq!(loads, 1);
+    assert_eq!(sys.fake.lan_session("Kitchen"), session);
+    assert!(sys.services.route.is_held());
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Kitchen"));
+    assert!(sys.events.playback_stopped().is_empty());
+    let told = sys.events.sonos_events().split_off(shown);
+    assert!(
+        !told.iter().any(
+            |e| matches!(e, SonosEvent::TransportState { speaker_ip, state, .. }
+            if *speaker_ip == kitchen && *state == TransportState::Stopped)
+        ),
+        "{told:?}"
+    );
 }
 
 /// How soon after its speaker is found lost a stream's connection to it is
