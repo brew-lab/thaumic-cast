@@ -19,15 +19,26 @@ use crate::events::SpeakerRemovalReason;
 use crate::services::GroupRole;
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
+use crate::sonos::Route;
 use crate::stream::{AudioCodec, AudioFormat, LoggingStreamGuard};
 
 use super::fake_sonos::Failure;
-use super::harness::{eventually, within, TestSystem};
+use super::harness::{both_routes, eventually, within, TestSystem};
 
 /// Longest a leader takes to be noticed, with room to spare: a poll at the
 /// monitor's cadence (2-3 s apart) that fails, and the probes; with no room
 /// left to take the cast on, the probes again 3 s later.
 const NOTICED_WITHIN: Duration = Duration::from_secs(10);
+
+/// Longest a lost leader takes to be noticed on `route`.
+fn noticed_within(route: Route) -> Duration {
+    match route {
+        // Its open socket goes silent instead of closing, so each poll of it
+        // first waits out the call timeout.
+        Route::Lan => Duration::from_secs(25),
+        _ => NOTICED_WITHIN,
+    }
+}
 
 /// How long a cast is watched to show nothing is done: several failed polls
 /// of its leader, each reported and checked.
@@ -40,8 +51,18 @@ const UNPOLLED_FOR: Duration = Duration::from_secs(6);
 /// A household of Kitchen and Office with the speaker monitor running, and
 /// a stream of `codec` fed with audio, so the speaker fetching it is polled.
 async fn monitored_stream(codec: AudioCodec) -> (TestSystem, String) {
+    monitored_household(Route::Upnp, &["Kitchen", "Office"], codec).await
+}
+
+/// [`monitored_stream`], in a household of `rooms` on `route`.
+async fn monitored_household(
+    route: Route,
+    rooms: &[&str],
+    codec: AudioCodec,
+) -> (TestSystem, String) {
     let sys = TestSystem::builder()
-        .speakers(["Kitchen", "Office"])
+        .speakers(rooms.iter().copied())
+        .route(route)
         .soap_timeout(Duration::from_secs(1))
         .codec(codec)
         .build()
@@ -69,15 +90,30 @@ async fn cast_to_kitchen_and_office() -> (TestSystem, String) {
 
 /// [`cast_to_kitchen_and_office`], of `codec`.
 async fn cast_of_kitchen_and_office(codec: AudioCodec) -> (TestSystem, String) {
-    let (sys, stream) = monitored_stream(codec).await;
-    let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+    cast_on(Route::Upnp, &["Kitchen", "Office"], codec).await
+}
+
+/// A cast of `codec` to every one of `rooms`, the whole household, on
+/// `route`, led by the first, with the speaker monitor polling it.
+async fn cast_on(route: Route, rooms: &[&str], codec: AudioCodec) -> (TestSystem, String) {
+    let (sys, stream) = monitored_household(route, rooms, codec).await;
+    let results = sys.start_rooms(&stream, rooms, None).await;
     assert!(results.iter().all(|r| r.success), "{results:?}");
-    assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
-    // The monitor is polling the leader.
-    let kitchen = sys.ip("Kitchen");
-    sys.fake
-        .wait_for_call(0, |call| call.is(&kitchen, "GetPositionInfo"))
+    let leader = sys.ip(rooms[0]);
+    assert_eq!(results[0].speaker_ip, leader);
+    if route == Route::Lan {
+        eventually(NOTICED_WITHIN, "a poll of the leader", || {
+            sys.fake
+                .lan_calls()
+                .iter()
+                .any(|call| call.speaker_ip == leader && call.command == "getPlaybackStatus")
+        })
         .await;
+    } else {
+        sys.fake
+            .wait_for_call(0, |call| call.is(&leader, "GetPositionInfo"))
+            .await;
+    }
     (sys, stream)
 }
 
@@ -100,6 +136,27 @@ fn stopped_for(sys: &TestSystem, name: &str) -> Vec<Option<SpeakerRemovalReason>
         .collect()
 }
 
+/// Longest a lost speaker back on the network and still playing takes to be
+/// stopped when its first answer is a refusal: two of its 5 s checks.
+const LEFT_WITHIN: Duration = Duration::from_secs(15);
+
+/// Unplugs Kitchen, leading Office in the cast of `stream`, and checks that
+/// Office takes the stream and clients hear only that Kitchen was lost.
+async fn unplugged_kitchen_hands_on_to_office(sys: &TestSystem, stream: &str) {
+    sys.fake.unplug("Kitchen");
+    eventually(noticed_within(sys.route()), "the hand-on", || {
+        leader(sys, stream).as_deref() == Some("Office")
+    })
+    .await;
+    assert_eq!(
+        stopped_for(sys, "Kitchen"),
+        [Some(SpeakerRemovalReason::SpeakerLost)]
+    );
+    assert!(stopped_for(sys, "Office").is_empty());
+    assert!(sys.fake.speaker_named("Office").is_fetching());
+    assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+}
+
 /// Proves: a cast whose leader is unplugged plays on in the room that
 /// followed it. Office takes the stream, clients hear Kitchen left with
 /// `speaker_lost`, and Kitchen is sent nothing: its subscriptions are only
@@ -113,19 +170,7 @@ async fn a_cast_whose_leader_is_unplugged_plays_on_in_the_other_room() {
     assert!(gena.is_subscribed(&kitchen, SonosService::AVTransport));
     let from = sys.fake.next_seq();
 
-    sys.fake.unplug("Kitchen");
-
-    eventually(NOTICED_WITHIN, "the hand-on", || {
-        leader(&sys, &stream).as_deref() == Some("Office")
-    })
-    .await;
-    assert_eq!(
-        stopped_for(&sys, "Kitchen"),
-        [Some(SpeakerRemovalReason::SpeakerLost)]
-    );
-    assert!(stopped_for(&sys, "Office").is_empty());
-    assert!(sys.fake.speaker_named("Office").is_fetching());
-    assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+    unplugged_kitchen_hands_on_to_office(&sys, &stream).await;
     let to_kitchen: Vec<_> = sys
         .fake
         .calls_since(from)
@@ -146,6 +191,100 @@ async fn a_cast_whose_leader_is_unplugged_plays_on_in_the_other_room() {
         .await;
     assert!(!sys.fake.speaker_named("Kitchen").is_fetching());
     assert_eq!(leader(&sys, &stream).as_deref(), Some("Office"));
+}
+
+/// Proves: over port 1443, where only the room itself can take it out of a
+/// group whose leader is gone, a lost leader's cast is handed on as over
+/// UPnP, whether it plays from a queue (PCM) or a stream URL (AAC). Kitchen,
+/// back and still playing, is paused and its session left, though it refuses
+/// the first question about what it plays.
+async fn a_lost_leader_is_handed_on_over_port_1443(codec: AudioCodec) {
+    let (sys, stream) = cast_on(Route::Lan, &["Kitchen", "Office"], codec).await;
+    let kitchen = sys.ip("Kitchen");
+
+    unplugged_kitchen_hands_on_to_office(&sys, &stream).await;
+
+    let before = sys.fake.lan_calls().len();
+    sys.fake.fail(
+        &kitchen,
+        "playback:1 getPlaybackStatus",
+        Failure::FaultOnce(500),
+    );
+    sys.fake.plug_in("Kitchen").await;
+    eventually(LEFT_WITHIN, "Kitchen's session left", || {
+        sys.fake.lan_calls()[before..]
+            .iter()
+            .any(|call| call.speaker_ip == kitchen && call.command == "leaveSession")
+    })
+    .await;
+    assert!(!sys.fake.speaker_named("Kitchen").is_fetching());
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Office"));
+}
+
+#[tokio::test]
+async fn a_lost_leaders_pcm_cast_is_handed_on_over_port_1443() {
+    a_lost_leader_is_handed_on_over_port_1443(AudioCodec::Pcm).await;
+}
+
+#[tokio::test]
+async fn a_lost_leaders_aac_cast_is_handed_on_over_port_1443() {
+    a_lost_leader_is_handed_on_over_port_1443(AudioCodec::Aac).await;
+}
+
+both_routes! {
+/// Proves: on either route, with two rooms left when the leader is lost, one
+/// takes the stream and the other follows it.
+async fn every_room_left_by_a_lost_leader_plays_on(route) {
+    let rooms = ["Kitchen", "Office", "Patio"];
+    let (sys, stream) = cast_on(route, &rooms, AudioCodec::Pcm).await;
+
+    sys.fake.unplug("Kitchen");
+    eventually(noticed_within(route), "both rooms playing on", || {
+        let led_by = leader(&sys, &stream);
+        let sessions = sys.sessions();
+        led_by.is_some_and(|name| {
+            name != "Kitchen"
+                && sessions.len() == 2
+                && ["Office", "Patio"]
+                    .iter()
+                    .all(|room| sys.fake.coordinator_name_of(room) == name)
+        })
+    })
+    .await;
+
+    let led_by = leader(&sys, &stream).expect("a leader");
+    assert!(sys.fake.speaker_named(&led_by).is_fetching());
+    assert!(stopped_for(&sys, "Office").is_empty());
+    assert!(stopped_for(&sys, "Patio").is_empty());
+}
+}
+
+/// Proves: a cast over port 1443 whose only speaker is lost stops keeping the
+/// household there: with UPnP back on, the next refresh returns to it though
+/// the speaker has not come back.
+#[tokio::test]
+async fn a_lost_speaker_does_not_keep_the_household_on_port_1443() {
+    let (sys, stream) =
+        monitored_household(Route::Lan, &["Office", "Kitchen"], AudioCodec::Pcm).await;
+    let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    assert!(sys.services.route.is_held());
+
+    sys.fake.unplug("Kitchen");
+    eventually(noticed_within(Route::Lan), "the end of the cast", || {
+        sys.coordinator().get_stream(&stream).is_none()
+    })
+    .await;
+
+    assert!(!sys.services.route.is_held());
+    sys.fake.set_upnp_enabled(true);
+    let office = sys.fake.speaker_named("Office");
+    sys.services
+        .sonos
+        .refresh_zone_groups(&office.ip_string(), &office.uuid)
+        .await
+        .expect("the groups, over UPnP");
+    assert_eq!(sys.route(), Route::Upnp);
 }
 
 /// How soon after its speaker is found lost a stream's connection to it is

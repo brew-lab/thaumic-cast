@@ -326,6 +326,10 @@ impl SonosPlayback for RoutedClient {
         routed!(self.stop(ip))
     }
 
+    fn forget(&self, ip: &str) {
+        self.lan.forget(ip);
+    }
+
     async fn switch_to_queue(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {
         // Off UPnP it follows a stop that already forgot the cast, and port
         // 1400 would only refuse it.

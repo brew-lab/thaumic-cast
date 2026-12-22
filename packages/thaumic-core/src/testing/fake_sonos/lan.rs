@@ -157,8 +157,12 @@ async fn serve(ctx: Ctx, socket: WebSocket) {
     }
     let (mut sink, mut stream) = socket.split();
     let (out, mut outgoing) = mpsc::unbounded_channel::<String>();
+    let speaker = Arc::clone(&ctx.speaker);
     let writer = tokio::spawn(async move {
         while let Some(text) = outgoing.recv().await {
+            if speaker.is_unplugged() {
+                continue;
+            }
             if sink.send(Message::Text(text.into())).await.is_err() {
                 break;
             }
@@ -175,6 +179,10 @@ async fn serve(ctx: Ctx, socket: WebSocket) {
         let Message::Text(text) = message else {
             continue;
         };
+        // Unplugged: the socket stays open, and nothing on it is answered.
+        if ctx.speaker.is_unplugged() {
+            continue;
+        }
         let Some(frame) = Frame::parse(text.as_str()) else {
             continue;
         };
@@ -270,7 +278,10 @@ async fn answer(
             });
             return;
         }
-        ("groups:1", "modifyGroupMembers") if target != group_id(speaker) || !leads(speaker) => {
+        ("groups:1", "modifyGroupMembers")
+            if target != group_id(speaker)
+                || !(leads(speaker) || lan_cast::only_leaves(speaker, &frame.body)) =>
+        {
             Err(not_here(&target))
         }
         ("groups:1", "modifyGroupMembers") => {

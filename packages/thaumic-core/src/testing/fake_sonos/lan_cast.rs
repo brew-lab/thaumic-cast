@@ -31,6 +31,7 @@
 //!   players, on the same model as the UPnP joins and leaves: an added room
 //!   plays what the group plays, a refused one ([`FakeSonosSystem::refuse_join`])
 //!   is answered as accepted and never changes, so only a read-back can tell.
+//!   A follower can take itself out, whether or not its coordinator answers.
 //!   A coordinator that leaves promotes the first room left, which takes the
 //!   group's session and stays PAUSED, and the old coordinator's subscribers
 //!   get `groupCoordinatorChanged` (`GROUP_STATUS_MOVED`) naming it. The
@@ -136,8 +137,14 @@ pub(super) async fn answer(
     Some(result)
 }
 
-/// Applies a `modifyGroupMembers` body on the group `speaker` leads, and
-/// returns the `groupInfo` of the group it then leads, or joined.
+/// Whether a `modifyGroupMembers` body only takes `speaker` itself out of its
+/// group: the one change measured to work when sent to a follower.
+pub(super) fn only_leaves(speaker: &FakeSpeaker, body: &Value) -> bool {
+    body["playerIdsToAdd"] == json!([]) && body["playerIdsToRemove"] == json!([speaker.uuid])
+}
+
+/// Applies a `modifyGroupMembers` body sent to `speaker`, and returns the
+/// `groupInfo` of the group it is then in.
 pub(super) fn modify_members(
     system: &FakeSonosSystem,
     speaker: &Arc<FakeSpeaker>,
@@ -173,7 +180,7 @@ pub(super) fn modify_members(
         let Some(member) = system.speakers.iter().find(|s| s.uuid == id) else {
             continue;
         };
-        if member.uuid == speaker.uuid {
+        if member.uuid == speaker.uuid && leads(speaker) {
             coordinator_leaves(system, speaker);
         } else {
             system.leave_group(member);

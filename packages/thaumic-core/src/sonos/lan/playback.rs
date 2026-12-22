@@ -51,10 +51,11 @@
 //!   and the session is left on the promoted room so nothing plays there out
 //!   of view.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -160,8 +161,8 @@ pub struct Cast {
     pub reported: Option<(TransportState, String)>,
     /// Where the group went, when a status was answered by another player.
     pub moved_to: Option<String>,
-    /// Keeps the household on port 1443.
-    _hold: LanHold,
+    /// Keeps the household on port 1443; none once its coordinator is lost.
+    hold: Option<LanHold>,
 }
 
 /// The state and track URI a status means for the services, given the
@@ -361,6 +362,9 @@ impl LanClient {
     /// Returns the cast it replaces, to put back if the load fails.
     fn record_cast(&self, ip: &str, cast: impl FnOnce(LanHold) -> Cast) -> Option<Cast> {
         let hold = self.route.hold();
+        if let Some(lost) = self.lost.lock().remove(ip) {
+            self.queues.remove(&lost.gen);
+        }
         let mut casts = self.casts.lock();
         let reported = casts.get(ip).and_then(|c| c.reported.clone());
         let mut cast = cast(hold);
@@ -424,7 +428,7 @@ impl LanClient {
             loaded_at: Instant::now(),
             status: None,
             reported: None,
-            _hold: hold,
+            hold: Some(hold),
         });
         if existing.is_none() {
             self.follow(ip, &session_id).await;
@@ -542,7 +546,7 @@ impl LanClient {
             loaded_at: Instant::now(),
             status: None,
             reported: None,
-            _hold: hold,
+            hold: Some(hold),
         });
         if existing.is_none() {
             self.follow(ip, &session_id).await;
@@ -581,9 +585,11 @@ impl LanClient {
 
     /// Ends the cast on `ip`, if there is one: the queue lists nothing from
     /// now on, then the group is paused and the session left. Refusals are
-    /// logged; the cast is forgotten either way.
+    /// logged; the cast is forgotten either way. One lost with its speaker
+    /// ([`SonosPlayback::forget`]) is ended the same way once that is back.
     pub(super) async fn end_cast(&self, ip: &str) {
-        let Some(cast) = self.casts.lock().remove(ip) else {
+        let live = self.casts.lock().remove(ip);
+        let Some(cast) = live.or_else(|| self.lost.lock().remove(ip)) else {
             return;
         };
         self.queues.end(&cast.gen);
@@ -675,12 +681,12 @@ impl LanClient {
             .map(|c| c.played.clone())
             .unwrap_or_default();
         let (state, mut track_uri) = read_status(&self.queues, &status, &played);
-        let stream_item = self
-            .casts
-            .lock()
-            .get(ip)
-            .filter(|c| c.stream.is_some())
-            .map(|c| c.item.media_url.clone());
+        let stream_url = |casts: &Mutex<HashMap<String, Cast>>| {
+            let casts = casts.lock();
+            let cast = casts.get(ip).filter(|c| c.stream.is_some())?;
+            Some(cast.item.media_url.clone())
+        };
+        let stream_item = stream_url(&self.casts).or_else(|| stream_url(&self.lost));
         if let Some(url) = stream_item {
             let named = status.item_id.as_deref().is_some_and(|id| !id.is_empty());
             if named {
@@ -953,6 +959,18 @@ impl SonosPlayback for LanClient {
     async fn stop(&self, ip: &str) -> SoapResult<()> {
         self.end_cast(ip).await;
         Ok(())
+    }
+
+    /// Its queue lists nothing from now on, and the cast no longer keeps the
+    /// household on port 1443.
+    fn forget(&self, ip: &str) {
+        let Some(mut cast) = self.casts.lock().remove(ip) else {
+            return;
+        };
+        self.queues.end(&cast.gen);
+        cast.hold = None;
+        log::info!("[Lan] {ip}: lost; cast of {} forgotten", cast.stream_id);
+        self.lost.lock().insert(ip.to_string(), cast);
     }
 
     async fn switch_to_queue(&self, _ip: &str, _coordinator_uuid: &str) -> SoapResult<()> {

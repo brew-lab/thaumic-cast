@@ -61,6 +61,10 @@ pub struct LanClient {
     pub(super) route: Arc<HouseholdRoute>,
     /// Live casts, by the IP of the coordinator they play on.
     pub(super) casts: Mutex<HashMap<String, Cast>>,
+    /// Casts whose coordinator was lost, by its IP, kept to stop it by if it
+    /// comes back still playing (`SonosPlayback::forget`). Not live: they
+    /// hold no route.
+    pub(super) lost: Mutex<HashMap<String, Cast>>,
     /// Sessions ended while the speaker refused to leave them (Authentication
     /// on), left again later.
     pub(super) unleft: Mutex<Vec<super::playback::Unleft>>,
@@ -91,6 +95,7 @@ impl LanClient {
             queues,
             route,
             casts: Mutex::new(HashMap::new()),
+            lost: Mutex::new(HashMap::new()),
             unleft: Mutex::new(Vec::new()),
         }
     }

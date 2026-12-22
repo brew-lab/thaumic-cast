@@ -1350,7 +1350,9 @@ impl FakeSonosSystem {
     /// Unplugs `name`: it stops listening, so a new connection to it is
     /// refused at once (a connect error, as a speaker switched off gives
     /// after the client's connect timeout), its idle connections are closed,
-    /// and a request on one still open is never answered. Nothing it was
+    /// and a request on one still open is never answered. Its port 1443
+    /// sockets stay open and go silent, as nothing closes them when the
+    /// power goes. Nothing it was
     /// sent is recorded. Its own stream fetch is left open but read no more,
     /// as an unplugged speaker's connection is never closed from its end.
     pub fn unplug(&self, name: &str) {
@@ -1366,7 +1368,7 @@ impl FakeSonosSystem {
     }
 
     /// Plugs `name` back in after [`Self::unplug`]: it listens and answers
-    /// again, with the state it had.
+    /// again, with the state it had. Its old port 1443 sockets are gone.
     pub async fn plug_in(self: &Arc<Self>, name: &str) {
         let speaker = self.speaker_named(name);
         let address = SocketAddr::from((speaker.ip, self.port));
@@ -1377,6 +1379,7 @@ impl FakeSonosSystem {
                 Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
             }
         };
+        self.drop_lan_sockets(name);
         *speaker.plug.lock() = CancellationToken::new();
         *speaker.deaf.lock() = CancellationToken::new();
         self.serve(speaker, listener);
