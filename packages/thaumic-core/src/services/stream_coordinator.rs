@@ -1471,11 +1471,23 @@ impl StreamCoordinator {
             by_room.push((room.uuid.clone(), result));
         }
 
-        // A room this cast already plays in that is no longer in its group
-        // was regrouped by someone else (a resume names every room of the
-        // cast): it is not pulled back, and its session ends.
-        let (gone, joining): (Vec<_>, Vec<_>) =
-            plan.join.iter().partition(|join| !starting(&join.room));
+        // A room this cast already plays in that is no longer in its group.
+        // A resume names every room of the cast, its leader too: such a room
+        // was regrouped by someone else, so it is not pulled back, and its
+        // session ends. A request that leaves the leader out adds rooms, and
+        // a room added is wanted in the cast whatever session it has left
+        // over (one that lost power and came back standing alone before the
+        // household's report of it settled, 2026-12-22): that session ends,
+        // and the room joins as any room added does, at its start level.
+        let (gone, joining): (Vec<_>, Vec<_>) = plan
+            .join
+            .iter()
+            .partition(|join| plan.coordinator_chosen && !starting(&join.room));
+        for join in joining.iter().filter(|join| !starting(&join.room)) {
+            self.sync_group
+                .end_leftover_session(stream_id, &join.room.ip)
+                .await;
+        }
         for join in gone {
             self.sync_group
                 .drop_regrouped_room(
