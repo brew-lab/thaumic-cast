@@ -455,18 +455,19 @@ impl SyncGroupManager {
         incomplete.ok_or(GroupsUnread::NoAnswer)
     }
 
-    /// Whether the household is controlled over port 1443, once a speaker has
-    /// refused because UPnP is off. If nothing has moved it off UPnP yet, the
-    /// topology refresh that does is asked for, and waited for up to
-    /// [`ROUTE_MOVE_WAIT`].
-    pub(crate) async fn moved_to_lan(&self) -> bool {
+    /// Whether the household can be controlled, once a speaker has refused
+    /// because UPnP is off. If nothing has moved it off UPnP yet, the topology
+    /// refresh that does is asked for, and waited for up to
+    /// [`ROUTE_MOVE_WAIT`]. One that is on UPnP even then was refused by that
+    /// speaker alone, so it is worth asking again.
+    pub(crate) async fn has_route_after_refusal(&self) -> bool {
         let mut route = self.arbiter.route().watch();
         if *route.borrow() == Route::Upnp {
             self.schedule_topology_refresh_in(Duration::ZERO);
         }
         let off_upnp = route.wait_for(|route| *route != Route::Upnp);
         let _ = tokio::time::timeout(ROUTE_MOVE_WAIT, off_upnp).await;
-        self.arbiter.route().is_lan()
+        self.arbiter.route().get() != Route::None
     }
 
     /// The household's grouping as the speaker at `ip` itself reports it
