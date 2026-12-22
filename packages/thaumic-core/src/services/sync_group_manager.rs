@@ -25,7 +25,7 @@ use crate::sonos::types::{
     HouseholdDevice, HouseholdGroup, TransportState, ZoneGroup, ZoneGroupSnapshot,
 };
 use crate::sonos::utils::build_sonos_stream_uri;
-use crate::sonos::SonosPlayback;
+use crate::sonos::{Route, SonosPlayback};
 use crate::state::SonosState;
 use crate::stream::{same_stream, AudioCodec, CleanupOrder, StreamRegistry, StreamState};
 use crate::utils::now_millis;
@@ -134,6 +134,10 @@ const OWN_MOVE_SETTLE: Duration = Duration::from_secs(5);
 
 /// How long one fresh read of the household's grouping may take.
 const FRESH_TOPOLOGY_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long a cast start refused because UPnP is off waits for the household
+/// to be found on port 1443: a quick refresh is given 3 s.
+const ROUTE_MOVE_WAIT: Duration = Duration::from_secs(5);
 
 /// How long each speaker asked for the grouping has before the next is asked
 /// too. One that is there answers in well under this; one that is switched off
@@ -440,6 +444,20 @@ impl SyncGroupManager {
             }
         }
         incomplete.ok_or(GroupsUnread::NoAnswer)
+    }
+
+    /// Whether the household is controlled over port 1443, once a speaker has
+    /// refused because UPnP is off. If nothing has moved it off UPnP yet, the
+    /// topology refresh that does is asked for, and waited for up to
+    /// [`ROUTE_MOVE_WAIT`].
+    pub(crate) async fn moved_to_lan(&self) -> bool {
+        let mut route = self.arbiter.route().watch();
+        if *route.borrow() == Route::Upnp {
+            self.schedule_topology_refresh_in(Duration::ZERO);
+        }
+        let off_upnp = route.wait_for(|route| *route != Route::Upnp);
+        let _ = tokio::time::timeout(ROUTE_MOVE_WAIT, off_upnp).await;
+        self.arbiter.route().is_lan()
     }
 
     /// The household's grouping as the speaker at `ip` itself reports it

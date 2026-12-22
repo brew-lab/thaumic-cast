@@ -1398,6 +1398,7 @@ impl StreamCoordinator {
         // Counted from when a restart is first seen, not from the first try
         // for the lock, so time spent behind another regroup is not lost.
         let mut restart_deadline = None;
+        let mut waited_for_route = false;
         let (_regroup, groups, cast) = loop {
             let regroup = self.sync_group.lock_regroup().await;
             // A Stop that held the lock ahead of this start has ended the stream.
@@ -1412,6 +1413,17 @@ impl StreamCoordinator {
             // others to join, so with no fresh grouping nothing moves.
             let (groups, answered) = match self.sync_group.read_groups_answered(room_ips).await {
                 Ok(read) => read,
+                Err(GroupsUnread::UpnpDisabled) if !waited_for_route => {
+                    // UPnP may have been switched off since the last refresh:
+                    // the start begins again once the household is found on
+                    // port 1443. As below, a Stop is not held up meanwhile.
+                    waited_for_route = true;
+                    drop(regroup);
+                    if self.sync_group.moved_to_lan().await && !abandoned() {
+                        continue;
+                    }
+                    return fail_all(SPEAKERS_UPNP_DISABLED);
+                }
                 Err(unread) => {
                     log::warn!(
                         "[Regroup] No speaker reported the grouping; not casting {stream_id}"
