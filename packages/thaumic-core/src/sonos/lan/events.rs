@@ -11,15 +11,13 @@
 //!   the next poll forward; it never sets the state itself.
 //! - **A session evicted** that we did not end is a takeover, and so is a
 //!   cast's group moved to another coordinator by the household.
-//! - **A socket that drops** under a live cast is reopened (the hub's
-//!   backoff paces it) and the session joined again; one that reopens is
-//!   given its subscriptions again.
+//! - **A socket that drops** under a live cast is reopened by its next polls
+//!   (the hub's backoff paces them), which join the session again; one that
+//!   reopens is given its subscriptions again.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::Mutex;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
@@ -34,9 +32,6 @@ use crate::utils::now_millis;
 
 /// How often a live cast's state is read.
 pub const POLL_EVERY: Duration = Duration::from_secs(2);
-
-/// How long to wait between attempts to join a cast again.
-const REJOIN_EVERY: Duration = Duration::from_secs(1);
 
 /// Where the pump hands each event.
 pub type EventSink = Arc<dyn Fn(SonosEvent) + Send + Sync>;
@@ -58,44 +53,6 @@ fn poll_now(lan: &Arc<LanClient>, sink: &EventSink, spawner: &TokioSpawner, ip: 
     });
 }
 
-/// Joins the cast on `ip` again until that works or the cast is over, once
-/// at a time per speaker.
-fn rejoin(
-    lan: &Arc<LanClient>,
-    sink: &EventSink,
-    spawner: &TokioSpawner,
-    rejoining: &Arc<Mutex<HashSet<String>>>,
-    cancel: &CancellationToken,
-    ip: String,
-) {
-    if !rejoining.lock().insert(ip.clone()) {
-        return;
-    }
-    let (lan, sink, rejoining, cancel) = (
-        Arc::clone(lan),
-        Arc::clone(sink),
-        Arc::clone(rejoining),
-        cancel.clone(),
-    );
-    spawner.spawn(async move {
-        while lan.has_cast(&ip) && !cancel.is_cancelled() {
-            match lan.rejoin(&ip).await {
-                Ok(event) => {
-                    if let Some(event) = event {
-                        sink(event);
-                    }
-                    break;
-                }
-                Err(e) => {
-                    log::debug!("[Lan] {ip}: joining the cast again: {e}");
-                    tokio::time::sleep(REJOIN_EVERY).await;
-                }
-            }
-        }
-        rejoining.lock().remove(&ip);
-    });
-}
-
 /// Runs the pump until `cancel`.
 pub fn start(
     lan: Arc<LanClient>,
@@ -106,7 +63,6 @@ pub fn start(
 ) {
     let mut events = lan.hub().subscribe();
     let tasks = spawner.clone();
-    let rejoining = Arc::new(Mutex::new(HashSet::new()));
     {
         let (lan, sink, cancel) = (Arc::clone(&lan), Arc::clone(&sink), cancel.clone());
         spawner.spawn(async move {
@@ -176,7 +132,7 @@ pub fn start(
                 Ok(LanEvent::Closed { ip }) => {
                     lan.socket_closed(&ip);
                     if lan.has_cast(&ip) {
-                        rejoin(&lan, &sink, &tasks, &rejoining, &cancel, ip);
+                        poll_now(&lan, &sink, &tasks, ip);
                     }
                 }
                 Ok(LanEvent::Reconnected { ip }) => {

@@ -65,6 +65,8 @@ pub mod code {
     pub const GROUP_MOVED: &str = "GROUP_STATUS_MOVED";
     /// The household has Authentication on: every command is refused.
     pub const NO_PERMISSION: &str = "ERROR_NO_PERMISSION";
+    /// The group or session named is not on this player: a session that ended.
+    pub const NO_SUCH_OBJECT: &str = "ERROR_INVALID_OBJECT_ID";
     /// Our playback session was ended by someone else, or by our own leave.
     pub const SESSION_EVICTED: &str = "ERROR_SESSION_EVICTED";
 }

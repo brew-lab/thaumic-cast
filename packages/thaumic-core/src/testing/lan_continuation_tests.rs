@@ -233,3 +233,28 @@ async fn on_port_1443_a_next_segment_that_cannot_play_reads_as_the_last_one_stop
     })
     .await;
 }
+
+/// Proves: on port 1443 a cast that stopped because it could not fetch its
+/// next segment, as in a Wi-Fi drop, is still ours when its socket is back:
+/// the speaker is on our item, so the session is joined again and the cast
+/// left for the restart path.
+#[tokio::test]
+async fn on_port_1443_a_cast_that_starved_while_its_socket_was_down_is_joined_again() {
+    within("rejoin a starved cast", async {
+        let (sys, kitchen, _, end) = cast_segments(StatusCode::SERVICE_UNAVAILABLE).await;
+        let speaker = sys.fake.speaker_named("Kitchen");
+        end[0].notify_one();
+        until(|| speaker.transport_state() == TransportState::Paused).await;
+
+        sys.fake.drop_lan_sockets("Kitchen");
+        until(|| {
+            sys.fake
+                .lan_calls()
+                .iter()
+                .any(|c| c.speaker_ip == kitchen && c.command == "joinSession")
+        })
+        .await;
+        assert!(sys.services.route.is_held());
+    })
+    .await;
+}

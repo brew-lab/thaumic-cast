@@ -264,8 +264,10 @@ impl LanClient {
         join_all(calls).await;
     }
 
-    /// Forgets the subscriptions held on `ip`'s socket, which closed.
+    /// Forgets the subscriptions held on `ip`'s socket, which closed, and
+    /// with it perhaps the news that a cast there was taken over.
     pub fn socket_closed(&self, ip: &str) {
+        self.doubt_session(ip);
         self.subscribed.lock().retain(|(at, _, _)| at != ip);
     }
 
