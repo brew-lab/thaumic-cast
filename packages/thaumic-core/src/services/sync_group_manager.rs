@@ -25,7 +25,7 @@ use crate::sonos::types::{TransportState, ZoneGroup};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::SonosPlayback;
 use crate::state::SonosState;
-use crate::stream::{same_stream, AudioCodec, CleanupOrder, StreamRegistry};
+use crate::stream::{same_stream, AudioCodec, CleanupOrder, StreamRegistry, StreamState};
 use crate::utils::now_millis;
 
 use super::playback_session_store::{
@@ -102,6 +102,13 @@ pub(crate) struct LeaderTold {
     /// answers this.
     pub since: Instant,
 }
+
+/// How long a room handed a cast by its old leader has to be playing it (see
+/// [`SyncGroupManager::hand_over`]): 0.5 s after the speaker answered, on
+/// Play:1s (2026-12-22).
+const HAND_OVER_WAIT: Duration = Duration::from_secs(2);
+/// How often it is asked meanwhile.
+const HAND_OVER_POLL: Duration = Duration::from_millis(100);
 
 /// How long a promoted room's transport stays held after it is told to
 /// play, if it does not report PLAYING or PAUSED first: as long as a member
@@ -2503,12 +2510,80 @@ impl SyncGroupManager {
     // Coordinator promotion
     // ─────────────────────────────────────────────────────────────────────────────
 
+    /// Has `coordinator`'s speaker leave its group and hand the cast to
+    /// `promoted_ip`, which plays on without a stop, and waits until that
+    /// room has requested `stream` and plays it. `false` if it did not work:
+    /// the caller then starts the stream afresh.
+    ///
+    /// Only for PCM, which a room taking over can ask for from the byte it
+    /// needs, and only while the coordinator plays: a hand-over does not
+    /// start a room.
+    async fn hand_over(
+        &self,
+        coordinator: &PlaybackSession,
+        stream: &StreamState,
+        promoted_ip: &str,
+        promoted_uuid: &str,
+    ) -> bool {
+        let ip = &coordinator.speaker_ip;
+        if coordinator.codec != AudioCodec::Pcm
+            || !matches!(
+                self.sonos.get_transport_info(ip).await,
+                Ok(TransportState::Playing)
+            )
+        {
+            return false;
+        }
+        let since = Instant::now();
+        if let Err(e) = self.sonos.hand_over_group(ip, promoted_uuid).await {
+            log::warn!("[GroupSync] {ip} did not hand its group to {promoted_ip}: {e}");
+            // One that did not answer in time may have done it.
+            if !e.unanswered() {
+                return false;
+            }
+        }
+        // It plays on from the audio it holds even if it cannot reach the
+        // stream, so its playing is not enough.
+        let requested = || {
+            promoted_ip
+                .parse()
+                .is_ok_and(|speaker| stream.may_have_been_requested(speaker, since))
+        };
+        let plays_on = async {
+            while !(requested() && self.plays(promoted_ip, &coordinator.stream_url).await) {
+                tokio::time::sleep(HAND_OVER_POLL).await;
+            }
+        };
+        if tokio::time::timeout(HAND_OVER_WAIT, plays_on).await.is_ok() {
+            return true;
+        }
+        log::warn!("[GroupSync] {promoted_ip} did not play on after {ip} left");
+        // It may lead the other rooms by now, and would hand them the stream
+        // as it leaves them.
+        if let Err(e) = self.sonos.stop(promoted_ip).await {
+            log::warn!("[GroupSync] Could not stop {promoted_ip}: {e}");
+        }
+        false
+    }
+
+    /// Whether the speaker at `ip` says it is playing the stream at
+    /// `stream_url`.
+    async fn plays(&self, ip: &str, stream_url: &str) -> bool {
+        let (state, position) = tokio::join!(
+            self.sonos.get_transport_info(ip),
+            self.sonos.get_position_info(ip),
+        );
+        matches!(state, Ok(TransportState::Playing))
+            && position.is_ok_and(|p| same_stream(&p.track_uri, stream_url))
+    }
+
     /// Promotes a slave to coordinator when the current coordinator is removed.
     ///
     /// Instead of tearing down the entire group, picks a slave to become the
-    /// new coordinator: it leaves the group and is given the stream, the
-    /// remaining slaves leave and rejoin it, and then the old coordinator is
-    /// put back where it was before the cast.
+    /// new coordinator, and has Sonos hand it the cast with no gap (see
+    /// [`Self::hand_over`]). Where that does not work, it leaves the group
+    /// and is given the stream, and the remaining slaves leave and rejoin
+    /// it. Then the old coordinator is put back where it was before the cast.
     ///
     /// With [`Promotion::Taken`] the old coordinator is going to another
     /// cast: it is not switched to its queue or put back, and no room that
@@ -2590,8 +2665,20 @@ impl SyncGroupManager {
             stream_id
         );
 
-        // 5. Stop old coordinator, unless it is known not to answer
-        if !*lost {
+        // 5. Have the old coordinator hand the cast over, which leaves no gap.
+        // One going to another cast, perhaps with rooms of this one, is
+        // stopped instead. Its STOPPED is held back until its session ends.
+        let since = Instant::now();
+        let _left = PromotionHold::new(&self.promotions, stream_id, coordinator_ip);
+        let handed_over = !*lost
+            && taken.is_none()
+            && seen.still_follows(&promoted_ip, coordinator_uuid.as_deref())
+            && self
+                .hand_over(&coord_session, &stream_state, &promoted_ip, &promoted_uuid)
+                .await;
+
+        // Otherwise stop it, unless it is known not to answer
+        if !*lost && !handed_over {
             if let Err(e) = self.sonos.stop(coordinator_ip).await {
                 log::warn!(
                     "[GroupSync] Failed to stop old coordinator {}: {}",
@@ -2643,42 +2730,51 @@ impl SyncGroupManager {
                 promoted_ip
             ));
         }
-        // Leaving its group and taking the stream puts the room through
-        // STOPPED, which a client would take for the room stopping if it
-        // heard it (2026-12-19): it stays held until it plays, its session
-        // ends, or for PROMOTION_GRACE, and at once if the promotion fails.
-        let hold = PromotionHold::new(&self.promotions, stream_id, &promoted_ip);
-        self.cast_ended(stream_id, promotion)?;
-
         self.forget_move(&promoted_ip);
-        if let Err(e) = self.sonos.leave_group(&promoted_ip).await {
-            log::warn!(
-                "[GroupSync] Failed to unjoin promoted slave {}: {}",
-                promoted_ip,
-                e
-            );
-            // Continue - may already be detached if coordinator stopped
-        }
-        self.cast_ended(stream_id, promotion)?;
+        if handed_over {
+            if let Err(ended) = self.cast_ended(stream_id, promotion) {
+                // It plays the stream already.
+                if let Err(e) = self.sonos.stop(&promoted_ip).await {
+                    log::warn!("[GroupSync] Could not stop {promoted_ip}: {e}");
+                }
+                return Err(ended);
+            }
+        } else {
+            // Leaving its group and taking the stream puts the room through
+            // STOPPED, which a client would take for the room stopping if it
+            // heard it (2026-12-19): it stays held until it plays, its session
+            // ends, or for PROMOTION_GRACE, and at once if the promotion fails.
+            let hold = PromotionHold::new(&self.promotions, stream_id, &promoted_ip);
+            self.cast_ended(stream_id, promotion)?;
+            if let Err(e) = self.sonos.leave_group(&promoted_ip).await {
+                log::warn!(
+                    "[GroupSync] Failed to unjoin promoted slave {}: {}",
+                    promoted_ip,
+                    e
+                );
+                // Continue - may already be detached if coordinator stopped
+            }
+            self.cast_ended(stream_id, promotion)?;
 
-        hold.told_to_play();
-        let since = Instant::now();
-        self.sonos
-            .play_uri(
-                &promoted_ip,
-                &stream_url,
-                codec,
-                &audio_format,
-                Some(&metadata),
-                &artwork_url,
-            )
-            .await
-            .map_err(|e| {
-                format!(
-                    "Failed to start stream on promoted slave {}: {}",
-                    promoted_ip, e
+            hold.told_to_play();
+            self.sonos
+                .play_uri(
+                    &promoted_ip,
+                    &stream_url,
+                    codec,
+                    &audio_format,
+                    Some(&metadata),
+                    &artwork_url,
                 )
-            })?;
+                .await
+                .map_err(|e| {
+                    format!(
+                        "Failed to start stream on promoted slave {}: {}",
+                        promoted_ip, e
+                    )
+                })?;
+            hold.promoted();
+        }
 
         // Update promoted slave's session to coordinator role
         self.sessions.insert(PlaybackSession {
@@ -2696,7 +2792,6 @@ impl SyncGroupManager {
         // `OwnMoves`).
         self.note_rejoin(&promoted_ip, &promoted_uuid);
         drop(promoted_start);
-        hold.promoted();
         self.note_leader_told(stream_id, &promoted_ip, since);
 
         log::info!(
@@ -2707,11 +2802,20 @@ impl SyncGroupManager {
         // 7. Re-point remaining slaves to new coordinator. Those the other
         // cast takes too stay with the old coordinator, which it takes with
         // them: they move once, with it.
-        let remaining_slaves: Vec<(PlaybackSessionKey, PlaybackSession)> = slave_sessions
+        let mut remaining_slaves: Vec<(PlaybackSessionKey, PlaybackSession)> = slave_sessions
             .into_iter()
             .filter(|(key, _)| key.speaker_ip != promoted_ip)
             .filter(|(key, _)| !taken.is_some_and(|rooms| rooms.contains(&key.speaker_ip)))
             .collect();
+        if handed_over {
+            // Sonos moved these with the cast; only the sessions follow.
+            for (key, _) in remaining_slaves.drain(..) {
+                if seen.still_follows(&key.speaker_ip, coordinator_uuid.as_deref()) {
+                    self.note_rejoin(&key.speaker_ip, &promoted_uuid);
+                }
+            }
+            self.repoint_followers(stream_id, coordinator_ip, &promoted_ip, &promoted_uuid);
+        }
 
         let repoint_futures: Vec<_> = remaining_slaves
             .iter()

@@ -466,6 +466,9 @@ mod tests {
         async fn leave_group(&self, ip: &str) -> SoapResult<()> {
             self.call("leave_group", ip).await
         }
+        async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<()> {
+            unimplemented!()
+        }
         async fn rejoin_group(&self, ip: &str, _: &str) -> SoapResult<()> {
             self.call("rejoin_group", ip).await
         }

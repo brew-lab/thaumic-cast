@@ -36,6 +36,8 @@
 //!   it, and a playing track is recorded as restarted from 0:00
 //!   ([`FakeSonosSystem::restarts`]), as hardware does. A promoted member
 //!   does not open a fetch of a stream its old coordinator was fetching.
+//! * `DelegateGroupCoordinationTo` (with `RejoinGroup` 0) does the same with
+//!   the member it names promoted, and that member does fetch the stream.
 //! * A household can start pre-grouped ([`FakeSonosSystem::group`]), with
 //!   music from another source playing ([`FakeSonosSystem::play_music`]),
 //!   with home-theatre satellites bonded to a primary
@@ -588,7 +590,24 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::AVTransport, "BecomeCoordinatorOfStandaloneGroup") => {
-                system.leave_group(self);
+                system.leave_group(self, None);
+                vec![]
+            }
+            (SonosService::AVTransport, "DelegateGroupCoordinationTo") => {
+                let to = arg("NewCoordinator");
+                if !system.followers_of(self).iter().any(|m| m.uuid == to) {
+                    return Err(402);
+                }
+                system.leave_group(self, Some(to));
+                let taking_over = system.speakers.iter().find(|s| s.uuid == to);
+                if let Some(member) = taking_over {
+                    let url = stream_fetch_url(&member.current_uri());
+                    if let Some(url) =
+                        url.filter(|_| member.transport_state() == TransportState::Playing)
+                    {
+                        Box::pin(member.start_fetch(system, url)).await;
+                    }
+                }
                 vec![]
             }
             (SonosService::AVTransport, "GetPositionInfo") => {
@@ -1168,14 +1187,14 @@ impl FakeSonosSystem {
     /// to its first member first. Push a topology NOTIFY or refresh for the
     /// services to see it.
     pub fn regroup_externally(&self, member: &str, coordinator: &str) {
-        self.leave_group(self.speaker_named(member));
+        self.leave_group(self.speaker_named(member), None);
         self.group(coordinator, &[member]);
     }
 
     /// Makes `name` standalone from outside, as someone in the Sonos app
     /// would, promoting a member if it coordinated others.
     pub fn make_standalone_externally(&self, name: &str) {
-        self.leave_group(self.speaker_named(name));
+        self.leave_group(self.speaker_named(name), None);
     }
 
     /// Has `GetZoneGroupState` go on answering with the grouping as it is now,
@@ -1235,7 +1254,7 @@ impl FakeSonosSystem {
     /// unplugged: it is no longer listed in any group. Its HTTP server keeps
     /// answering, so a test can still tell what it was sent.
     pub fn vanish(&self, name: &str) {
-        self.leave_group(self.speaker_named(name));
+        self.leave_group(self.speaker_named(name), None);
         self.vanished
             .lock()
             .insert(self.speaker_named(name).uuid.clone());
@@ -1333,11 +1352,13 @@ impl FakeSonosSystem {
     }
 
     /// `BecomeCoordinatorOfStandaloneGroup` on `speaker`: it stops and stands
-    /// alone. If it coordinated others, the first of them is promoted with
+    /// alone. If it coordinated others, `promote` (by UUID), or else the
+    /// first of them, is promoted with
     /// the group's URI and transport, the rest follow it, and a playing track
     /// is recorded as restarted.
-    fn leave_group(&self, speaker: &FakeSpeaker) {
-        let followers = self.followers_of(speaker);
+    fn leave_group(&self, speaker: &FakeSpeaker, promote: Option<&str>) {
+        let mut followers = self.followers_of(speaker);
+        followers.sort_by_key(|member| promote != Some(member.uuid.as_str()));
         speaker.abort_fetch();
         let (uri, transport) = {
             let mut state = speaker.state.lock();
