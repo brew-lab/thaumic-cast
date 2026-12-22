@@ -140,9 +140,9 @@ impl LanClient {
         })
     }
 
-    /// Learns the household id from the player at `ip`, which must be
-    /// `player_id`.
-    async fn detect(&self, ip: &str, player_id: &str) -> SoapResult<String> {
+    /// Asks the player at `ip`, which must be `player_id`, which household it
+    /// is in.
+    async fn ask_household(&self, ip: &str, player_id: &str) -> SoapResult<String> {
         let expect = SpeakerIdentity {
             player_id: player_id.to_string(),
             household_id: None,
@@ -162,9 +162,33 @@ impl LanClient {
                 ),
             ));
         }
-        self.hub.know(ip, player_id);
-        *self.household_id.write() = Some(info.household_id.clone());
         Ok(info.household_id)
+    }
+
+    /// Follows the player at `ip` into another household, as after a reset:
+    /// its certificate no longer names the one kept, so it cannot be reached
+    /// until this one is. Returns whether it is in another one. Not while a
+    /// cast holds the route: its commands need the household kept, and the
+    /// player asked may be of another household on the same network.
+    pub async fn follow_household(&self, ip: &str, player_id: &str) -> bool {
+        let Some(kept) = self.household_id() else {
+            return false;
+        };
+        if self.route.is_held() {
+            return false;
+        }
+        match self.ask_household(ip, player_id).await {
+            Ok(now) if now != kept => {
+                log::info!("[Lan] {ip} is in another household now; following it");
+                *self.household_id.write() = Some(now);
+                *self.groups.write() = Groups::default();
+                self.subscribed.lock().clear();
+                // The failure that led here must not hold the next open back.
+                self.hub.forget(ip).await;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Reads the groups through `ip` and keeps them, making each listed
@@ -194,12 +218,14 @@ impl LanClient {
     /// radio, reboot or satellite detail that comparing refreshes needs.
     pub async fn zone_groups(&self, ip: &str, player_id: &str) -> SoapResult<ZoneGroupSnapshot> {
         let household_id = match self.household_id() {
-            Some(id) => {
-                self.hub.know(ip, player_id);
+            Some(id) => id,
+            None => {
+                let id = self.ask_household(ip, player_id).await?;
+                *self.household_id.write() = Some(id.clone());
                 id
             }
-            None => self.detect(ip, player_id).await?,
         };
+        self.hub.know(ip, player_id);
         let groups = self.read_groups(ip, &household_id).await?;
         Ok(ZoneGroupSnapshot {
             groups: zone_groups(&groups),

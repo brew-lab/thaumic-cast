@@ -234,18 +234,22 @@ impl LanConnector for FakeConnector {
 
 /// Plain TCP and HTTP to speakers that serve the Control API on `port` of
 /// their own address, as the fake household in `testing::fake_sonos` does
-/// (on its UPnP port). It checks no identity: it records what was expected.
+/// (on its UPnP port). It records the identity each connection expected, and
+/// checks only the household, as the certificate check does.
 pub(crate) struct PlainConnector {
     port: u16,
     http: reqwest::Client,
+    /// The household the speakers are in now.
+    household_id: Arc<Mutex<String>>,
     /// The identity each connection or info request expected, in order.
     pub expected: Mutex<Vec<(String, SpeakerIdentity)>>,
 }
 
 impl PlainConnector {
-    pub fn new(port: u16) -> Self {
+    pub fn new(port: u16, household_id: Arc<Mutex<String>>) -> Self {
         Self {
             port,
+            household_id,
             http: reqwest::Client::builder()
                 .no_proxy()
                 .timeout(Duration::from_secs(5))
@@ -260,6 +264,13 @@ impl PlainConnector {
 impl LanConnector for PlainConnector {
     async fn connect(&self, ip: &str, expect: &SpeakerIdentity) -> io::Result<Box<dyn LanIo>> {
         self.expected.lock().push((ip.to_string(), expect.clone()));
+        if expect
+            .household_id
+            .as_ref()
+            .is_some_and(|id| *id != *self.household_id.lock())
+        {
+            return Err(io::Error::other("the speaker is in another household"));
+        }
         Ok(Box::new(TcpStream::connect((ip, self.port)).await?))
     }
 

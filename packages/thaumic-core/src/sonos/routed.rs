@@ -207,13 +207,18 @@ impl RoutedClient {
     /// answering on a route that works (asleep, rebooting, a missing reply)
     /// leaves it as it is, so a live cast keeps its hold; the next refresh
     /// asks again. Each failure reads as UPnP switched off, the fix for all.
+    /// One that cannot be reached is asked whether its household changed.
     ///
     /// The levels are subscribed to once the route is moved, as the event
     /// pump drops the first ones pushed before that, and in a task of its
     /// own, so a listed speaker that does not answer holds nothing up.
     async fn refresh_over_lan(&self, ip: &str, uuid: &str) -> SoapResult<ZoneGroupSnapshot> {
         let established = self.route.is_lan() && self.lan.household_id().is_some();
-        match self.lan.zone_groups(ip, uuid).await {
+        let mut read = self.lan.zone_groups(ip, uuid).await;
+        if matches!(&read, Err(e) if e.unreachable()) && self.lan.follow_household(ip, uuid).await {
+            read = self.lan.zone_groups(ip, uuid).await;
+        }
+        match read {
             Ok(snapshot) => {
                 self.move_to(Route::Lan, "");
                 let lan = Arc::clone(&self.lan);
