@@ -5,6 +5,7 @@
 use crate::events::StreamEvent;
 use crate::services::GroupRole;
 use crate::sonos::types::TransportState;
+use crate::sonos::Route;
 use crate::stream::AudioCodec;
 
 use super::fake_sonos::{Call, Failure};
@@ -20,11 +21,21 @@ async fn remove_kitchen(
     codec: AudioCodec,
     before: impl FnOnce(&TestSystem),
 ) -> (TestSystem, Vec<Call>) {
+    remove_kitchen_on(Route::Upnp, codec, before).await
+}
+
+/// [`remove_kitchen`] with the household controlled over `route`.
+async fn remove_kitchen_on(
+    route: Route,
+    codec: AudioCodec,
+    before: impl FnOnce(&TestSystem),
+) -> (TestSystem, Vec<Call>) {
     let sys = TestSystem::builder()
         // The Den keeps the household from having no groups when the cast's own
         // is reported without a leader.
         .speakers(ROOMS.into_iter().chain(["Den"]))
         .codec(codec)
+        .route(route)
         .build()
         .await;
     let stream = sys.new_stream();
@@ -103,6 +114,18 @@ async fn a_refused_hand_over_starts_the_stream_afresh() {
         })
         .await;
         assert!(told(&calls, HAND_OVER) && told(&calls, "Play"), "{calls:?}");
+    })
+    .await;
+}
+
+/// Proves: over port 1443, which has no such hand-over, the stream is started
+/// afresh in the next room.
+#[tokio::test]
+async fn over_port_1443_the_stream_is_started_afresh() {
+    within("removed leader over port 1443", async {
+        let (sys, calls) = remove_kitchen_on(Route::Lan, AudioCodec::Pcm, |_| {}).await;
+        assert!(!told(&calls, HAND_OVER), "{calls:?}");
+        assert!(sys.services.route.is_held());
     })
     .await;
 }

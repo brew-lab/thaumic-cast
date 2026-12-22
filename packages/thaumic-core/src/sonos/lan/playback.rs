@@ -1204,6 +1204,15 @@ impl SonosPlayback for LanClient {
         self.leave(ip).await
     }
 
+    async fn hand_over_group(&self, ip: &str, _new_coordinator_uuid: &str) -> SoapResult<()> {
+        // A coordinator that leaves has its session moved, paused, to a member
+        // Sonos picks: the caller starts the stream afresh instead.
+        Err(transport_error(
+            code::UNSUPPORTED,
+            format!("{ip} cannot hand its group over"),
+        ))
+    }
+
     async fn rejoin_group(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {
         // A room joining plays what its group plays with no command of its
         // own, so putting one back is the same as a join.
