@@ -1945,6 +1945,7 @@ impl SyncGroupManager {
         }
         let found_lost = std::time::Instant::now();
         self.arbiter.forget(speaker_ip);
+        self.sonos.forget(speaker_ip);
         if let (Some(stream), Ok(ip)) = (
             self.stream_registry.get_stream(stream_id),
             speaker_ip.parse(),
@@ -2080,8 +2081,8 @@ impl SyncGroupManager {
     /// no cast it is asked whether it is back, [`COME_BACK_CHECK`] after
     /// each time it did not answer (each takes up to
     /// [`crate::protocol_constants::SPEAKER_CONNECT_TIMEOUT_SECS`] to fail,
-    /// so about every 9 s), and once it answers it is stopped if it is
-    /// playing this stream. Under its start lock, so a start of this stream
+    /// so about every 9 s), and once it says what it plays it is stopped if
+    /// that is this stream. Under its start lock, so a start of this stream
     /// on it meanwhile is not undone.
     fn stop_if_it_comes_back(&self, stream_id: &str, speaker_ip: &str, stream_url: String) {
         let sonos = Arc::clone(&self.sonos);
@@ -2105,11 +2106,12 @@ impl SyncGroupManager {
                 if !free() {
                     return;
                 }
-                let playing = sonos
-                    .get_position_info(&ip)
-                    .await
-                    .is_ok_and(|position| same_stream(&position.track_uri, &stream_url));
-                if playing {
+                // A read that fails says nothing: port 1443 may still be
+                // refusing or waiting out its reconnect backoff.
+                let Ok(position) = sonos.get_position_info(&ip).await else {
+                    continue;
+                };
+                if same_stream(&position.track_uri, &stream_url) {
                     log::info!(
                         "[GroupSync] Lost speaker {ip} came back playing {stream_id}; stopping it"
                     );

@@ -1,9 +1,11 @@
 //! Rooms joining and leaving groups over port 1443.
 //!
-//! `groups:1 modifyGroupMembers`, sent to the group's coordinator, adds or
-//! removes players. Its reply can come before the change, or seconds after
-//! it (2.55 s when a coordinator left its group), so a change counts only
-//! once a fresh `getGroups` shows it. As on port 1400 a joining room plays
+//! `groups:1 modifyGroupMembers` adds players to a group, sent to its
+//! coordinator, or takes the room it is sent to out of its own group, which
+//! works with the coordinator unplugged (2.2 s, measured on firmware 86.10).
+//! Its reply can come before the change, or seconds after it (2.55 s when a
+//! coordinator left its group), so a change counts only once a fresh
+//! `getGroups` shows it. As on port 1400 a joining room plays
 //! what its new group plays with no command of its own, and a coordinator
 //! that leaves hands its group, session and all, to the first room left in
 //! it (measured on firmware 86.10).
@@ -13,11 +15,14 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::client::LanClient;
-use super::protocol::{code, transport_error, Groups};
+use super::protocol::{code, transport_error, Command, Groups, Target};
 use crate::error::SoapResult;
 
 /// The groups namespace.
 const GROUPS: &str = "groups:1";
+
+/// The command that adds and removes a group's players.
+const MODIFY: &str = "modifyGroupMembers";
 
 /// How long a change may take to show in the groups.
 pub const CONFIRM_WITHIN: Duration = Duration::from_secs(5);
@@ -29,27 +34,12 @@ impl LanClient {
         self.read_groups(ip, &household_id).await
     }
 
-    /// Asks the coordinator at `coordinator_ip` to add and remove players
-    /// from its group, then waits until the groups read through
-    /// `coordinator_ip` show `done`.
-    async fn modify_members(
-        &self,
-        coordinator_ip: &str,
-        add: Vec<String>,
-        remove: Vec<String>,
-        done: impl Fn(&Groups) -> bool,
-    ) -> SoapResult<()> {
+    /// Waits until the groups read through `ip` show `done`.
+    async fn confirm(&self, ip: &str, done: impl Fn(&Groups) -> bool) -> SoapResult<()> {
         let household_id = self.household()?;
-        self.on_group(
-            coordinator_ip,
-            GROUPS,
-            "modifyGroupMembers",
-            json!({ "playerIdsToAdd": add, "playerIdsToRemove": remove }),
-        )
-        .await?;
         let groups = self
             .hub()
-            .wait_for_groups(coordinator_ip, &household_id, CONFIRM_WITHIN, done)
+            .wait_for_groups(ip, &household_id, CONFIRM_WITHIN, done)
             .await?;
         self.keep_groups(&groups);
         Ok(())
@@ -84,12 +74,21 @@ impl LanClient {
                 )
             })?
             .to_string();
-        self.modify_members(&coordinator_ip, vec![player.clone()], Vec::new(), joined)
-            .await
+        self.on_group(
+            &coordinator_ip,
+            GROUPS,
+            MODIFY,
+            json!({ "playerIdsToAdd": [&player], "playerIdsToRemove": [] }),
+        )
+        .await?;
+        self.confirm(&coordinator_ip, joined).await
     }
 
     /// Takes the room at `ip` out of its group, so it stands alone. A
     /// coordinator hands its group to the first room left in it.
+    ///
+    /// The room is asked itself, never its coordinator, so it can leave one
+    /// that no longer answers.
     pub(super) async fn leave(&self, ip: &str) -> SoapResult<()> {
         let groups = self.fresh_groups(ip).await?;
         let player = self.player(ip)?;
@@ -102,20 +101,13 @@ impl LanClient {
         if group.player_ids.len() <= 1 {
             return Ok(());
         }
-        let coordinator_ip = groups
-            .ip_of(&group.coordinator_id)
-            .ok_or_else(|| {
-                transport_error(
-                    code::BAD_REPLY,
-                    format!("no address for {}", group.coordinator_id),
-                )
-            })?
-            .to_string();
+        let leave = Command::new(GROUPS, MODIFY, Target::Group(group.id.clone()))
+            .with_body(json!({ "playerIdsToAdd": [], "playerIdsToRemove": [&player] }));
+        self.hub().call(ip, &self.household()?, &leave).await?;
         let alone = |g: &Groups| {
             g.group_of(&player)
                 .is_some_and(|group| group.player_ids == [player.clone()])
         };
-        self.modify_members(&coordinator_ip, Vec::new(), vec![player.clone()], alone)
-            .await
+        self.confirm(ip, alone).await
     }
 }

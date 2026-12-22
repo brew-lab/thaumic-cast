@@ -96,6 +96,13 @@ pub trait SonosPlayback: Send + Sync {
     /// * `ip` - IP address of the Sonos speaker (coordinator for grouped speakers)
     async fn stop(&self, ip: &str) -> SoapResult<()>;
 
+    /// Forgets what is kept here about a cast on a speaker that no longer
+    /// answers, without sending it anything. Nothing is kept by default.
+    ///
+    /// # Arguments
+    /// * `ip` - IP address of the lost speaker
+    fn forget(&self, _ip: &str) {}
+
     /// Switches a speaker's source to its queue.
     ///
     /// Used after stopping a stream to clean up the transport URI so the user
