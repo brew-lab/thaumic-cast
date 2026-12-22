@@ -809,7 +809,7 @@ async fn an_unanswered_load_with_no_request_says_why() {
 /// anything to load is not said to be blocked.
 #[tokio::test]
 async fn a_speaker_never_told_to_load_is_not_said_to_be_blocked() {
-    let error = start_with_no_answer_to("playbackSession:1 createSession").await;
+    let error = start_with_no_answer_to(CREATE_SESSION).await;
     assert_ne!(error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
 }
 
@@ -1013,6 +1013,74 @@ async fn a_load_into_a_session_that_is_gone_finds_the_takeover() {
         until_taken_over(&sys, &kitchen).await;
         assert_eq!(disturbing(&sys, &kitchen), [""; 0]);
         until(|| !sys.services.route.is_held()).await;
+    })
+    .await;
+}
+
+const CREATE_SESSION: &str = "playbackSession:1 createSession";
+
+/// Leaves the session creation on Kitchen that is on its way with no answer,
+/// its socket dropped as a half-open one is given up, and has the next one
+/// answered.
+async fn drop_the_session_creation(sys: &TestSystem) {
+    let kitchen = sys.ip("Kitchen");
+    until(|| {
+        lan_commands(sys, &kitchen)
+            .iter()
+            .any(|(_, c)| c == "createSession")
+    })
+    .await;
+    sys.fake
+        .fail(&kitchen, CREATE_SESSION, Failure::Delay(Duration::ZERO));
+    sys.fake.drop_lan_sockets("Kitchen");
+}
+
+/// Proves: on port 1443 a start whose session creation goes unanswered, as
+/// on a socket that died unnoticed, creates it on a new socket and plays.
+#[tokio::test]
+async fn a_start_survives_a_socket_that_died_unnoticed() {
+    within("start on a dead socket", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        sys.fake.fail(&kitchen, CREATE_SESSION, Failure::Hang);
+
+        let (results, ()) = tokio::join!(
+            sys.start(&stream, &["Kitchen"], false),
+            drop_the_session_creation(&sys)
+        );
+        assert!(results[0].success, "{results:?}");
+        assert!(sys.fake.lan_session("Kitchen").is_some());
+        assert!(sys.services.route.is_held());
+        // Still so once the drop has been looked into.
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+        assert!(sys.services.route.is_held());
+        assert_eq!(queue_loads(&sys, &kitchen), 1);
+        assert!(sys.events.playback_stopped().is_empty());
+    })
+    .await;
+}
+
+/// Proves: a cast moved to port 1443 survives such a socket too, instead of
+/// being ended as one that cannot move.
+#[tokio::test]
+async fn a_move_to_port_1443_survives_a_socket_that_died_unnoticed() {
+    within("move on a dead socket", async {
+        let sys = pcm_system(Route::Upnp, &["Kitchen"]).await;
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        sys.fake
+            .fail(&sys.ip("Kitchen"), CREATE_SESSION, Failure::Hang);
+
+        sys.fake.set_upnp_enabled(false);
+        tokio::join!(sys.refresh_topology(), drop_the_session_creation(&sys));
+        sys.events
+            .wait_for_stream(
+                |e| matches!(e, StreamEvent::CastMoved { stream_id, .. } if *stream_id == stream),
+            )
+            .await;
+        assert!(sys.events.playback_stopped().is_empty());
+        assert!(sys.services.route.is_held());
     })
     .await;
 }
