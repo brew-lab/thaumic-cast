@@ -463,10 +463,10 @@ mod tests {
         assert_eq!(again.received.lock().len(), 1);
     }
 
-    /// Proves: a speaker back on the network is dialled within 5 s, so a
-    /// cast on it that starved is played again promptly.
+    /// Proves: no wait before a speaker is dialled again is longer than 5 s,
+    /// so a cast that starved while the network was down is not left long.
     #[test]
-    fn a_speaker_that_failed_to_open_is_dialled_again_within_5_s() {
+    fn no_wait_before_dialling_again_is_over_5_s() {
         assert!(RECONNECT_BACKOFF
             .iter()
             .all(|wait| *wait <= Duration::from_secs(5)));

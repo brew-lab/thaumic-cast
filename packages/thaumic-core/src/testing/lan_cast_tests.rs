@@ -1017,12 +1017,74 @@ async fn a_load_into_a_session_that_is_gone_finds_the_takeover() {
     .await;
 }
 
+/// Loads a cast of `codec` into its session again, where the speaker acts on
+/// the load but its reply is lost with the socket, and checks that the item
+/// it plays then is known as ours.
+async fn a_load_whose_reply_is_lost_keeps_the_cast(codec: AudioCodec, load: &str) {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen"])
+        .codec(codec)
+        .route(Route::Lan)
+        .build()
+        .await;
+    let kitchen = sys.ip("Kitchen");
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    until_recorded(&sys, &kitchen, TransportState::Playing).await;
+    let sent = |command: &str| {
+        lan_commands(&sys, &kitchen)
+            .iter()
+            .filter(|(_, c)| c == command)
+            .count()
+    };
+
+    sys.fake.fail(
+        &kitchen,
+        &format!("playbackSession:1 {load}"),
+        Failure::Delay(Duration::from_millis(300)),
+    );
+    let url = match codec {
+        AudioCodec::Pcm => format!("{}/1", sys.stream_url(&stream)),
+        _ => sys.stream_url(&stream),
+    };
+    let format = AudioFormat::default();
+    let (lost, ()) = tokio::join!(
+        sys.services
+            .sonos
+            .play_uri(&kitchen, &url, codec, &format, None, ""),
+        async {
+            until(|| sent(load) == 2).await;
+            sys.fake.drop_lan_sockets("Kitchen");
+        }
+    );
+    assert!(lost.is_err());
+    // Looked into before the speaker acts and after it, and joined again.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    sys.fake.drop_lan_sockets("Kitchen");
+    let joined = sent("joinSession");
+    until(|| sent("joinSession") > joined).await;
+    assert!(sys.services.route.is_held());
+    assert!(sys.events.playback_stopped().is_empty());
+}
+
+/// Proves: on port 1443 a cast is not taken for taken over when the speaker
+/// plays what it was given last and its answer never came.
+#[tokio::test]
+async fn a_load_whose_reply_is_lost_is_not_a_takeover() {
+    within("lost replies", async {
+        tokio::join!(
+            a_load_whose_reply_is_lost_keeps_the_cast(AudioCodec::Aac, "loadStreamUrl"),
+            a_load_whose_reply_is_lost_keeps_the_cast(AudioCodec::Pcm, "loadCloudQueue"),
+        );
+    })
+    .await;
+}
+
 const CREATE_SESSION: &str = "playbackSession:1 createSession";
 
 /// Leaves the session creation on Kitchen that is on its way with no answer,
-/// its socket dropped as a half-open one is given up, and has the next one
-/// answered.
-async fn drop_the_session_creation(sys: &TestSystem) {
+/// and has the next one answered.
+async fn lose_the_session_creation(sys: &TestSystem) {
     let kitchen = sys.ip("Kitchen");
     until(|| {
         lan_commands(sys, &kitchen)
@@ -1032,7 +1094,6 @@ async fn drop_the_session_creation(sys: &TestSystem) {
     .await;
     sys.fake
         .fail(&kitchen, CREATE_SESSION, Failure::Delay(Duration::ZERO));
-    sys.fake.drop_lan_sockets("Kitchen");
 }
 
 /// Proves: on port 1443 a start whose session creation goes unanswered, as
@@ -1047,7 +1108,7 @@ async fn a_start_survives_a_socket_that_died_unnoticed() {
 
         let (results, ()) = tokio::join!(
             sys.start(&stream, &["Kitchen"], false),
-            drop_the_session_creation(&sys)
+            lose_the_session_creation(&sys)
         );
         assert!(results[0].success, "{results:?}");
         assert!(sys.fake.lan_session("Kitchen").is_some());
@@ -1073,7 +1134,10 @@ async fn a_move_to_port_1443_survives_a_socket_that_died_unnoticed() {
             .fail(&sys.ip("Kitchen"), CREATE_SESSION, Failure::Hang);
 
         sys.fake.set_upnp_enabled(false);
-        tokio::join!(sys.refresh_topology(), drop_the_session_creation(&sys));
+        tokio::join!(sys.refresh_topology(), async {
+            lose_the_session_creation(&sys).await;
+            sys.fake.drop_lan_sockets("Kitchen");
+        });
         sys.events
             .wait_for_stream(
                 |e| matches!(e, StreamEvent::CastMoved { stream_id, .. } if *stream_id == stream),
