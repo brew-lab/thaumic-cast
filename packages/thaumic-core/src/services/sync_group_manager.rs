@@ -907,7 +907,9 @@ impl SyncGroupManager {
     /// STOPPED since a join of ours last moved it (see
     /// [`Self::stopped_since_moved`]), leaves the cast: its own report may
     /// name no track, and a session left behind would keep the room from
-    /// being added again.
+    /// being added again. On port 1443 no report is waited for: nothing there
+    /// reports a room that follows another, and a room handed the stream ends
+    /// the cast, so one still elsewhere was taken out.
     ///
     /// The grouping is read again, under the regroup lock, some time after
     /// the two were: for a moment after the companion takes a room out of a
@@ -937,7 +939,8 @@ impl SyncGroupManager {
                 let seen_before = departed
                     .iter()
                     .any(|d| d.stream_id == room.stream_id && d.speaker_ip == *ip);
-                if seen_before && self.stopped_since_moved(ip) && !self.sessions.is_releasing(ip) {
+                let taken_out = self.arbiter.route().is_lan() || self.stopped_since_moved(ip);
+                if seen_before && taken_out && !self.sessions.is_releasing(ip) {
                     self.drop_regrouped_room(
                         &room.stream_id,
                         ip,

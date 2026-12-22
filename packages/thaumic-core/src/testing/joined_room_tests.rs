@@ -9,16 +9,23 @@ use crate::events::StreamEvent;
 use crate::services::GroupRole;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
+use crate::sonos::Route;
 
-use super::harness::{within, TestSystem};
+use super::harness::{both_routes, within, TestSystem};
 
 /// Longer than a room is watched before it counts as added.
 const PAST_CONFIRM: Duration = Duration::from_millis(1600);
 
 /// A household of Kitchen, Office and Den, with a cast in Kitchen.
 async fn cast_in_kitchen() -> (TestSystem, String) {
+    cast_in_kitchen_on(Route::Upnp).await
+}
+
+/// [`cast_in_kitchen`], in a household on `route`.
+async fn cast_in_kitchen_on(route: Route) -> (TestSystem, String) {
     let sys = TestSystem::builder()
         .speakers(["Kitchen", "Office", "Den"])
+        .route(route)
         .build()
         .await;
     let stream = sys.new_stream();
@@ -354,12 +361,13 @@ async fn a_room_just_joined_that_reports_stopped_stays() {
     .await;
 }
 
-/// Proves: a room the cast joined that is then taken out in the Sonos app,
-/// and reports STOPPED, still leaves the cast.
-#[tokio::test]
-async fn a_joined_room_taken_out_in_the_sonos_app_leaves_the_cast() {
+both_routes! {
+/// Proves: a room the cast joined that is then taken out in the Sonos app
+/// leaves the cast, on UPnP once it reports STOPPED, and is back in it when
+/// added again.
+async fn a_joined_room_taken_out_in_the_sonos_app_leaves_the_cast(route) {
     within("joined room taken out", async {
-        let (sys, stream) = cast_in_kitchen().await;
+        let (sys, stream) = cast_in_kitchen_on(route).await;
         let office = sys.ip("Office");
         let results = sys.start_rooms(&stream, &["Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
@@ -367,12 +375,20 @@ async fn a_joined_room_taken_out_in_the_sonos_app_leaves_the_cast() {
 
         sys.fake.make_standalone_externally("Office");
         sys.refresh_topology().await;
-        sys.fake
-            .notify_av_transport(&office, TransportState::Stopped, "")
-            .await;
+        if route == Route::Upnp {
+            sys.fake
+                .notify_av_transport(&office, TransportState::Stopped, "")
+                .await;
+        }
         tokio::time::sleep(PAST_CONFIRM).await;
         assert!(sys.session(&stream, "Office").is_none());
         assert!(sys.session(&stream, "Kitchen").is_some());
+
+        sys.fake.regroup_externally("Office", "Kitchen");
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_some());
     })
     .await;
+}
 }
