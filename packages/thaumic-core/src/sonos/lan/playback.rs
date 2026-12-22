@@ -116,8 +116,8 @@ pub struct Unleft {
     pub tried: Instant,
 }
 
-/// A resume this soon after a load is the speaker still starting it, and
-/// loading again would only restart it.
+/// A resume this soon after a load, with no pause since, is the speaker still
+/// starting it, and loading again would only restart it.
 const RELOAD_GUARD: Duration = Duration::from_secs(5);
 
 /// How long after a stream is set a Play still means it. The services send
@@ -154,6 +154,16 @@ pub struct PlaybackStatus {
     pub previous_item_id: Option<String>,
 }
 
+/// A load the speaker answered.
+#[derive(Debug, Clone, Copy)]
+pub struct Loaded {
+    /// When it answered.
+    at: Instant,
+    /// Whether it was seen playing since. A pause seen before that may be the
+    /// one the load ended, still being reported.
+    played: bool,
+}
+
 /// One live cast, on the coordinator it plays on.
 pub struct Cast {
     /// The stream it plays.
@@ -170,8 +180,8 @@ pub struct Cast {
     pub played: HashSet<u32>,
     /// The queue's base URL.
     pub queue_url: String,
-    /// When it was last loaded.
-    pub loaded_at: Instant,
+    /// Its last load; none while one is on its way.
+    pub loaded: Option<Loaded>,
     /// The last status read, and when.
     pub status: Option<(Instant, TransportState, PositionInfo)>,
     /// The state and track last reported as an event.
@@ -180,6 +190,24 @@ pub struct Cast {
     pub moved_to: Option<String>,
     /// Keeps the household on port 1443; none once its coordinator is lost.
     hold: Option<LanHold>,
+}
+
+impl Cast {
+    /// Whether this is the cast of queue `gen` in session `session_id`.
+    fn is(&self, session_id: &str, gen: &str) -> bool {
+        self.session_id == session_id && self.gen == gen
+    }
+
+    /// Whether it was loaded less than `within` ago, or is being loaded.
+    fn loading(&self, within: Duration) -> bool {
+        self.loaded.map_or(true, |load| load.at.elapsed() < within)
+    }
+
+    /// Whether it was last seen paused, having played since its load.
+    fn paused(&self) -> bool {
+        self.loaded.is_some_and(|load| load.played)
+            && matches!(self.status, Some((_, TransportState::Paused, _)))
+    }
 }
 
 /// The state and track URI a status means for the services, given the
@@ -314,27 +342,43 @@ impl LanClient {
         }
     }
 
-    /// Loads what the cast on `ip` plays into its session again: its queue
-    /// at its current item, or its stream URL.
-    async fn reload(&self, ip: &str) -> SoapResult<()> {
-        let Some((session_id, queue_url, item, gen, stream)) = self.casts.lock().get(ip).map(|c| {
+    /// Plays the cast on `ip` again, the way to resume on this route: loads its
+    /// queue at its current item, or its stream URL, into its session. One
+    /// being loaded, or loaded less than [`RELOAD_GUARD`] ago and not paused
+    /// since, is left.
+    async fn resume(&self, ip: &str) -> SoapResult<()> {
+        let (session_id, queue_url, item, gen, stream, before) = {
+            let mut casts = self.casts.lock();
+            let Some(c) = casts.get_mut(ip) else {
+                return Err(transport_error(
+                    code::UNSUPPORTED,
+                    format!("no cast on {ip} to resume"),
+                ));
+            };
+            if c.loading(RELOAD_GUARD) && !c.paused() {
+                return Ok(());
+            }
             (
                 c.session_id.clone(),
                 c.queue_url.clone(),
                 c.item.clone(),
                 c.gen.clone(),
                 c.stream.clone(),
+                c.loaded.take(),
             )
-        }) else {
-            return Err(transport_error(
-                code::UNSUPPORTED,
-                format!("no cast on {ip} to load"),
-            ));
         };
-        match stream {
+        let result = match stream {
             Some((url, title)) => self.load_stream(ip, &session_id, &url, &title).await,
             None => self.load(ip, &session_id, &queue_url, &item, &gen).await,
+        };
+        if result.is_ok() {
+            self.record_load(ip, &session_id, &gen);
+        } else if let Some(cast) = self.casts.lock().get_mut(ip) {
+            if cast.is(&session_id, &gen) {
+                cast.loaded = before;
+            }
         }
+        result
     }
 
     /// Sends the load `command` to session `session_id`.
@@ -412,18 +456,38 @@ impl LanClient {
         casts.insert(ip.to_string(), cast)
     }
 
-    /// Undoes [`Self::record_cast`] after a failed load: the cast it
-    /// replaced plays on, so its record comes back; a new session is left.
-    async fn unrecord_cast(&self, ip: &str, session_id: &str, previous: Option<Cast>) {
-        match previous {
-            Some(previous) => {
-                self.casts.lock().insert(ip.to_string(), previous);
+    /// Undoes [`Self::record_cast`] after a failed load of queue `gen`: the
+    /// cast it replaced plays on, so its record comes back; a new session is
+    /// left. If the cast ended meanwhile (it was taken over or stopped), the
+    /// one it replaced, in the same session, ended with it.
+    async fn unrecord_cast(&self, ip: &str, session_id: &str, gen: &str, previous: Option<Cast>) {
+        {
+            let mut casts = self.casts.lock();
+            if !casts.get(ip).is_some_and(|c| c.is(session_id, gen)) {
+                if let Some(previous) = previous {
+                    self.queues.remove(&previous.gen);
+                }
+                return;
             }
-            None => {
-                self.casts.lock().remove(ip);
-                let _ = self
-                    .on_session(ip, session_id, "leaveSession", json!({}))
-                    .await;
+            if let Some(previous) = previous {
+                casts.insert(ip.to_string(), previous);
+                return;
+            }
+            casts.remove(ip);
+        }
+        let _ = self
+            .on_session(ip, session_id, "leaveSession", json!({}))
+            .await;
+    }
+
+    /// Records that the speaker at `ip` answered the load of queue `gen`.
+    fn record_load(&self, ip: &str, session_id: &str, gen: &str) {
+        if let Some(cast) = self.casts.lock().get_mut(ip) {
+            if cast.is(session_id, gen) {
+                cast.loaded = Some(Loaded {
+                    at: Instant::now(),
+                    played: false,
+                });
             }
         }
     }
@@ -465,7 +529,7 @@ impl LanClient {
             played: HashSet::new(),
             moved_to: None,
             queue_url: String::new(),
-            loaded_at: Instant::now(),
+            loaded: None,
             status: None,
             reported: None,
             hold: Some(hold),
@@ -475,9 +539,10 @@ impl LanClient {
         }
         if let Err(e) = self.load_stream(ip, &session_id, uri, &title).await {
             log::warn!("[Lan] {ip}: loadStreamUrl of {stream_id}: {e}");
-            self.unrecord_cast(ip, &session_id, previous).await;
+            self.unrecord_cast(ip, &session_id, "", previous).await;
             return Err(e);
         }
+        self.record_load(ip, &session_id, "");
         if let Some(old) = existing.filter(|gen| !gen.is_empty()) {
             self.queues.remove(&old);
         }
@@ -576,7 +641,7 @@ impl LanClient {
             played: HashSet::new(),
             moved_to: None,
             queue_url: queue_url.clone(),
-            loaded_at: Instant::now(),
+            loaded: None,
             status: None,
             reported: None,
             hold: Some(hold),
@@ -586,33 +651,15 @@ impl LanClient {
         }
         if let Err(e) = self.load(ip, &session_id, &queue_url, &item, &gen).await {
             log::warn!("[Lan] {ip}: loadCloudQueue of {stream_id} segment {segment}: {e}");
-            self.unrecord_cast(ip, &session_id, previous).await;
+            self.unrecord_cast(ip, &session_id, &gen, previous).await;
             self.queues.remove(&gen);
             return Err(e);
         }
+        self.record_load(ip, &session_id, &gen);
         if let Some(old) = existing.filter(|old| !old.is_empty()) {
             self.queues.remove(&old);
         }
         log::info!("[Lan] {ip}: casting {stream_id} segment {segment} (session {session_id})");
-        Ok(())
-    }
-
-    /// Plays the cast on `ip` again by loading its current item: the way to
-    /// resume on this route.
-    async fn resume(&self, ip: &str) -> SoapResult<()> {
-        let Some(loaded_at) = self.casts.lock().get(ip).map(|c| c.loaded_at) else {
-            return Err(transport_error(
-                code::UNSUPPORTED,
-                format!("no cast on {ip} to resume"),
-            ));
-        };
-        if loaded_at.elapsed() < RELOAD_GUARD {
-            return Ok(());
-        }
-        self.reload(ip).await?;
-        if let Some(cast) = self.casts.lock().get_mut(ip) {
-            cast.loaded_at = Instant::now();
-        }
         Ok(())
     }
 
@@ -730,6 +777,11 @@ impl LanClient {
         };
         if let Some(cast) = self.casts.lock().get_mut(ip) {
             cast.status = Some((Instant::now(), state, position.clone()));
+            if state == TransportState::Playing {
+                if let Some(load) = &mut cast.loaded {
+                    load.played = true;
+                }
+            }
             let playing = status
                 .item_id
                 .as_deref()
@@ -795,7 +847,7 @@ impl LanClient {
         if cast.reported.as_ref() == Some(&now) {
             return None;
         }
-        if state == TransportState::Stopped && cast.loaded_at.elapsed() < START_GRACE {
+        if state == TransportState::Stopped && cast.loading(START_GRACE) {
             return None;
         }
         cast.reported = Some(now);
@@ -1286,7 +1338,7 @@ mod tests {
         assert!(lan.poll(OFFICE).await.is_none());
 
         if let Some(cast) = lan.casts.lock().get_mut(OFFICE) {
-            cast.loaded_at = Instant::now() - START_GRACE;
+            cast.loaded.as_mut().expect("a load answered").at -= START_GRACE;
             cast.status = None;
         }
         match lan.poll(OFFICE).await {
