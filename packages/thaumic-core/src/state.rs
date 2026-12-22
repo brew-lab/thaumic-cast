@@ -467,6 +467,15 @@ impl SonosState {
             self.known_uuids.insert(ip, uuid);
         }
     }
+
+    /// [`Self::remember_uuids`] from [`Self::groups`], after a read that comes
+    /// without a household (port 1443).
+    pub fn remember_group_uuids(&self) {
+        for member in self.groups.read().iter().flat_map(|g| &g.members) {
+            self.known_uuids
+                .insert(member.ip.clone(), member.uuid.clone());
+        }
+    }
 }
 
 /// Converts a DashMap to a JSON object map.

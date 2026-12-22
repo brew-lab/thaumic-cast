@@ -137,6 +137,26 @@ async fn back_on_upnp_the_speakers_are_subscribed_to_afresh() {
     .await;
 }
 
+/// Proves: a room read over port 1443 alone keeps its UUID known when a later
+/// read leaves it out, as one read over UPnP does.
+#[tokio::test]
+async fn on_port_1443_a_room_left_out_of_the_groups_stays_known() {
+    within("uuid kept", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        sys.refresh_topology().await;
+        let (state, office) = (&sys.services.sonos_state, sys.ip("Office"));
+        let uuid = state.get_member_uuid_by_ip(&office);
+        assert!(uuid.is_some());
+        state.groups.write().retain(|g| g.coordinator_ip != office);
+        assert_eq!(state.get_member_uuid_by_ip(&office), uuid);
+    })
+    .await;
+}
+
 /// Proves: while a cast is live on port 1443 the household stays there when
 /// UPnP comes back on, without even asking port 1400; once nothing is live
 /// it moves back to UPnP and its coordinators are subscribed.

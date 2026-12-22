@@ -1155,6 +1155,8 @@ impl TopologyMonitor {
     /// again.
     fn observe_household(&self, household: HouseholdTopology, after_event: bool) {
         if household.groups.is_empty() {
+            // Over port 1443 only the groups are read.
+            self.sonos_state.remember_group_uuids();
             return;
         }
         self.sonos_state.remember_uuids(&household);
