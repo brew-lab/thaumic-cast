@@ -230,8 +230,8 @@ jobs:
           draft: true
           files: thaumic-server-v${{ needs.create-release.outputs.version }}-${{ matrix.name }}.tar.gz*
 
-  # The Android app: a release APK for arm64 phones, signed with the release key from the
-  # repository's secrets, under the app's own version (apps/android/package.json), which
+  # The Android app, signed with the release key from the repository's secrets: an APK for
+  # arm64 phones and an app bundle for Google Play. Its version (apps/android/package.json)
   # moves separately from the release's.
   build-android:
     name: Build Android
@@ -257,13 +257,13 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
           echo "THAUMIC_ANDROID_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
-      - name: Build the release APK
+      - name: Build the release APK and app bundle
         working-directory: apps/android
         env:
           THAUMIC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.THAUMIC_ANDROID_KEYSTORE_PASSWORD }}
           THAUMIC_ANDROID_KEY_ALIAS: ${{ secrets.THAUMIC_ANDROID_KEY_ALIAS }}
           THAUMIC_ANDROID_KEY_PASSWORD: ${{ secrets.THAUMIC_ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --max-workers=4 assembleRelease
+        run: ./gradlew --max-workers=4 assembleRelease bundleRelease
 
       # An unsigned or wrongly signed APK fails here, never on someone's phone.
       - name: Check the signature and package the APK
@@ -276,6 +276,12 @@ jobs:
           cp "$APK" "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
 
+      # jarsigner exits 0 on an unsigned bundle, so check its output.
+      - name: Check the app bundle's signature
+        run: |
+          jarsigner -verify apps/android/app/build/outputs/bundle/release/app-release.aab | grep '^jar verified' \
+            || { echo "::error::The app bundle is not signed"; exit 1; }
+
       - name: Upload the APK to the release
         uses: softprops/action-gh-release@v2
         with:
@@ -283,6 +289,14 @@ jobs:
           # Without this, softprops publishes the draft it uploads to.
           draft: true
           files: thaumic-cast-android-v*.apk*
+
+      # For Google Play only: a phone cannot install a bundle, so it stays off the release.
+      - name: Keep the app bundle with the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-app-bundle
+          path: apps/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 90
 
   publish-release:
     name: Publish Release
