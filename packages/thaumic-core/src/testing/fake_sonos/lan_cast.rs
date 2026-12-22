@@ -85,7 +85,7 @@ pub(super) async fn answer(
         (PLAYBACK, "subscribe") => {
             let _ = out.send(reply(frame, command, Ok(json!({}))));
             let _ = out.send(status_event(speaker));
-            subscribe(system, PLAYBACK, target, out);
+            subscribe(system, speaker, PLAYBACK, target, out);
             return None;
         }
         (PLAYBACK, "pause") => {
@@ -115,7 +115,7 @@ pub(super) async fn answer(
         }
         (SESSION, "subscribe") => {
             let _ = out.send(reply(frame, command, Ok(json!({}))));
-            subscribe(system, SESSION, target, out);
+            subscribe(system, speaker, SESSION, target, out);
             return None;
         }
         (SESSION, "loadCloudQueue") => load(system, speaker, &frame.body).await,
@@ -253,11 +253,13 @@ impl FakeSonosSystem {
 
 fn subscribe(
     system: &FakeSonosSystem,
+    speaker: &FakeSpeaker,
     namespace: &str,
     target: &str,
     out: &mpsc::UnboundedSender<String>,
 ) {
     system.lan.subscribers.lock().push(Subscriber {
+        speaker_ip: speaker.ip.to_string(),
         namespace: namespace.to_string(),
         target: target.to_string(),
         out: out.clone(),

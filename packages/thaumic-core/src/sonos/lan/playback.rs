@@ -84,7 +84,7 @@ use crate::utils::now_millis;
 pub const APP_ID: &str = "com.thaumic.cast";
 
 /// The namespaces a cast uses.
-const PLAYBACK: &str = "playback:1";
+pub(super) const PLAYBACK: &str = "playback:1";
 const SESSION: &str = "playbackSession:1";
 
 /// How a status names an item that is not ours.
@@ -438,8 +438,10 @@ impl LanClient {
     /// Follows the group's playback and the session's errors on `ip`'s
     /// socket. A failure is logged: the poll still sees the state.
     async fn follow(&self, ip: &str, session_id: &str) {
-        if let Err(e) = self.on_group(ip, PLAYBACK, "subscribe", json!({})).await {
-            log::warn!("[Lan] {ip}: playback subscribe: {e}");
+        match self.on_group(ip, PLAYBACK, "subscribe", json!({})).await {
+            // Dropped again once the cast is over (`ensure_subscriptions`).
+            Ok(_) => self.playback_followed(ip),
+            Err(e) => log::warn!("[Lan] {ip}: playback subscribe: {e}"),
         }
         if let Err(e) = self
             .on_session(ip, session_id, "subscribe", json!({}))

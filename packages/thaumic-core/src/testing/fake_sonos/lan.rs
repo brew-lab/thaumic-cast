@@ -81,6 +81,8 @@ pub(crate) struct LanCall {
 
 /// A socket subscribed to one namespace for one player, group or session.
 pub(super) struct Subscriber {
+    /// The speaker whose socket it is.
+    pub speaker_ip: String,
     pub namespace: String,
     pub target: String,
     pub out: mpsc::UnboundedSender<String>,
@@ -276,12 +278,19 @@ async fn answer(
 
     let target = target.unwrap_or_default();
     let result = match (frame.namespace(), command.as_str()) {
+        (namespace, "unsubscribe") => {
+            system.lan.subscribers.lock().retain(|s| {
+                s.namespace != namespace || s.target != target || !s.out.same_channel(&out)
+            });
+            Ok(json!({}))
+        }
         ("groups:1", "getGroups") => Ok(groups_seen_by(system, speaker)),
         ("groups:1", "subscribe") => {
             let _ = out.send(reply(frame, &command, Ok(json!({}))));
             // The groups as they are come at once.
             let _ = out.send(groups_event(groups_seen_by(system, speaker)));
             system.lan.subscribers.lock().push(Subscriber {
+                speaker_ip: speaker.ip.to_string(),
                 namespace: "groups:1".into(),
                 target: String::new(),
                 out,
@@ -325,6 +334,7 @@ async fn answer(
             };
             let _ = out.send(event(frame.namespace(), &target, first));
             system.lan.subscribers.lock().push(Subscriber {
+                speaker_ip: speaker.ip.to_string(),
                 namespace: frame.namespace().to_string(),
                 target,
                 out,
@@ -489,6 +499,22 @@ impl FakeSonosSystem {
             }
             s.out.send(text.clone()).is_ok()
         });
+    }
+
+    /// The speakers a socket is still open to on port 1443.
+    pub fn lan_sockets(&self) -> Vec<String> {
+        let sockets = self.lan.sockets.lock();
+        sockets.iter().map(|(ip, _)| ip.clone()).collect()
+    }
+
+    /// The speakers holding a live subscription to `namespace`, each once
+    /// per subscription.
+    pub fn lan_subscribed(&self, namespace: &str) -> Vec<String> {
+        let subscribers = self.lan.subscribers.lock();
+        let live = subscribers.iter().filter(|s| !s.out.is_closed());
+        live.filter(|s| s.namespace == namespace)
+            .map(|s| s.speaker_ip.clone())
+            .collect()
     }
 
     /// Has `name` alone go on reporting the groups as they are now over port

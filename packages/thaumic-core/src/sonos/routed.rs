@@ -188,6 +188,11 @@ impl RoutedClient {
     /// Moves the route to `to`, saying so when it changes.
     fn move_to(&self, to: Route, why: &str) {
         let from = self.route.set(to);
+        // Also when it has not moved: a cast that has ended since may have
+        // kept the sockets, or a late command have opened one.
+        if to != Route::Lan && !self.route.is_held() {
+            self.lan.let_go();
+        }
         if from == to {
             return;
         }
