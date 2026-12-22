@@ -66,9 +66,8 @@ async fn with_upnp_off_the_household_is_found_on_port_1443() {
             .iter()
             .all(|c| c.household_id.as_deref() == Some(FAKE_HOUSEHOLD_ID)));
         // Reads, and the volume subscriptions they keep: nothing that plays.
-        assert!(calls
-            .iter()
-            .all(|c| c.command == "getGroups" || c.command == "subscribe"));
+        let harmless = ["getGroups", "subscribe", "getPlaybackStatus"];
+        assert!(calls.iter().all(|c| harmless.contains(&c.command.as_str())));
         assert_eq!(subscribes(&sys), 0, "{}", sys.fake.format_log());
     })
     .await;

@@ -1167,3 +1167,59 @@ async fn a_paused_cast_does_not_play_as_upnp_goes_off() {
         .await;
     }
 }
+
+/// Refreshes the topology, and waits until the room at `ip` is recorded as
+/// `state`.
+async fn until_read(sys: &TestSystem, ip: &str, state: TransportState) {
+    sys.refresh_topology().await;
+    until_recorded(sys, ip, state).await;
+}
+
+/// Proves: on port 1443 a room whose cast ended reads as stopped after the
+/// next refresh, not as still playing, whether the cast was stopped or its
+/// coordinator was taken out of the group in the Sonos app.
+#[tokio::test]
+async fn on_port_1443_a_room_whose_cast_ended_reads_as_stopped() {
+    for stopped in [true, false] {
+        within("free after a cast", async {
+            let sys = pcm_system(Route::Lan, &["Kitchen", "Patio"]).await;
+            let kitchen = sys.ip("Kitchen");
+            let stream = sys.new_stream();
+            let results = sys.start_rooms(&stream, &["Kitchen", "Patio"], None).await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            until_recorded(&sys, &kitchen, TransportState::Playing).await;
+
+            if stopped {
+                sys.coordinator().remove_stream_async(&stream).await;
+            } else {
+                sys.fake.coordinator_leaves_in_app("Kitchen");
+                until(|| !sys.services.route.is_held()).await;
+            }
+            until_read(&sys, &kitchen, TransportState::Stopped).await;
+        })
+        .await;
+    }
+}
+
+/// Proves: on port 1443 what a room plays without a cast of ours is read at
+/// each refresh: another app's music after a takeover, and its end.
+#[tokio::test]
+async fn on_port_1443_another_app_s_music_is_read_at_each_refresh() {
+    within("another app's music", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        until_read(&sys, &kitchen, TransportState::Stopped).await;
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+
+        sys.fake.take_over_on_lan("Kitchen");
+        until_taken_over(&sys, &kitchen).await;
+        until_read(&sys, &kitchen, TransportState::Stopped).await;
+        sys.fake.play_music("Kitchen", "x-sonos-spotify:song");
+        until_read(&sys, &kitchen, TransportState::Playing).await;
+        sys.fake.make_standalone_externally("Kitchen");
+        until_read(&sys, &kitchen, TransportState::Stopped).await;
+    })
+    .await;
+}
