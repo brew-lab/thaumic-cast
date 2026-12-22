@@ -79,6 +79,8 @@ interface ActiveCastSession {
    * stopped from the Sonos side keeps its session there. A reconnect does not add them back.
    */
   leftSpeakerIps: string[];
+  /** When each speaker joined the cast, by IP. */
+  joinedAt: Record<string, number>;
   /** Encoder configuration used */
   encoderConfig: EncoderConfig;
   /** Timestamp when cast started */
@@ -161,6 +163,7 @@ const storage = persistenceManager.register<[number, ActiveCastSession][]>(
         if (!Array.isArray(session.roomIds)) session.roomIds = [];
         if (!session.roomTargets) session.roomTargets = {};
         if (!Array.isArray(session.leftSpeakerIps)) session.leftSpeakerIps = [];
+        if (!session.joinedAt) session.joinedAt = {};
         return [tabId, session] as [number, ActiveCastSession];
       });
 
@@ -204,6 +207,7 @@ export function registerSession(
   rooms: SessionRooms = { ids: [], targets: {} },
 ): void {
   const wasEmpty = sessions.size === 0;
+  const startedAt = Date.now();
 
   // Own copies: removeSpeakerFromSession splices these in place, so sharing
   // the caller's arrays would let a later removal reach into whatever else
@@ -216,8 +220,9 @@ export function registerSession(
     roomIds: [...rooms.ids],
     roomTargets: { ...rooms.targets },
     leftSpeakerIps: [],
+    joinedAt: Object.fromEntries(speakerIps.map((ip) => [ip, startedAt])),
     encoderConfig,
-    startedAt: Date.now(),
+    startedAt,
     syncSpeakers,
     captureMode,
     videoSync,
@@ -370,6 +375,7 @@ export function addToSession(
     if (session.speakerIps.includes(ip)) return;
     session.speakerIps.push(ip);
     session.speakerNames.push(speakerNames[index] ?? ip);
+    session.joinedAt[ip] = Date.now();
   });
   session.leftSpeakerIps = session.leftSpeakerIps.filter((ip) => !speakerIps.includes(ip));
   for (const id of rooms.ids) {
@@ -409,6 +415,7 @@ export function removeSpeakerFromSession(
   // Remove the speaker, its name and the rooms it played for
   session.speakerIps.splice(index, 1);
   session.speakerNames.splice(index, 1);
+  delete session.joinedAt[speakerIp];
   session.roomIds = session.roomIds.filter((id) => session.roomTargets[id] !== speakerIp);
   for (const [id, target] of Object.entries(session.roomTargets)) {
     if (target === speakerIp) delete session.roomTargets[id];

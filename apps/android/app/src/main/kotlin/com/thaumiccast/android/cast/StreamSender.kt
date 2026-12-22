@@ -1,5 +1,6 @@
 package com.thaumiccast.android.cast
 
+import android.os.SystemClock
 import android.util.Log
 import com.thaumiccast.android.core.CoreAddress
 import com.thaumiccast.android.core.HEARTBEAT
@@ -95,8 +96,8 @@ internal class StreamSender(
     private var calls = 0
     private val volumes = VolumeQueue()
     private val resyncs = mutableMapOf<VolumeCommand, ScheduledFuture<*>>()
-    private val transports = TransportWaits { task ->
-        runCatching { heartbeat.schedule(task, TRANSPORT_SETTLE_MS, TimeUnit.MILLISECONDS) }
+    private val transports = TransportWaits(SystemClock::elapsedRealtime) { delayMs, task ->
+        runCatching { heartbeat.schedule(task, delayMs, TimeUnit.MILLISECONDS) }
             .getOrNull()
             ?.let { future -> { future.cancel(false) } } // Refused only once stopped.
     }
@@ -300,8 +301,7 @@ internal class StreamSender(
 
     /** [room] plays the cast from now on. Under lock. */
     private fun roomPlays(room: ChosenRoom) {
-        // A transport report from before it joined says nothing about the cast.
-        transports.forget(room.ip)
+        transports.joined(room.ip)
         // The volume line waits for the room's level, which core may have just lowered to the
         // start limit: ask for it, and whether the room is muted.
         volumeCommand(VolumeCommand(room.ip, null))
@@ -440,15 +440,15 @@ internal class StreamSender(
         synchronized(lock) {
             if (stopped) return
             val room = set.playing.firstOrNull { it.ip == ip }
+            val delayMs = transports.heard(ip, state, inCast = room != null) { heard -> transportSettled(ip, heard) }
             if (room != null && state == TRANSPORT_STOPPED) {
-                Log.i(TAG, "cast: ${room.name} ($ip) reports $state; it leaves unless that changes in $TRANSPORT_SETTLE_MS ms")
+                Log.i(TAG, "cast: ${room.name} ($ip) reports $state; it leaves unless that changes in $delayMs ms")
             }
-            transports.heard(ip, state, inCast = room != null) { heard -> transportSettled(ip, heard) }
         }
     }
 
     /**
-     * The room at [ip] has held the transport state of report [heard] for [TRANSPORT_SETTLE_MS]:
+     * The room at [ip] has held the transport state of report [heard] for its whole wait:
      * a room of the cast that stays `Stopped` leaves it, or ends it if it was the last
      * ([transportStopOf]). A room of the cast that is paused stays in it: the extension pauses
      * its tab then, but the phone's audio belongs to other apps and cannot be paused from here,
@@ -662,6 +662,14 @@ internal const val TRANSPORT_PAUSED = "PAUSED_PLAYBACK"
  * `TRANSPORT_DEBOUNCE_MS`. Each new state for the room starts the wait again.
  */
 internal const val TRANSPORT_SETTLE_MS = 500L
+
+/**
+ * How long after a room joins the cast its `Stopped` does not count yet, in ms: the extension's
+ * `START_GRACE_MS`. A room can report `Stopped` until its first audio, which core holds back for
+ * up to `MAX_JITTER_BUFFER_MS` plus `MAX_PCM_CONNECT_BURST_MS` (3 s in all).
+ * A `Playing` does not end the wait early, as it may be a late report about what played before.
+ */
+internal const val START_GRACE_MS = 5000L
 
 /**
  * The room and transport state that core's broadcast [message] reports (`sonos` `transportState`

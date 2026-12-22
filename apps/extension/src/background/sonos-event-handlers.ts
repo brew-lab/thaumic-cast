@@ -54,7 +54,9 @@ import {
 import { offscreenBroker } from './offscreen-broker';
 import { noop } from '../lib/noop';
 import {
+  HEAD_START_MS_MAX,
   isRemoteSession,
+  JITTER_BUFFER_MS_MAX,
   roomsOf,
   SpeakerRemovalReasonSchema,
   StreamEventSchema,
@@ -76,6 +78,14 @@ interface PendingTransport {
 /** Per-speaker debounce timers for transport state changes */
 const transportDebounceTimers = new Map<string, PendingTransport>();
 const TRANSPORT_DEBOUNCE_MS = 500;
+
+/**
+ * How long after a speaker joins a cast its `Stopped` does not count yet. A speaker can
+ * report `Stopped` until its first audio, which the companion holds back for up to
+ * `JITTER_BUFFER_MS_MAX` plus `HEAD_START_MS_MAX`; the rest is time for it to fetch and play. A
+ * `Playing` does not end the wait early, as it may be a late report about what played before.
+ */
+export const START_GRACE_MS = JITTER_BUFFER_MS_MAX + HEAD_START_MS_MAX + 2000;
 
 /** Tracks recently removed speakers to dedupe events from multiple sources */
 const recentlyRemovedSpeakers = new Map<string, number>();
@@ -220,8 +230,13 @@ export function clearTabMediaActionState(tabId: number): void {
  * When casting, also controls the tab's media playback.
  * @param speakerIp - The speaker IP address
  * @param state - The new transport state
+ * @param delayMs - How long the state must hold before it counts
  */
-function handleTransportState(speakerIp: string, state: TransportState): void {
+function handleTransportState(
+  speakerIp: string,
+  state: TransportState,
+  delayMs = TRANSPORT_DEBOUNCE_MS,
+): void {
   // Clear existing timer for this specific speaker
   const existing = transportDebounceTimers.get(speakerIp);
   if (existing) {
@@ -237,6 +252,12 @@ function handleTransportState(speakerIp: string, state: TransportState): void {
     if (state === 'Stopped') {
       const session = getSessionBySpeakerIp(speakerIp);
       if (session) {
+        const graceLeft = (session.joinedAt[speakerIp] ?? 0) + START_GRACE_MS - Date.now();
+        if (graceLeft > 0) {
+          log.info(`Speaker ${speakerIp} is stopped but has just joined; waiting ${graceLeft} ms`);
+          handleTransportState(speakerIp, state, graceLeft);
+          return;
+        }
         log.warn(`Speaker ${speakerIp} stopped while casting - removing from session`);
         await handleSpeakerRemoval(speakerIp, 'speaker_stopped');
         return;
@@ -245,7 +266,7 @@ function handleTransportState(speakerIp: string, state: TransportState): void {
 
     // Control tab media when Sonos transport state changes
     await handleTransportMediaControl(speakerIp, state);
-  }, TRANSPORT_DEBOUNCE_MS);
+  }, delayMs);
 
   transportDebounceTimers.set(speakerIp, { timer, state });
 }

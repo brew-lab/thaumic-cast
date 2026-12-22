@@ -11,16 +11,17 @@ class TransportWaitsTest {
 
     /** A timer that fires only when told: each wait is a task and whether it was cancelled. */
     private class Timer {
-        class Task(val run: () -> Unit) {
+        class Task(val delayMs: Long, val run: () -> Unit) {
             var cancelled = false
         }
 
         val tasks = mutableListOf<Task>()
         var refuse = false
+        var now = 1_000_000L
 
-        fun schedule(run: () -> Unit): (() -> Unit)? {
+        fun schedule(delayMs: Long, run: () -> Unit): (() -> Unit)? {
             if (refuse) return null
-            val task = Task(run).also { tasks += it }
+            val task = Task(delayMs, run).also { tasks += it }
             return { task.cancelled = true }
         }
 
@@ -29,7 +30,7 @@ class TransportWaitsTest {
     }
 
     private val timer = Timer()
-    private val waits = TransportWaits(timer::schedule)
+    private val waits = TransportWaits({ timer.now }, timer::schedule)
 
     /** What each wait gave as it ended: the room and the state that counts, if any. */
     private val decided = mutableListOf<Pair<String, String?>>()
@@ -91,10 +92,40 @@ class TransportWaitsTest {
     @Test
     fun `a room that joins forgets the report waiting for it`() {
         hear(office, TRANSPORT_STOPPED, inCast = false)
-        waits.forget(office) // The join answer lands within the wait.
+        waits.joined(office) // The join answer lands within the wait.
         assertTrue(timer.tasks[0].cancelled)
         timer.tasks[0].run()
         assertEquals(listOf(office to null), decided)
+    }
+
+    @Test
+    fun `a Stopped just after the join waits out the start`() {
+        waits.joined(office)
+        timer.now += 100
+        hear(office, TRANSPORT_STOPPED)
+        assertEquals(START_GRACE_MS - 100, timer.tasks.single().delayMs)
+        hear(office, "Playing")
+        assertEquals(TRANSPORT_SETTLE_MS, timer.tasks.last().delayMs)
+    }
+
+    @Test
+    fun `a Stopped later in the cast waits only to settle`() {
+        waits.joined(office)
+        timer.now += START_GRACE_MS - 100
+        hear(office, TRANSPORT_STOPPED)
+        timer.now += 100
+        hear(office, TRANSPORT_STOPPED)
+        assertEquals(listOf(TRANSPORT_SETTLE_MS, TRANSPORT_SETTLE_MS), timer.tasks.map { it.delayMs })
+    }
+
+    @Test
+    fun `a room that joins again gets its start afresh`() {
+        waits.joined(office)
+        timer.now += 60_000
+        waits.joined(office)
+        hear(office, TRANSPORT_STOPPED)
+        hear(kitchen, TRANSPORT_STOPPED)
+        assertEquals(listOf(START_GRACE_MS, TRANSPORT_SETTLE_MS), timer.tasks.map { it.delayMs })
     }
 
     @Test
