@@ -183,7 +183,7 @@ pub(super) fn modify_members(
         if member.uuid == speaker.uuid && leads(speaker) {
             coordinator_leaves(system, speaker);
         } else {
-            system.leave_group(member);
+            system.leave_group(member, None);
         }
     }
     let leads = system
@@ -204,7 +204,7 @@ fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker) {
     let old_group = group_id(speaker);
     let promoted = system.followers_of(speaker).first().cloned();
     let lan = speaker.state.lock().lan.clone();
-    system.leave_group(speaker);
+    system.leave_group(speaker, None);
     {
         let mut state = speaker.state.lock();
         let played = state.lan.item_id.take();
