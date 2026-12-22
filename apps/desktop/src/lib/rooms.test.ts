@@ -49,8 +49,9 @@ describe('roomCards', () => {
     expect(office.map((c) => c.room.name)).toEqual(['Office', 'Attic', 'Bedroom', 'Kitchen']);
   });
 
-  it("should read a member's state from its coordinator when it has none of its own", () => {
-    const cards = roomCards(GROUPS, new Set(), { '10.0.0.2': 'Playing' });
+  it("should read a member's state from its coordinator, not one recorded before it joined", () => {
+    const states = { '10.0.0.2': 'Playing', '10.0.0.3': 'Stopped' };
+    const cards = roomCards(GROUPS, new Set(), states);
     expect(cards.find((c) => c.room.name === 'Office')?.badge).toEqual({
       key: 'transport.in_use',
       tone: 'warning',
