@@ -78,8 +78,14 @@ pub enum ServerError {
     Bind(#[from] std::io::Error),
 
     /// No available ports in the specified range.
-    #[error("No available ports in range {start}-{end}")]
-    NoAvailablePort { start: u16, end: u16 },
+    #[error("No available ports in range {start}-{end}; {end} said: {last}")]
+    NoAvailablePort {
+        start: u16,
+        end: u16,
+        /// Why the last port could not be bound. Windows gives another reason for a port it has
+        /// reserved (access denied) than for one another program uses.
+        last: std::io::Error,
+    },
 }
 
 /// Shared application state for the API layer.
@@ -190,14 +196,18 @@ async fn find_available_port(
     start: u16,
     end: u16,
 ) -> Result<(u16, tokio::net::TcpListener), ServerError> {
-    for port in start..=end {
+    let mut port = start;
+    loop {
         let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
         match tokio::net::TcpListener::bind(&addr).await {
             Ok(listener) => return Ok((port, listener)),
-            Err(_) => continue,
+            Err(last) if port >= end => {
+                return Err(ServerError::NoAvailablePort { start, end, last })
+            }
+            Err(e) => log::debug!("Port {port} is not available: {e}"),
         }
+        port += 1;
     }
-    Err(ServerError::NoAvailablePort { start, end })
 }
 
 /// The line logged once the HTTP server is bound.
@@ -361,5 +371,24 @@ mod listening_line_tests {
             listening_line(AppType::Server, "", 49400),
             "Listening on port 49400"
         );
+    }
+}
+
+#[cfg(test)]
+mod find_available_port_tests {
+    use super::{find_available_port, ServerError};
+
+    #[tokio::test]
+    async fn a_full_range_says_why_its_last_port_was_refused() {
+        let taken = tokio::net::TcpListener::bind(("0.0.0.0", 0))
+            .await
+            .expect("a port");
+        let port = taken.local_addr().expect("its address").port();
+
+        let Err(ServerError::NoAvailablePort { last, .. }) = find_available_port(port, port).await
+        else {
+            panic!("the port is taken");
+        };
+        assert_eq!(last.kind(), std::io::ErrorKind::AddrInUse);
     }
 }

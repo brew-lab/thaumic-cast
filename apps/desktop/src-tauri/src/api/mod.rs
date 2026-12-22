@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::RwLock;
 use tauri::{AppHandle, Manager};
@@ -302,6 +303,9 @@ impl AppState {
     /// The HTTP server runs on a dedicated high-priority streaming runtime to ensure
     /// consistent audio delivery even during UI freezes or CPU contention.
     pub fn start_services(&self) {
+        /// How long after a failed start the HTTP server is tried again.
+        const SERVER_RETRY: Duration = Duration::from_secs(5);
+
         // Only start once - use compare_exchange for thread safety
         if self
             .services_started
@@ -323,9 +327,21 @@ impl AppState {
         // Spawn HTTP server on the DEDICATED STREAMING RUNTIME
         // This runs on high-priority threads to maintain consistent audio cadence
         // even when the main Tauri runtime is starved (e.g., during UI freezes)
+        //
+        // It is tried again until it starts: at sign-in Windows can hold a block of ports that
+        // covers all of ours, and give it back later.
+        let monitor = Arc::clone(self.services.discovery_service.topology_monitor());
         self.services.streaming_runtime.spawn(async move {
-            if let Err(e) = thaumic_core::start_server(core_state).await {
-                log::error!("Server error: {}", e);
+            // Said once: this can go on for hours.
+            let mut level = log::Level::Error;
+            while let Err(e) = thaumic_core::start_server(core_state.clone()).await {
+                log::log!(
+                    level,
+                    "Server error: {e}. Trying again every {SERVER_RETRY:?}"
+                );
+                level = log::Level::Debug;
+                monitor.report_no_port();
+                tokio::time::sleep(SERVER_RETRY).await;
             }
         });
     }

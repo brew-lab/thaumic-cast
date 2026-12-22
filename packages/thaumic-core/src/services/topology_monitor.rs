@@ -29,7 +29,7 @@ use crate::error::{ThaumicError, ThaumicResult};
 use crate::events::{EventEmitter, NetworkEvent, NetworkHealth, SonosEvent, TopologyEvent};
 use crate::mdns_advertise::{self, MdnsAdvertiserHandle};
 use crate::protocol_constants::{
-    SPEAKERS_NOT_RESPONDING, SPEAKERS_UNREACHABLE, SPEAKERS_UPNP_DISABLED,
+    SERVER_NO_PORT, SPEAKERS_NOT_RESPONDING, SPEAKERS_UNREACHABLE, SPEAKERS_UPNP_DISABLED,
 };
 use crate::runtime::TokioSpawner;
 use crate::services::speaker_monitor::monitor::MemberChangeSink;
@@ -479,6 +479,11 @@ impl TopologyMonitor {
         self.network_health.read().reason.as_deref() == Some(SPEAKERS_UPNP_DISABLED)
     }
 
+    /// Reports that the server could not get a port, until it does.
+    pub fn report_no_port(&self) {
+        self.set_network_health(NetworkHealth::Degraded, Some(SERVER_NO_PORT.to_string()));
+    }
+
     /// Updates network health and emits an event if it or its reason changed.
     fn set_network_health(&self, health: NetworkHealth, reason: Option<String>) {
         let mut state = self.network_health.write();
@@ -551,6 +556,9 @@ impl TopologyMonitor {
         // Wait for the server to bind its port, which the GENA callback URL needs. It may
         // have bound already: a fast start binds before this task first runs.
         self.network.wait_until_bound().await;
+        if self.network_health.read().reason.as_deref() == Some(SERVER_NO_PORT) {
+            self.set_network_health(NetworkHealth::Ok, None);
+        }
 
         log::info!(
             "[TopologyMonitor] GENA callback URL: {}",
@@ -3001,5 +3009,33 @@ mod tests {
 
         let health = monitor.get_network_health();
         assert_eq!((health.health, health.reason), (NetworkHealth::Ok, None));
+    }
+
+    #[tokio::test]
+    async fn the_missing_port_is_reported_once_and_until_the_server_has_one() {
+        let emitter = Arc::new(CollectingEmitter::new());
+        let (monitor, _) = upnp_switchable_monitor(Arc::clone(&emitter));
+        let reported = (NetworkHealth::Degraded, Some(SERVER_NO_PORT.to_string()));
+        // Every failed try reports it.
+        monitor.report_no_port();
+        monitor.report_no_port();
+        assert_eq!(emitter.health_changes(), vec![reported.clone()]);
+
+        monitor.network.set_port(49400);
+        let cleared = async {
+            while emitter.health_changes().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            () = monitor.monitor() => unreachable!("it never ends by itself"),
+            result = tokio::time::timeout(Duration::from_secs(5), cleared) => {
+                result.expect("the report is taken back");
+            }
+        }
+        assert_eq!(
+            emitter.health_changes()[..2],
+            [reported, (NetworkHealth::Ok, None)]
+        );
     }
 }

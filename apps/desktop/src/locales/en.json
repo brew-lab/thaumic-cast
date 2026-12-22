@@ -133,6 +133,7 @@
   "engine_floor.body_windows": "Thaumic Cast draws its window with Microsoft Edge WebView2, and this one is too old for it. Update WebView2, then open Thaumic Cast again.",
   "engine_floor.body_linux": "Thaumic Cast draws its window with WebKitGTK, and this one is too old for it. Update WebKitGTK through your package manager, then open Thaumic Cast again.",
 
+  "network.server_no_port": "Nothing can connect yet. Thaumic Cast uses a port from 49400 to 49410, and this computer would not give it any of them. It asks again every few seconds; if the answer does not change, restart the computer.",
   "network.speakers_not_responding": "The speakers were found, but nothing is getting back from them. That is nearly always a VPN or a firewall: pause it, then ask again.",
   "network.speakers_unreachable": "No speaker can be reached on this network. Firewalls and VPNs make a habit of this; pause yours.",
   "network.speakers_upnp_disabled": "The speakers answered, and the answer was no: Sonos UPnP is switched off. In the Sonos app, switch on Account > Privacy & Security > Connection Security > UPnP, then ask again.",

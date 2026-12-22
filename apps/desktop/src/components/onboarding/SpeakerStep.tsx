@@ -14,7 +14,7 @@ import {
   RoomRow,
   type AddressResult,
 } from '@thaumic-cast/ui';
-import { SPEAKERS_UPNP_DISABLED, roomsOf } from '@thaumic-cast/protocol';
+import { roomsOf } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import { useTranslation } from 'react-i18next';
 import {
@@ -22,6 +22,7 @@ import {
   fetchGroups,
   refreshTopology,
   networkHealth,
+  noRoomsExplained,
   transportStates,
 } from '../../state/store';
 import { roomCards } from '../../lib/rooms';
@@ -155,10 +156,6 @@ export function SpeakerStep({ onSpeakersFound }: SpeakerStepProps): preact.JSX.E
     setIsSearching(false);
   };
 
-  // The speakers refused: the Notice says why, so "no speaker answered" and a manual
-  // address (which they would refuse too) are left out.
-  const upnpOff = networkHealth.value.reason === SPEAKERS_UPNP_DISABLED;
-
   return (
     <WizardStep
       title={t('onboarding.speakers.title')}
@@ -212,7 +209,7 @@ export function SpeakerStep({ onSpeakersFound }: SpeakerStepProps): preact.JSX.E
           </Card>
         </>
       ) : (
-        !upnpOff && (
+        !noRoomsExplained.value && (
           <EmptyState
             title={t('onboarding.speakers.none_found')}
             body={t('onboarding.speakers.none_found_hint')}
@@ -221,7 +218,7 @@ export function SpeakerStep({ onSpeakersFound }: SpeakerStepProps): preact.JSX.E
       )}
 
       {/* Manual IP entry - shown when no speakers found */}
-      {speakerCount === 0 && !isSearching && !upnpOff && (
+      {speakerCount === 0 && !isSearching && !noRoomsExplained.value && (
         <Disclosure label={t('onboarding.speakers.manual_toggle')}>
           <AddressField
             size="md"
