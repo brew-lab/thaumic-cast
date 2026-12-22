@@ -1,5 +1,17 @@
 # @thaumic-cast/extension
 
+## 0.14.2
+
+### Patch Changes
+
+- [#467](https://github.com/brew-lab/thaumic-cast/pull/467) [`ec85ca5`](https://github.com/brew-lab/thaumic-cast/commit/ec85ca526c573b0f9821e8d93c027b5c1102af5b) Thanks [@skezo](https://github.com/skezo)! - fix(core): say which room did not answer when a cast cannot start
+
+  A cast to a speaker that is switched off, or has just been plugged in, ended with "No speaker began playing". The extension and the Android app now name the room that is not answering, and suggest giving it a minute if it has just been plugged in.
+
+- Updated dependencies [[`ec85ca5`](https://github.com/brew-lab/thaumic-cast/commit/ec85ca526c573b0f9821e8d93c027b5c1102af5b)]:
+  - @thaumic-cast/protocol@0.6.3
+  - @thaumic-cast/ui@4.0.3
+
 ## 0.14.1
 
 ### Patch Changes

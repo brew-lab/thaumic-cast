@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-android"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -4897,7 +4897,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-cast-desktop"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4938,7 +4938,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-core"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4971,7 +4971,7 @@ dependencies = [
 
 [[package]]
 name = "thaumic-server"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "anyhow",
  "clap",
