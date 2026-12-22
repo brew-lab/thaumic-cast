@@ -4,8 +4,8 @@ Thaumic Cast is designed to be self-hosted and local-first. The extension runs i
 Cast companion app (Desktop app or headless server) that you run. The Android app needs no companion: it carries its
 own, and runs it on your phone.
 
-Thaumic Cast is made by Brew ([thisisbrew.com](https://thisisbrew.com/)). This policy covers the browser extension, the
-desktop app, the headless server and the Android app.
+Thaumic Cast is made by Brew Studio Pte. Ltd. ([thisisbrew.com](https://thisisbrew.com/)). This policy covers the browser
+extension, the desktop app, the headless server and the Android app.
 
 ## The short version
 
