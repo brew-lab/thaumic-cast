@@ -231,6 +231,33 @@ async fn a_lost_leaders_aac_cast_is_handed_on_over_port_1443() {
     a_lost_leader_is_handed_on_over_port_1443(AudioCodec::Aac).await;
 }
 
+/// Proves: over port 1443 a lost leader that another app plays on once it is
+/// back is left alone, though an AAC cast cannot tell its item by name.
+#[tokio::test]
+async fn a_lost_leader_back_with_another_app_playing_is_left_alone() {
+    let (sys, stream) = cast_on(Route::Lan, &["Kitchen", "Office"], AudioCodec::Aac).await;
+    let kitchen = sys.ip("Kitchen");
+    unplugged_kitchen_hands_on_to_office(&sys, &stream).await;
+
+    let before = sys.fake.lan_calls().len();
+    sys.fake.take_over_unseen("Kitchen");
+    sys.fake.plug_in("Kitchen").await;
+    let sent = || {
+        let calls = sys.fake.lan_calls().split_off(before);
+        calls.into_iter().filter(|c| c.speaker_ip == kitchen)
+    };
+    eventually(LEFT_WITHIN, "Kitchen asked what it plays", || {
+        sent().any(|c| c.command == "getPlaybackStatus")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let disturbed: Vec<_> = sent()
+        .map(|c| c.command)
+        .filter(|c| c == "pause" || c == "leaveSession")
+        .collect();
+    assert_eq!(disturbed, [""; 0]);
+}
+
 both_routes! {
 /// Proves: on either route, with two rooms left when the leader is lost, one
 /// takes the stream and the other follows it.

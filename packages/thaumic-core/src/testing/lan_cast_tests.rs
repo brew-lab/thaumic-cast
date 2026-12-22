@@ -942,3 +942,77 @@ async fn a_cast_paused_just_after_its_start_can_be_resumed_at_once() {
     })
     .await;
 }
+
+/// Waits until the services say the cast on the room at `ip` was taken over.
+async fn until_taken_over(sys: &TestSystem, ip: &str) {
+    sys.events
+        .wait_for_stream(|e| {
+            matches!(e, StreamEvent::PlaybackStopped { speaker_ip,
+                reason: Some(SpeakerRemovalReason::SourceChanged), .. } if speaker_ip == ip)
+        })
+        .await;
+}
+
+/// The commands sent to the room at `ip` that would disturb another app
+/// playing there.
+fn disturbing(sys: &TestSystem, ip: &str) -> Vec<String> {
+    lan_commands(sys, ip)
+        .into_iter()
+        .map(|(_, c)| c)
+        .filter(|c| ["joinSession", "pause", "leaveSession"].contains(&c.as_str()))
+        .collect()
+}
+
+/// Proves: on port 1443 an AAC cast, whose item the speaker names itself, is
+/// found taken over when its socket is back too: another app's item is not
+/// taken for the stream, and that app plays on.
+#[tokio::test]
+async fn an_aac_cast_taken_over_while_its_socket_was_down_is_found_and_not_disturbed() {
+    within("aac takeover while down", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen"])
+            .codec(AudioCodec::Aac)
+            .route(Route::Lan)
+            .build()
+            .await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+
+        sys.fake.take_over_unseen("Kitchen");
+        sys.fake.drop_lan_sockets("Kitchen");
+        until_taken_over(&sys, &kitchen).await;
+        assert_eq!(disturbing(&sys, &kitchen), [""; 0]);
+        until(|| !sys.services.route.is_held()).await;
+    })
+    .await;
+}
+
+/// Proves: on port 1443 a cast whose eviction was never heard is found taken
+/// over once a load into its session is refused because that is gone, and
+/// the app that took the room plays on.
+#[tokio::test]
+async fn a_load_into_a_session_that_is_gone_finds_the_takeover() {
+    within("lost eviction", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+
+        sys.fake.take_over_unseen("Kitchen");
+        let next = format!("{}/1", sys.stream_url(&stream));
+        let format = AudioFormat::default();
+        let refused = sys
+            .services
+            .sonos
+            .play_uri(&kitchen, &next, AudioCodec::Pcm, &format, None, "")
+            .await;
+        assert!(refused.is_err());
+        until_taken_over(&sys, &kitchen).await;
+        assert_eq!(disturbing(&sys, &kitchen), [""; 0]);
+        until(|| !sys.services.route.is_held()).await;
+    })
+    .await;
+}

@@ -22,8 +22,9 @@
 //! - **MP3 and AAC** are not queued: they are loaded with `loadStreamUrl`,
 //!   which the speaker fetches as it does an `x-rincon-mp3radio` cast (a
 //!   plain GET, then a Winamp GET with `icy-metadata: 1`), so ICY titles work
-//!   as on port 1400. The speaker names the item itself; while the session is
-//!   ours, whatever item it plays is the stream.
+//!   as on port 1400. The speaker names the item itself: while the session is
+//!   ours, whatever item it plays is the stream, and once that is in doubt,
+//!   only the item last seen before.
 //! - **FLAC** is refused: neither a queued FLAC item (finite or live) nor a
 //!   FLAC stream URL ever played on firmware 86.10. The services tell the user
 //!   to cast PCM or AAC, or switch UPnP on (owner decision, 2026-10-27).
@@ -44,7 +45,10 @@
 //!   never paused afterwards: that would pause the TV.
 //! - **A dropped socket** is reopened and the session joined again: playback
 //!   carries on over the same audio request, and the speaker returns the same
-//!   session.
+//!   session. An eviction can be lost with the socket, and joining would evict
+//!   whatever took the room over, so the speaker's current item is read first:
+//!   if it is ours, playing or not, the cast is still ours. A load refused
+//!   because the session is gone is looked into the same way.
 //! - **A coordinator moved by the household** (it left its group in the Sonos
 //!   app) hands the group and our session to the room promoted in its place,
 //!   which stays PAUSED. That ends the cast as a takeover, as on port 1400,
@@ -155,13 +159,15 @@ pub struct PlaybackStatus {
 }
 
 /// A load the speaker answered.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Loaded {
     /// When it answered.
     at: Instant,
     /// Whether it was seen playing since. A pause seen before that may be the
     /// one the load ended, still being reported.
     played: bool,
+    /// The item a stream URL plays as, by the name the speaker last gave it.
+    stream_item: Option<String>,
 }
 
 /// One live cast, on the coordinator it plays on.
@@ -188,6 +194,9 @@ pub struct Cast {
     pub reported: Option<(TransportState, String)>,
     /// Where the group went, when a status was answered by another player.
     pub moved_to: Option<String>,
+    /// Whether the session may no longer be ours: its socket dropped, or the
+    /// speaker said it is gone. Joining it again settles that.
+    pub unjoined: bool,
     /// Keeps the household on port 1443; none once its coordinator is lost.
     hold: Option<LanHold>,
 }
@@ -200,13 +209,31 @@ impl Cast {
 
     /// Whether it was loaded less than `within` ago, or is being loaded.
     fn loading(&self, within: Duration) -> bool {
-        self.loaded.map_or(true, |load| load.at.elapsed() < within)
+        self.loaded_at().map_or(true, |at| at.elapsed() < within)
+    }
+
+    /// When the speaker answered its last load; none while one is on its way.
+    fn loaded_at(&self) -> Option<Instant> {
+        self.loaded.as_ref().map(|load| load.at)
     }
 
     /// Whether it was last seen paused, having played since its load.
     fn paused(&self) -> bool {
-        self.loaded.is_some_and(|load| load.played)
+        self.loaded.as_ref().is_some_and(|load| load.played)
             && matches!(self.status, Some((_, TransportState::Paused, _)))
+    }
+
+    /// Whether the item `id` a group in `state` is on is this cast's stream
+    /// URL.
+    fn streams(&self, id: &str, state: TransportState) -> bool {
+        let known = self.loaded.as_ref().and_then(|l| l.stream_item.as_deref());
+        self.stream.is_some()
+            && !id.is_empty()
+            && match known {
+                _ if !self.unjoined => true,
+                Some(known) => known == id,
+                None => state != TransportState::Stopped,
+            }
     }
 }
 
@@ -394,7 +421,12 @@ impl LanClient {
             Err(SoapError::Lan { code: c, message }) if c == code::TIMEOUT => {
                 Err(transport_error(code::LOAD_TIMEOUT, message))
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if matches!(&e, SoapError::Lan { code: c, .. } if c == code::NO_SUCH_OBJECT) {
+                    self.doubt_session(ip);
+                }
+                Err(e)
+            }
         }
     }
 
@@ -450,9 +482,11 @@ impl LanClient {
             self.queues.remove(&lost.gen);
         }
         let mut casts = self.casts.lock();
-        let reported = casts.get(ip).and_then(|c| c.reported.clone());
         let mut cast = cast(hold);
-        cast.reported = reported;
+        if let Some(replaced) = casts.get(ip) {
+            cast.reported = replaced.reported.clone();
+            cast.unjoined = replaced.unjoined;
+        }
         casts.insert(ip.to_string(), cast)
     }
 
@@ -463,13 +497,14 @@ impl LanClient {
     async fn unrecord_cast(&self, ip: &str, session_id: &str, gen: &str, previous: Option<Cast>) {
         {
             let mut casts = self.casts.lock();
-            if !casts.get(ip).is_some_and(|c| c.is(session_id, gen)) {
+            let Some(failed) = casts.get(ip).filter(|c| c.is(session_id, gen)) else {
                 if let Some(previous) = previous {
                     self.queues.remove(&previous.gen);
                 }
                 return;
-            }
-            if let Some(previous) = previous {
+            };
+            if let Some(mut previous) = previous {
+                previous.unjoined = failed.unjoined;
                 casts.insert(ip.to_string(), previous);
                 return;
             }
@@ -487,6 +522,7 @@ impl LanClient {
                 cast.loaded = Some(Loaded {
                     at: Instant::now(),
                     played: false,
+                    stream_item: None,
                 });
             }
         }
@@ -528,6 +564,7 @@ impl LanClient {
             item,
             played: HashSet::new(),
             moved_to: None,
+            unjoined: false,
             queue_url: String::new(),
             loaded: None,
             status: None,
@@ -640,6 +677,7 @@ impl LanClient {
             item: item.clone(),
             played: HashSet::new(),
             moved_to: None,
+            unjoined: false,
             queue_url: queue_url.clone(),
             loaded: None,
             status: None,
@@ -728,7 +766,7 @@ impl LanClient {
                     log::info!("[Lan] {}: session {} left at last", u.ip, u.session_id);
                     true
                 }
-                Err(SoapError::Lan { code: c, .. }) if c == "ERROR_INVALID_OBJECT_ID" => {
+                Err(SoapError::Lan { code: c, .. }) if c == code::NO_SUCH_OBJECT => {
                     log::info!("[Lan] {}: session {} is gone", u.ip, u.session_id);
                     true
                 }
@@ -740,8 +778,9 @@ impl LanClient {
         }
     }
 
-    /// Reads the playback of the group `ip` leads, as the services see it.
-    async fn status(&self, ip: &str) -> SoapResult<(TransportState, PositionInfo)> {
+    /// Reads the playback of the group `ip` leads, as the services see it, and
+    /// whether the item it is on is our cast's.
+    async fn status(&self, ip: &str) -> SoapResult<(TransportState, PositionInfo, bool)> {
         let (body, answered_by) = self
             .on_group_at(ip, PLAYBACK, "getPlaybackStatus", json!({}))
             .await?;
@@ -759,17 +798,16 @@ impl LanClient {
             .map(|c| c.played.clone())
             .unwrap_or_default();
         let (state, mut track_uri) = read_status(&self.queues, &status, &played);
+        let item_id = status.item_id.as_deref().unwrap_or_default();
         let stream_url = |casts: &Mutex<HashMap<String, Cast>>| {
             let casts = casts.lock();
-            let cast = casts.get(ip).filter(|c| c.stream.is_some())?;
+            let cast = casts.get(ip).filter(|c| c.streams(item_id, state))?;
             Some(cast.item.media_url.clone())
         };
-        let stream_item = stream_url(&self.casts).or_else(|| stream_url(&self.lost));
-        if let Some(url) = stream_item {
-            let named = status.item_id.as_deref().is_some_and(|id| !id.is_empty());
-            if named {
-                track_uri = url;
-            }
+        let stream = stream_url(&self.casts).or_else(|| stream_url(&self.lost));
+        let ours = stream.is_some() || self.queues.item(item_id).is_some();
+        if let Some(url) = stream {
+            track_uri = url;
         }
         let position = PositionInfo {
             track_uri,
@@ -777,15 +815,14 @@ impl LanClient {
         };
         if let Some(cast) = self.casts.lock().get_mut(ip) {
             cast.status = Some((Instant::now(), state, position.clone()));
-            if state == TransportState::Playing {
-                if let Some(load) = &mut cast.loaded {
-                    load.played = true;
+            let streams = cast.streams(item_id, state);
+            if let Some(load) = &mut cast.loaded {
+                load.played |= state == TransportState::Playing;
+                if streams && state != TransportState::Stopped {
+                    load.stream_item = Some(item_id.to_string());
                 }
             }
-            let playing = status
-                .item_id
-                .as_deref()
-                .and_then(|id| CloudQueues::segment_of(&cast.gen, id))
+            let playing = CloudQueues::segment_of(&cast.gen, item_id)
                 .filter(|_| state == TransportState::Playing);
             if let Some(segment) = playing {
                 cast.played.insert(segment);
@@ -794,7 +831,7 @@ impl LanClient {
                 }
             }
         }
-        Ok((state, position))
+        Ok((state, position, ours))
     }
 
     /// The coordinators with a live cast.
@@ -809,6 +846,14 @@ impl LanClient {
         self.casts.lock().contains_key(ip)
     }
 
+    /// Notes that the session of the cast on `ip` may no longer be ours (see
+    /// [`Cast::unjoined`]), which the next poll settles.
+    pub(super) fn doubt_session(&self, ip: &str) {
+        if let Some(cast) = self.casts.lock().get_mut(ip) {
+            cast.unjoined = true;
+        }
+    }
+
     /// Forgets the last status read on `ip`, so the next poll asks.
     pub fn status_stale(&self, ip: &str) {
         if let Some(cast) = self.casts.lock().get_mut(ip) {
@@ -817,30 +862,42 @@ impl LanClient {
     }
 
     /// The event for the cast on `ip`'s state, if it changed since the last
-    /// one: from a status read within [`STATUS_FRESH_FOR`], or a fresh one.
+    /// one: from a status read within [`STATUS_FRESH_FOR`], or a fresh one. A
+    /// cast whose session is in doubt is joined again, or found taken over.
     pub async fn poll(&self, ip: &str) -> Option<SonosEvent> {
         let moved = self.casts.lock().get(ip)?.moved_to.clone();
         if let Some(to) = moved {
             return self.coordinator_moved(ip, &to).await;
         }
-        let fresh = {
+        let (unjoined, loaded_at, fresh) = {
             let casts = self.casts.lock();
             let cast = casts.get(ip)?;
-            cast.status
+            let fresh = cast
+                .status
                 .as_ref()
-                .filter(|(at, ..)| at.elapsed() < STATUS_FRESH_FOR)
-                .map(|(_, state, position)| (*state, position.track_uri.clone()))
+                .filter(|(at, ..)| !cast.unjoined && at.elapsed() < STATUS_FRESH_FOR)
+                .map(|(_, state, position)| (*state, position.track_uri.clone(), true));
+            (cast.unjoined, cast.loaded_at(), fresh)
         };
-        let (state, track) = match fresh {
+        let (state, track, ours) = match fresh {
             Some(read) => read,
             None => match self.status(ip).await {
-                Ok((state, position)) => (state, position.track_uri),
+                Ok((state, position, ours)) => (state, position.track_uri, ours),
                 Err(e) => {
                     log::debug!("[Lan] {ip}: status poll: {e}");
                     return None;
                 }
             },
         };
+        // While a load is on its way the group may be on nothing yet.
+        if let Some(loaded_at) = loaded_at.filter(|_| unjoined) {
+            if !ours {
+                return self.found_taken_over(ip, loaded_at, &track);
+            }
+            if let Err(e) = self.rejoin(ip, loaded_at).await {
+                log::debug!("[Lan] {ip}: joining the cast again: {e}");
+            }
+        }
         let mut casts = self.casts.lock();
         let cast = casts.get_mut(ip)?;
         let now = (state, track.clone());
@@ -910,79 +967,78 @@ impl LanClient {
             let cast = casts.remove(&at)?;
             (at, cast)
         };
-        self.queues.end(&cast.gen);
+        Some(self.taken_over(at, cast, &reason))
+    }
+
+    /// The event for `cast` on `ip`, no longer recorded, having been taken
+    /// over: its session ended for `reason`.
+    fn taken_over(&self, ip: String, cast: Cast, reason: &str) -> SonosEvent {
         self.queues.remove(&cast.gen);
         log::warn!(
-            "[Lan] {at}: cast of {} taken over (session evicted: {reason})",
+            "[Lan] {ip}: cast of {} taken over (session evicted: {reason})",
             cast.stream_id
         );
-        Some(SonosEvent::SourceChanged {
-            speaker_ip: at,
+        SonosEvent::SourceChanged {
+            speaker_ip: ip,
             current_uri: format!("x-sonos-lan-evicted:{reason}"),
             expected_uri: Some(cast.item.media_url),
             timestamp: now_millis(),
-        })
+        }
     }
 
-    /// Joins the cast on `ip` again after its socket dropped, and follows it
-    /// on the new socket. When the speaker no longer has the session, the
-    /// cast ended while we were away, and the services are told it was taken
-    /// over.
-    pub async fn rejoin(&self, ip: &str) -> SoapResult<Option<SonosEvent>> {
-        let Some((session_id, stream_id, media_url, gen)) = self.casts.lock().get(ip).map(|c| {
-            (
-                c.session_id.clone(),
-                c.stream_id.clone(),
-                c.item.media_url.clone(),
-                c.gen.clone(),
-            )
-        }) else {
-            return Ok(None);
+    /// Ends the cast on `ip`, unless it was loaded again since `loaded_at`:
+    /// its session was in doubt, and the speaker is on `track`, not on our
+    /// item. It ended or was taken over with nobody telling us.
+    fn found_taken_over(&self, ip: &str, loaded_at: Instant, track: &str) -> Option<SonosEvent> {
+        let cast = {
+            let mut casts = self.casts.lock();
+            casts.get(ip).filter(|c| c.loaded_at() == Some(loaded_at))?;
+            casts.remove(ip)?
         };
-        // Its eviction may have been lost with the socket: whatever took the
-        // room over must not be evicted by joining, so look first.
-        let (state, position) = self.status(ip).await?;
-        // Idle (with our item only as the one before) is a cast that ended or
-        // was taken over while the socket was down.
-        let ours = state != TransportState::Stopped
-            && !position.track_uri.is_empty()
-            && !position.track_uri.starts_with(FOREIGN_ITEM);
-        if ours {
-            let body = self
-                .on_group(
-                    ip,
-                    SESSION,
-                    "joinSession",
-                    json!({ "appId": APP_ID, "appContext": stream_id }),
-                )
-                .await?;
-            let joined = body["sessionId"].as_str().unwrap_or_default().to_string();
-            if joined != session_id {
-                log::info!("[Lan] {ip}: joined session {joined}, not {session_id}; following it");
-                if let Some(cast) = self.casts.lock().get_mut(ip) {
-                    cast.session_id = joined.clone();
-                }
+        log::warn!("[Lan] {ip}: found on \"{track}\" instead of our item");
+        Some(self.taken_over(ip.to_string(), cast, "session gone"))
+    }
+
+    /// Joins the session of the cast on `ip` again, whose speaker is still on
+    /// our item, and follows it on the socket open now. Does nothing if the
+    /// cast was loaded again since `loaded_at`: the next poll looks afresh.
+    async fn rejoin(&self, ip: &str, loaded_at: Instant) -> SoapResult<()> {
+        let same = |c: &&mut Cast| c.loaded_at() == Some(loaded_at);
+        let Some(stream_id) = self
+            .casts
+            .lock()
+            .get_mut(ip)
+            .filter(same)
+            .map(|c| c.stream_id.clone())
+        else {
+            return Ok(());
+        };
+        let body = self
+            .on_group(
+                ip,
+                SESSION,
+                "joinSession",
+                json!({ "appId": APP_ID, "appContext": stream_id }),
+            )
+            .await?;
+        let joined = body["sessionId"].as_str().unwrap_or_default().to_string();
+        {
+            let mut casts = self.casts.lock();
+            let Some(cast) = casts.get_mut(ip).filter(same).filter(|c| c.unjoined) else {
+                return Ok(());
+            };
+            if joined != cast.session_id {
+                log::info!(
+                    "[Lan] {ip}: joined session {joined}, not {}; following it",
+                    cast.session_id
+                );
             }
-            self.follow(ip, &joined).await;
-            log::info!("[Lan] {ip}: cast of {stream_id} joined again");
-            return Ok(None);
+            cast.session_id.clone_from(&joined);
+            cast.unjoined = false;
         }
-        if self.casts.lock().remove(ip).is_none() {
-            return Ok(None);
-        }
-        self.queues.end(&gen);
-        self.queues.remove(&gen);
-        log::warn!(
-            "[Lan] {ip}: cast of {stream_id} was taken over while its socket was down \
-             ({})",
-            position.track_uri
-        );
-        Ok(Some(SonosEvent::SourceChanged {
-            speaker_ip: ip.to_string(),
-            current_uri: "x-sonos-lan-evicted:session gone".into(),
-            expected_uri: Some(media_url),
-            timestamp: now_millis(),
-        }))
+        self.follow(ip, &joined).await;
+        log::info!("[Lan] {ip}: cast of {stream_id} joined again");
+        Ok(())
     }
 }
 
@@ -1077,6 +1133,7 @@ impl SonosPlayback for LanClient {
         };
         self.queues.end(&cast.gen);
         cast.hold = None;
+        cast.unjoined = true;
         log::info!("[Lan] {ip}: lost; cast of {} forgotten", cast.stream_id);
         self.lost.lock().insert(ip.to_string(), cast);
     }
@@ -1290,16 +1347,14 @@ mod tests {
         assert_eq!(ms / 1000, 6 * 3600 + 12 * 60 + 49);
     }
 
-    /// Proves: a cast still starting does not report the group stopped (a
-    /// new session leaves it idle until the load, and a re-homed cast must
-    /// not be ended by that), and once started a stop is reported.
-    #[tokio::test]
-    async fn a_cast_still_starting_does_not_report_stopped() {
+    const OFFICE: &str = "192.168.1.10";
+
+    /// A client that cast a stream on Office, which reports itself idle.
+    async fn cast_on_idle_office() -> LanClient {
         use crate::sonos::lan::fake::{ok, FakeConnector, FakeSpeaker};
         use crate::sonos::lan::protocol::tests::recorded;
         use std::sync::Arc;
 
-        const OFFICE: &str = "192.168.1.10";
         let speaker = FakeSpeaker::start(|f| match f.header["command"].as_str() {
             Some("getGroups") => {
                 vec![ok(Frame::parse(&recorded("reply_get_groups"))
@@ -1334,7 +1389,15 @@ mod tests {
         )
         .await
         .unwrap();
+        lan
+    }
 
+    /// Proves: a cast still starting does not report the group stopped (a
+    /// new session leaves it idle until the load, and a re-homed cast must
+    /// not be ended by that), and once started a stop is reported.
+    #[tokio::test]
+    async fn a_cast_still_starting_does_not_report_stopped() {
+        let lan = cast_on_idle_office().await;
         assert!(lan.poll(OFFICE).await.is_none());
 
         if let Some(cast) = lan.casts.lock().get_mut(OFFICE) {
@@ -1347,5 +1410,27 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    /// Proves: a socket that drops while a cast's load is on its way does not
+    /// end the cast because the group is idle until the load; idle once it
+    /// was loaded, the cast ended unheard.
+    #[tokio::test]
+    async fn a_cast_being_loaded_is_not_found_taken_over() {
+        let lan = cast_on_idle_office().await;
+        let set = |loaded| lan.casts.lock().get_mut(OFFICE).expect("a cast").loaded = loaded;
+        let loaded = lan.casts.lock()[OFFICE].loaded.clone();
+        set(None);
+        lan.socket_closed(OFFICE);
+
+        assert!(lan.poll(OFFICE).await.is_none());
+        assert!(lan.has_cast(OFFICE));
+
+        set(loaded);
+        assert!(matches!(
+            lan.poll(OFFICE).await,
+            Some(SonosEvent::SourceChanged { .. })
+        ));
+        assert!(!lan.has_cast(OFFICE));
     }
 }

@@ -567,6 +567,25 @@ impl FakeSonosSystem {
         }
     }
 
+    /// Another app takes over the group the speaker in room `name` leads and
+    /// plays there, and we are not told: the eviction is lost, as with a
+    /// socket that is down.
+    pub fn take_over_unseen(&self, name: &str) {
+        let speaker = self.speaker_named(name);
+        self.lan.sessions.lock().insert(
+            group_id(speaker),
+            LanSession {
+                id: "another app's".into(),
+                app_id: "com.example.other".into(),
+            },
+        );
+        speaker.abort_fetch();
+        let mut state = speaker.state.lock();
+        state.lan.previous_item_id = state.lan.item_id.replace("another app's".into());
+        state.transport = TransportState::Playing;
+        state.current_uri.clear();
+    }
+
     /// Pauses the group the speaker in room `name` leads in the Sonos app.
     pub fn pause_in_app(&self, name: &str) {
         set_transport(self, self.speaker_named(name), TransportState::Paused);
