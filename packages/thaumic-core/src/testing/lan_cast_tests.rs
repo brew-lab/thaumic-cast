@@ -32,12 +32,37 @@ fn lan_commands(sys: &TestSystem, ip: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// How many cloud queues the room at `ip` was told to load.
-fn queue_loads(sys: &TestSystem, ip: &str) -> usize {
+/// How many times the room at `ip` was sent `command`.
+fn sent(sys: &TestSystem, ip: &str, command: &str) -> usize {
     lan_commands(sys, ip)
         .iter()
-        .filter(|(_, c)| c == "loadCloudQueue")
+        .filter(|(_, c)| c == command)
         .count()
+}
+
+/// How many cloud queues the room at `ip` was told to load.
+fn queue_loads(sys: &TestSystem, ip: &str) -> usize {
+    sent(sys, ip, "loadCloudQueue")
+}
+
+/// Waits until the services say the cast on the room at `ip` was taken over.
+async fn until_taken_over(sys: &TestSystem, ip: &str) {
+    sys.events
+        .wait_for_stream(|e| {
+            matches!(e, StreamEvent::PlaybackStopped { speaker_ip,
+                reason: Some(SpeakerRemovalReason::SourceChanged), .. } if speaker_ip == ip)
+        })
+        .await;
+}
+
+/// The commands sent to the room at `ip` that would disturb another app
+/// playing there.
+fn disturbing(sys: &TestSystem, ip: &str) -> Vec<String> {
+    lan_commands(sys, ip)
+        .into_iter()
+        .map(|(_, c)| c)
+        .filter(|c| ["joinSession", "pause", "leaveSession"].contains(&c.as_str()))
+        .collect()
 }
 
 async fn pcm_system(route: Route, rooms: &[&str]) -> TestSystem {
@@ -244,12 +269,7 @@ async fn on_port_1443_a_takeover_ends_the_cast_as_a_source_change() {
         assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
 
         sys.fake.take_over_on_lan("Kitchen");
-        sys.events
-            .wait_for_stream(|e| {
-                matches!(e, StreamEvent::PlaybackStopped { speaker_ip,
-                    reason: Some(SpeakerRemovalReason::SourceChanged), .. } if *speaker_ip == kitchen)
-            })
-            .await;
+        until_taken_over(&sys, &kitchen).await;
         until(|| !sys.services.route.is_held()).await;
         assert!(sys.session(&stream, "Kitchen").is_none());
         assert!(!lan_commands(&sys, &kitchen)
@@ -406,12 +426,7 @@ async fn on_port_1443_a_coordinator_moved_by_the_household_ends_the_cast() {
 
         sys.fake.coordinator_leaves_in_app("Kitchen");
         for ip in [&kitchen, &patio] {
-            sys.events
-                .wait_for_stream(|e| {
-                    matches!(e, StreamEvent::PlaybackStopped { speaker_ip,
-                        reason: Some(SpeakerRemovalReason::SourceChanged), .. } if speaker_ip == ip)
-                })
-                .await;
+            until_taken_over(&sys, ip).await;
         }
         until(|| sys.fake.lan_session("Patio").is_none()).await;
         assert!(lan_commands(&sys, &patio)
@@ -660,19 +675,8 @@ async fn a_takeover_while_the_socket_was_down_is_found_and_not_disturbed() {
 
         sys.fake.drop_lan_sockets("Kitchen");
         sys.fake.take_over_on_lan("Kitchen");
-        sys.events
-            .wait_for_stream(|e| {
-                matches!(e, StreamEvent::PlaybackStopped { speaker_ip,
-                    reason: Some(SpeakerRemovalReason::SourceChanged), .. } if *speaker_ip == kitchen)
-            })
-            .await;
-        let commands = lan_commands(&sys, &kitchen);
-        assert!(
-            !commands
-                .iter()
-                .any(|(_, c)| c == "joinSession" || c == "pause" || c == "leaveSession"),
-            "{commands:?}"
-        );
+        until_taken_over(&sys, &kitchen).await;
+        assert_eq!(disturbing(&sys, &kitchen), [""; 0]);
         until(|| !sys.services.route.is_held()).await;
     })
     .await;
@@ -943,26 +947,6 @@ async fn a_cast_paused_just_after_its_start_can_be_resumed_at_once() {
     .await;
 }
 
-/// Waits until the services say the cast on the room at `ip` was taken over.
-async fn until_taken_over(sys: &TestSystem, ip: &str) {
-    sys.events
-        .wait_for_stream(|e| {
-            matches!(e, StreamEvent::PlaybackStopped { speaker_ip,
-                reason: Some(SpeakerRemovalReason::SourceChanged), .. } if speaker_ip == ip)
-        })
-        .await;
-}
-
-/// The commands sent to the room at `ip` that would disturb another app
-/// playing there.
-fn disturbing(sys: &TestSystem, ip: &str) -> Vec<String> {
-    lan_commands(sys, ip)
-        .into_iter()
-        .map(|(_, c)| c)
-        .filter(|c| ["joinSession", "pause", "leaveSession"].contains(&c.as_str()))
-        .collect()
-}
-
 /// Proves: on port 1443 an AAC cast, whose item the speaker names itself, is
 /// found taken over when its socket is back too: another app's item is not
 /// taken for the stream, and that app plays on.
@@ -1031,12 +1015,6 @@ async fn a_load_whose_reply_is_lost_keeps_the_cast(codec: AudioCodec, load: &str
     let stream = sys.new_stream();
     assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
     until_recorded(&sys, &kitchen, TransportState::Playing).await;
-    let sent = |command: &str| {
-        lan_commands(&sys, &kitchen)
-            .iter()
-            .filter(|(_, c)| c == command)
-            .count()
-    };
 
     sys.fake.fail(
         &kitchen,
@@ -1053,7 +1031,7 @@ async fn a_load_whose_reply_is_lost_keeps_the_cast(codec: AudioCodec, load: &str
             .sonos
             .play_uri(&kitchen, &url, codec, &format, None, ""),
         async {
-            until(|| sent(load) == 2).await;
+            until(|| sent(&sys, &kitchen, load) == 2).await;
             sys.fake.drop_lan_sockets("Kitchen");
         }
     );
@@ -1061,8 +1039,8 @@ async fn a_load_whose_reply_is_lost_keeps_the_cast(codec: AudioCodec, load: &str
     // Looked into before the speaker acts and after it, and joined again.
     tokio::time::sleep(Duration::from_millis(400)).await;
     sys.fake.drop_lan_sockets("Kitchen");
-    let joined = sent("joinSession");
-    until(|| sent("joinSession") > joined).await;
+    let joined = sent(&sys, &kitchen, "joinSession");
+    until(|| sent(&sys, &kitchen, "joinSession") > joined).await;
     assert!(sys.services.route.is_held());
     assert!(sys.events.playback_stopped().is_empty());
 }
@@ -1086,12 +1064,7 @@ const CREATE_SESSION: &str = "playbackSession:1 createSession";
 /// and has the next one answered.
 async fn lose_the_session_creation(sys: &TestSystem) {
     let kitchen = sys.ip("Kitchen");
-    until(|| {
-        lan_commands(sys, &kitchen)
-            .iter()
-            .any(|(_, c)| c == "createSession")
-    })
-    .await;
+    until(|| sent(sys, &kitchen, "createSession") > 0).await;
     sys.fake
         .fail(&kitchen, CREATE_SESSION, Failure::Delay(Duration::ZERO));
 }
@@ -1157,12 +1130,7 @@ async fn a_cast_starts_while_another_speaker_does_not_answer_its_subscription() 
     within("start beside a silent speaker", async {
         let sys = pcm_system(Route::Lan, &["Kitchen", "Office"]).await;
         let office = sys.ip("Office");
-        let subscribes = || {
-            lan_commands(&sys, &office)
-                .iter()
-                .filter(|(_, c)| c == "subscribe")
-                .count()
-        };
+        let subscribes = || sent(&sys, &office, "subscribe");
         // Its own level and its group's.
         until(|| subscribes() == 2).await;
         sys.fake

@@ -216,6 +216,52 @@ pub struct Cast {
 }
 
 impl Cast {
+    /// A cast of `stream_id` at `item`, not loaded yet, whose queue or stream
+    /// URL is still to be set.
+    fn new(stream_id: String, session_id: String, item: QueueItem) -> Self {
+        Self {
+            stream_id,
+            session_id,
+            gen: String::new(),
+            unanswered: None,
+            stream: None,
+            item,
+            played: HashSet::new(),
+            queue_url: String::new(),
+            loaded: None,
+            status: None,
+            reported: None,
+            moved_to: None,
+            unjoined: false,
+            hold: None,
+        }
+    }
+
+    /// The command that loads it, and its body: its queue at its current
+    /// item, or its stream URL.
+    fn load_command(&self) -> (&'static str, Value) {
+        match &self.stream {
+            Some((url, title)) => (
+                "loadStreamUrl",
+                json!({
+                    "streamUrl": url,
+                    "playOnCompletion": true,
+                    "stationMetadata": { "name": title },
+                }),
+            ),
+            None => (
+                "loadCloudQueue",
+                json!({
+                    "queueBaseUrl": self.queue_url,
+                    "itemId": self.item.id,
+                    "queueVersion": self.gen,
+                    "positionMillis": 0,
+                    "playOnCompletion": true,
+                }),
+            ),
+        }
+    }
+
     /// Whether this is the cast of queue `gen` in session `session_id`.
     fn is(&self, session_id: &str, gen: &str) -> bool {
         self.session_id == session_id && self.gen == gen
@@ -408,7 +454,7 @@ impl LanClient {
     /// being loaded, or loaded less than [`RELOAD_GUARD`] ago and not paused
     /// since, is left.
     async fn resume(&self, ip: &str) -> SoapResult<()> {
-        let (session_id, queue_url, item, gen, stream, before) = {
+        let (session_id, gen, (command, body), before) = {
             let mut casts = self.casts.lock();
             let Some(c) = casts.get_mut(ip) else {
                 return Err(transport_error(
@@ -421,28 +467,21 @@ impl LanClient {
             }
             (
                 c.session_id.clone(),
-                c.queue_url.clone(),
-                c.item.clone(),
                 c.gen.clone(),
-                c.stream.clone(),
+                c.load_command(),
                 c.loaded.take(),
             )
         };
-        let result = match stream {
-            Some((url, title)) => self.load_stream(ip, &session_id, &url, &title).await,
-            None => self.load(ip, &session_id, &queue_url, &item, &gen).await,
-        };
-        if let Err(e) = &result {
-            if let Some(cast) = self.casts.lock().get_mut(ip) {
-                if cast.is(&session_id, &gen) {
-                    cast.loaded = before;
-                    if may_have_loaded(e) {
-                        cast.forget_stream_item();
-                    }
-                }
+        let result = self.send_load(ip, &session_id, command, body).await;
+        let mut casts = self.casts.lock();
+        if let Some(cast) = casts.get_mut(ip).filter(|c| c.is(&session_id, &gen)) {
+            cast.loaded = match &result {
+                Ok(()) => Some(Loaded::now()),
+                Err(_) => before,
+            };
+            if result.as_ref().is_err_and(may_have_loaded) {
+                cast.forget_stream_item();
             }
-        } else {
-            self.record_load(ip, &session_id, &gen);
         }
         result
     }
@@ -467,22 +506,6 @@ impl LanClient {
                 Err(e)
             }
         }
-    }
-
-    /// Loads the stream at `url` into session `session_id`.
-    async fn load_stream(
-        &self,
-        ip: &str,
-        session_id: &str,
-        url: &str,
-        title: &str,
-    ) -> SoapResult<()> {
-        let body = json!({
-            "streamUrl": url,
-            "playOnCompletion": true,
-            "stationMetadata": { "name": title },
-        });
-        self.send_load(ip, session_id, "loadStreamUrl", body).await
     }
 
     /// The session of the cast on `ip`, or a new one on its group for
@@ -532,13 +555,12 @@ impl LanClient {
     /// events are known as ours from the start.
     ///
     /// Returns the cast it replaces, to put back if the load fails.
-    fn record_cast(&self, ip: &str, cast: impl FnOnce(LanHold) -> Cast) -> Option<Cast> {
-        let hold = self.route.hold();
+    fn record_cast(&self, ip: &str, mut cast: Cast) -> Option<Cast> {
+        cast.hold = Some(self.route.hold());
         if let Some(lost) = self.lost.lock().remove(ip) {
             self.drop_queues(&lost);
         }
         let mut casts = self.casts.lock();
-        let mut cast = cast(hold);
         if let Some(replaced) = casts.get(ip) {
             cast.reported = replaced.reported.clone();
             cast.unjoined = replaced.unjoined;
@@ -592,13 +614,34 @@ impl LanClient {
             .await;
     }
 
-    /// Records that the speaker at `ip` answered the load of queue `gen`.
-    fn record_load(&self, ip: &str, session_id: &str, gen: &str) {
-        if let Some(cast) = self.casts.lock().get_mut(ip) {
-            if cast.is(session_id, gen) {
-                cast.loaded = Some(Loaded::now());
-            }
+    /// Loads `cast` on `ip`, in place of the one there. `created` says its
+    /// session is new, and so not followed yet.
+    async fn start_cast(&self, ip: &str, created: bool, cast: Cast) -> SoapResult<()> {
+        let (stream_id, segment) = (cast.stream_id.clone(), cast.item.segment);
+        let (session_id, gen) = (cast.session_id.clone(), cast.gen.clone());
+        let (command, body) = cast.load_command();
+        let previous = self.record_cast(ip, cast);
+        if created {
+            self.follow(ip, &session_id).await;
         }
+        if let Err(e) = self.send_load(ip, &session_id, command, body).await {
+            log::warn!("[Lan] {ip}: {command} of {stream_id} segment {segment}: {e}");
+            self.unrecord_cast(ip, &session_id, &gen, previous, &e)
+                .await;
+            return Err(e);
+        }
+        let mut casts = self.casts.lock();
+        if let Some(cast) = casts.get_mut(ip).filter(|c| c.is(&session_id, &gen)) {
+            cast.loaded = Some(Loaded::now());
+        }
+        drop(casts);
+        if let Some(previous) = previous {
+            self.drop_queues(&previous);
+        }
+        log::info!(
+            "[Lan] {ip}: casting {stream_id} segment {segment} by {command} (session {session_id})"
+        );
+        Ok(())
     }
 
     /// Casts an MP3 or AAC stream on `ip` with `loadStreamUrl`.
@@ -629,55 +672,9 @@ impl LanClient {
                 image_url: None,
             },
         };
-        let previous = self.record_cast(ip, |hold| Cast {
-            stream_id: stream_id.clone(),
-            session_id: session_id.clone(),
-            gen: String::new(),
-            unanswered: None,
-            stream: Some((uri.to_string(), title.clone())),
-            item,
-            played: HashSet::new(),
-            moved_to: None,
-            unjoined: false,
-            queue_url: String::new(),
-            loaded: None,
-            status: None,
-            reported: None,
-            hold: Some(hold),
-        });
-        if created {
-            self.follow(ip, &session_id).await;
-        }
-        if let Err(e) = self.load_stream(ip, &session_id, uri, &title).await {
-            log::warn!("[Lan] {ip}: loadStreamUrl of {stream_id}: {e}");
-            self.unrecord_cast(ip, &session_id, "", previous, &e).await;
-            return Err(e);
-        }
-        self.record_load(ip, &session_id, "");
-        if let Some(previous) = previous {
-            self.drop_queues(&previous);
-        }
-        log::info!("[Lan] {ip}: casting {stream_id} as a {codec:?} stream (session {session_id})");
-        Ok(())
-    }
-
-    /// Loads `item` of queue `gen` at `queue_url` into session `session_id`.
-    async fn load(
-        &self,
-        ip: &str,
-        session_id: &str,
-        queue_url: &str,
-        item: &QueueItem,
-        gen: &str,
-    ) -> SoapResult<()> {
-        let body = json!({
-            "queueBaseUrl": queue_url,
-            "itemId": item.id,
-            "queueVersion": gen,
-            "positionMillis": 0,
-            "playOnCompletion": true,
-        });
-        self.send_load(ip, session_id, "loadCloudQueue", body).await
+        let mut cast = Cast::new(stream_id, session_id, item);
+        cast.stream = Some((uri.to_string(), title));
+        self.start_cast(ip, created, cast).await
     }
 
     /// Starts `uri` on the coordinator at `ip`: a session on its group if it
@@ -743,37 +740,10 @@ impl LanClient {
                 return Err(e);
             }
         };
-        let previous = self.record_cast(ip, |hold| Cast {
-            stream_id: stream_id.clone(),
-            session_id: session_id.clone(),
-            gen: gen.clone(),
-            unanswered: None,
-            stream: None,
-            item: item.clone(),
-            played: HashSet::new(),
-            moved_to: None,
-            unjoined: false,
-            queue_url: queue_url.clone(),
-            loaded: None,
-            status: None,
-            reported: None,
-            hold: Some(hold),
-        });
-        if created {
-            self.follow(ip, &session_id).await;
-        }
-        if let Err(e) = self.load(ip, &session_id, &queue_url, &item, &gen).await {
-            log::warn!("[Lan] {ip}: loadCloudQueue of {stream_id} segment {segment}: {e}");
-            self.unrecord_cast(ip, &session_id, &gen, previous, &e)
-                .await;
-            return Err(e);
-        }
-        self.record_load(ip, &session_id, &gen);
-        if let Some(previous) = previous {
-            self.drop_queues(&previous);
-        }
-        log::info!("[Lan] {ip}: casting {stream_id} segment {segment} (session {session_id})");
-        Ok(())
+        let mut cast = Cast::new(stream_id, session_id, item);
+        cast.gen = gen;
+        cast.queue_url = queue_url;
+        self.start_cast(ip, created, cast).await
     }
 
     /// Ends the cast on `ip`, if there is one: the queue lists nothing from
