@@ -8,8 +8,9 @@ use std::time::Duration;
 use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
 use crate::services::PlaybackResult;
 use crate::sonos::Route;
+use crate::stream::AudioCodec;
 
-use super::fake_sonos::FAKE_HOUSEHOLD_ID;
+use super::fake_sonos::{Failure, FAKE_HOUSEHOLD_ID};
 use super::harness::{eventually, within, TestSystem};
 
 /// How many GENA subscriptions the household has been asked for so far.
@@ -291,6 +292,137 @@ async fn a_start_with_no_route_left_still_says_upnp_is_off() {
         assert_eq!(result.error.as_deref(), Some(SPEAKERS_UPNP_DISABLED));
         assert_eq!(sys.route(), Route::None);
         assert!(started.elapsed() < Duration::from_secs(2));
+    })
+    .await;
+}
+
+/// Has Office and Den each report that it joined Kitchen, which has neither.
+fn disagree_on_the_groups(sys: &TestSystem) {
+    for room in ["Office", "Den"] {
+        sys.fake.regroup_externally(room, "Kitchen");
+        sys.fake.hold_lan_groups_on(room);
+        sys.fake.make_standalone_externally(room);
+    }
+}
+
+/// The coordinators of the groups the clients were last told of.
+fn shown_leaders(sys: &TestSystem) -> Vec<String> {
+    let groups = sys.services.sonos_state.groups.read();
+    let mut leaders: Vec<_> = groups.iter().map(|g| g.coordinator_ip.clone()).collect();
+    leaders.sort();
+    leaders
+}
+
+/// Proves: speakers that disagree on the groups over port 1443 do not have
+/// the companion go back and forth between them, each switch asking for the
+/// next refresh: it settles on what one of them says.
+#[tokio::test]
+async fn speakers_that_disagree_on_the_groups_are_not_asked_in_turn() {
+    within("disagreeing speakers", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        disagree_on_the_groups(&sys);
+        // It lists another room first too, which a refresh then asks.
+        sys.fake.hold_lan_groups_on("Kitchen");
+
+        let monitor = sys.services.discovery_service.topology_monitor();
+        let mut refreshes = 0;
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                sys.refresh_topology().await;
+                refreshes += 1;
+                monitor.refresh_asked().await;
+            }
+        })
+        .await;
+        assert!(refreshes < 10, "{refreshes} refreshes");
+
+        let shown = shown_leaders(&sys);
+        for _ in 0..3 {
+            sys.refresh_topology().await;
+            assert_eq!(shown_leaders(&sys), shown);
+        }
+    })
+    .await;
+}
+
+/// Proves: during a cast over port 1443 the groups shown are its leader's,
+/// which knows the rooms it plays in, whatever another room says.
+#[tokio::test]
+async fn the_leader_of_a_cast_says_which_rooms_are_with_it() {
+    within("the leader's groups", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .codec(AudioCodec::Pcm)
+            .route(Route::Lan)
+            .build()
+            .await;
+        disagree_on_the_groups(&sys);
+        // As above, so that a refresh asks another room.
+        sys.fake.hold_lan_groups_on("Kitchen");
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results[0].success, "{results:?}");
+        for _ in 0..3 {
+            sys.refresh_topology().await;
+            assert_eq!(shown_leaders(&sys).len(), 3);
+        }
+    })
+    .await;
+}
+
+/// Proves: when the leader of a cast does not say what the groups are, the
+/// companion settles on one other speaker, not on each in turn.
+#[tokio::test]
+async fn a_silent_leader_does_not_have_the_others_asked_in_turn() {
+    within("a silent leader", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .codec(AudioCodec::Pcm)
+            .route(Route::Lan)
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results[0].success, "{results:?}");
+        disagree_on_the_groups(&sys);
+        // It lists another room first, which the next refresh then asks.
+        sys.fake.hold_lan_groups_on("Kitchen");
+        sys.refresh_topology().await;
+        sys.fake
+            .fail(&sys.ip("Kitchen"), "groups:1 getGroups", Failure::Hang);
+
+        sys.refresh_topology().await;
+        let shown = shown_leaders(&sys);
+        for _ in 0..3 {
+            sys.refresh_topology().await;
+            assert_eq!(shown_leaders(&sys), shown);
+        }
+    })
+    .await;
+}
+
+/// Proves: a room that says it is in the group already is still added to it
+/// when the group's coordinator does not have it: it would play nothing.
+#[tokio::test]
+async fn a_room_its_coordinator_does_not_have_is_joined_again() {
+    within("a join half made", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        disagree_on_the_groups(&sys);
+        let kitchen = sys.uuid("Kitchen");
+        sys.services
+            .sonos
+            .join_group(&sys.ip("Office"), &kitchen)
+            .await
+            .expect("the join");
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
     })
     .await;
 }
