@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::context::{NetworkContext, NetworkError};
-use crate::error::{ThaumicError, ThaumicResult};
+use crate::error::{SoapResult, ThaumicError, ThaumicResult};
 use crate::events::{EventEmitter, NetworkEvent, NetworkHealth, SonosEvent, TopologyEvent};
 use crate::mdns_advertise::{self, MdnsAdvertiserHandle};
 use crate::protocol_constants::{
@@ -676,6 +676,14 @@ impl TopologyMonitor {
             })
     }
 
+    /// The groups by the speaker at `ip`, with the rooms it lists in a group
+    /// without a leader ([`ZoneGroupSnapshot::keep_leaderless_rooms`]).
+    async fn read_all_rooms(&self, ip: &str) -> SoapResult<ZoneGroupSnapshot> {
+        let mut snapshot = self.sonos.get_zone_group_state(ip).await?;
+        snapshot.keep_leaderless_rooms(&self.sonos_state.groups.read());
+        Ok(snapshot)
+    }
+
     /// Reads the household's groups from the speaker at `ip`, when discovery
     /// has not just found it.
     ///
@@ -685,8 +693,7 @@ impl TopologyMonitor {
     /// strength of it. The caller decides what no answer means.
     async fn read_groups(&self, ip: &str) -> ThaumicResult<ZoneGroupSnapshot> {
         let snapshot = self
-            .sonos
-            .get_zone_group_state(ip)
+            .read_all_rooms(ip)
             .await
             .map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?;
         log::info!("[TopologyMonitor] {} groups found", snapshot.groups.len());
@@ -1054,7 +1061,7 @@ impl TopologyMonitor {
             room.ip,
             room.name
         );
-        match self.sonos.get_zone_group_state(&room.ip).await {
+        match self.read_all_rooms(&room.ip).await {
             Ok(snapshot) => {
                 log::info!(
                     "[TopologyMonitor] SOAP succeeded: {} groups found",
@@ -1771,9 +1778,12 @@ mod tests {
 
     use async_trait::async_trait;
 
-    use crate::error::{DiscoveryResult, SoapResult};
+    use crate::error::DiscoveryResult;
     use crate::events::{LatencyEvent, SonosEvent, StreamEvent};
-    use crate::sonos::types::{TransportState, ZoneGroupMember, ZoneGroupSnapshot};
+    use crate::sonos::types::{
+        HouseholdDevice, HouseholdGroup, HouseholdMember, TransportState, ZoneGroupMember,
+        ZoneGroupSnapshot,
+    };
 
     /// Topology client that serves a canned zone group list, and a
     /// household that tests can swap between refreshes.
@@ -2442,6 +2452,112 @@ mod tests {
                 "{case}"
             );
             assert!(emitter.health_changes().is_empty(), "{case}");
+        }
+    }
+
+    /// The household of `groups`, each given as its coordinator's UUID and its
+    /// members' UUIDs.
+    fn household_of(groups: &[(&str, &[&str])]) -> HouseholdTopology {
+        let member = |uuid: &&str| HouseholdMember {
+            device: HouseholdDevice {
+                uuid: (*uuid).to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        HouseholdTopology {
+            groups: groups
+                .iter()
+                .map(|(leader, members)| HouseholdGroup {
+                    coordinator_uuid: (*leader).to_string(),
+                    members: members.iter().map(member).collect(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// A group of A (192.168.1.10), leading it, and B (192.168.1.11).
+    fn a_and_b() -> ZoneGroup {
+        let mut both = group("192.168.1.10", "RINCON_A");
+        both.members
+            .extend(group("192.168.1.11", "RINCON_B").members);
+        both
+    }
+
+    /// Each group in `state`: its coordinator, then its members.
+    fn grouping(state: &SonosState) -> Vec<String> {
+        let line = |g: &ZoneGroup| {
+            let members: Vec<&str> = g.members.iter().map(|m| m.uuid.as_str()).collect();
+            format!("{}: {}", g.coordinator_uuid, members.join(" "))
+        };
+        state.groups.read().iter().map(line).collect()
+    }
+
+    /// Proves: rooms a speaker lists in a group without a leader are kept, by
+    /// either refresh, along with what they last reported: under the leader
+    /// they had if it is still with them, else under the first of them. It
+    /// holds when no group has a leader, too (issue #469).
+    #[tokio::test]
+    async fn rooms_in_a_group_without_a_leader_are_kept() {
+        let a = || group("192.168.1.10", "RINCON_A");
+        let c = || group("192.168.1.20", "RINCON_C");
+        let both: &[&str] = &["RINCON_A", "RINCON_B"];
+        let cases = [
+            (
+                "leader still there",
+                vec![c()],
+                household_of(&[("RINCON_C", &["RINCON_C"]), ("", both)]),
+                vec!["RINCON_C: RINCON_C", "RINCON_A: RINCON_A RINCON_B"],
+            ),
+            (
+                "leader left",
+                vec![a()],
+                household_of(&[("RINCON_A", &["RINCON_A"]), ("", &["RINCON_B"])]),
+                vec!["RINCON_A: RINCON_A", "RINCON_B: RINCON_B"],
+            ),
+            (
+                "no leader anywhere",
+                vec![],
+                household_of(&[("", both)]),
+                vec!["RINCON_A: RINCON_A RINCON_B"],
+            ),
+        ];
+        for (case, read, household, expected) in cases {
+            for full in [false, true] {
+                let sonos_state = Arc::new(SonosState::default());
+                *sonos_state.groups.write() = vec![a_and_b(), c()];
+                for ip in ["192.168.1.10", "192.168.1.11"] {
+                    sonos_state
+                        .transport_states
+                        .insert(ip.to_string(), TransportState::Playing);
+                }
+                let mut client =
+                    StubTopologyClient::new(read.clone(), Arc::new(Mutex::new(household.clone())));
+                client.speakers = vec![speaker("192.168.1.10", "RINCON_A")];
+                let monitor = create_monitor_with_client(
+                    client,
+                    NetworkContext::for_test(),
+                    Arc::clone(&sonos_state),
+                    Arc::new(CollectingEmitter::new()),
+                );
+
+                let refreshed = if full {
+                    monitor.refresh_topology().await
+                } else {
+                    monitor.quick_refresh_zone_groups().await
+                };
+                refreshed.unwrap_or_else(|e| panic!("{case}, full={full}: {e}"));
+
+                assert_eq!(grouping(&sonos_state), expected, "{case}, full={full}");
+                for ip in ["192.168.1.10", "192.168.1.11"] {
+                    assert!(
+                        sonos_state.transport_states.contains_key(ip),
+                        "{case}, full={full}: {ip}"
+                    );
+                }
+            }
         }
     }
 

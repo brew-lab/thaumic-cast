@@ -21,7 +21,7 @@ use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::{SonosTopology, SonosVolumeControl};
-use crate::sonos::types::{TransportState, ZoneGroup};
+use crate::sonos::types::{TransportState, ZoneGroup, ZoneGroupSnapshot};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::SonosPlayback;
 use crate::state::SonosState;
@@ -162,6 +162,10 @@ where
     }
     None
 }
+
+/// How long the other speakers asked have to name every group's leader, once
+/// one has answered without. Each is asked within this time.
+const COMPLETE_TOPOLOGY_WAIT: Duration = Duration::from_millis(1500);
 
 /// How many speakers are asked for the grouping before the cache is used.
 const FRESH_TOPOLOGY_ATTEMPTS: usize = 3;
@@ -345,7 +349,8 @@ impl SyncGroupManager {
     /// the GENA cache, which can trail a change made a moment ago. Asks the
     /// rooms in `ask_first` (the rooms at hand), then the cached
     /// coordinators, a few at most, each a little after the one before, and
-    /// takes the first answer; an error when none of them answers, or
+    /// takes the first answer that names every group's leader, or else the
+    /// first with any groups; an error when none of them answers, or
     /// at once when one refuses control (UPnP off is per household). With
     /// no topology source set, the cache. The cache itself is left to the
     /// topology monitor, so clients still hear of every change.
@@ -364,9 +369,24 @@ impl SyncGroupManager {
         &self,
         ask_first: &[String],
     ) -> Result<(Vec<ZoneGroup>, Option<String>), GroupsUnread> {
+        self.read_household(ask_first)
+            .await
+            .map(|(snapshot, answered)| (snapshot.groups, answered))
+    }
+
+    /// [`Self::read_groups_answered`], with the household's structure, which
+    /// has the groups listed without a leader too. The cache has none.
+    async fn read_household(
+        &self,
+        ask_first: &[String],
+    ) -> Result<(ZoneGroupSnapshot, Option<String>), GroupsUnread> {
         let cached = self.sonos_state.groups.read().clone();
         let Some(topology) = &self.topology else {
-            return Ok((cached, None));
+            let snapshot = ZoneGroupSnapshot {
+                groups: cached,
+                ..Default::default()
+            };
+            return Ok((snapshot, None));
         };
         let mut ips: Vec<String> = Vec::new();
         for ip in ask_first
@@ -386,12 +406,24 @@ impl SyncGroupManager {
                 (ip, tokio::time::timeout(FRESH_TOPOLOGY_TIMEOUT, read).await)
             })
             .collect();
-        while let Some((ip, answer)) = answers.next().await {
+        let mut incomplete = None;
+        // Past every speaker's own timeout, until one has answered.
+        let mut until = tokio::time::Instant::now() + FRESH_TOPOLOGY_TIMEOUT * 2;
+        while let Ok(Some((ip, answer))) = tokio::time::timeout_at(until, answers.next()).await {
             match answer {
-                Ok(Ok(snapshot)) if !snapshot.groups.is_empty() => {
-                    return Ok((snapshot.groups, Some(ip.clone())))
+                Ok(Ok(snapshot)) if snapshot.groups.is_empty() => {
+                    log::debug!("[Regroup] {ip} reported no groups")
                 }
-                Ok(Ok(_)) => log::debug!("[Regroup] {ip} reported no groups"),
+                Ok(Ok(snapshot)) if snapshot.is_complete() => {
+                    return Ok((snapshot, Some(ip.clone())))
+                }
+                Ok(Ok(snapshot)) => {
+                    log::debug!("[Regroup] {ip} reported a group without a leader");
+                    if incomplete.is_none() {
+                        incomplete = Some((snapshot, Some(ip.clone())));
+                        until = tokio::time::Instant::now() + COMPLETE_TOPOLOGY_WAIT;
+                    }
+                }
                 Ok(Err(SoapError::UpnpDisabled)) => {
                     log::warn!("[Regroup] {ip} refused control: Sonos UPnP is switched off");
                     return Err(GroupsUnread::UpnpDisabled);
@@ -400,7 +432,7 @@ impl SyncGroupManager {
                 Err(_) => log::debug!("[Regroup] {ip} did not report the groups in time"),
             }
         }
-        Err(GroupsUnread::NoAnswer)
+        incomplete.ok_or(GroupsUnread::NoAnswer)
     }
 
     /// The household's grouping as the speaker at `ip` itself reports it
@@ -426,10 +458,15 @@ impl SyncGroupManager {
     /// [`Self::read_groups`], falling back to the cache when no speaker
     /// answers. Only for a stop or a restore, which must go ahead: a cast
     /// start refuses instead, since a plan made from a stale cache could
-    /// tell a room that now leads others to join.
+    /// tell a room that now leads others to join. Rooms listed in a group
+    /// without a leader are included: a room there without the cast's leader
+    /// has been regrouped, and is to be left alone.
     async fn fresh_groups(&self, ask_first: &[String]) -> Vec<ZoneGroup> {
-        match self.read_groups(ask_first).await {
-            Ok(groups) => groups,
+        match self.read_household(ask_first).await {
+            Ok((mut snapshot, _)) => {
+                snapshot.keep_leaderless_rooms(&self.sonos_state.groups.read());
+                snapshot.groups
+            }
             Err(_) => {
                 log::warn!("[Regroup] No speaker reported the grouping; using the cached one");
                 self.sonos_state.groups.read().clone()
