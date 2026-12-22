@@ -21,7 +21,9 @@ use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::{SonosTopology, SonosVolumeControl};
-use crate::sonos::types::{TransportState, ZoneGroup, ZoneGroupSnapshot};
+use crate::sonos::types::{
+    HouseholdDevice, HouseholdGroup, TransportState, ZoneGroup, ZoneGroupSnapshot,
+};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::SonosPlayback;
 use crate::state::SonosState;
@@ -31,7 +33,9 @@ use crate::utils::now_millis;
 use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionKey, PlaybackSessionStore,
 };
-use super::regroup::{coordinators, group_rooms, plan_restore, Leaving, OldGroup, RoomRef};
+use super::regroup::{
+    coordinators, group_rooms, plan_restore, Coordinators, Leaving, OldGroup, RoomRef,
+};
 use super::stream_coordinator::StartLevels;
 use super::topology_monitor::OwnMoves;
 
@@ -369,9 +373,12 @@ impl SyncGroupManager {
         &self,
         ask_first: &[String],
     ) -> Result<(Vec<ZoneGroup>, Option<String>), GroupsUnread> {
-        self.read_household(ask_first)
-            .await
-            .map(|(snapshot, answered)| (snapshot.groups, answered))
+        let (snapshot, answered) = self.read_household(ask_first).await?;
+        // Every group was listed without a leader.
+        if snapshot.groups.is_empty() && answered.is_some() {
+            return Err(GroupsUnread::NoAnswer);
+        }
+        Ok((snapshot.groups, answered))
     }
 
     /// [`Self::read_groups_answered`], with the household's structure, which
@@ -382,11 +389,7 @@ impl SyncGroupManager {
     ) -> Result<(ZoneGroupSnapshot, Option<String>), GroupsUnread> {
         let cached = self.sonos_state.groups.read().clone();
         let Some(topology) = &self.topology else {
-            let snapshot = ZoneGroupSnapshot {
-                groups: cached,
-                ..Default::default()
-            };
-            return Ok((snapshot, None));
+            return Ok((cached.into(), None));
         };
         let mut ips: Vec<String> = Vec::new();
         for ip in ask_first
@@ -411,19 +414,22 @@ impl SyncGroupManager {
         let mut until = tokio::time::Instant::now() + FRESH_TOPOLOGY_TIMEOUT * 2;
         while let Ok(Some((ip, answer))) = tokio::time::timeout_at(until, answers.next()).await {
             match answer {
+                Ok(Ok(snapshot)) if !snapshot.is_complete() => {
+                    log::debug!("[Regroup] {ip} reported a group without a leader");
+                    // One with no other group at all is kept only until a
+                    // better one, and no reason to stop waiting for that.
+                    let kept: Option<&(ZoneGroupSnapshot, _)> = incomplete.as_ref();
+                    if kept.map_or(true, |(kept, _)| kept.groups.is_empty()) {
+                        if !snapshot.groups.is_empty() {
+                            until = tokio::time::Instant::now() + COMPLETE_TOPOLOGY_WAIT;
+                        }
+                        incomplete = Some((snapshot, Some(ip.clone())));
+                    }
+                }
                 Ok(Ok(snapshot)) if snapshot.groups.is_empty() => {
                     log::debug!("[Regroup] {ip} reported no groups")
                 }
-                Ok(Ok(snapshot)) if snapshot.is_complete() => {
-                    return Ok((snapshot, Some(ip.clone())))
-                }
-                Ok(Ok(snapshot)) => {
-                    log::debug!("[Regroup] {ip} reported a group without a leader");
-                    if incomplete.is_none() {
-                        incomplete = Some((snapshot, Some(ip.clone())));
-                        until = tokio::time::Instant::now() + COMPLETE_TOPOLOGY_WAIT;
-                    }
-                }
+                Ok(Ok(snapshot)) => return Ok((snapshot, Some(ip.clone()))),
                 Ok(Err(SoapError::UpnpDisabled)) => {
                     log::warn!("[Regroup] {ip} refused control: Sonos UPnP is switched off");
                     return Err(GroupsUnread::UpnpDisabled);
@@ -455,23 +461,36 @@ impl SyncGroupManager {
         }
     }
 
-    /// [`Self::read_groups`], falling back to the cache when no speaker
+    /// The household read fresh, or as the cache has it when no speaker
     /// answers. Only for a stop or a restore, which must go ahead: a cast
     /// start refuses instead, since a plan made from a stale cache could
-    /// tell a room that now leads others to join. Rooms listed in a group
-    /// without a leader are included: a room there without the cast's leader
-    /// has been regrouped, and is to be left alone.
-    async fn fresh_groups(&self, ask_first: &[String]) -> Vec<ZoneGroup> {
+    /// tell a room that now leads others to join.
+    async fn fresh_household(&self, ask_first: &[String]) -> Household {
         match self.read_household(ask_first).await {
-            Ok((mut snapshot, _)) => {
-                snapshot.keep_leaderless_rooms(&self.sonos_state.groups.read());
-                snapshot.groups
-            }
+            Ok((snapshot, _)) => self.household(snapshot),
             Err(_) => {
                 log::warn!("[Regroup] No speaker reported the grouping; using the cached one");
-                self.sonos_state.groups.read().clone()
+                self.cached_household()
             }
         }
+    }
+
+    /// The household as the cache has it.
+    fn cached_household(&self) -> Household {
+        self.household(self.sonos_state.groups.read().clone().into())
+    }
+
+    /// The household as read, with the moves of ours it may not show yet, and
+    /// the rooms that lead our casts.
+    fn household(&self, read: ZoneGroupSnapshot) -> Household {
+        let leading = self
+            .sessions
+            .all_sessions()
+            .into_iter()
+            .filter(|s| s.role == GroupRole::Coordinator)
+            .map(|s| s.speaker_ip)
+            .collect();
+        Household::new(read, self.recent_moves(), &leading)
     }
 
     /// Joins one room to a cast's Sonos group: it leaves a group of other
@@ -1485,17 +1504,11 @@ impl SyncGroupManager {
             .iter()
             .any(|s| s.role == GroupRole::Slave || s.old_group.is_some());
         let ips: Vec<String> = sessions.iter().map(|s| s.speaker_ip.clone()).collect();
-        let groups = if needs_fresh {
-            self.fresh_groups(&ips).await
+        if needs_fresh {
+            self.fresh_household(&ips).await
         } else {
-            self.sonos_state.groups.read().clone()
-        };
-        self.household(groups)
-    }
-
-    /// `groups` as read, with the moves of ours they may not show yet.
-    fn household(&self, groups: Vec<ZoneGroup>) -> Household {
-        Household::new(groups, self.recent_moves())
+            self.cached_household()
+        }
     }
 
     /// The rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
@@ -1678,7 +1691,7 @@ impl SyncGroupManager {
             return;
         }
         let ips: Vec<String> = moved.iter().map(|(ip, _)| ip.clone()).collect();
-        let seen = self.household(self.fresh_groups(&ips).await);
+        let seen = self.fresh_household(&ips).await;
         let leaving: Vec<Leaving> = moved
             .iter()
             .filter_map(|(ip, old_group)| {
@@ -3086,6 +3099,8 @@ struct SlaveSplit {
 /// The household's grouping as one stop or restore read it.
 struct Household {
     groups: Vec<ZoneGroup>,
+    /// The groups listed without a leader, whose rooms are not in `groups`.
+    leaderless: Vec<HouseholdGroup>,
     /// Rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
     /// coordinator's UUID: a read can trail such a move, and a room it shows
     /// elsewhere must not be taken for one regrouped in the Sonos app. A read
@@ -3095,21 +3110,52 @@ struct Household {
     /// Each room's coordinator, by primary UUID: as `groups` has it, with
     /// `moved` over it. A room regrouped in the Sonos app within
     /// [`OWN_MOVE_SETTLE`] of a move of ours is taken to be where we put it,
-    /// as [`Self::still_follows`] does.
-    coordinator_of: HashMap<String, String>,
+    /// as [`Self::still_follows`] does. A group listed without a leader is
+    /// led by its only room, or by the one that leads a cast of ours, if
+    /// there is just one.
+    coordinator_of: Coordinators,
 }
 
 impl Household {
-    /// `groups` as read, with the moves of ours they may not show yet.
-    fn new(groups: Vec<ZoneGroup>, moved: HashMap<String, String>) -> Self {
+    /// The household as read, with the moves of ours it may not show yet, and
+    /// the IPs of the rooms `leading` our casts.
+    fn new(
+        read: ZoneGroupSnapshot,
+        moved: HashMap<String, String>,
+        leading: &HashSet<String>,
+    ) -> Self {
+        let groups = read.groups;
+        let mut leaderless = read.household.groups;
+        leaderless.retain(|g| !g.has_leader());
         let mut coordinator_of = coordinators(&groups);
+        for group in &leaderless {
+            let rooms: Vec<&HouseholdDevice> = group
+                .members
+                .iter()
+                .filter(|m| !m.zone_bridge && !m.device.invisible)
+                .map(|m| &m.device)
+                .collect();
+            let mut leaders = rooms
+                .iter()
+                .filter(|room| rooms.len() == 1 || leading.contains(&room.ip));
+            let leader = match (leaders.next(), leaders.next()) {
+                (Some(leader), None) => Some(leader.uuid.clone()),
+                _ => None,
+            };
+            coordinator_of.extend(rooms.iter().map(|room| (room.uuid.clone(), leader.clone())));
+        }
+        // Last: a read can trail a move of ours, with or without a leader.
         for (ip, coordinator_uuid) in &moved {
-            if let Some(uuid) = uuid_of(&groups, ip) {
-                coordinator_of.insert(uuid, coordinator_uuid.clone());
+            let mut listed = leaderless.iter().flat_map(HouseholdGroup::devices);
+            let uuid = uuid_of(&groups, ip)
+                .or_else(|| listed.find(|d| d.ip == *ip).map(|d| d.uuid.clone()));
+            if let Some(uuid) = uuid {
+                coordinator_of.insert(uuid, Some(coordinator_uuid.clone()));
             }
         }
         Self {
             groups,
+            leaderless,
             moved,
             coordinator_of,
         }
@@ -3122,7 +3168,8 @@ impl Household {
 
     /// Whether the speaker at `ip` still follows `coordinator_uuid`. A
     /// speaker missing from the grouping counts as following, as before, and
-    /// so does one we have just moved to it.
+    /// so does one we have just moved to it. In a group listed without a
+    /// leader it follows while that room is in the group too.
     fn still_follows(&self, ip: &str, coordinator_uuid: Option<&str>) -> bool {
         if coordinator_uuid.is_some() && self.moved.get(ip).map(String::as_str) == coordinator_uuid
         {
@@ -3134,17 +3181,25 @@ impl Household {
             .find(|g| g.members.iter().any(|m| m.ip == ip))
         {
             Some(group) => Some(group.coordinator_uuid.as_str()) == coordinator_uuid,
-            None => true,
+            None => self
+                .leaderless
+                .iter()
+                .filter(|g| g.devices().any(|d| d.ip == ip))
+                .all(|g| {
+                    g.devices()
+                        .any(|d| Some(d.uuid.as_str()) == coordinator_uuid)
+                }),
         }
     }
 
     /// Whether `uuid` leads a group whose rooms are all in `rooms`.
     fn leads_only(&self, uuid: &str, rooms: &HashSet<String>) -> bool {
-        self.coordinator_of.get(uuid).is_some_and(|c| c == uuid)
+        let led = |c: &Option<String>| c.as_deref() == Some(uuid);
+        self.coordinator_of.get(uuid).is_some_and(led)
             && self
                 .coordinator_of
                 .iter()
-                .filter(|(_, c)| *c == uuid)
+                .filter(|(_, c)| led(c))
                 .all(|(room, _)| rooms.contains(room))
     }
 }
@@ -3331,6 +3386,7 @@ pub(crate) fn tell_released(
 mod tests {
     use super::*;
     use crate::services::regroup::fixtures::{household, leaving, staying};
+    use crate::sonos::types::HouseholdMember;
 
     #[test]
     fn rincon_uuid_names_the_room_followed_and_nothing_else() {
@@ -3357,7 +3413,60 @@ mod tests {
             .iter()
             .map(|(room, to)| (format!("ip-{room}"), format!("RINCON_{to}")))
             .collect();
-        Household::new(household(groups), moved)
+        Household::new(household(groups).into(), moved, &HashSet::new())
+    }
+
+    /// Who leads the rooms of a group listed without a leader: a room alone
+    /// in it, or the one leading a cast of ours; else nobody is known to. A
+    /// move of ours the read trails goes before that (issue #475).
+    #[test]
+    fn the_leader_of_a_group_listed_without_one_is_only_taken_from_what_we_know() {
+        let read = |rooms: &[&str]| {
+            let member = |room: &&str| HouseholdMember {
+                device: HouseholdDevice {
+                    uuid: format!("RINCON_{room}"),
+                    ip: format!("ip-{room}"),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut read = ZoneGroupSnapshot::default();
+            read.household.groups = vec![HouseholdGroup {
+                members: rooms.iter().map(member).collect(),
+                ..Default::default()
+            }];
+            read
+        };
+        let leader_of = |rooms: &[&str], leading: &[&str], moved: &[(&str, &str)], room: &str| {
+            let leading = leading.iter().map(|room| format!("ip-{room}")).collect();
+            let moved = moved
+                .iter()
+                .map(|(room, to)| (format!("ip-{room}"), format!("RINCON_{to}")))
+                .collect();
+            let seen = Household::new(read(rooms), moved, &leading);
+            let leader = seen.coordinator_of[&format!("RINCON_{room}")].clone();
+            leader.map(|uuid| uuid.replace("RINCON_", ""))
+        };
+        let both = &["Kitchen", "Office"];
+        assert_eq!(
+            leader_of(&["Kitchen"], &[], &[], "Kitchen").as_deref(),
+            Some("Kitchen")
+        );
+        assert_eq!(
+            leader_of(both, &["Office"], &[], "Kitchen").as_deref(),
+            Some("Office")
+        );
+        assert_eq!(leader_of(both, &[], &[], "Kitchen"), None);
+        assert_eq!(leader_of(both, both, &[], "Kitchen"), None);
+        let moved = &[("Kitchen", "Den")];
+        assert_eq!(
+            leader_of(both, &["Office"], moved, "Kitchen").as_deref(),
+            Some("Den")
+        );
+        assert_eq!(
+            leader_of(both, &["Office"], moved, "Office").as_deref(),
+            Some("Office")
+        );
     }
 
     #[test]

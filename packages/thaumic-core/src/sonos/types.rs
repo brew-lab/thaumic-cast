@@ -300,6 +300,16 @@ pub struct ZoneGroupSnapshot {
     pub household: HouseholdTopology,
 }
 
+/// Groups with no more known of the household than that.
+impl From<Vec<ZoneGroup>> for ZoneGroupSnapshot {
+    fn from(groups: Vec<ZoneGroup>) -> Self {
+        Self {
+            groups,
+            ..Default::default()
+        }
+    }
+}
+
 impl ZoneGroupSnapshot {
     /// Whether every group listed names its leader, so that no room is left
     /// out of `groups`.
@@ -308,10 +318,10 @@ impl ZoneGroupSnapshot {
     }
 
     /// Adds each group listed without a leader to `groups`, with its rooms as
-    /// `known` has them, so that they are not taken to be gone. It is led by
-    /// the room that led them in `known` if that is still one of them, else by
-    /// the first of them. Which rooms are together is what was reported; who
-    /// leads them can be a guess, so a cast is not started from it.
+    /// `known` has them, so that they are not taken to be gone. Its leader is
+    /// a guess, for showing the rooms and following what they report: the one
+    /// `known` has for the group of the same ID, else a room that led any
+    /// group there, else the first.
     pub fn keep_leaderless_rooms(&mut self, known: &[ZoneGroup]) {
         let leaderless = self.household.groups.iter().filter(|g| !g.has_leader());
         for group in leaderless {
@@ -322,11 +332,17 @@ impl ZoneGroupSnapshot {
                 .filter(|m| listed(&m.uuid))
                 .cloned()
                 .collect();
+            let led_it = |m: &&ZoneGroupMember| {
+                known
+                    .iter()
+                    .any(|g| g.id == group.id && g.coordinator_uuid == m.uuid)
+            };
             let led_before =
                 |m: &&ZoneGroupMember| known.iter().any(|g| g.coordinator_uuid == m.uuid);
             let Some(leader) = members
                 .iter()
-                .find(led_before)
+                .find(led_it)
+                .or_else(|| members.iter().find(led_before))
                 .or_else(|| members.iter().find(|m| !m.invisible))
             else {
                 continue;

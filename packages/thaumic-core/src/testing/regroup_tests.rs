@@ -699,7 +699,7 @@ async fn stop_leaves_a_room_in_a_group_without_a_leader_alone() {
 
             sys.fake.regroup_externally("Office", "Den");
             for speaker in unsure {
-                sys.fake.hold_leaderless_grouping_on(speaker, "Den");
+                sys.fake.hold_leaderless_grouping_on(speaker, &["Den"]);
             }
 
             let seq = sys.fake.next_seq();
@@ -712,6 +712,131 @@ async fn stop_leaves_a_room_in_a_group_without_a_leader_alone() {
             );
             assert_eq!(sys.fake.coordinator_name_of("Office"), "Den");
         }
+    })
+    .await;
+}
+
+/// Proves: a room of the cast is taken out by the stop when every speaker
+/// lists the cast's group without a leader, also with no other group in the
+/// household, though the room led a group of its own in the grouping known
+/// before (issue #475).
+#[tokio::test]
+async fn stop_takes_a_room_out_of_the_casts_group_without_a_leader() {
+    within("leaderless cast group", async {
+        for rooms in [&["Kitchen", "Office", "Den"][..], &["Kitchen", "Office"]] {
+            let sys = TestSystem::builder()
+                .speakers(rooms.iter().copied())
+                .build()
+                .await;
+            let stream = sys.new_stream();
+            let first = sys.start_rooms(&stream, &["Office"], None).await;
+            // The household goes on showing the rooms apart.
+            sys.fake.hold_grouping();
+            let added = sys.start_rooms(&stream, &["Kitchen"], None).await;
+            assert!(first[0].success && added[0].success, "{first:?} {added:?}");
+            sys.refresh_topology().await;
+            sys.coordinator().settle_moves();
+            sys.fake.hold_leaderless_grouping("Office");
+
+            sys.coordinator().remove_stream_async(&stream).await;
+
+            assert_eq!(
+                sys.fake.coordinator_name_of("Kitchen"),
+                "Kitchen",
+                "{rooms:?}: {}",
+                sys.fake.format_log()
+            );
+        }
+    })
+    .await;
+}
+
+/// Proves: a room is not sent back to an old group that is listed without a
+/// leader, as who leads it is not known (issue #475).
+#[tokio::test]
+async fn stop_puts_no_room_into_a_group_without_a_leader() {
+    within("leaderless old group", async {
+        let sys = TestSystem::builder()
+            .speakers(["Den", "Hall", "Patio", "Kitchen"])
+            .groups(&[&["Den", "Hall", "Patio"]])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Patio"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.coordinator().settle_moves();
+        sys.fake.hold_leaderless_grouping("Den");
+
+        let seq = sys.fake.next_seq();
+        sys.coordinator().remove_stream_async(&stream).await;
+
+        assert!(
+            rejoins_since(&sys, seq).is_empty(),
+            "{}",
+            sys.fake.format_log()
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Patio"), "Patio");
+    })
+    .await;
+}
+
+/// Proves: rooms go back into the groups they left for the cast though the
+/// cast's own group is listed without a leader: the room that led it back to
+/// its old partner, and a group that was all in the cast rebuilt (issue #475).
+#[tokio::test]
+async fn rooms_go_back_when_the_casts_group_is_listed_without_a_leader() {
+    within("restore from a leaderless cast group", async {
+        let pairs: &[&[&str]] = &[&["Den", "Kitchen"], &["Office", "Hall"]];
+        for cast in [
+            &["Kitchen", "Hall"][..],
+            &["Den", "Kitchen", "Office", "Hall"],
+        ] {
+            let sys = TestSystem::builder()
+                .speakers(["Den", "Kitchen", "Office", "Hall"])
+                .groups(pairs)
+                .build()
+                .await;
+            let before = sys.fake.grouping();
+            let stream = sys.new_stream();
+            let results = sys.start_rooms(&stream, cast, None).await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            sys.refresh_topology().await;
+            sys.coordinator().settle_moves();
+            let leader = sys.fake.coordinator_name_of("Hall");
+            sys.fake.hold_leaderless_grouping(&leader);
+
+            sys.coordinator().remove_stream_async(&stream).await;
+
+            assert_eq!(
+                sys.fake.grouping(),
+                before,
+                "{cast:?}: {}",
+                sys.fake.format_log()
+            );
+        }
+    })
+    .await;
+}
+
+/// Proves: a cast starts when the speaker asked first names no leader at all,
+/// as long as another names that of the chosen room.
+#[tokio::test]
+async fn a_start_uses_the_answer_that_names_more_leaders() {
+    within("no leader in the first answer", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Den", "Office", "Hall"])
+            .groups(&[&["Office", "Hall"]])
+            .build()
+            .await;
+        sys.fake
+            .hold_leaderless_grouping_on("Kitchen", &["Kitchen", "Den", "Office"]);
+        for speaker in ["Den", "Office"] {
+            sys.fake.hold_leaderless_grouping_on(speaker, &["Office"]);
+        }
+
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
     })
     .await;
 }
