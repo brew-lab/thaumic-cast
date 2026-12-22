@@ -27,6 +27,7 @@ use crate::protocol_constants::{
     HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED, SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING,
 };
 use crate::sonos::retry::abandoned;
+use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::types::{TransportState, ZoneGroup};
 use crate::sonos::SonosPlayback;
@@ -491,8 +492,8 @@ fn failed(speaker_ip: &str, error: impl Into<String>) -> PlaybackResult {
 fn start_error(e: &SoapError) -> String {
     match e.user_reason() {
         Some(reason) => reason.to_string(),
-        // No answer came, however the request failed.
-        None if matches!(e, SoapError::Http(_)) => SPEAKER_NOT_ANSWERING.to_string(),
+        // No answer came, however the request failed and over either route.
+        None if e.unreachable() || e.unanswered() => SPEAKER_NOT_ANSWERING.to_string(),
         None => e.to_string(),
     }
 }

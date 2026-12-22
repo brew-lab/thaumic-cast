@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
-use crate::protocol_constants::SPEAKER_NEVER_FETCHED;
+use crate::protocol_constants::{SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING};
 use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 use crate::stream::{AudioCodec, AudioFormat};
@@ -814,7 +814,7 @@ async fn an_unanswered_load_with_no_request_says_why() {
 #[tokio::test]
 async fn a_speaker_never_told_to_load_is_not_said_to_be_blocked() {
     let error = start_with_no_answer_to(CREATE_SESSION).await;
-    assert_ne!(error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
+    assert_eq!(error.as_deref(), Some(SPEAKER_NOT_ANSWERING));
 }
 
 /// Proves: on port 1443 a segment set on a live cast and then played, as a
