@@ -51,9 +51,9 @@
 //!   because the session is gone is looked into the same way.
 //! - **A coordinator moved by the household** (it left its group in the Sonos
 //!   app) hands the group and our session to the room promoted in its place,
-//!   which stays PAUSED. That ends the cast as a takeover, as on port 1400,
-//!   and the session is left on the promoted room so nothing plays there out
-//!   of view.
+//!   which stays PAUSED. That ends the cast as a takeover, and the session is
+//!   left on the promoted room so nothing plays there out of view. On UPnP the
+//!   promoted room plays on, and carries the cast on in the rooms left.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
