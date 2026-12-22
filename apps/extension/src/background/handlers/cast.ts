@@ -18,6 +18,7 @@ import { createLogger } from '@thaumic-cast/shared';
 import type { Room, StreamMetadata } from '@thaumic-cast/protocol';
 import {
   SPEAKER_NEVER_FETCHED,
+  SPEAKER_NOT_ANSWERING,
   SPEAKERS_UPNP_DISABLED,
   countRemoteStreams,
   roomsOf,
@@ -289,10 +290,18 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         if (playbackResponse.results.some((r) => r.error === SPEAKERS_UPNP_DISABLED)) {
           throw new Error('error_upnp_disabled');
         }
-        const unfetched = playbackResponse.results.find((r) => r.error === SPEAKER_NEVER_FETCHED);
-        if (unfetched) {
-          const { names } = namedTargets([unfetched.speakerIp], regroup ? plan.rooms : undefined);
-          throw new KeyedError('auto_stop_never_fetched', { name: names[0]! });
+        const { results } = playbackResponse;
+        const blamed =
+          results.find((r) => r.error === SPEAKER_NEVER_FETCHED) ??
+          results.find((r) => r.error === SPEAKER_NOT_ANSWERING);
+        if (blamed) {
+          const { names } = namedTargets([blamed.speakerIp], regroup ? plan.rooms : undefined);
+          throw new KeyedError(
+            blamed.error === SPEAKER_NEVER_FETCHED
+              ? 'auto_stop_never_fetched'
+              : 'error_not_answering',
+            { name: names[0]! },
+          );
         }
         throw new Error('error_playback_failed');
       }

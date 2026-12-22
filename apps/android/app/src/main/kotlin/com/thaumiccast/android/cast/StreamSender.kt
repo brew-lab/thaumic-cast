@@ -268,13 +268,13 @@ internal class StreamSender(
         gone: Boolean = false,
         why: (String) -> String? = { null },
     ) {
-        val outcome = synchronized(lock) {
+        val (problem, rooms) = synchronized(lock) {
             if (stopped) return
             // Core no longer has the stream, so no room can play it: its `ended` was missed.
             if (gone) {
                 Log.w(TAG, "cast: core no longer has the stream; the cast cannot go on")
                 stopped = true
-                return@synchronized Outcome.Gone(set.playing)
+                return@synchronized CastProblem.ROOM_STOPPED to set.playing
             }
             val answer = set.answered(callId, played) ?: return
             answer.failed.forEach { room ->
@@ -284,19 +284,16 @@ internal class StreamSender(
             stopRooms(answer.stops)
             if (answer.over) {
                 stopped = true
-                return@synchronized Outcome.Over
+                val silent = answer.failed.firstOrNull { why(it.ip) == NOT_ANSWERING }
+                val problem = if (silent != null) CastProblem.ROOM_NOT_ANSWERING else CastProblem.PLAYBACK_FAILED
+                return@synchronized problem to listOfNotNull(silent)
             }
             answer.joined.forEach(::roomPlays)
             events.rooms(set.now(), answer.failed)
             return
         }
-        when (outcome) {
-            is Outcome.Gone -> {
-                ready = false
-                events.failed(CastProblem.ROOM_STOPPED, outcome.rooms)
-            }
-            Outcome.Over -> events.failed(CastProblem.PLAYBACK_FAILED, emptyList())
-        }
+        ready = false
+        events.failed(problem, rooms)
     }
 
     /** [room] plays the cast from now on. Under lock. */
@@ -493,15 +490,6 @@ internal class StreamSender(
         events.failed(CastProblem.CAST_FAILED, emptyList())
     }
 
-    /** What an answer to a `START_PLAYBACK` means for the cast. */
-    private sealed interface Outcome {
-        /** No room plays it and none is joining: the cast cannot go on. */
-        data object Over : Outcome
-
-        /** Core no longer has the stream: the cast, last playing in [rooms], cannot go on. */
-        data class Gone(val rooms: List<ChosenRoom>) : Outcome
-    }
-
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             val config = JSONObject()
@@ -594,6 +582,9 @@ internal class StreamSender(
 
         /** Core's `playbackStopFailed` error when it had no session for the room. */
         private const val SESSION_NOT_FOUND = "Session not found"
+
+        /** Core's word (`SPEAKER_NOT_ANSWERING`) for a room whose speaker did not answer. */
+        private const val NOT_ANSWERING = "not_answering"
     }
 }
 

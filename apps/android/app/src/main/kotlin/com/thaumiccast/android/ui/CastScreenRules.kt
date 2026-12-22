@@ -154,6 +154,9 @@ internal enum class CastLine {
     /** The last cast started and no room played it. */
     PLAYBACK_FAILED,
 
+    /** No room played the last cast, and one did not answer. */
+    ROOM_NOT_ANSWERING,
+
     /** The capture consent was cancelled. */
     CALLED_OFF,
 }
@@ -172,6 +175,7 @@ internal fun castLineOf(microphone: Permit, problem: CastProblem?): CastLine? = 
     Permit.ALLOWED -> when (problem) {
         CastProblem.CAST_FAILED -> CastLine.CAST_FAILED
         CastProblem.PLAYBACK_FAILED -> CastLine.PLAYBACK_FAILED
+        CastProblem.ROOM_NOT_ANSWERING -> CastLine.ROOM_NOT_ANSWERING
         CastProblem.CALLED_OFF -> CastLine.CALLED_OFF
         else -> null
     }
@@ -216,8 +220,7 @@ internal fun castReady(picker: PickerState, chosen: Int): Boolean = picker == Pi
  * (the popup's `CAST_AUTO_STOPPED` Toast). One that never played, or was called off, is said on
  * the CastBar's line, where Cast is the retry.
  */
-internal fun endsInToast(problem: CastProblem): Boolean =
-    problem != CastProblem.CAST_FAILED && problem != CastProblem.PLAYBACK_FAILED && problem != CastProblem.CALLED_OFF
+internal fun endsInToast(problem: CastProblem): Boolean = castLineOf(Permit.ALLOWED, problem) == null
 
 /**
  * The tone of the line about a room of the live cast: danger for a room that did not join or

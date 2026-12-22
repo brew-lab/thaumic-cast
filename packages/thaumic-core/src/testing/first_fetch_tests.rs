@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use crate::events::SpeakerRemovalReason;
-use crate::protocol_constants::SPEAKER_NEVER_FETCHED;
+use crate::protocol_constants::{SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING};
 use crate::sonos::types::TransportState;
 
 use super::fake_sonos::Failure;
@@ -151,17 +151,29 @@ async fn an_unanswered_play_with_no_request_says_why() {
     never_fetched_within(&sys, "Kitchen", NOTICED_BY).await;
 }
 
-/// Proves: a speaker that hangs before it is told to play is not said to be
-/// blocked.
+/// Proves: a speaker that hangs before it is told to play is said not to
+/// answer, not to be blocked.
 #[tokio::test]
-async fn a_speaker_never_told_to_play_is_not_said_to_be_blocked() {
+async fn a_speaker_that_hangs_before_play_is_said_not_to_answer() {
     let (sys, stream) = household().await;
     sys.fake
         .fail(&sys.ip("Kitchen"), "SetAVTransportURI", Failure::Hang);
     let results = sys.start(&stream, &["Kitchen"], false).await;
 
     assert!(!results[0].success);
-    assert_ne!(results[0].error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
+    assert_eq!(results[0].error.as_deref(), Some(SPEAKER_NOT_ANSWERING));
+}
+
+/// Proves: so is a speaker that is off or still starting up, though the
+/// household still lists it.
+#[tokio::test]
+async fn an_unplugged_speaker_is_said_not_to_answer() {
+    let (sys, stream) = household().await;
+    sys.fake.unplug("Kitchen");
+    let results = sys.start(&stream, &["Kitchen"], false).await;
+
+    assert!(!results[0].success);
+    assert_eq!(results[0].error.as_deref(), Some(SPEAKER_NOT_ANSWERING));
 }
 
 /// Proves: a room that takes a cast over from its leader is watched too.

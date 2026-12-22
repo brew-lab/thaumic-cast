@@ -41,6 +41,8 @@ class Words(private val res: Resources) {
     val errorNoSpeakersSelected: String get() = res.getString(R.string.error_no_speakers_selected)
     /** `error_playback_failed`: "The audio was offered and no speaker began playing it. Check they play from the Sonos app, then try again.". */
     val errorPlaybackFailed: String get() = res.getString(R.string.error_playback_failed)
+    /** `error_not_answering`: "If it has just been plugged in, give it a minute, then cast again. Otherwise, check it is switched on.". */
+    val errorNotAnswering: String get() = res.getString(R.string.error_not_answering)
     /** `castbar_lead_cast_failed`: "The cast did not start". */
     val castbarLeadCastFailed: String get() = res.getString(R.string.castbar_lead_cast_failed)
     /** `castbar_lead_playback_failed`: "No speaker began playing". */
@@ -123,6 +125,8 @@ class Words(private val res: Resources) {
     val noticeLeadNoReply: String get() = res.getString(R.string.notice_lead_no_reply)
     /** `notice_lead_upnp_disabled`: "Sonos UPnP is switched off". */
     val noticeLeadUpnpDisabled: String get() = res.getString(R.string.notice_lead_upnp_disabled)
+    /** `speaker_lead_not_answering`: "{{name}} is not answering". */
+    fun speakerLeadNotAnswering(name: String): String = res.getString(R.string.speaker_lead_not_answering, name)
     /** `cast_ended`: "Cast to {{name}} ended". */
     fun castEnded(name: String): String = res.getString(R.string.cast_ended, name)
     /** `room_left_cast`: "{{name}} left this cast". */

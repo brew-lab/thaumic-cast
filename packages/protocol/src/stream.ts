@@ -128,6 +128,13 @@ export const SERVER_NO_PORT = 'server_no_port';
 export const SPEAKER_NEVER_FETCHED = 'never_fetched';
 
 /**
+ * A room's `PlaybackResult.error` when it was to be given the stream and its speaker did not
+ * answer: it is off, or still starting up. Kept in sync with `SPEAKER_NOT_ANSWERING` in the core's
+ * `protocol_constants.rs`.
+ */
+export const SPEAKER_NOT_ANSWERING = 'not_answering';
+
+/**
  * An active cast session with its current state.
  * Used for displaying in the popup's active casts list.
  * Supports multi-group casting (one stream to multiple speaker groups).

@@ -121,6 +121,7 @@ class CastScreenRulesTest {
         }
         assertEquals(CastLine.CAST_FAILED, castLineOf(Permit.ALLOWED, CastProblem.CAST_FAILED))
         assertEquals(CastLine.PLAYBACK_FAILED, castLineOf(Permit.ALLOWED, CastProblem.PLAYBACK_FAILED))
+        assertEquals(CastLine.ROOM_NOT_ANSWERING, castLineOf(Permit.ALLOWED, CastProblem.ROOM_NOT_ANSWERING))
         assertEquals(CastLine.CALLED_OFF, castLineOf(Permit.ALLOWED, CastProblem.CALLED_OFF))
         assertNull(castLineOf(Permit.ALLOWED, null))
     }
@@ -150,7 +151,7 @@ class CastScreenRulesTest {
     @Test
     fun `a cast that never played or was called off is said on the bar's line, and one that played and ended gets the Toast`() {
         val toast = CastProblem.entries.filter(::endsInToast)
-        assertEquals(CastProblem.entries - CastProblem.CAST_FAILED - CastProblem.PLAYBACK_FAILED - CastProblem.CALLED_OFF, toast)
+        assertEquals(CastProblem.entries - CastProblem.CAST_FAILED - CastProblem.PLAYBACK_FAILED - CastProblem.ROOM_NOT_ANSWERING - CastProblem.CALLED_OFF, toast)
     }
 
     @Test
