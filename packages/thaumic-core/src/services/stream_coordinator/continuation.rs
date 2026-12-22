@@ -1815,6 +1815,9 @@ mod tests {
         async fn leave_group(&self, _: &str) -> SoapResult<()> {
             Ok(())
         }
+        async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<()> {
+            unimplemented!()
+        }
 
         async fn rejoin_group(&self, _: &str, _: &str) -> SoapResult<()> {
             Ok(())

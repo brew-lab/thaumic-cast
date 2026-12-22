@@ -113,6 +113,43 @@ pub async fn leave_group(client: &Client, ip: &str, port: u16) -> SoapResult<()>
     Ok(())
 }
 
+/// Makes a group's coordinator leave it and hand what it plays to one of its
+/// members, as the Sonos app does when the leading room is taken out.
+///
+/// The member goes on playing with no STOPPED, asking for a PCM stream from
+/// the byte after the audio it holds; the others follow it. The old
+/// coordinator stands alone, stopped (Play:1, 2026-12-22: answered in about
+/// a second).
+///
+/// # Arguments
+/// * `client` - The HTTP client to use for the request
+/// * `ip` - IP address of the group's coordinator
+/// * `port` - TCP port the speaker's UPnP services listen on (1400 on real hardware)
+/// * `new_coordinator_uuid` - UUID of the member that takes over (RINCON_xxx format)
+pub async fn hand_over_group(
+    client: &Client,
+    ip: &str,
+    port: u16,
+    new_coordinator_uuid: &str,
+) -> SoapResult<()> {
+    log::info!("[Sonos] {ip} handing its group to another member and leaving it");
+    soap_request(
+        client,
+        ip,
+        port,
+        SonosService::AVTransport,
+        "DelegateGroupCoordinationTo",
+        &[
+            ("InstanceID", "0"),
+            ("NewCoordinator", new_coordinator_uuid),
+            ("RejoinGroup", "0"),
+            ("ClearSource", "0"),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
 /// Puts a speaker back into a group without starting anything.
 ///
 /// Sets the speaker's AVTransport URI to `x-rincon:<coordinator UUID>` and

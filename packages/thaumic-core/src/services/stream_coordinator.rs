@@ -2734,6 +2734,10 @@ mod tests {
                 Ok(())
             }
 
+            async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<()> {
+                unimplemented!()
+            }
+
             async fn rejoin_group(&self, _: &str, _: &str) -> SoapResult<()> {
                 Ok(())
             }

@@ -157,6 +157,14 @@ pub trait SonosPlayback: Send + Sync {
     /// * `ip` - IP address of the speaker to unjoin
     async fn leave_group(&self, ip: &str) -> SoapResult<()>;
 
+    /// Makes a group's coordinator leave it, handing what it plays to one of
+    /// its members without a stop; the other members follow that one.
+    ///
+    /// # Arguments
+    /// * `ip` - IP address of the group's coordinator
+    /// * `new_coordinator_uuid` - UUID of the member that takes over
+    async fn hand_over_group(&self, ip: &str, new_coordinator_uuid: &str) -> SoapResult<()>;
+
     /// Puts a speaker back into a group, with no Play: it plays what the
     /// group plays on its own, and a group the household paused stays paused.
     ///
