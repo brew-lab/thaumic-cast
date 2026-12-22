@@ -580,6 +580,34 @@ async fn on_port_1443_an_aac_cast_plays_on_when_its_leader_is_taken_out() {
     .await;
 }
 
+/// Proves: a cast of two rooms ends at once when it is stopped, whatever the
+/// codec, though the leader has run dry by the time it is told to pause: an
+/// AAC cast took 10 s on hardware (2026-12-22).
+#[tokio::test]
+async fn on_port_1443_a_cast_run_dry_ends_at_once() {
+    for codec in [AudioCodec::Aac, AudioCodec::Mp3, AudioCodec::Pcm] {
+        within("run dry at stop", async {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office"])
+                .codec(codec)
+                .route(Route::Lan)
+                .build()
+                .await;
+            let stream = sys.new_stream();
+            let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            until(|| sys.fake.speaker_named("Kitchen").is_fetching()).await;
+
+            sys.fake.run_dry();
+            let stop = sys.coordinator().remove_stream_async(&stream);
+            let stopped = tokio::time::timeout(Duration::from_secs(3), stop).await;
+            assert!(stopped.is_ok(), "{codec:?}: the stop went unanswered");
+            assert!(!sys.fake.speaker_named("Kitchen").is_fetching());
+        })
+        .await;
+    }
+}
+
 /// Proves: a promoted room that plays on by itself is not told to load
 /// anything, which would break the sound.
 #[tokio::test]

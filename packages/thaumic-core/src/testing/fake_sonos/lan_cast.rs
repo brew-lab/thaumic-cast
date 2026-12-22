@@ -40,6 +40,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -96,6 +97,9 @@ pub(super) async fn answer(
             return None;
         }
         (PLAYBACK, "pause") => {
+            while system.lan.dry.load(Ordering::SeqCst) && speaker.is_fetching() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
             if speaker.state.lock().lan.item_id.is_none() {
                 Err(
                     json!({ "_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_NO_CONTENT" }),
@@ -266,6 +270,13 @@ impl FakeSonosSystem {
     /// Refuses every `joinSession` from now on.
     pub fn refuse_session_joins(&self) {
         self.lan.joins_refused.store(true, Ordering::SeqCst);
+    }
+
+    /// The casts' audio has stopped coming: from now on a speaker answers no
+    /// `pause` while its stream's connection is open, as hardware waiting for
+    /// more does.
+    pub fn run_dry(&self) {
+        self.lan.dry.store(true, Ordering::SeqCst);
     }
 
     /// Has no subscriber told from now on that a coordinator left, nor where

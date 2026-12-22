@@ -111,6 +111,8 @@ pub(super) struct LanState {
     pub moves_untold: std::sync::atomic::AtomicBool,
     /// See [`FakeSonosSystem::refuse_session_joins`].
     pub joins_refused: std::sync::atomic::AtomicBool,
+    /// See [`FakeSonosSystem::run_dry`].
+    pub dry: std::sync::atomic::AtomicBool,
     /// What a call for a group that moved untold is answered, by its old id.
     pub moved_groups: Mutex<std::collections::HashMap<String, Value>>,
     /// Session ids handed out so far.
