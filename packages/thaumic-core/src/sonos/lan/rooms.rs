@@ -60,9 +60,6 @@ impl LanClient {
             g.group_of(&player)
                 .is_some_and(|group| group.coordinator_id == coordinator_uuid)
         };
-        if joined(&groups) {
-            return Ok(());
-        }
         let coordinator_ip = groups
             .group_of(coordinator_uuid)
             .filter(|group| group.coordinator_id == coordinator_uuid)
@@ -74,6 +71,11 @@ impl LanClient {
                 )
             })?
             .to_string();
+        // The room can say it is in the group while the coordinator does not
+        // have it, and then plays nothing (2026-12-22).
+        if joined(&groups) && joined(&self.fresh_groups(&coordinator_ip).await?) {
+            return Ok(());
+        }
         self.on_group(
             &coordinator_ip,
             GROUPS,

@@ -102,6 +102,9 @@ pub(super) struct LanState {
     pub sockets: Mutex<Vec<(String, Arc<Notify>)>>,
     /// The playback session on each group, by group id.
     pub sessions: Mutex<std::collections::HashMap<String, LanSession>>,
+    /// The groups a speaker goes on reporting, by its UUID (see
+    /// [`FakeSonosSystem::hold_lan_groups_on`]).
+    pub held_groups: Mutex<std::collections::HashMap<String, Value>>,
     /// Session ids handed out so far.
     pub next_session: std::sync::atomic::AtomicUsize,
 }
@@ -273,9 +276,11 @@ async fn answer(
 
     let target = target.unwrap_or_default();
     let result = match (frame.namespace(), command.as_str()) {
-        ("groups:1", "getGroups") => Ok(groups(system)),
+        ("groups:1", "getGroups") => Ok(groups_seen_by(system, speaker)),
         ("groups:1", "subscribe") => {
             let _ = out.send(reply(frame, &command, Ok(json!({}))));
+            // The groups as they are come at once.
+            let _ = out.send(groups_event(groups_seen_by(system, speaker)));
             system.lan.subscribers.lock().push(Subscriber {
                 namespace: "groups:1".into(),
                 target: String::new(),
@@ -486,16 +491,27 @@ impl FakeSonosSystem {
         });
     }
 
+    /// Has `name` alone go on reporting the groups as they are now over port
+    /// 1443, listing its own last. Speakers have been seen to disagree for
+    /// minutes: two said they had joined a third, which had neither
+    /// (2026-12-22).
+    pub fn hold_lan_groups_on(&self, name: &str) {
+        let speaker = self.speaker_named(name);
+        let mut seen = groups(self);
+        if let Some(listed) = seen["groups"].as_array_mut() {
+            listed.sort_by_key(|g| {
+                g["playerIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&json!(speaker.uuid)))
+            });
+        }
+        let held = &self.lan.held_groups;
+        held.lock().insert(speaker.uuid.clone(), seen);
+    }
+
     /// Pushes the household's groups to their subscribers, after a regroup.
     pub(super) fn push_groups(&self) {
-        let text = event_as(
-            "groups:1",
-            "groups",
-            "householdId",
-            FAKE_HOUSEHOLD_ID,
-            groups(self),
-        );
-        self.push_lan_text("groups:1", "", &text);
+        self.push_lan_text("groups:1", "", &groups_event(groups(self)));
     }
 
     /// Pushes `speaker`'s own level to its subscribers.
@@ -528,6 +544,18 @@ pub(super) fn group_json(coordinator: &FakeSpeaker, members: &[Arc<FakeSpeaker>]
 /// The address the local Control API of `speaker` is reached at.
 pub(super) fn websocket_url(system: &FakeSonosSystem, speaker: &FakeSpeaker) -> String {
     format!("ws://{}:{}{WS_PATH}", speaker.ip, system.port())
+}
+
+/// The event that carries `groups`.
+fn groups_event(groups: Value) -> String {
+    let household = FAKE_HOUSEHOLD_ID;
+    event_as("groups:1", "groups", "householdId", household, groups)
+}
+
+/// The groups as `speaker` reports them.
+fn groups_seen_by(system: &FakeSonosSystem, speaker: &FakeSpeaker) -> Value {
+    let held = system.lan.held_groups.lock().get(&speaker.uuid).cloned();
+    held.unwrap_or_else(|| groups(system))
 }
 
 /// The `getGroups` body for the household's model.

@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::future::join_all;
@@ -42,6 +43,10 @@ pub const GROUPS: &str = "groups:1";
 /// What a member's model reads as when Sonos does not name it.
 const UNKNOWN_MODEL: &str = "Speaker";
 
+/// How long each speaker whose groups are followed may take to answer before
+/// another is asked. Up to two are, and a quick refresh has 3 s in all.
+const FOLLOWED_WITHIN: Duration = Duration::from_secs(1);
+
 /// One event subscription: the speaker whose socket holds it, the
 /// namespace, and the player or group it is for.
 type Subscription = (String, &'static str, String);
@@ -54,6 +59,9 @@ pub struct LanClient {
     household_id: RwLock<Option<String>>,
     /// The last groups read.
     groups: RwLock<Groups>,
+    /// The speaker the last topology refresh was answered by, whose groups
+    /// are followed (see [`LanClient::followed_groups`]).
+    followed: Mutex<Option<String>>,
     /// The event subscriptions held, or being asked for.
     subscribed: Mutex<HashSet<Subscription>>,
     /// The queues casts are loaded from, served by the API.
@@ -94,6 +102,7 @@ impl LanClient {
             connector,
             household_id: RwLock::new(None),
             groups: RwLock::new(Groups::default()),
+            followed: Mutex::new(None),
             subscribed: Mutex::new(HashSet::new()),
             queues,
             route,
@@ -183,6 +192,7 @@ impl LanClient {
                 log::info!("[Lan] {ip} is in another household now; following it");
                 *self.household_id.write() = Some(now);
                 *self.groups.write() = Groups::default();
+                *self.followed.lock() = None;
                 self.subscribed.lock().clear();
                 // The failure that led here must not hold the next open back.
                 self.hub.forget(ip).await;
@@ -234,6 +244,39 @@ impl LanClient {
         })
     }
 
+    /// The household's groups for a topology refresh, from the speaker they
+    /// are followed on: a live cast's leader, which knows the rooms it plays
+    /// in, else the one that answered last. `None` when that is `asked`
+    /// itself, or neither answers.
+    ///
+    /// Speakers can disagree on the groups for minutes (2026-12-22), so
+    /// asking now one and now another would move rooms back and forth.
+    pub async fn followed_groups(&self, asked: &str) -> Option<ZoneGroupSnapshot> {
+        let leader = self.live_casts().into_iter().min();
+        let last = self.followed.lock().clone();
+        let last = last.filter(|ip| Some(ip) != leader.as_ref());
+        for ip in leader.into_iter().chain(last) {
+            if ip == asked {
+                return None;
+            }
+            let Some(player) = self.hub.player_at(&ip) else {
+                continue;
+            };
+            let read = self.zone_groups(&ip, &player);
+            if let Ok(Ok(snapshot)) = tokio::time::timeout(FOLLOWED_WITHIN, read).await {
+                self.follow_groups_of(&ip);
+                return Some(snapshot);
+            }
+        }
+        None
+    }
+
+    /// Has the groups followed on the speaker at `ip`, which has just
+    /// answered a topology refresh.
+    pub fn follow_groups_of(&self, ip: &str) {
+        *self.followed.lock() = Some(ip.to_string());
+    }
+
     /// The subscriptions the last groups read call for: every player's own
     /// level on its own socket, and every group's level on its
     /// coordinator's.
@@ -247,13 +290,12 @@ impl LanClient {
             let ip = groups.ip_of(&g.coordinator_id)?;
             Some((ip.to_string(), GROUP_VOLUME, g.id.clone()))
         });
-        // The household's groups, on one socket, so a regroup in the Sonos
-        // app is seen at once, as the ZoneGroupTopology GENA event shows it.
-        let household = groups
-            .groups
-            .first()
-            .and_then(|g| groups.ip_of(&g.coordinator_id))
-            .map(|ip| (ip.to_string(), GROUPS, String::new()));
+        // The household's groups, on the socket they are followed on, so a
+        // regroup in the Sonos app is seen at once, as the ZoneGroupTopology
+        // GENA event shows it. Each new subscription is answered with an
+        // event, which asks for a refresh: it must not move with each one.
+        let followed = self.followed.lock().clone();
+        let household = followed.map(|ip| (ip, GROUPS, String::new()));
         players.chain(led).chain(household).collect()
     }
 
@@ -578,6 +620,7 @@ mod tests {
         lan.zone_groups(OFFICE, OFFICE_ID).await.unwrap();
         assert_eq!(speaker.received.lock().len(), 1);
         // Two runs at once ask for each only once.
+        lan.follow_groups_of(OFFICE);
         tokio::join!(lan.ensure_subscriptions(), lan.ensure_subscriptions());
 
         let subscribed: Vec<(String, Option<String>, Option<String>)> = speaker
@@ -595,7 +638,7 @@ mod tests {
             .collect();
         assert_eq!(subscribed.len(), 3, "{subscribed:?}");
         assert!(subscribed.contains(&(PLAYER_VOLUME.into(), Some(OFFICE_ID.into()), None)));
-        // The household's groups, on the first group's coordinator.
+        // The household's groups, on the speaker they are followed on.
         assert!(subscribed.contains(&(GROUPS.into(), None, None)));
         assert!(subscribed.contains(&(
             GROUP_VOLUME.into(),

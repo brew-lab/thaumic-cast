@@ -204,7 +204,16 @@ impl RoutedClient {
         }
     }
 
-    /// The groups over port 1443, moving the route by the outcome.
+    /// Subscribes to what the last groups read over port 1443 call for, in a
+    /// task of its own.
+    fn subscribe_over_lan(&self) {
+        let lan = Arc::clone(&self.lan);
+        tokio::spawn(async move { lan.ensure_subscriptions().await });
+    }
+
+    /// The groups over port 1443, moving the route by the outcome. Once the
+    /// household is on it they are read from the speaker they are followed on
+    /// ([`LanClient::followed_groups`]), and from `ip` if that is no use.
     ///
     /// Only a refusal ends the route: Authentication on, or detection
     /// failing for a household not on port 1443 yet. One speaker not
@@ -218,6 +227,12 @@ impl RoutedClient {
     /// own, so a listed speaker that does not answer holds nothing up.
     async fn refresh_over_lan(&self, ip: &str, uuid: &str) -> SoapResult<ZoneGroupSnapshot> {
         let established = self.route.is_lan() && self.lan.household_id().is_some();
+        if established {
+            if let Some(snapshot) = self.lan.followed_groups(ip).await {
+                self.subscribe_over_lan();
+                return Ok(snapshot);
+            }
+        }
         let mut read = self.lan.zone_groups(ip, uuid).await;
         if matches!(&read, Err(e) if e.unreachable()) && self.lan.follow_household(ip, uuid).await {
             read = self.lan.zone_groups(ip, uuid).await;
@@ -225,8 +240,8 @@ impl RoutedClient {
         match read {
             Ok(snapshot) => {
                 self.move_to(Route::Lan, "");
-                let lan = Arc::clone(&self.lan);
-                tokio::spawn(async move { lan.ensure_subscriptions().await });
+                self.lan.follow_groups_of(ip);
+                self.subscribe_over_lan();
                 Ok(snapshot)
             }
             Err(SoapError::UpnpDisabled) => {
