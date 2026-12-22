@@ -4,6 +4,7 @@
 '@thaumic-cast/extension': minor
 '@thaumic-cast/desktop': minor
 '@thaumic-cast/server': minor
+'@thaumic-cast/android': minor
 ---
 
 feat: cast to Sonos speakers with UPnP switched off
@@ -17,7 +18,7 @@ afterwards, start levels, volume and mute, drift correction, video sync, and the
 work as they do over UPnP. One thing differs: FLAC
 cannot play over that connection, so a FLAC cast there says so and suggests PCM or AAC.
 
-If UPnP is switched off during a cast, the cast moves across with a short skip and the popup says it moved; a cast
+If UPnP is switched off during a cast, the cast moves across with a short skip and the popup, or the Android app, says it moved; a cast
 that cannot move (FLAC, or one that is paused) is stopped and says why. With the Sonos app's Authentication switched
 on, the speakers refuse both routes: the existing notice to switch UPnP on is shown, and a cast that was playing can
 still be stopped.

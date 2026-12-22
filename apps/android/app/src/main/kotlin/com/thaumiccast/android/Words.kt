@@ -47,12 +47,18 @@ class Words(private val res: Resources) {
     val castbarLeadCastFailed: String get() = res.getString(R.string.castbar_lead_cast_failed)
     /** `castbar_lead_playback_failed`: "No speaker began playing". */
     val castbarLeadPlaybackFailed: String get() = res.getString(R.string.castbar_lead_playback_failed)
+    /** `cast_lead_moved`: "Moved, as UPnP went off". */
+    val castLeadMoved: String get() = res.getString(R.string.cast_lead_moved)
+    /** `cast_moved_text`: "Sonos UPnP was switched off, so the cast was started again over the speakers' own connection, with a short skip. It plays on as before.". */
+    val castMovedText: String get() = res.getString(R.string.cast_moved_text)
     /** `auto_stop_source_changed`: "{{name}} started playing something else, and it only plays one thing at a time.". */
     fun autoStopSourceChanged(name: String): String = res.getString(R.string.auto_stop_source_changed, name)
     /** `auto_stop_speaker_taken_over`: "Another cast was started on {{name}}, and the newer one gets it.". */
     fun autoStopSpeakerTakenOver(name: String): String = res.getString(R.string.auto_stop_speaker_taken_over, name)
     /** `auto_stop_speaker_lost`: "{{name}} stopped answering. Cast again.". */
     fun autoStopSpeakerLost(name: String): String = res.getString(R.string.auto_stop_speaker_lost, name)
+    /** `auto_stop_move_failed`: "Sonos UPnP was switched off, and {{name}} could not move to the speakers' own connection. Cast again.". */
+    fun autoStopMoveFailed(name: String): String = res.getString(R.string.auto_stop_move_failed, name)
     /** `rooms_count`: "{{count}} room" / "{{count}} rooms". */
     fun roomsCount(count: Int): String = res.getQuantityString(R.plurals.rooms_count, count, count)
     /** `last_cast`: "Last cast". */
@@ -239,6 +245,8 @@ class Words(private val res: Resources) {
     val roomLeftContinuationFailed: String get() = res.getString(R.string.room_left_continuation_failed)
     /** `room_left_speaker_lost`: "It stopped answering, and another room of the cast took the lead.". */
     val roomLeftSpeakerLost: String get() = res.getString(R.string.room_left_speaker_lost)
+    /** `room_left_move_failed`: "Sonos UPnP was switched off, and it could not move to the speakers' own connection.". */
+    val roomLeftMoveFailed: String get() = res.getString(R.string.room_left_move_failed)
     /** `settings_casting`: "Casting". */
     val settingsCasting: String get() = res.getString(R.string.settings_casting)
     /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */

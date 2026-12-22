@@ -225,11 +225,16 @@ internal fun endsInToast(problem: CastProblem): Boolean = castLineOf(Permit.ALLO
 /**
  * The tone of the line about a room of the live cast: danger for a room that did not join or
  * still plays (the popup's row line and "Still playing" Badge), warning for one that went
- * without anyone asking (it stopped, or stopped answering), else info, as the popup's tile note.
+ * without anyone asking (it stopped, stopped answering, or could not move off UPnP), else info,
+ * as the popup's tile note. A cast that moved off UPnP is a warning, as in the popup.
  */
 internal fun noteTone(note: CastNote): Tone = when (note) {
     is CastNote.JoinFailed, is CastNote.StillPlaying -> Tone.DANGER
-    is CastNote.Left -> if (note.reason == LeftReason.LOST || note.reason == LeftReason.SPEAKER_STOPPED) Tone.WARNING else Tone.INFO
+    is CastNote.Left -> when (note.reason) {
+        LeftReason.LOST, LeftReason.SPEAKER_STOPPED, LeftReason.MOVE_FAILED -> Tone.WARNING
+        else -> Tone.INFO
+    }
+    CastNote.Moved -> Tone.WARNING
     is CastNote.Removed -> Tone.INFO
 }
 

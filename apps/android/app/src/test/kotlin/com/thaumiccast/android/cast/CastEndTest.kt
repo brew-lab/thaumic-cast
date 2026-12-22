@@ -55,6 +55,22 @@ class CastEndTest {
     }
 
     @Test
+    fun `the last room not moving off UPnP ends it with that problem`() {
+        assertEquals(StreamStop.Ended(CastProblem.ROOM_MOVE_FAILED, office), castEndOf(stopped(office, "move_failed"), ours, one))
+    }
+
+    @Test
+    fun `a cast moved off UPnP goes on, and only its own stream's move counts`() {
+        fun moved(streamId: String) =
+            JSONObject().put("category", "stream").put("type", "castMoved").put("streamId", streamId)
+        assertNull(castEndOf(moved(ours), ours, one))
+        assertTrue(movedBy(moved(ours), ours))
+        assertFalse(movedBy(moved("stream-1"), ours))
+        assertFalse(movedBy(moved(""), ""))
+        assertFalse(movedBy(stopped(office, "move_failed"), ours))
+    }
+
+    @Test
     fun `any other reason, or none, ends it as the room stopping`() {
         for (reason in listOf("playback_stopped", "speaker_stopped", "continuation_failed", "something_new", null)) {
             assertEquals(reason, StreamStop.Ended(CastProblem.ROOM_STOPPED, office), castEndOf(stopped(office, reason), ours, one))
@@ -78,6 +94,7 @@ class CastEndTest {
         assertEquals(LeftReason.SPEAKER_STOPPED, leftReasonOf("speaker_stopped"))
         assertEquals(LeftReason.CONTINUATION_FAILED, leftReasonOf("continuation_failed"))
         assertEquals(LeftReason.LOST, leftReasonOf("speaker_lost"))
+        assertEquals(LeftReason.MOVE_FAILED, leftReasonOf("move_failed"))
         assertEquals(LeftReason.OTHER, leftReasonOf("playback_stopped"))
         assertEquals(LeftReason.OTHER, leftReasonOf(""))
         // Stopped with a room this phone removed: said by no line, as in the extension.

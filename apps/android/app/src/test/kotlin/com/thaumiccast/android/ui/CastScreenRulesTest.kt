@@ -159,9 +159,10 @@ class CastScreenRulesTest {
         assertEquals(Tone.DANGER, noteTone(CastNote.JoinFailed(listOf(kitchen))))
         assertEquals(Tone.DANGER, noteTone(CastNote.StillPlaying(kitchen)))
         val warned = LeftReason.entries.filter { noteTone(CastNote.Left(kitchen, it)) == Tone.WARNING }
-        assertEquals(listOf(LeftReason.SPEAKER_STOPPED, LeftReason.LOST), warned)
+        assertEquals(listOf(LeftReason.SPEAKER_STOPPED, LeftReason.LOST, LeftReason.MOVE_FAILED), warned)
         for (reason in LeftReason.entries - warned) assertEquals(Tone.INFO, noteTone(CastNote.Left(kitchen, reason)))
         assertEquals(Tone.INFO, noteTone(CastNote.Removed(kitchen, null)))
+        assertEquals(Tone.WARNING, noteTone(CastNote.Moved))
     }
 
     @Test
