@@ -4,6 +4,9 @@ Thaumic Cast is designed to be self-hosted and local-first. The extension runs i
 Cast companion app (Desktop app or headless server) that you run. The Android app needs no companion: it carries its
 own, and runs it on your phone.
 
+Thaumic Cast is made by Brew ([thisisbrew.com](https://thisisbrew.com/)). This policy covers the browser extension, the
+desktop app, the headless server and the Android app.
+
 ## The short version
 
 We are not interested in your data. We would not know where to put it if we had it.
@@ -53,24 +56,34 @@ The Android app casts the sound your phone is playing to your Sonos speakers. To
 
 - **Audio capture.** When you start a cast, Android asks whether the app may capture what your phone plays (the
   system's screen-capture prompt; the app takes only the sound, never the screen). It captures what other apps play,
-  such as music, videos and games, and not calls, alarms, its own sounds or apps that ask not to be captured.
-  Android also requires the microphone permission for this kind of capture; the app never listens to the microphone.
+  such as music, videos and games, for as long as the cast runs, even with the app in the background. It does not
+  capture calls, alarms, its own sounds or apps that ask not to be captured. Android also requires the microphone
+  permission for this kind of capture; the app never listens to the microphone.
 - **Local network** (Android 17 and later). To find your speakers and reach them on your Wi-Fi.
-- **Notifications** (optional). For the cast's notification, which names the rooms you are casting to and has a Stop
-  button. Without it, the cast still runs; you just do not see the notification.
+
+It does not ask for permission to send notifications. While you cast, Android shows the cast's media controls, which name
+the rooms and have a Stop button. If notifications are on for the app, it also tells you when a room leaves a cast while
+the app is out of sight. Android 13 and later leave them off until you turn them on in Android's settings.
 
 Where your audio goes: the app runs the companion on your phone, and your speakers fetch the audio from it over your
-local network. It goes from your phone to your speakers and nowhere else.
+local network. It goes from your phone to your speakers and nowhere else. The app does not record it: the audio is held in
+memory only for as long as it takes to play.
+
+Sonos speakers fetch the audio over plain HTTP, so it is not encrypted on its way across your network. Cast on a network
+you trust.
 
 What the app keeps, on your phone only:
 
 - Its settings ("Start no louder than" and the speaker head start).
+- The sets of rooms you save, with the names you give them.
 - The rooms you last cast to, so the next cast and the Quick Settings tile can use them.
 - Any speakers you added by their address, and the addresses of the speakers it last found, so it can find them again
   when the network is slow to answer.
+- Which first-run steps, offers and permission questions you have already answered.
 
-The app turns off Android backup, so none of this is copied to a cloud backup or to a new phone. Uninstalling the app
-removes it.
+Your settings, saved sets and added speakers stay until you change or remove them; the rest is replaced as you use the
+app. Clearing the app's storage or uninstalling it deletes all of it. The app turns off Android backup, so none of this
+is copied to a cloud backup or to a new phone.
 
 ## What data we collect
 
@@ -88,7 +101,8 @@ showing. The Android app connects only to your local network, to find your speak
 
 ## Contact
 
-For privacy questions or requests, contact the maintainers via GitHub Issues: https://github.com/brew-lab/thaumic-cast/issues
+For privacy questions or requests, write to [support@thaumiccast.com](mailto:support@thaumiccast.com). GitHub Issues work
+too, but they are public: https://github.com/brew-lab/thaumic-cast/issues
 
 For security vulnerabilities, see `SECURITY.md`.
 
