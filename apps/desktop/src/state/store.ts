@@ -1,7 +1,12 @@
 import { computed, signal } from '@preact/signals';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { NetworkEventSchema, SERVER_NO_PORT, SPEAKERS_UPNP_DISABLED } from '@thaumic-cast/protocol';
+import {
+  NetworkEventSchema,
+  SERVER_NO_PORT,
+  SPEAKER_NEVER_FETCHED,
+  SPEAKERS_UPNP_DISABLED,
+} from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import {
   currentReadings,
@@ -11,6 +16,7 @@ import {
   type SpeakerNoticeReading,
   type SpeakerStreams,
 } from '../lib/speaker-notices';
+import type { PlaybackStoppedPayload } from '../lib/events';
 import { castsBySpeaker, type CastCodec, type SpeakerCast } from '../lib/listen-url';
 import type { SpeakerSettingDefaults } from '../lib/settings-reset';
 
@@ -452,6 +458,21 @@ export const speakerNoticeReadings = signal<Record<string, SpeakerNoticeReading>
 /** Notices the user dismissed this app run. */
 export const speakerNoticeDismissals = signal<SpeakerNoticeDismissals>(emptyDismissals());
 
+/** Speakers whose last cast ended because they never requested the stream, by IP. */
+export const neverFetchedSpeakers = signal<readonly string[]>([]);
+
+/**
+ * Takes a speaker off {@link neverFetchedSpeakers}: the user dismissed its notice, or it was
+ * given another cast.
+ * @param speakerIp - The speaker's IP
+ */
+export const clearNeverFetched = (speakerIp: string): void => {
+  const current = neverFetchedSpeakers.value;
+  if (current.includes(speakerIp)) {
+    neverFetchedSpeakers.value = current.filter((ip) => ip !== speakerIp);
+  }
+};
+
 /**
  * Forgets every speaker notice, for when the speaker monitor is turned off and
  * no report will come to replace them.
@@ -478,15 +499,16 @@ export const dismissSpeakerNotice = (speakerIp: string): void => {
 
 /**
  * Starts keeping the latest speaker notice per speaker from the core's
- * `speaker-health` events. Registered once for the app's life, so notices
- * survive moving between views. Idempotent.
+ * `speaker-health` events, and which speakers never fetched their cast.
+ * Registered once for the app's life, so notices survive moving between
+ * views. Idempotent.
  */
 export const startSpeakerNoticeListener = (() => {
   let started = false;
   return (): void => {
     if (started) return;
     started = true;
-    listen<unknown>('speaker-health', (event) => {
+    const onSpeakerHealth = listen<unknown>('speaker-health', (event) => {
       const parsed = NetworkEventSchema.safeParse(event.payload);
       if (!parsed.success || parsed.data.type !== 'speakerHealth') {
         log.debug('Ignoring unreadable speaker-health event');
@@ -504,7 +526,16 @@ export const startSpeakerNoticeListener = (() => {
         ...speakerNoticeReadings.value,
         [speakerIp]: { streamId, notice, reserveMs, floorMs, targetMs },
       };
-    }).catch((error) => {
+    });
+    const onStopped = listen<PlaybackStoppedPayload>('playback-stopped', ({ payload }) => {
+      if (payload.reason !== SPEAKER_NEVER_FETCHED) return;
+      clearNeverFetched(payload.speakerIp);
+      neverFetchedSpeakers.value = [...neverFetchedSpeakers.value, payload.speakerIp];
+    });
+    const onStarted = listen<{ speakerIp: string }>('playback-started', ({ payload }) =>
+      clearNeverFetched(payload.speakerIp),
+    );
+    Promise.all([onSpeakerHealth, onStopped, onStarted]).catch((error) => {
       started = false;
       log.error('Failed to listen for speaker notices:', error);
     });

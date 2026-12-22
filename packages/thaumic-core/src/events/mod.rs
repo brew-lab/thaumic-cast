@@ -35,6 +35,8 @@ use serde::{Deserialize, Serialize};
 /// - `NetworkLost`: The companion lost its network, and the cast's leading
 ///   speaker, which starved meanwhile, could not be started again: the whole
 ///   cast ended
+/// - `NeverFetched`: The speaker was told to play and never requested the
+///   stream, which a firewall or VPN on the companion's computer usually causes
 ///
 /// Wire strings are snake_case and are part of the client protocol: never
 /// rename an existing variant.
@@ -49,6 +51,7 @@ pub enum SpeakerRemovalReason {
     ContinuationFailed,
     SpeakerLost,
     NetworkLost,
+    NeverFetched,
 }
 
 /// Events broadcast to clients.
@@ -590,6 +593,14 @@ mod tests {
         assert_eq!(
             wire(SpeakerRemovalReason::ContinuationFailed),
             "\"continuation_failed\""
+        );
+        assert_eq!(
+            wire(SpeakerRemovalReason::NeverFetched),
+            "\"never_fetched\""
+        );
+        assert_eq!(
+            crate::protocol_constants::SPEAKER_NEVER_FETCHED,
+            "never_fetched"
         );
         assert_eq!(wire(SpeakerRemovalReason::SpeakerLost), "\"speaker_lost\"");
         assert_eq!(wire(SpeakerRemovalReason::NetworkLost), "\"network_lost\"");

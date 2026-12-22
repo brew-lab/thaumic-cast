@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use parking_lot::Mutex;
@@ -23,7 +23,9 @@ use crate::capture::{AudioSink, AudioSource, BufferFlags, CaptureHandle};
 use crate::context::NetworkContext;
 use crate::error::ThaumicResult;
 use crate::events::{EventEmitter, SpeakerRemovalReason, StreamEvent};
-use crate::protocol_constants::{HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED};
+use crate::protocol_constants::{
+    HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED, SPEAKER_NEVER_FETCHED,
+};
 use crate::sonos::retry::abandoned;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
@@ -46,6 +48,7 @@ use super::volume_router::VolumeRouter;
 
 mod continuation;
 mod cut_off;
+mod first_fetch;
 mod leader_loss;
 
 pub(crate) use continuation::MEMBER_GRACE;
@@ -1404,6 +1407,7 @@ impl StreamCoordinator {
                     .chain(stay_levels)
                     .collect()
             };
+            let since = Instant::now();
             let outcome = self
                 .start_single(SinglePlaybackParams {
                     speaker_ip: &coordinator.ip,
@@ -1454,6 +1458,8 @@ impl StreamCoordinator {
                 );
                 return first;
             }
+            self.sync_group
+                .note_leader_told(stream_id, &coordinator.ip, since);
         } else if let Some(levels) = start_levels {
             levels.apply(&stay_levels).await;
         }
@@ -1625,6 +1631,8 @@ impl StreamCoordinator {
         let (stream_url, artwork_url) = self.speaker_urls(stream_id, speaker_ips, artwork_url);
         let artwork_url = artwork_url.as_str();
 
+        let since = Instant::now();
+
         // Single speaker: no grouping needed, use direct playback
         if speaker_ips.len() == 1 {
             let result = self
@@ -1637,7 +1645,7 @@ impl StreamCoordinator {
                     metadata,
                 ))
                 .await;
-            return vec![result];
+            return self.told(stream_id, since, vec![result]);
         }
 
         // Several speakers as one group: an older client names group
@@ -1711,7 +1719,25 @@ impl StreamCoordinator {
             })
             .collect();
 
-        futures::future::join_all(futures).await
+        let results = futures::future::join_all(futures).await;
+        self.told(stream_id, since, results)
+    }
+
+    /// Reports each speaker that `results` says plays `stream_id` as a leader
+    /// (see [`SyncGroupManager::note_leader_told`]). Only once every start is
+    /// done: a client told a cast ended before it hears it began would not
+    /// know what ended.
+    fn told(
+        &self,
+        stream_id: &str,
+        since: Instant,
+        results: Vec<PlaybackResult>,
+    ) -> Vec<PlaybackResult> {
+        for result in results.iter().filter(|r| r.success) {
+            self.sync_group
+                .note_leader_told(stream_id, &result.speaker_ip, since);
+        }
+        results
     }
 
     /// The rooms an older client's synced start means: every room of each
@@ -1943,9 +1969,10 @@ impl StreamCoordinator {
 
         log::info!("Starting playback: {} -> {}", speaker_ip, stream_url);
 
-        match self
+        let since = Instant::now();
+        let given = self
             .sonos
-            .play_uri(
+            .set_uri(
                 speaker_ip,
                 stream_url,
                 codec,
@@ -1953,8 +1980,18 @@ impl StreamCoordinator {
                 metadata,
                 artwork_url,
             )
-            .await
-        {
+            .await;
+        // Whether Play went unanswered with the stream never requested: a
+        // speaker can hold its answer back while it tries to connect.
+        let mut never_fetched = false;
+        let played = match given {
+            Ok(()) => self.sonos.play(speaker_ip).await.inspect_err(|e| {
+                never_fetched = e.unanswered() && self.never_fetched(stream_id, speaker_ip, since);
+            }),
+            Err(e) => Err(e),
+        };
+
+        match played {
             Ok(()) => {
                 // The speaker's UUID, for cleanup and for rooms added later.
                 let coordinator_uuid = speaker_uuid
@@ -1996,6 +2033,17 @@ impl StreamCoordinator {
                 self.sessions.clear_superseded(speaker_ip);
                 let error = match e {
                     SoapError::UpnpDisabled => SPEAKERS_UPNP_DISABLED.to_string(),
+                    _ if never_fetched => {
+                        self.report_never_fetched(stream_id, speaker_ip);
+                        // The desktop app hears only events, not this result.
+                        self.emit_event(StreamEvent::PlaybackStopped {
+                            stream_id: stream_id.to_string(),
+                            speaker_ip: speaker_ip.to_string(),
+                            reason: Some(SpeakerRemovalReason::NeverFetched),
+                            timestamp: now_millis(),
+                        });
+                        SPEAKER_NEVER_FETCHED.to_string()
+                    }
                     e => e.to_string(),
                 };
                 outcome(failed(speaker_ip, error), left_group)
@@ -2614,6 +2662,14 @@ mod tests {
                 _: Option<&StreamMetadata>,
                 _: &str,
             ) -> SoapResult<()> {
+                self.play_uri_count.fetch_add(1, Ordering::SeqCst);
+                self.interleave().await;
+                if let Some(msg) = self.play_uri_fail.lock().unwrap().as_ref() {
+                    return Err(crate::sonos::soap::SoapError::Fault {
+                        code: None,
+                        message: msg.clone(),
+                    });
+                }
                 Ok(())
             }
             async fn set_next_uri(

@@ -21,7 +21,8 @@
 //!   Tauri emitter maps them.
 //! - `POST /cast?rooms=Kitchen,Office&codec=pcm|aac` starts a cast to the
 //!   rooms as one Sonos group, as the extension's start does, and answers
-//!   its stream id. Nothing feeds it audio.
+//!   its stream id. Nothing feeds it audio. With `blocked=<ms>` the rooms
+//!   cannot reach the companion, as behind a firewall, and give up after it.
 //! - `POST /health?room=&reserve=&floor=&target=` sends one speaker-health
 //!   reading for the room's cast. Injected: the fake speakers have no
 //!   playout clock, so the monitor never measures a reserve here.
@@ -34,6 +35,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -294,6 +296,13 @@ async fn cast(State(sys): Sys, Query(q): Params) -> Result<String, (StatusCode, 
         .split(',')
         .filter(|n| !n.is_empty())
         .collect();
+    let blocked = param(&q, "blocked").parse().ok();
+    for name in &names {
+        match blocked {
+            Some(ms) => sys.fake.firewall(name, Duration::from_millis(ms)),
+            None => sys.fake.lift_firewall(name).await,
+        }
+    }
     let stream_id = sys
         .coordinator()
         .create_stream(codec, AudioFormat::default(), 200, 20)

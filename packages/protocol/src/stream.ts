@@ -121,6 +121,13 @@ export const SPEAKERS_UPNP_DISABLED = 'speakers_upnp_disabled';
 export const SERVER_NO_PORT = 'server_no_port';
 
 /**
+ * A room's `PlaybackResult.error` when its speaker did not answer Play in time and never
+ * requested the stream. The same word is the removal reason. Kept in sync with
+ * `SPEAKER_NEVER_FETCHED` in the core's `protocol_constants.rs`.
+ */
+export const SPEAKER_NEVER_FETCHED = 'never_fetched';
+
+/**
  * An active cast session with its current state.
  * Used for displaying in the popup's active casts list.
  * Supports multi-group casting (one stream to multiple speaker groups).

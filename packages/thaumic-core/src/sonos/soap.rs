@@ -93,9 +93,15 @@ impl SoapError {
             }
             // A speaker that took the connection may only be slow to answer. One
             // that never took it is most likely switched off.
-            SoapError::Http(e) => e.is_timeout() && !e.is_connect(),
+            SoapError::Http(_) => self.unanswered(),
             _ => false,
         }
+    }
+
+    /// Whether the speaker took the connection and did not answer in time.
+    #[must_use]
+    pub fn unanswered(&self) -> bool {
+        matches!(self, SoapError::Http(e) if e.is_timeout() && !e.is_connect())
     }
 
     /// Whether the speaker never took the connection: nothing was sent to

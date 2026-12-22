@@ -5,10 +5,12 @@ import { Notice } from '@thaumic-cast/ui';
 import { createLogger } from '@thaumic-cast/shared';
 import {
   castingStreams,
+  clearNeverFetched,
   dismissSpeakerNotice,
   getDriftCompensation,
   getHeadStart,
   groups,
+  neverFetchedSpeakers,
   speakerNoticeDismissals,
   speakerNoticeReadings,
   type ZoneGroup,
@@ -45,6 +47,7 @@ function speakerName(speakerIp: string, zoneGroups: ZoneGroup[]): string {
  * speaker, each dismissible. A notice whose remedy is a control under
  * Settings > Speakers (a head start to pick, clock drift correction to turn
  * on) offers a button that goes there, in place of a sentence saying where.
+ * A speaker that never fetched its cast has a card too, until its next cast.
  * @returns The notice cards, or nothing when none stands
  */
 export function SpeakerNotices() {
@@ -86,10 +89,22 @@ export function SpeakerNotices() {
     ];
   });
 
-  if (cards.length === 0) return null;
+  const neverFetched = neverFetchedSpeakers.value;
+  if (cards.length === 0 && neverFetched.length === 0) return null;
 
   return (
     <div className={styles.notices}>
+      {neverFetched.map((speakerIp) => (
+        <Notice
+          key={`never-fetched:${speakerIp}`}
+          tone="warning"
+          text={t('dashboard.never_fetched', {
+            name: speakerName(speakerIp, groups.value),
+          })}
+          onDismiss={() => clearNeverFetched(speakerIp)}
+          dismissLabel={t('dashboard.speaker_notice_dismiss')}
+        />
+      ))}
       {cards.map(({ speakerIp, offersSettings, message }) => (
         <Notice
           key={speakerIp}

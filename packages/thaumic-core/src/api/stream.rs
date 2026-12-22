@@ -785,6 +785,8 @@ fn admit_as(
         host_trusted,
     );
 
+    stream_state.note_request((access == StreamAccess::Speaker).then_some(remote_ip));
+
     // `draws_unlisted_budget` matches exhaustively, so a future variant cannot
     // quietly fall through as both allowed and uncapped.
     let reader_slot = if access.draws_unlisted_budget() {

@@ -22,7 +22,7 @@ use crate::sonos::services::SonosService;
 use crate::stream::{AudioCodec, AudioFormat, LoggingStreamGuard};
 
 use super::fake_sonos::Failure;
-use super::harness::{within, TestSystem};
+use super::harness::{eventually, within, TestSystem};
 
 /// Longest a leader takes to be noticed, with room to spare: a poll at the
 /// monitor's cadence (2-3 s apart) that fails, and the probes; with no room
@@ -98,17 +98,6 @@ fn stopped_for(sys: &TestSystem, name: &str) -> Vec<Option<SpeakerRemovalReason>
         .filter(|(_, speaker, _)| *speaker == ip)
         .map(|(_, _, reason)| reason)
         .collect()
-}
-
-/// Waits up to `limit` for `done`, checking every 100 ms.
-async fn eventually(limit: Duration, what: &str, done: impl Fn() -> bool) {
-    let waited = tokio::time::timeout(limit, async {
-        while !done() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await;
-    assert!(waited.is_ok(), "{what} not within {limit:?}");
 }
 
 /// Proves: a cast whose leader is unplugged plays on in the room that

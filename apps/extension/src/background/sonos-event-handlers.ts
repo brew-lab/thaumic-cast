@@ -782,6 +782,8 @@ async function handlePlaybackStopped(
     log.warn(
       `Speaker ${speakerIp} could not be started again after the companion lost its network`,
     );
+  } else if (reason === 'never_fetched') {
+    log.warn(`Speaker ${speakerIp} never requested the stream from the companion`);
   }
 
   // Delegate to shared removal logic with pre-resolved session

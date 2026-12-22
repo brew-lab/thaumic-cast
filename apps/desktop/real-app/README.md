@@ -56,6 +56,8 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
   cast on the core, focus lands on a control, the toast row says what stopped, outside the
   scroller and clear of focus, and goes on the next action; a room the Sonos app groups under a
   casting room (`/regroup`) says Casting, not In use;
+- a room that cannot reach the companion (`POST /cast` with `blocked=3000`): its cast ends and the
+  notice names it, until the room is cast to again;
 - Server: Restart, Disconnect and Stop one width, Stop disabled while idle, the Disconnect and
   Stop Dialogs, focus on a control after Stop;
 - Settings: every section's controls on one edge, the rules between items, About's readout

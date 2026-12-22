@@ -554,6 +554,7 @@ export type TransportStateUpdateMessage = z.infer<typeof TransportStateUpdateMes
  *   when no other room of it is left
  * - `network_lost`: The companion lost its network, and the cast's leading speaker could
  *   not be started again
+ * - `never_fetched`: The speaker was told to play and never requested the stream
  * - `offscreen_gone`: The browser closed the offscreen document that held the cast
  */
 export const CastAutoStopReasonSchema = z.enum([
@@ -564,6 +565,7 @@ export const CastAutoStopReasonSchema = z.enum([
   'continuation_failed',
   'speaker_lost',
   'network_lost',
+  'never_fetched',
   'stream_ended',
   'offscreen_gone',
   'user_removed',

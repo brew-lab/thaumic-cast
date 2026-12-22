@@ -293,6 +293,9 @@ pub struct StreamState {
     /// Addresses that have already been reported for fetching this stream
     /// without being on its list, so each is logged at warn once.
     unlisted_reported: parking_lot::Mutex<std::collections::HashSet<std::net::IpAddr>>,
+    /// When each speaker last requested this stream, by canonical address,
+    /// and under `None` when any other address did.
+    last_requests: parking_lot::Mutex<HashMap<Option<std::net::IpAddr>, Instant>>,
     /// Lets the stream's connections raise at most one ingest-gap notice
     /// between them every ten minutes.
     pub ingest_gap_notices: super::ingest_gaps::IngestGapLimiter,
@@ -362,6 +365,7 @@ impl StreamState {
             receive_stats: parking_lot::Mutex::new(ReceiveStats::new()),
             unlisted_readers: Arc::new(AtomicUsize::new(0)),
             unlisted_reported: parking_lot::Mutex::new(std::collections::HashSet::new()),
+            last_requests: parking_lot::Mutex::default(),
             ingest_gap_notices: super::ingest_gaps::IngestGapLimiter::default(),
             playout: Arc::default(),
             deliveries: parking_lot::Mutex::default(),
@@ -459,6 +463,27 @@ impl StreamState {
     /// log it once at warn and quietly thereafter.
     pub fn note_unlisted_reader(&self, peer: std::net::IpAddr) -> bool {
         self.unlisted_reported.lock().insert(peer)
+    }
+
+    /// Records a request for this stream by the speaker at that address, or
+    /// by an address it is not playing on (`None`), whatever becomes of it.
+    pub fn note_request(&self, speaker: Option<std::net::IpAddr>) {
+        let speaker = speaker.map(|ip| ip.to_canonical());
+        self.last_requests.lock().insert(speaker, Instant::now());
+    }
+
+    /// Whether the speaker at `speaker` may have requested this stream after
+    /// `since`.
+    ///
+    /// A request from an address the stream is not playing on counts too:
+    /// behind a NAT (a container's bridge, say) a speaker's own requests
+    /// arrive from one.
+    #[must_use]
+    pub fn may_have_been_requested(&self, speaker: std::net::IpAddr, since: Instant) -> bool {
+        let last = self.last_requests.lock();
+        [Some(speaker.to_canonical()), None]
+            .iter()
+            .any(|from| last.get(from).is_some_and(|at| *at >= since))
     }
 
     /// Number of HTTP readers currently connected to this stream from an

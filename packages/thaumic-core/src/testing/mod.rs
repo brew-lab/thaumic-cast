@@ -8,6 +8,7 @@ pub(crate) mod fake_sonos;
 pub(crate) mod harness;
 
 mod failure_tests;
+mod first_fetch_tests;
 mod gena_tests;
 mod handover_tests;
 mod household_regroup_tests;
