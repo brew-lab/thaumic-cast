@@ -111,9 +111,14 @@ impl SoapError {
     }
 
     /// Whether the speaker took the connection and did not answer in time.
+    /// Over port 1443 only a load counts: one that may still be fetching.
     #[must_use]
     pub fn unanswered(&self) -> bool {
-        matches!(self, SoapError::Http(e) if e.is_timeout() && !e.is_connect())
+        match self {
+            SoapError::Http(e) => e.is_timeout() && !e.is_connect(),
+            SoapError::Lan { code, .. } => code == super::lan::protocol::code::LOAD_TIMEOUT,
+            _ => false,
+        }
     }
 
     /// Whether the speaker could not be reached: the request failed on the

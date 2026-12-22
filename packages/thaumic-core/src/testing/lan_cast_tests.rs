@@ -5,9 +5,10 @@
 use std::time::Duration;
 
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
+use crate::protocol_constants::SPEAKER_NEVER_FETCHED;
 use crate::sonos::types::TransportState;
 use crate::sonos::Route;
-use crate::stream::AudioCodec;
+use crate::stream::{AudioCodec, AudioFormat};
 
 use super::fake_sonos::Failure;
 use super::harness::{both_routes, within, TestSystem};
@@ -28,6 +29,14 @@ fn lan_commands(sys: &TestSystem, ip: &str) -> Vec<(String, String)> {
         .filter(|c| c.speaker_ip == ip)
         .map(|c| (c.namespace, c.command))
         .collect()
+}
+
+/// How many cloud queues the room at `ip` was told to load.
+fn queue_loads(sys: &TestSystem, ip: &str) -> usize {
+    lan_commands(sys, ip)
+        .iter()
+        .filter(|(_, c)| c == "loadCloudQueue")
+        .count()
 }
 
 async fn pcm_system(route: Route, rooms: &[&str]) -> TestSystem {
@@ -179,15 +188,9 @@ async fn on_port_1443_a_cast_reads_as_upnp_would() {
             Some(TransportState::Playing)
         );
 
-        let loads = || {
-            lan_commands(&sys, &kitchen)
-                .iter()
-                .filter(|(_, c)| c == "loadCloudQueue")
-                .count()
-        };
-        assert_eq!(loads(), 1);
+        assert_eq!(queue_loads(&sys, &kitchen), 1);
         sonos.play(&kitchen).await.expect("resume");
-        assert_eq!(loads(), 1);
+        assert_eq!(queue_loads(&sys, &kitchen), 1);
     })
     .await;
 }
@@ -726,7 +729,7 @@ async fn a_failed_load_into_a_live_cast_keeps_the_cast_as_it_was() {
                 &kitchen,
                 &next,
                 AudioCodec::Pcm,
-                &crate::stream::AudioFormat::default(),
+                &AudioFormat::default(),
                 None,
                 "",
             )
@@ -778,6 +781,68 @@ async fn a_cast_that_cannot_move_when_upnp_goes_off_is_ended_with_its_reason() {
         assert!(sys.session(&stream, "Kitchen").is_none());
         until(|| !sys.fake.speaker_named("Kitchen").is_fetching()).await;
         assert!(!sys.services.route.is_held());
+    })
+    .await;
+}
+
+/// Starts a PCM cast on Kitchen over port 1443 with `command` never
+/// answered, and returns the error its client gets.
+async fn start_with_no_answer_to(command: &str) -> Option<String> {
+    let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+    let stream = sys.new_stream();
+    sys.fake.fail(&sys.ip("Kitchen"), command, Failure::Hang);
+    let results = sys.start(&stream, &["Kitchen"], false).await;
+    assert!(!results[0].success);
+    results[0].error.clone()
+}
+
+/// Proves: on port 1443 a load that goes unanswered with the stream never
+/// requested says the speaker never fetched it, as an unanswered Play does.
+#[tokio::test]
+async fn an_unanswered_load_with_no_request_says_why() {
+    let error = start_with_no_answer_to("playbackSession:1 loadCloudQueue").await;
+    assert_eq!(error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
+}
+
+/// Proves: on port 1443 a speaker that does not answer before it is given
+/// anything to load is not said to be blocked.
+#[tokio::test]
+async fn a_speaker_never_told_to_load_is_not_said_to_be_blocked() {
+    let error = start_with_no_answer_to("playbackSession:1 createSession").await;
+    assert_ne!(error.as_deref(), Some(SPEAKER_NEVER_FETCHED));
+}
+
+/// Proves: on port 1443 a segment set on a live cast and then played, as a
+/// speaker that moved on to one it could not fetch is told, loads once, into
+/// the same session, and reads as that segment.
+#[tokio::test]
+async fn a_segment_set_and_played_on_a_live_cast_loads_once_in_its_session() {
+    within("set and play", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        let session = sys.fake.lan_session("Kitchen");
+
+        let sonos = sys.services.sonos.as_ref();
+        let next = format!("{}/1", sys.stream_url(&stream));
+        sonos
+            .set_uri(
+                &kitchen,
+                &next,
+                AudioCodec::Pcm,
+                &AudioFormat::default(),
+                None,
+                "",
+            )
+            .await
+            .expect("set");
+        assert_eq!(queue_loads(&sys, &kitchen), 1);
+        sonos.play(&kitchen).await.expect("play");
+        assert_eq!(queue_loads(&sys, &kitchen), 2);
+        assert_eq!(sys.fake.lan_session("Kitchen"), session);
+        let position = sonos.get_position_info(&kitchen).await.unwrap();
+        assert_eq!(position.track_uri, format!("{next}.wav"));
     })
     .await;
 }
