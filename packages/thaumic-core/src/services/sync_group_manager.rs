@@ -58,6 +58,15 @@ fn failed(speaker_ip: &str, error: String) -> PlaybackResult {
     }
 }
 
+/// How a room came into its cast.
+struct Joined {
+    /// When it did.
+    at: Instant,
+    /// Whether a read of the household's grouping has shown it there since (see
+    /// [`SyncGroupManager::moved_to_a_stranger`]).
+    shown: bool,
+}
+
 /// Manages sync group lifecycle for multi-room Sonos playback.
 ///
 /// Handles the x-rincon protocol coordination: joining rooms to a cast's
@@ -85,11 +94,11 @@ pub(crate) struct SyncGroupManager {
     /// The coordinator each room was last moved to by a join of ours, and
     /// when (see [`Household::moved`]).
     moves: parking_lot::Mutex<OwnMoves>,
-    /// When each room came into its cast, by a join of ours or by being in
-    /// the group already, kept as long as its session (see
+    /// How each room came into its cast, by a join of ours or by being in the
+    /// group already, kept as long as its session (see
     /// [`Self::stopped_since_moved`]): the household's reports of a join can
     /// trail it by more than [`OWN_MOVE_SETTLE`].
-    moved_at: parking_lot::Mutex<HashMap<String, Instant>>,
+    joined: parking_lot::Mutex<HashMap<String, Joined>>,
     /// One sync-session settle at a time (see [`Self::settle_sync_session`]).
     settle_lock: AsyncMutex<()>,
     /// Rooms whose transport is held while they are promoted to lead a cast.
@@ -282,7 +291,7 @@ impl SyncGroupManager {
             regroup_lock: AsyncMutex::new(()),
             led_before: parking_lot::Mutex::default(),
             moves: parking_lot::Mutex::new(HashMap::new()),
-            moved_at: parking_lot::Mutex::new(HashMap::new()),
+            joined: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
             paused_hand_overs: parking_lot::Mutex::new(HashSet::new()),
             promotions: Arc::new(PromotionHolds {
@@ -840,10 +849,13 @@ impl SyncGroupManager {
                 coordinator_uuid: Some(coordinator_uuid.to_string()),
                 old_group,
             });
-            // Not a move of ours: only a STOPPED from before is ruled out.
-            self.moved_at
-                .lock()
-                .insert(room_ip.to_string(), Instant::now());
+            // Not a move of ours: only a STOPPED from before is ruled out, and
+            // a read has shown it in the group.
+            let joined = Joined {
+                at: Instant::now(),
+                shown: true,
+            };
+            self.joined.lock().insert(room_ip.to_string(), joined);
             self.emit_event(StreamEvent::PlaybackStarted {
                 stream_id: stream_id.to_string(),
                 speaker_ip: room_ip.to_string(),
@@ -917,11 +929,12 @@ impl SyncGroupManager {
     /// in its cast's group becomes a room of the cast, and the clients hear
     /// that it started playing; nothing is sent to it, as it plays already,
     /// at the level it has. Each room of `departed` (see
-    /// [`Self::departed_rooms`]) that is still elsewhere, and has reported
-    /// STOPPED since a join of ours last moved it (see
-    /// [`Self::stopped_since_moved`]), leaves the cast: its own report may
-    /// name no track, and a session left behind would keep the room from
-    /// being added again. On port 1443 no report is waited for: nothing there
+    /// [`Self::departed_rooms`]) that is still elsewhere leaves the cast if
+    /// it follows a room outside it (see [`Self::moved_to_a_stranger`]), or
+    /// has reported STOPPED since a join of ours last moved it (see
+    /// [`Self::stopped_since_moved`]): its own report may name no track, or
+    /// never come, and a session left behind would keep the room from being
+    /// added again. On port 1443 no report is waited for: nothing there
     /// reports a room that follows another, and a room handed the stream leads
     /// the cast by then, so one still elsewhere was taken out.
     ///
@@ -953,14 +966,15 @@ impl SyncGroupManager {
                 let seen_before = departed
                     .iter()
                     .any(|d| d.stream_id == room.stream_id && d.speaker_ip == *ip);
-                let taken_out = self.is_lan() || self.stopped_since_moved(ip);
-                if seen_before && taken_out && !self.sessions.is_releasing(ip) {
-                    self.drop_regrouped_room(
-                        &room.stream_id,
-                        ip,
-                        SpeakerRemovalReason::SpeakerStopped,
-                    )
-                    .await;
+                let reason = if self.moved_to_a_stranger(&groups, &room) {
+                    SpeakerRemovalReason::SourceChanged
+                } else if self.is_lan() || self.stopped_since_moved(ip) {
+                    SpeakerRemovalReason::SpeakerStopped
+                } else {
+                    continue;
+                };
+                if seen_before && !self.sessions.is_releasing(ip) {
+                    self.drop_regrouped_room(&room.stream_id, ip, reason).await;
                     self.cleanup_stream_if_no_sessions(&room.stream_id);
                     settle.push(Regrouped {
                         stream_id: room.stream_id,
@@ -1608,14 +1622,49 @@ impl SyncGroupManager {
             .transport_states
             .get(ip)
             .is_some_and(|s| *s == TransportState::Stopped);
-        let since_move = match self.moved_at.lock().get(ip) {
-            Some(moved) => state
+        let since_move = match self.joined.lock().get(ip) {
+            Some(join) => state
                 .transport_state_received
                 .get(ip)
-                .is_some_and(|heard| *heard > *moved),
+                .is_some_and(|heard| *heard > join.at),
             None => true,
         };
         stopped && since_move
+    }
+
+    /// Whether `groups` has `room`, a room of a cast, following a room that
+    /// cast has no session for. It never leads a group on the way there, so
+    /// it is not subscribed to and reports nothing: the grouping is all that
+    /// tells. A read that trails a join of ours looks the same, for longer
+    /// than [`OWN_MOVE_SETTLE`], so it counts only once a read has shown the
+    /// join (see [`Self::note_shown_joins`]). A room following one of its
+    /// cast is still in it: Sonos has handed that one the stream.
+    fn moved_to_a_stranger(&self, groups: &[ZoneGroup], room: &PlaybackSession) -> bool {
+        let ip = &room.speaker_ip;
+        self.joined.lock().get(ip).map_or(true, |join| join.shown)
+            && groups
+                .iter()
+                .find(|g| g.members.iter().any(|m| m.ip == *ip))
+                .is_some_and(|g| {
+                    g.coordinator_ip != *ip
+                        && self
+                            .sessions
+                            .get(&room.stream_id, &g.coordinator_ip)
+                            .is_none()
+                })
+    }
+
+    /// Notes which of our joins `groups` shows: a read that has a room
+    /// elsewhere after that no longer trails the join.
+    pub(crate) fn note_shown_joins(&self, groups: &[ZoneGroup]) {
+        for (ip, join) in self.joined.lock().iter_mut().filter(|(_, j)| !j.shown) {
+            let leader = self
+                .sessions
+                .get_by_speaker_ip(ip)
+                .and_then(|s| s.coordinator_ip);
+            join.shown = leader
+                .is_some_and(|leader| matches!(placed(groups, ip, &leader), Placed::InGroupOf));
+        }
     }
 
     /// Forgets the last move of ours of `ip`, as the room is about to leave
@@ -1635,7 +1684,11 @@ impl SyncGroupManager {
     /// (see [`Self::stopped_since_moved`]).
     fn note_move(&self, room_ip: &str, coordinator_uuid: &str) {
         let now = self.note_rejoin(room_ip, coordinator_uuid);
-        self.moved_at.lock().insert(room_ip.to_string(), now);
+        let join = Joined {
+            at: now,
+            shown: false,
+        };
+        self.joined.lock().insert(room_ip.to_string(), join);
     }
 
     /// Records that a join of ours has just moved `room_ip` to
@@ -1985,7 +2038,7 @@ impl SyncGroupManager {
         reason: Option<SpeakerRemovalReason>,
     ) {
         self.moves.lock().remove(speaker_ip);
-        self.moved_at.lock().remove(speaker_ip);
+        self.joined.lock().remove(speaker_ip);
         self.leave_sync_session(speaker_ip).await;
         self.end_session(stream_id, speaker_ip, reason);
     }

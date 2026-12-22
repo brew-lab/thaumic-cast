@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use crate::events::StreamEvent;
+use crate::events::{SpeakerRemovalReason, StreamEvent};
 use crate::services::GroupRole;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
@@ -391,4 +391,89 @@ async fn a_joined_room_taken_out_in_the_sonos_app_leaves_the_cast(route) {
     })
     .await;
 }
+}
+
+both_routes! {
+/// Proves: a room the cast joined that is moved straight into another room's
+/// group in the Sonos app leaves the cast. Nothing but the grouping tells of
+/// it: a room that follows another has no AVTransport subscription, before
+/// the move or after it, so it reports nothing.
+async fn a_joined_room_moved_into_another_group_leaves_the_cast(route) {
+    within("joined room moved to a stranger", async {
+        let (sys, stream) = cast_in_kitchen_on(route).await;
+        let office = sys.ip("Office");
+        let results = sys.start_rooms(&stream, &["Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.refresh_topology().await;
+        sys.coordinator().settle_moves();
+
+        sys.fake.regroup_externally("Office", "Den");
+        for _ in 0..2 {
+            sys.refresh_topology().await;
+            assert!(sys
+                .fake
+                .subscription(&office, SonosService::AVTransport)
+                .is_none());
+            tokio::time::sleep(PAST_CONFIRM).await;
+        }
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(sys.session(&stream, "Kitchen").is_some());
+        assert_eq!(
+            sys.events.playback_stopped(),
+            [(stream, office, Some(SpeakerRemovalReason::SourceChanged))]
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Den");
+    })
+    .await;
+}
+}
+
+/// Proves: a room the cast took out of another room's group is not taken for
+/// one moved back into it while the household trails the join longer than our
+/// own moves are trusted over it.
+#[tokio::test]
+async fn a_room_taken_from_a_group_stays_while_the_household_trails_the_join() {
+    within("join out of a group trailed", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .groups(&[&["Kitchen"], &["Den", "Office"]])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.hold_grouping();
+        let results = sys.start_rooms(&stream, &["Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+
+        sys.coordinator().settle_moves();
+        for _ in 0..2 {
+            sys.refresh_topology().await;
+            tokio::time::sleep(PAST_CONFIRM).await;
+        }
+        assert!(
+            sys.session(&stream, "Office").is_some(),
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+
+/// Proves: when the cast's leader leaves, a room that follows the room taking
+/// over, which has not reported the stream yet, is not taken for one moved
+/// outside the cast.
+#[tokio::test]
+async fn a_room_following_the_one_taking_over_stays() {
+    within("slow handover with a follower", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        add_in_sonos_app(&sys, &stream, "Den").await;
+        sys.fake.make_standalone_externally("Kitchen");
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_some());
+        assert!(sys.session(&stream, "Den").is_some());
+    })
+    .await;
 }
