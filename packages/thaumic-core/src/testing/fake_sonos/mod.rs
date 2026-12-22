@@ -760,6 +760,8 @@ pub(crate) struct FakeSonosSystem {
     /// The household's Authentication switch; while on, every command on
     /// the local Control API is refused.
     lan_authentication: AtomicBool,
+    /// The household id the speakers report.
+    household_id: Arc<Mutex<String>>,
     /// Every command received on the local Control API, in order.
     lan_calls: Mutex<Vec<LanCall>>,
     /// The local Control API's sockets, subscriptions and sessions.
@@ -882,6 +884,7 @@ impl FakeSonosSystem {
             gena_timeout_secs: AtomicU64::new(DEFAULT_GENA_TIMEOUT_SECS),
             upnp_enabled: AtomicBool::new(true),
             lan_authentication: AtomicBool::new(false),
+            household_id: Arc::new(Mutex::new(FAKE_HOUSEHOLD_ID.to_string())),
             lan_calls: Mutex::new(Vec::new()),
             lan: lan::LanState::default(),
             queue_reads: Mutex::new(Vec::new()),
@@ -1567,6 +1570,18 @@ impl FakeSonosSystem {
 
     pub(super) fn lan_authentication(&self) -> bool {
         self.lan_authentication.load(Ordering::SeqCst)
+    }
+
+    /// Puts the speakers in another household, as a reset or a move to
+    /// another system does: a connection that expects the old one is refused
+    /// from now on.
+    pub fn set_household_id(&self, id: &str) {
+        *self.household_id.lock() = id.to_string();
+    }
+
+    /// The household id the speakers report, as it changes.
+    pub fn household_id(&self) -> &Arc<Mutex<String>> {
+        &self.household_id
     }
 
     pub(super) fn record_lan(&self, call: LanCall) {

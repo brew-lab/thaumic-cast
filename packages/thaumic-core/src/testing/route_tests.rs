@@ -3,10 +3,12 @@
 //! on, holds while a cast is live on port 1443, and is lost when
 //! Authentication is on.
 
+use std::time::Duration;
+
 use crate::sonos::Route;
 
 use super::fake_sonos::FAKE_HOUSEHOLD_ID;
-use super::harness::{within, TestSystem};
+use super::harness::{eventually, within, TestSystem};
 
 /// How many GENA subscriptions the household has been asked for so far.
 fn subscribes(sys: &TestSystem) -> usize {
@@ -14,6 +16,15 @@ fn subscribes(sys: &TestSystem) -> usize {
         .calls()
         .iter()
         .filter(|call| call.action == "SUBSCRIBE")
+        .count()
+}
+
+/// How many times a speaker was asked which household it is in.
+fn household_asks(sys: &TestSystem) -> usize {
+    let expected = sys.lan.expected.lock();
+    expected
+        .iter()
+        .filter(|(_, e)| e.household_id.is_none())
         .count()
 }
 
@@ -146,14 +157,80 @@ async fn authentication_on_leaves_no_route_until_it_is_off() {
         sys.fake.set_lan_authentication(false);
         sys.refresh_topology().await;
         assert_eq!(sys.route(), Route::Lan);
-        let descriptions = sys
-            .lan
-            .expected
-            .lock()
-            .iter()
-            .filter(|(_, e)| e.household_id.is_none())
-            .count();
-        assert_eq!(descriptions, 2, "the household is asked for again");
+        assert_eq!(household_asks(&sys), 2, "the household is asked for again");
+    })
+    .await;
+}
+
+/// Puts the household's speakers in `id`, whose sockets close with the move.
+fn move_household(sys: &TestSystem, id: &str) {
+    sys.fake.set_household_id(id);
+    for speaker in sys.fake.speakers() {
+        sys.fake.drop_lan_sockets(&speaker.name);
+    }
+}
+
+/// Proves: speakers on port 1443 that turn up in another household, as after
+/// a reset, are followed there at the next refresh: every command and
+/// subscription after it carries the new household.
+#[tokio::test]
+async fn a_household_whose_id_changed_is_followed() {
+    within("another household", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        // Every level is followed before the household changes.
+        let subscribed = |household: &str| {
+            sys.fake
+                .lan_calls()
+                .iter()
+                .filter(|c| {
+                    c.command == "subscribe" && c.household_id.as_deref() == Some(household)
+                })
+                .count()
+        };
+        let limit = Duration::from_secs(5);
+        eventually(limit, "the subscriptions", || {
+            subscribed(FAKE_HOUSEHOLD_ID) == 5
+        })
+        .await;
+
+        const NEW: &str = "Sonos_NEWHOUSEHOLD0000000000.fake";
+        move_household(&sys, NEW);
+        sys.refresh_topology().await;
+        assert_eq!(sys.route(), Route::Lan);
+        eventually(limit, "the subscriptions again", || subscribed(NEW) >= 5).await;
+        sys.services
+            .sonos
+            .set_speaker_volume(&sys.ip("Office"), 12)
+            .await
+            .expect("a command after the change");
+        assert_eq!(sys.fake.speaker_named("Office").volume(), 12);
+    })
+    .await;
+}
+
+/// Proves: with a cast live on port 1443 the household is not changed under
+/// it, whatever the speaker asked says, and is followed once it has ended.
+#[tokio::test]
+async fn a_live_cast_keeps_its_household() {
+    within("household under a cast", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        let hold = sys.services.route.hold();
+        move_household(&sys, "Sonos_NEWHOUSEHOLD0000000000.fake");
+        assert!(sys.try_refresh_topology().await.is_err());
+        assert_eq!(sys.route(), Route::Lan);
+        assert_eq!(household_asks(&sys), 1);
+
+        drop(hold);
+        sys.refresh_topology().await;
+        assert_eq!(household_asks(&sys), 2);
     })
     .await;
 }

@@ -56,8 +56,10 @@ use super::lan_cast::{self, PLAYBACK, SESSION};
 use super::server::Ctx;
 use super::{Failure, FakeSonosSystem, FakeSpeaker};
 
-/// The household id every fake speaker reports. Hardware's has a dot, and
-/// certificates carry only the part before it.
+/// The household id every fake speaker reports, until
+/// [`FakeSonosSystem::set_household_id`] changes it (events keep this one, as
+/// nothing reads it there). Hardware's has a dot, and certificates carry only
+/// the part before it.
 pub(crate) const FAKE_HOUSEHOLD_ID: &str = "Sonos_FAKEHOUSEHOLD000000000.fake";
 
 /// One command a fake speaker received on its WebSocket.
@@ -115,11 +117,14 @@ pub(super) async fn info(State(ctx): State<Ctx>, headers: HeaderMap) -> Response
     if !has_key(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let Some(system) = ctx.system.upgrade() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     let speaker = &ctx.speaker;
     Json(json!({
         "_objectType": "discoveryInfo",
         "device": { "id": speaker.uuid, "name": speaker.name, "modelDisplayName": "Play:1" },
-        "householdId": FAKE_HOUSEHOLD_ID,
+        "householdId": *system.household_id().lock(),
         "playerId": speaker.uuid,
         "groupId": format!("{}:1", speaker.coordinator_uuid()),
     }))

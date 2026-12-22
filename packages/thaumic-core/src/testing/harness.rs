@@ -327,7 +327,10 @@ impl TestSystemBuilder {
         if self.route == Route::Lan {
             fake.set_upnp_enabled(false);
         }
-        let lan = Arc::new(PlainConnector::new(fake.port()));
+        let lan = Arc::new(PlainConnector::new(
+            fake.port(),
+            Arc::clone(fake.household_id()),
+        ));
 
         let config = Config::default();
         let network = NetworkContext::explicit(0, IpAddr::V4(Ipv4Addr::LOCALHOST));
