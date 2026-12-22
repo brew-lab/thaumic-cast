@@ -1101,12 +1101,10 @@ impl StreamCoordinator {
         // stop, continue or sync it: it is ended, and its client told why.
         // Out of the loop, so no start lock is held while it stops.
         for (stream_id, speaker_ip) in failed {
-            self.stop_playback_speaker(
-                &stream_id,
-                &speaker_ip,
-                Some(SpeakerRemovalReason::MoveFailed),
-            )
-            .await;
+            self.sync_group
+                .end_cast(&stream_id, &speaker_ip, SpeakerRemovalReason::MoveFailed)
+                .await;
+            self.forget_legacy_if_ended(&stream_id);
         }
     }
 
