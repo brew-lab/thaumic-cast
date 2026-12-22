@@ -687,9 +687,15 @@ impl TopologyMonitor {
     }
 
     /// [`Self::read_all_rooms`], moving the household's route by the answer
-    /// ([`SonosTopology::refresh_zone_groups`]).
+    /// ([`SonosTopology::refresh_zone_groups`]). With UPnP found off, its
+    /// subscriptions are forgotten, as the speakers have dropped them: still
+    /// counted as held, they would not be made again once it is back.
     async fn refresh_all_rooms(&self, ip: &str, uuid: &str) -> SoapResult<ZoneGroupSnapshot> {
-        let mut snapshot = self.sonos.refresh_zone_groups(ip, uuid).await?;
+        let read = self.sonos.refresh_zone_groups(ip, uuid).await;
+        if !self.arbiter.route().has_gena() {
+            self.gena_manager.forget_all();
+        }
+        let mut snapshot = read?;
         snapshot.keep_leaderless_rooms(&self.sonos_state.groups.read());
         Ok(snapshot)
     }

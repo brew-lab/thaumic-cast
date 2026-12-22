@@ -1550,8 +1550,13 @@ impl FakeSonosSystem {
 
     /// Flips the household's Connection Security > UPnP switch in the Sonos
     /// app. Off, every SOAP and GENA request is refused with a bare 403 as
-    /// on real hardware; the device description is still served.
+    /// on real hardware; the device description is still served. The speakers
+    /// also drop their GENA subscriptions, and refuse those ids once it is
+    /// back on (2026-12-22).
     pub fn set_upnp_enabled(&self, enabled: bool) {
+        if !enabled {
+            self.subscriptions.lock().clear();
+        }
         self.upnp_enabled.store(enabled, Ordering::SeqCst);
     }
 
