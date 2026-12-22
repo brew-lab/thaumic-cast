@@ -98,6 +98,45 @@ async fn the_route_follows_the_upnp_switch() {
     .await;
 }
 
+/// Proves: the speakers drop our UPnP subscriptions when UPnP goes off, so all
+/// are made again once it is back, whether or not port 1443 stood in for it:
+/// a room regrouped in the Sonos app would show only at the next full refresh.
+#[tokio::test]
+async fn back_on_upnp_the_speakers_are_subscribed_to_afresh() {
+    within("subscribed afresh", async {
+        for port_1443 in [true, false] {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office"])
+                .build()
+                .await;
+            sys.refresh_topology().await;
+            let held = |sys: &TestSystem| {
+                let subs = sys.fake.subscriptions();
+                let mut held: Vec<String> = subs
+                    .iter()
+                    .map(|sub| format!("{} {:?}", sub.speaker_ip, sub.service))
+                    .collect();
+                held.sort();
+                held
+            };
+            let before = held(&sys);
+            assert!(before.len() >= 5, "{before:?}");
+
+            sys.fake.set_lan_authentication(!port_1443);
+            sys.fake.set_upnp_enabled(false);
+            let _ = sys.try_refresh_topology().await;
+            let route = if port_1443 { Route::Lan } else { Route::None };
+            assert_eq!(sys.route(), route);
+
+            sys.fake.set_upnp_enabled(true);
+            sys.refresh_topology().await;
+            assert_eq!(sys.route(), Route::Upnp);
+            assert_eq!(held(&sys), before, "port 1443: {port_1443}");
+        }
+    })
+    .await;
+}
+
 /// Proves: while a cast is live on port 1443 the household stays there when
 /// UPnP comes back on, without even asking port 1400; once nothing is live
 /// it moves back to UPnP and its coordinators are subscribed.

@@ -378,6 +378,14 @@ impl GenaSubscriptionManager {
         }
     }
 
+    /// Forgets every subscription, when the household's UPnP is off: the
+    /// speakers have dropped them, and would refuse to be told anything.
+    pub fn forget_all(&self) {
+        for sid in self.store.get_all_sids() {
+            self.store.remove(&sid);
+        }
+    }
+
     /// Unsubscribes from a specific service on a specific speaker IP.
     pub async fn unsubscribe_by_ip_and_service(&self, ip: &str, service: SonosService) {
         if let Some(sid) = self.store.get_sid_by_ip_and_service(ip, service) {
