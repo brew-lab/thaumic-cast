@@ -178,7 +178,8 @@ impl LanClient {
             return false;
         }
         match self.ask_household(ip, player_id).await {
-            Ok(now) if now != kept => {
+            // A cast may have started while the player was asked.
+            Ok(now) if now != kept && !self.route.is_held() => {
                 log::info!("[Lan] {ip} is in another household now; following it");
                 *self.household_id.write() = Some(now);
                 *self.groups.write() = Groups::default();

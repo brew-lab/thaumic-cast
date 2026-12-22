@@ -201,6 +201,7 @@ async fn a_household_whose_id_changed_is_followed() {
         const NEW: &str = "Sonos_NEWHOUSEHOLD0000000000.fake";
         move_household(&sys, NEW);
         sys.refresh_topology().await;
+        let followed = sys.fake.lan_calls().len();
         assert_eq!(sys.route(), Route::Lan);
         eventually(limit, "the subscriptions again", || subscribed(NEW) >= 5).await;
         sys.services
@@ -209,6 +210,9 @@ async fn a_household_whose_id_changed_is_followed() {
             .await
             .expect("a command after the change");
         assert_eq!(sys.fake.speaker_named("Office").volume(), 12);
+        let after = &sys.fake.lan_calls()[followed..];
+        assert!(after.iter().any(|c| c.command == "setVolume"));
+        assert!(after.iter().all(|c| c.household_id.as_deref() == Some(NEW)));
     })
     .await;
 }

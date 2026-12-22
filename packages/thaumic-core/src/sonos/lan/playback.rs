@@ -171,6 +171,17 @@ pub struct Loaded {
     stream_item: Option<String>,
 }
 
+impl Loaded {
+    /// A load answered just now.
+    fn now() -> Self {
+        Self {
+            at: Instant::now(),
+            played: false,
+            stream_item: None,
+        }
+    }
+}
+
 /// One live cast, on the coordinator it plays on.
 pub struct Cast {
     /// The stream it plays.
@@ -179,6 +190,8 @@ pub struct Cast {
     pub session_id: String,
     /// The queue loaded now; empty for a stream URL.
     pub gen: String,
+    /// A later queue whose load was never answered: the speaker may be on it.
+    pub unanswered: Option<String>,
     /// The stream URL loaded instead of a queue, and the name shown for it.
     pub stream: Option<(String, String)>,
     /// The item loaded, or the last seen playing since.
@@ -208,6 +221,19 @@ impl Cast {
         self.session_id == session_id && self.gen == gen
     }
 
+    /// The queues the speaker may be on.
+    fn gens(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.gen).chain(&self.unanswered)
+    }
+
+    /// Forgets the name the speaker gave its stream URL: it may have loaded
+    /// that again, under a new one.
+    fn forget_stream_item(&mut self) {
+        if let Some(load) = &mut self.loaded {
+            load.stream_item = None;
+        }
+    }
+
     /// Whether it was loaded less than `within` ago, or is being loaded.
     fn loading(&self, within: Duration) -> bool {
         self.loaded_at().map_or(true, |at| at.elapsed() < within)
@@ -233,9 +259,16 @@ impl Cast {
             && match known {
                 _ if !self.unjoined => true,
                 Some(known) => known == id,
-                None => state != TransportState::Stopped,
+                // One lost with its speaker may be back with another app's.
+                None => self.hold.is_some() && state != TransportState::Stopped,
             }
     }
+}
+
+/// Whether the speaker may have acted on a load that failed with `e`: it was
+/// sent, and no answer came.
+fn may_have_loaded(e: &SoapError) -> bool {
+    matches!(e, SoapError::Lan { code: c, .. } if c == code::LOAD_TIMEOUT || c == code::SOCKET_CLOSED)
 }
 
 /// The state and track URI a status means for the services, given the
@@ -399,12 +432,17 @@ impl LanClient {
             Some((url, title)) => self.load_stream(ip, &session_id, &url, &title).await,
             None => self.load(ip, &session_id, &queue_url, &item, &gen).await,
         };
-        if result.is_ok() {
-            self.record_load(ip, &session_id, &gen);
-        } else if let Some(cast) = self.casts.lock().get_mut(ip) {
-            if cast.is(&session_id, &gen) {
-                cast.loaded = before;
+        if let Err(e) = &result {
+            if let Some(cast) = self.casts.lock().get_mut(ip) {
+                if cast.is(&session_id, &gen) {
+                    cast.loaded = before;
+                    if may_have_loaded(e) {
+                        cast.forget_stream_item();
+                    }
+                }
             }
+        } else {
+            self.record_load(ip, &session_id, &gen);
         }
         result
     }
@@ -448,19 +486,15 @@ impl LanClient {
     }
 
     /// The session of the cast on `ip`, or a new one on its group for
-    /// `stream_id`, and the queue id of the cast it replaces, if any.
+    /// `stream_id`, and whether it is new.
     ///
     /// A creation left unanswered is sent once more: the hub has given that
     /// socket up, which may have died unnoticed, and opens another. Nothing
     /// plays yet, and a session the first one did create is only replaced.
-    async fn session_for(&self, ip: &str, stream_id: &str) -> SoapResult<(String, Option<String>)> {
-        let existing = self
-            .casts
-            .lock()
-            .get(ip)
-            .map(|c| (c.session_id.clone(), c.gen.clone()));
-        if let Some((session_id, gen)) = existing {
-            return Ok((session_id, Some(gen)));
+    async fn session_for(&self, ip: &str, stream_id: &str) -> SoapResult<(String, bool)> {
+        let existing = self.casts.lock().get(ip).map(|c| c.session_id.clone());
+        if let Some(session_id) = existing {
+            return Ok((session_id, false));
         }
         let create = || {
             let body = json!({ "appId": APP_ID, "appContext": stream_id });
@@ -477,7 +511,21 @@ impl LanClient {
             .as_str()
             .map(str::to_string)
             .ok_or_else(|| transport_error(code::BAD_REPLY, "createSession named no session"))?;
-        Ok((session_id, None))
+        Ok((session_id, true))
+    }
+
+    /// Ends the queues of `cast`: they list nothing from now on.
+    fn end_queues(&self, cast: &Cast) {
+        for gen in cast.gens() {
+            self.queues.end(gen);
+        }
+    }
+
+    /// Drops the queues of `cast`.
+    fn drop_queues(&self, cast: &Cast) {
+        for gen in cast.gens() {
+            self.queues.remove(gen);
+        }
     }
 
     /// Records the cast on `ip` before it is loaded, so the session's own
@@ -487,7 +535,7 @@ impl LanClient {
     fn record_cast(&self, ip: &str, cast: impl FnOnce(LanHold) -> Cast) -> Option<Cast> {
         let hold = self.route.hold();
         if let Some(lost) = self.lost.lock().remove(ip) {
-            self.queues.remove(&lost.gen);
+            self.drop_queues(&lost);
         }
         let mut casts = self.casts.lock();
         let mut cast = cast(hold);
@@ -498,26 +546,47 @@ impl LanClient {
         casts.insert(ip.to_string(), cast)
     }
 
-    /// Undoes [`Self::record_cast`] after a failed load of queue `gen`: the
-    /// cast it replaced plays on, so its record comes back; a new session is
-    /// left. If the cast ended meanwhile (it was taken over or stopped), the
-    /// one it replaced, in the same session, ended with it.
-    async fn unrecord_cast(&self, ip: &str, session_id: &str, gen: &str, previous: Option<Cast>) {
+    /// Undoes [`Self::record_cast`] after a load of queue `gen` failed with
+    /// `e`: the cast it replaced plays on, so its record comes back; a new
+    /// session is left. If the cast ended meanwhile (it was taken over or
+    /// stopped), the one it replaced, in the same session, ended with it.
+    ///
+    /// The queue is dropped, unless the speaker may be on it all the same.
+    async fn unrecord_cast(
+        &self,
+        ip: &str,
+        session_id: &str,
+        gen: &str,
+        previous: Option<Cast>,
+        e: &SoapError,
+    ) {
         {
             let mut casts = self.casts.lock();
             let Some(failed) = casts.get(ip).filter(|c| c.is(session_id, gen)) else {
                 if let Some(previous) = previous {
-                    self.queues.remove(&previous.gen);
+                    self.drop_queues(&previous);
                 }
+                self.queues.remove(gen);
                 return;
             };
             if let Some(mut previous) = previous {
                 previous.unjoined = failed.unjoined;
+                // One that was itself being loaded counts as loaded by now.
+                previous.loaded.get_or_insert_with(Loaded::now);
+                if may_have_loaded(e) {
+                    previous.forget_stream_item();
+                    if let Some(older) = previous.unanswered.replace(gen.to_string()) {
+                        self.queues.remove(&older);
+                    }
+                } else {
+                    self.queues.remove(gen);
+                }
                 casts.insert(ip.to_string(), previous);
                 return;
             }
             casts.remove(ip);
         }
+        self.queues.remove(gen);
         let _ = self
             .on_session(ip, session_id, "leaveSession", json!({}))
             .await;
@@ -527,11 +596,7 @@ impl LanClient {
     fn record_load(&self, ip: &str, session_id: &str, gen: &str) {
         if let Some(cast) = self.casts.lock().get_mut(ip) {
             if cast.is(session_id, gen) {
-                cast.loaded = Some(Loaded {
-                    at: Instant::now(),
-                    played: false,
-                    stream_item: None,
-                });
+                cast.loaded = Some(Loaded::now());
             }
         }
     }
@@ -551,7 +616,7 @@ impl LanClient {
         let title = metadata
             .and_then(|m| m.title.clone())
             .unwrap_or_else(|| "Thaumic".into());
-        let (session_id, existing) = self.session_for(ip, &stream_id).await?;
+        let (session_id, created) = self.session_for(ip, &stream_id).await?;
         let item = QueueItem {
             id: String::new(),
             segment: 0,
@@ -568,6 +633,7 @@ impl LanClient {
             stream_id: stream_id.clone(),
             session_id: session_id.clone(),
             gen: String::new(),
+            unanswered: None,
             stream: Some((uri.to_string(), title.clone())),
             item,
             played: HashSet::new(),
@@ -579,17 +645,17 @@ impl LanClient {
             reported: None,
             hold: Some(hold),
         });
-        if existing.is_none() {
+        if created {
             self.follow(ip, &session_id).await;
         }
         if let Err(e) = self.load_stream(ip, &session_id, uri, &title).await {
             log::warn!("[Lan] {ip}: loadStreamUrl of {stream_id}: {e}");
-            self.unrecord_cast(ip, &session_id, "", previous).await;
+            self.unrecord_cast(ip, &session_id, "", previous, &e).await;
             return Err(e);
         }
         self.record_load(ip, &session_id, "");
-        if let Some(old) = existing.filter(|gen| !gen.is_empty()) {
-            self.queues.remove(&old);
+        if let Some(previous) = previous {
+            self.drop_queues(&previous);
         }
         log::info!("[Lan] {ip}: casting {stream_id} as a {codec:?} stream (session {session_id})");
         Ok(())
@@ -670,7 +736,7 @@ impl LanClient {
         debug_assert_eq!(item.media_url, media_url);
         self.queues.insert(queue);
 
-        let (session_id, existing) = match self.session_for(ip, &stream_id).await {
+        let (session_id, created) = match self.session_for(ip, &stream_id).await {
             Ok(session) => session,
             Err(e) => {
                 self.queues.remove(&gen);
@@ -681,6 +747,7 @@ impl LanClient {
             stream_id: stream_id.clone(),
             session_id: session_id.clone(),
             gen: gen.clone(),
+            unanswered: None,
             stream: None,
             item: item.clone(),
             played: HashSet::new(),
@@ -692,18 +759,18 @@ impl LanClient {
             reported: None,
             hold: Some(hold),
         });
-        if existing.is_none() {
+        if created {
             self.follow(ip, &session_id).await;
         }
         if let Err(e) = self.load(ip, &session_id, &queue_url, &item, &gen).await {
             log::warn!("[Lan] {ip}: loadCloudQueue of {stream_id} segment {segment}: {e}");
-            self.unrecord_cast(ip, &session_id, &gen, previous).await;
-            self.queues.remove(&gen);
+            self.unrecord_cast(ip, &session_id, &gen, previous, &e)
+                .await;
             return Err(e);
         }
         self.record_load(ip, &session_id, &gen);
-        if let Some(old) = existing.filter(|old| !old.is_empty()) {
-            self.queues.remove(&old);
+        if let Some(previous) = previous {
+            self.drop_queues(&previous);
         }
         log::info!("[Lan] {ip}: casting {stream_id} segment {segment} (session {session_id})");
         Ok(())
@@ -718,7 +785,7 @@ impl LanClient {
         let Some(cast) = live.or_else(|| self.lost.lock().remove(ip)) else {
             return;
         };
-        self.queues.end(&cast.gen);
+        self.end_queues(&cast);
         // A group last seen playing something else was taken over and the
         // eviction is still on its way: pausing it could pause the TV.
         let foreign = cast
@@ -745,7 +812,7 @@ impl LanClient {
                 });
             }
         }
-        self.queues.remove(&cast.gen);
+        self.drop_queues(&cast);
         log::info!("[Lan] {ip}: cast of {} ended", cast.stream_id);
     }
 
@@ -823,7 +890,8 @@ impl LanClient {
         };
         if let Some(cast) = self.casts.lock().get_mut(ip) {
             cast.status = Some((Instant::now(), state, position.clone()));
-            let streams = cast.streams(item_id, state);
+            // While in doubt it may still be on the item before the last load.
+            let streams = !cast.unjoined && cast.streams(item_id, state);
             if let Some(load) = &mut cast.loaded {
                 load.played |= state == TransportState::Playing;
                 if streams && state != TransportState::Stopped {
@@ -934,7 +1002,7 @@ impl LanClient {
             return None;
         }
         let cast = self.casts.lock().remove(ip)?;
-        self.queues.end(&cast.gen);
+        self.end_queues(&cast);
         log::warn!(
             "[Lan] {ip}: the household moved the group casting {} to {to}; ending it there",
             cast.stream_id
@@ -945,7 +1013,7 @@ impl LanClient {
         {
             log::warn!("[Lan] {to}: leaveSession after the move: {e}");
         }
-        self.queues.remove(&cast.gen);
+        self.drop_queues(&cast);
         Some(SonosEvent::SourceChanged {
             speaker_ip: ip.to_string(),
             current_uri: format!("x-sonos-lan-moved:{to}"),
@@ -981,7 +1049,7 @@ impl LanClient {
     /// The event for `cast` on `ip`, no longer recorded, having been taken
     /// over: its session ended for `reason`.
     fn taken_over(&self, ip: String, cast: Cast, reason: &str) -> SonosEvent {
-        self.queues.remove(&cast.gen);
+        self.drop_queues(&cast);
         log::warn!(
             "[Lan] {ip}: cast of {} taken over (session evicted: {reason})",
             cast.stream_id
@@ -1139,7 +1207,7 @@ impl SonosPlayback for LanClient {
         let Some(mut cast) = self.casts.lock().remove(ip) else {
             return;
         };
-        self.queues.end(&cast.gen);
+        self.end_queues(&cast);
         cast.hold = None;
         cast.unjoined = true;
         log::info!("[Lan] {ip}: lost; cast of {} forgotten", cast.stream_id);

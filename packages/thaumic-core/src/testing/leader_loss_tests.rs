@@ -316,9 +316,10 @@ async fn a_lost_speaker_does_not_keep_the_household_on_port_1443() {
     assert_eq!(sys.route(), Route::Upnp);
 }
 
-/// Longer than the hub waits for a reply (5 s), so the open sockets are given
-/// up during the outage.
-const OUTAGE: Duration = Duration::from_secs(7);
+/// Longer than the hub waits for a reply (5 s) to the event pump's first look
+/// (up to 2 s, and 1.5 s for a status still fresh, into the outage), so the
+/// open sockets are given up during it.
+const OUTAGE: Duration = Duration::from_secs(10);
 
 /// Longest a starved leader takes to play again once the network is back: the
 /// wait before its socket is dialled again (up to 5 s), and a few looks at it.
