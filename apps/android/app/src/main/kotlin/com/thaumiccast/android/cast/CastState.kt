@@ -42,6 +42,9 @@ enum class CastProblem {
     /** The last room stopped answering (core's `speaker_lost`). */
     ROOM_LOST,
 
+    /** Sonos UPnP was switched off and the last room could not move off it (core's `move_failed`). */
+    ROOM_MOVE_FAILED,
+
     /** This phone lost its Wi-Fi, and the cast's leading room could not be started again (core's `network_lost`). */
     NETWORK_LOST,
 
@@ -75,6 +78,9 @@ enum class LeftReason {
     /** It stopped answering, and another room took the cast on (`speaker_lost`). */
     LOST,
 
+    /** Sonos UPnP was switched off, and it could not move off it (`move_failed`). */
+    MOVE_FAILED,
+
     /**
      * Any other reason (`playback_stopped` among them): the extension's words for it name the
      * extension, so the screen says only that the room left.
@@ -82,7 +88,7 @@ enum class LeftReason {
     OTHER,
 }
 
-/** A line about the live cast's rooms, for the screen to show while the cast goes on. */
+/** A line about the live cast or its rooms, for the screen to show while the cast goes on. */
 sealed interface CastNote {
     /** [rooms] were asked to play the cast and did not. */
     data class JoinFailed(val rooms: List<ChosenRoom>) : CastNote
@@ -98,6 +104,12 @@ sealed interface CastNote {
 
     /** Core could not stop [room], which was taken out of the cast: it still plays it. */
     data class StillPlaying(val room: ChosenRoom) : CastNote
+
+    /**
+     * Sonos UPnP was switched off, so core started the cast again over the speakers' own
+     * connection, with a short skip (its `castMoved`).
+     */
+    data object Moved : CastNote
 }
 
 /**
@@ -183,7 +195,7 @@ data class CastState(
             current.update { if (it.live) it.copy(rooms = named(it.rooms, found), joining = named(it.joining, found)) else it }
         }
 
-        /** Shows [note] about the live cast's rooms, or none. Ignored once the cast has ended. */
+        /** Shows [note] about the live cast or its rooms, or none. Ignored once the cast has ended. */
         internal fun note(note: CastNote?) {
             current.update { if (it.live) it.copy(note = note) else it }
             if (note is CastNote.JoinFailed) failedJoins.tryEmit(note.rooms)

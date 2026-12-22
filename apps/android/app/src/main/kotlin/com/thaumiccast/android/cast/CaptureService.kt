@@ -228,6 +228,14 @@ class CaptureService : Service() {
             main.post { if (gen == steps.generation) CastState.note(CastNote.StillPlaying(room)) }
         }
 
+        override fun moved() {
+            main.post {
+                if (gen != steps.generation) return@post
+                CastState.note(CastNote.Moved)
+                main.postDelayed({ if (gen == steps.generation) CastState.dismissNote(CastNote.Moved) }, MOVED_NOTE_MS)
+            }
+        }
+
         override fun levelHeard(ip: String, volume: Int, fixed: Boolean?) {
             main.post { if (gen == steps.generation) CastVolume.heard(ip, volume, fixed) }
         }
@@ -508,6 +516,9 @@ class CaptureService : Service() {
     }
 
     companion object {
+        /** How long a cast that moved off UPnP says so, as the popup's notice does. */
+        private const val MOVED_NOTE_MS = 10 * 60 * 1000L
+
         private const val ACTION_START = "com.thaumiccast.android.cast.START"
         private const val ACTION_ADD = "com.thaumiccast.android.cast.ADD"
         private const val ACTION_REMOVE = "com.thaumiccast.android.cast.REMOVE"

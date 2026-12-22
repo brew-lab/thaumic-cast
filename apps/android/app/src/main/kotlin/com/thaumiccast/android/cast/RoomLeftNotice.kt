@@ -21,6 +21,7 @@ internal fun leftText(reason: LeftReason, words: Words): String? = when (reason)
     LeftReason.TAKEN_OVER -> words.roomLeftSpeakerTakenOver
     LeftReason.CONTINUATION_FAILED -> words.roomLeftContinuationFailed
     LeftReason.LOST -> words.roomLeftSpeakerLost
+    LeftReason.MOVE_FAILED -> words.roomLeftMoveFailed
     LeftReason.OTHER -> null
 }
 

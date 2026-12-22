@@ -470,23 +470,28 @@ private fun LiveCast(
 }
 
 /**
- * The NoticeLine about a room of the live cast ([noteTone]), with its X, as the popup's tile note
- * and row lines: its lead names the room and what became of it, and the text after a room left
- * says why, as the tile note with Details open. A failure is said at once.
+ * The NoticeLine about the live cast or a room of it ([noteTone]), with its X, as the popup's tile
+ * note and row lines: its lead names the room and what became of it, and the text after a room
+ * left, or the cast moved, says why, as the tile note with Details open. A failure is said at once.
  */
 @Composable
 private fun RoomLine(note: CastNote, words: Words, actions: CastActions) {
     val tone = noteTone(note)
-    val text = (note as? CastNote.Left)?.let { leftText(it.reason, words) }
+    val text = when (note) {
+        is CastNote.Left -> leftText(note.reason, words)
+        CastNote.Moved -> words.castMovedText
+        else -> null
+    }
     DsNoticeLine(tone, noteLead(note, words, LocalLocale.current.platformLocale), text = text, onDismiss = { actions.dismissNote(note) }, urgent = tone == Tone.DANGER)
 }
 
-/** The lead of the line about [note]: "Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast". */
+/** The lead of the line about [note]: "Kitchen did not join", "Kitchen is still playing", "Kitchen left this cast", or that the cast moved. */
 private fun noteLead(note: CastNote, words: Words, locale: Locale): String = when (note) {
     is CastNote.JoinFailed -> words.roomJoinFailed(name = listOfNames(note.rooms.map { it.name }, locale))
     is CastNote.StillPlaying -> words.roomStillPlaying(name = note.room.name)
     is CastNote.Left -> words.roomLeftCast(name = note.room.name)
     is CastNote.Removed -> words.roomLeftCast(name = note.room.name)
+    CastNote.Moved -> words.castLeadMoved
 }
 
 /**
@@ -638,7 +643,7 @@ private fun waitOf(picker: PickerState, problem: ConnectionProblem?, words: Word
 
 /**
  * Why a cast that played ended ([problem]), naming its rooms, [named]: the Toast's second sentence.
- * A room's own reason (a source change, another cast, no answer, the Wi-Fi) ends a cast only in
+ * A room's own reason (a source change, another cast, no answer, UPnP off, the Wi-Fi) ends a cast only in
  * its last room, so [named] is one room there, as the popup names the one speaker; only
  * [CastProblem.ROOM_STOPPED] (core ending the stream) names several, and its words fit both.
  */
@@ -646,6 +651,7 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
     CastProblem.ROOM_SOURCE_CHANGED -> words.autoStopSourceChanged(name = named)
     CastProblem.ROOM_TAKEN_OVER -> words.autoStopSpeakerTakenOver(name = named)
     CastProblem.ROOM_LOST -> words.autoStopSpeakerLost(name = named)
+    CastProblem.ROOM_MOVE_FAILED -> words.autoStopMoveFailed(name = named)
     CastProblem.NETWORK_LOST -> words.castNetworkLost(name = named)
     CastProblem.ROOM_STOPPED, CastProblem.CAST_FAILED, CastProblem.PLAYBACK_FAILED, CastProblem.ROOM_NOT_ANSWERING, CastProblem.CALLED_OFF -> words.castRoomStopped(name = named)
 }

@@ -66,6 +66,9 @@ internal class StreamSender(
         /** Core could not stop [room], which was taken out of the cast: it plays it still. */
         fun stopFailed(room: ChosenRoom)
 
+        /** Core moved the cast off UPnP, which was switched off: it goes on, after a short skip. */
+        fun moved()
+
         /**
          * The cast cannot go on, because of [problem]. [rooms] are the rooms that stopped playing
          * it, for the screen to name, or empty when no room is to blame.
@@ -426,6 +429,15 @@ internal class StreamSender(
         }
     }
 
+    /** Core moved a cast off UPnP ([message], `castMoved`): said if it is this one ([movedBy]). */
+    private fun castMoved(message: JSONObject) {
+        synchronized(lock) {
+            if (stopped || !movedBy(message, streamId)) return
+            Log.i(TAG, "cast: Sonos UPnP was switched off; core moved the cast off it")
+            events.moved()
+        }
+    }
+
     /**
      * Core reported a room's Sonos transport state ([message]). As the extension does, it counts
      * only once it has held for [TRANSPORT_SETTLE_MS], so a room passing through `Stopped` on its
@@ -541,6 +553,7 @@ internal class StreamSender(
                     streamStopped(message)
                 }
                 "playbackStopFailed" -> if (message.optString("category") == "stream") stopFailed(message)
+                "castMoved" -> castMoved(message)
                 // Core tells every connection each room's Sonos transport state; it ends no
                 // session on a stop, as the clients act on it (the extension's handleTransportState).
                 "transportState" -> transportHeard(message)
@@ -623,6 +636,16 @@ internal fun castEndOf(message: JSONObject, streamId: String, playing: Set<Strin
 }
 
 /**
+ * Whether core's broadcast [message] says the cast of [streamId] moved off UPnP (`stream`
+ * `castMoved`). Core sends it only to the cast's own connection; another stream's never counts.
+ */
+internal fun movedBy(message: JSONObject, streamId: String): Boolean =
+    message.optString("category") == "stream" &&
+        message.optString("type") == "castMoved" &&
+        streamId.isNotEmpty() &&
+        message.optString("streamId") == streamId
+
+/**
  * What the room at [ip] stopping the cast for core's `playbackStopped` [reason] means while it
  * plays in the rooms at [playing]: null for a room it does not play in; for its last room the
  * cast cannot go on, with a problem by [reason]; for one of several, that room leaves.
@@ -635,6 +658,7 @@ private fun roomStopOf(ip: String, reason: String, playing: Set<String>): Stream
             "source_changed" -> CastProblem.ROOM_SOURCE_CHANGED
             "speaker_taken_over" -> CastProblem.ROOM_TAKEN_OVER
             "speaker_lost" -> CastProblem.ROOM_LOST
+            "move_failed" -> CastProblem.ROOM_MOVE_FAILED
             "network_lost" -> CastProblem.NETWORK_LOST
             else -> CastProblem.ROOM_STOPPED
         },
@@ -692,6 +716,7 @@ internal fun leftReasonOf(reason: String): LeftReason? = when (reason) {
     "speaker_taken_over" -> LeftReason.TAKEN_OVER
     "continuation_failed" -> LeftReason.CONTINUATION_FAILED
     "speaker_lost" -> LeftReason.LOST
+    "move_failed" -> LeftReason.MOVE_FAILED
     "user_removed" -> null
     else -> LeftReason.OTHER
 }

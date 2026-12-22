@@ -16,6 +16,7 @@
   "room_left_speaker_taken_over": "Another cast was started on it, and the newer one gets it.",
   "room_left_continuation_failed": "It reached the end of one stretch of the cast and did not take up the next.",
   "room_left_speaker_lost": "It stopped answering, and another room of the cast took the lead.",
+  "room_left_move_failed": "Sonos UPnP was switched off, and it could not move to the speakers' own connection.",
   "settings_casting": "Casting",
   "head_start_description": "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.",
   "notice_lead_local_network": "No rooms can be found",
