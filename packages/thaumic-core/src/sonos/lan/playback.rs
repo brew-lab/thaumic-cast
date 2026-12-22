@@ -638,9 +638,7 @@ impl LanClient {
         if let Some(previous) = previous {
             self.drop_queues(&previous);
         }
-        log::info!(
-            "[Lan] {ip}: casting {stream_id} segment {segment} by {command} (session {session_id})"
-        );
+        log::info!("[Lan] {ip}: casting {stream_id} segment {segment} by {command}");
         Ok(())
     }
 
@@ -808,11 +806,11 @@ impl LanClient {
                 .await
             {
                 Ok(_) => {
-                    log::info!("[Lan] {}: session {} left at last", u.ip, u.session_id);
+                    log::info!("[Lan] {}: session left at last", u.ip);
                     true
                 }
                 Err(SoapError::Lan { code: c, .. }) if c == code::NO_SUCH_OBJECT => {
-                    log::info!("[Lan] {}: session {} is gone", u.ip, u.session_id);
+                    log::info!("[Lan] {}: session is gone", u.ip);
                     true
                 }
                 Err(_) => false,
@@ -1074,10 +1072,7 @@ impl LanClient {
                 return Ok(());
             };
             if joined != cast.session_id {
-                log::info!(
-                    "[Lan] {ip}: joined session {joined}, not {}; following it",
-                    cast.session_id
-                );
+                log::info!("[Lan] {ip}: joined another session than ours; following it");
             }
             cast.session_id.clone_from(&joined);
             cast.unjoined = false;
