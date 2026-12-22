@@ -1000,7 +1000,9 @@ impl StreamCoordinator {
     /// loaded again over port 1443, from the live edge (a skip of about the
     /// head start); its rooms follow it as a group does. A cast that cannot
     /// move (FLAC, or a speaker that refuses) is ended with
-    /// [`SpeakerRemovalReason::MoveFailed`], so its client says why.
+    /// [`SpeakerRemovalReason::MoveFailed`], so its client says why. So is a
+    /// paused one: a load always plays, and one left as it is could not be
+    /// resumed.
     pub async fn rehome_casts(&self) {
         let coordinators: Vec<PlaybackSession> = self
             .sessions
@@ -1027,6 +1029,15 @@ impl StreamCoordinator {
             let Some(stream) = self.stream_registry.get_stream(&session.stream_id) else {
                 continue;
             };
+            if self.is_paused(&session.speaker_ip).await {
+                log::info!(
+                    "[Stream] Ending stream={} speaker={}: paused, so not moved to port 1443",
+                    session.stream_id,
+                    session.speaker_ip
+                );
+                failed.push((session.stream_id.clone(), session.speaker_ip.clone()));
+                continue;
+            }
             let metadata = stream.metadata.read().clone();
             let artwork_url = self.network.url_builder().artwork_url();
             match self
@@ -1088,6 +1099,20 @@ impl StreamCoordinator {
             )
             .await;
         }
+    }
+
+    /// Whether the speaker is paused: as it says now, or as last recorded
+    /// if it does not say.
+    async fn is_paused(&self, speaker_ip: &str) -> bool {
+        let state = match cut_off::ask(self.sonos.get_transport_info(speaker_ip)).await {
+            Some(Ok(state)) => Some(state),
+            _ => self
+                .sonos_state
+                .transport_states
+                .get(speaker_ip)
+                .map(|s| *s),
+        };
+        state == Some(TransportState::Paused)
     }
 
     /// Ends `stream_ids` with graceful speaker cleanup, in one pass under the

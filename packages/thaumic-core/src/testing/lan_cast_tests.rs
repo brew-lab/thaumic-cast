@@ -1120,3 +1120,50 @@ async fn a_cast_starts_while_another_speaker_does_not_answer_its_subscription() 
     })
     .await;
 }
+
+/// Proves: a cast paused when UPnP is switched off does not start playing by
+/// itself on port 1443, whether its speaker says it is paused there or, not
+/// answering, last reported so: it ends, and its client is told why.
+#[tokio::test]
+async fn a_paused_cast_does_not_play_as_upnp_goes_off() {
+    for answers in [true, false] {
+        within("paused as UPnP goes off", async {
+            let sys = pcm_system(Route::Upnp, &["Kitchen"]).await;
+            let kitchen = sys.ip("Kitchen");
+            let stream = sys.new_stream();
+            assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+            sys.fake.pause_in_app("Kitchen");
+            if !answers {
+                let uri = sys.speaker_uri(&stream);
+                sys.fake
+                    .notify_av_transport(&kitchen, TransportState::Paused, &uri)
+                    .await;
+                until_recorded(&sys, &kitchen, TransportState::Paused).await;
+                sys.fake
+                    .fail(&kitchen, "playback:1 getPlaybackStatus", Failure::Hang);
+            }
+
+            sys.fake.set_upnp_enabled(false);
+            sys.refresh_topology().await;
+            assert_eq!(sys.route(), Route::Lan);
+            sys.events
+                .wait_for_stream(|e| {
+                    matches!(
+                        e,
+                        StreamEvent::PlaybackStopped { .. } | StreamEvent::CastMoved { .. }
+                    )
+                })
+                .await;
+            let reason = Some(SpeakerRemovalReason::MoveFailed);
+            assert_eq!(
+                sys.events.playback_stopped(),
+                [(stream, kitchen.clone(), reason)],
+                "answers: {answers}"
+            );
+            assert_eq!(queue_loads(&sys, &kitchen), 0);
+            assert_eq!(sys.fake.speaker_named("Kitchen").fetches().len(), 1);
+            assert!(!sys.services.route.is_held());
+        })
+        .await;
+    }
+}
