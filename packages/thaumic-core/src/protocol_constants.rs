@@ -159,6 +159,11 @@ pub const SPEAKER_NOT_ANSWERING: &str = "not_answering";
 /// `FLAC_NEEDS_UPNP` in `@thaumic-cast/protocol`.
 pub const FLAC_NEEDS_UPNP: &str = "flac_needs_upnp";
 
+/// The `code` of the `ERROR` that refuses a browser capture because the browser
+/// is not running. Kept in sync with `BROWSER_NOT_RUNNING` in
+/// `@thaumic-cast/protocol`.
+pub const BROWSER_NOT_RUNNING: &str = "browser_not_running";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Streaming Configuration Constants
 // ─────────────────────────────────────────────────────────────────────────────

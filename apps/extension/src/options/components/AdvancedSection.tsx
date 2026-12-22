@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { AppType } from '@thaumic-cast/protocol';
 import { SettingsRow, SettingsSection, Slider, Switch } from '@thaumic-cast/ui';
 import type { CompanionCapability } from '../../lib/audio-resolver';
+import { detectBrowserExecutable } from '../../lib/browser-detect';
 import { captureToggleState } from '../../lib/capture-capability';
 import { isWindowsPlatform, type ExtensionSettings } from '../../lib/settings';
 import { hasVideoSyncHostAccess, requestVideoSyncHostAccess } from '../../lib/video-sync-access';
@@ -24,7 +25,7 @@ const isWindows = isWindowsPlatform();
  * Settings › Finer points: the start level limit first ("Start no louder than", with its Slider
  * while it is on), then video sync, keeping the tab awake and browser-wide capture. A control that
  * cannot act is disabled and says why: keeping the tab awake under browser-wide capture, and
- * browser-wide capture against a companion that cannot capture.
+ * browser-wide capture in a browser, or against a companion, that rules it out.
  * @param props - Component props
  * @param props.settings - Current extension settings
  * @param props.onUpdate - Callback to update settings
@@ -41,7 +42,12 @@ export function AdvancedSection({
   const { t } = useTranslation();
 
   const browserWide = settings.captureMode === 'browser';
-  const captureToggle = captureToggleState(settings.captureMode, appType, capability);
+  const captureToggle = captureToggleState(
+    settings.captureMode,
+    appType,
+    capability,
+    detectBrowserExecutable() !== undefined,
+  );
 
   // Video sync works inside each site's player, which needs the all-sites
   // permission: asked for when it is turned on (the click is the gesture the

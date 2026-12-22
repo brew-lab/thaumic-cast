@@ -7,7 +7,13 @@
  * (MediaStreamTrackProcessor) relay worker.
  */
 
-import type { WireEncoderConfig, WsMessage, WsStartPlaybackMessage } from '@thaumic-cast/protocol';
+import { BROWSER_NOT_RUNNING } from '@thaumic-cast/protocol';
+import type {
+  WireEncoderConfig,
+  WsErrorPayload,
+  WsMessage,
+  WsStartPlaybackMessage,
+} from '@thaumic-cast/protocol';
 import type {
   WorkerInboundMessage,
   WorkerOutboundMessage,
@@ -691,6 +697,15 @@ function handleWsError(s: WorkerState): void {
 }
 
 /**
+ * What to show for a refusal: this extension's words for it, or the companion's own.
+ * @param payload - The `ERROR` payload
+ * @returns A locale key, or the companion's text
+ */
+export function refusalKey(payload: WsErrorPayload): string {
+  return payload.code === BROWSER_NOT_RUNNING ? 'error_browser_not_running' : payload.message;
+}
+
+/**
  * Connects to the WebSocket and performs handshake.
  * Sends a handshake message (encoder config), waits for HANDSHAKE_ACK with stream ID
  * and STREAM_READY, then sets up persistent message handlers.
@@ -768,7 +783,7 @@ export async function connectWebSocket(
             clearTimeout(handshakeTimeout);
             ws.removeEventListener('message', handshakeHandler);
             s.log.error(`Server refused the stream: ${message.payload.message}`);
-            reject(new Error(message.payload.message));
+            reject(new Error(refusalKey(message.payload)));
           }
         } catch {
           // Ignore parse errors during handshake

@@ -29,6 +29,7 @@ import {
   stopOffscreenSession,
   OFFSCREEN_LONG_OPERATION_TIMEOUT_MS,
 } from './offscreen-manager';
+import type { BrowserExecutable } from '../lib/browser-detect';
 import { noop } from '../lib/noop';
 import { playbackTimeoutMs } from '../lib/message-schemas';
 
@@ -100,14 +101,14 @@ class OffscreenBroker {
    * @param tabId - The originating tab ID (for session association)
    * @param baseUrl - The desktop app base URL
    * @param encoderConfig - The encoder configuration (sample rate, channels, etc.)
-   * @param browserName - Optional browser exe name for PID lookup
+   * @param browserName - The executable name of this browser, the one to capture
    * @returns The capture response with stream ID on success
    */
   async startBrowserCapture(
     tabId: number,
     baseUrl: string,
     encoderConfig: EncoderConfig,
-    browserName?: string,
+    browserName: BrowserExecutable,
   ): Promise<ExtensionResponse | undefined> {
     return sendToOffscreen<ExtensionResponse>(
       {

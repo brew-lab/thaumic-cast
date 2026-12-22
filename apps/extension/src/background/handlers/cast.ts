@@ -207,18 +207,21 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
       // ─── Browser-wide capture path (WASAPI) ─────────────────────────────
       captureMode = 'browser';
 
+      // Name our own browser, so the companion captures this one and no other.
+      // Refused here too, as an older companion would capture whichever it found.
+      const browser = detectBrowserExecutable();
+      if (!browser) throw new Error('error_browser_unsupported');
+
       if (!getConnectionState().connected) {
         await connectWebSocket(app.url);
       }
 
       captureRequested = true;
-      // Name our own browser so the companion captures this process tree and
-      // not whichever supported browser happens to have started first.
       const response = await offscreenBroker.startBrowserCapture(
         tabId,
         app.url,
         encoderConfig,
-        detectBrowserExecutable(),
+        browser,
       );
       if (!response) throw new Error('error_offscreen_unavailable');
       captureResponse = response;

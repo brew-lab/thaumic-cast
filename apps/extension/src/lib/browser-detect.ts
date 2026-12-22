@@ -3,13 +3,11 @@
  * companion captures the right process tree.
  *
  * Browser-wide capture attaches to one browser's process tree by executable
- * name. Left to guess, the companion captures whichever supported browser has
- * the lowest process id, which is simply the one that started first. On a
- * machine where another browser sits in the background, that is the wrong
- * one, and the result is a perfectly timed stream of silence.
+ * name, and refuses a request that names none it supports. An older companion
+ * guesses instead, and captures whichever supported browser started first.
  */
 
-/** Executable names the companion's capture knows how to attach to. */
+/** The browsers the companion captures: core's `CAPTURABLE_BROWSERS`. */
 export type BrowserExecutable = 'chrome.exe' | 'brave.exe' | 'msedge.exe';
 
 /** The parts of `navigator` that identify the browser. */
@@ -26,8 +24,7 @@ export interface BrowserIdentity {
  * Client-hint brands are authoritative: Brave and Edge both disguise
  * themselves as Chrome in the user-agent string but name themselves in the
  * brand list. The string is only a fallback, and a browser this does not
- * recognise yields `undefined` so the companion falls back to its own
- * detection rather than being told to capture a process that is not there.
+ * recognise yields `undefined`, as it cannot be captured.
  * @param identity - The browser's user agent and, if available, its brands
  * @returns The executable name to capture, or undefined if unknown
  */

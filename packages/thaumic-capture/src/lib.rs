@@ -10,7 +10,7 @@ mod pid;
 mod wasapi;
 
 #[cfg(windows)]
-pub use pid::{find_browser_pid_by_name, find_browser_pids, BrowserProcess};
+pub use pid::find_browser_pid;
 #[cfg(windows)]
 pub use wasapi::WasapiSource;
 

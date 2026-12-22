@@ -596,7 +596,7 @@ mod tests {
 
             fn create_source(
                 &self,
-                _browser_name: Option<&str>,
+                _browser: &'static str,
             ) -> Result<Arc<dyn AudioSource>, CaptureError> {
                 Err(CaptureError::Platform("not used".into()))
             }
