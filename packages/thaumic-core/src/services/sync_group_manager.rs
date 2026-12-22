@@ -82,9 +82,10 @@ pub(crate) struct SyncGroupManager {
     /// The coordinator each room was last moved to by a join of ours, and
     /// when (see [`Household::moved`]).
     moves: parking_lot::Mutex<OwnMoves>,
-    /// When a join of ours last moved each room, kept as long as its session
-    /// (see [`Self::stopped_since_moved`]): the household's reports of the
-    /// move can trail it by more than [`OWN_MOVE_SETTLE`].
+    /// When each room came into its cast, by a join of ours or by being in
+    /// the group already, kept as long as its session (see
+    /// [`Self::stopped_since_moved`]): the household's reports of a join can
+    /// trail it by more than [`OWN_MOVE_SETTLE`].
     moved_at: parking_lot::Mutex<HashMap<String, Instant>>,
     /// One sync-session settle at a time (see [`Self::settle_sync_session`]).
     settle_lock: AsyncMutex<()>,
@@ -807,6 +808,10 @@ impl SyncGroupManager {
                 coordinator_uuid: Some(coordinator_uuid.to_string()),
                 old_group,
             });
+            // Not a move of ours: only a STOPPED from before is ruled out.
+            self.moved_at
+                .lock()
+                .insert(room_ip.to_string(), Instant::now());
             self.emit_event(StreamEvent::PlaybackStarted {
                 stream_id: stream_id.to_string(),
                 speaker_ip: room_ip.to_string(),
@@ -1530,12 +1535,11 @@ impl SyncGroupManager {
     }
 
     /// Whether the room at `ip` last reported STOPPED, and reported it after
-    /// a join of ours last moved it. One from before is the room's state
-    /// before the join, a cast's stop say, which says nothing of where it is
-    /// now: a joined room's next report can be seconds behind the join, and
-    /// the grouping read meanwhile can still show it where it was (8 s,
-    /// 2026-12-19). A room the household really takes out stands alone, and
-    /// its own subscription's first report is a fresh STOPPED.
+    /// it came into the cast. An older one says nothing of where it is now: a
+    /// room that follows another is often not subscribed to, and a joined
+    /// room's next report, like the grouping read, can be seconds behind the
+    /// join (8 s, 2026-12-19). A room the household really takes out stands
+    /// alone, and its own subscription's first report is a fresh STOPPED.
     fn stopped_since_moved(&self, ip: &str) -> bool {
         let state = &self.sonos_state;
         let stopped = state
