@@ -8,6 +8,8 @@
 //! lifetime shorter than the renewal buffer, so the first renewal check finds
 //! the subscription due.
 
+use std::time::Duration;
+
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
 use crate::sonos::gena::GenaError;
 use crate::sonos::services::SonosService;
@@ -405,6 +407,117 @@ async fn a_room_leading_again_shows_its_transport_with_its_first_event_lost() {
         );
     })
     .await;
+}
+
+/// The transport states sent to clients for `ip`, oldest first.
+fn transport_sent(sys: &TestSystem, ip: &str) -> Vec<TransportState> {
+    sys.events
+        .sonos_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            SonosEvent::TransportState {
+                speaker_ip, state, ..
+            } if speaker_ip == ip => Some(state),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Proves: a cast's leader that reports STOPPED and then plays, with its
+/// PLAYING event late or lost, is asked, and clients hear PLAYING before the
+/// 500 ms after which they take the room for stopped.
+#[tokio::test]
+async fn a_leader_whose_playing_event_never_comes_is_reported_playing() {
+    let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+    let kitchen = sys.ip("Kitchen");
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    let ours = sys.fake.speaker_named("Kitchen").current_uri();
+
+    sys.fake
+        .notify_av_transport(&kitchen, TransportState::Stopped, &ours)
+        .await;
+    let playing = sys.events.wait_for_sonos(|event| {
+        matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+            if *speaker_ip == kitchen && *state == TransportState::Playing)
+    });
+    let in_time = tokio::time::timeout(Duration::from_millis(480), playing).await;
+    assert!(in_time.is_ok(), "told too late");
+
+    assert_eq!(
+        transport_sent(&sys, &kitchen),
+        [TransportState::Stopped, TransportState::Playing]
+    );
+    assert!(sys.session(&stream, "Kitchen").is_some());
+}
+
+/// Proves: a leader that did stop is not said to play, and one that starts
+/// late, within the time clients allow a room that has just joined, is.
+#[tokio::test]
+async fn a_leader_that_is_stopped_is_only_reported_playing_once_it_plays() {
+    let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+    let kitchen = sys.ip("Kitchen");
+    let stream = sys.new_stream();
+    // Cannot reach the companion yet, so it does not play.
+    sys.fake.firewall("Kitchen", Duration::ZERO);
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    let ours = sys.fake.speaker_named("Kitchen").current_uri();
+    sys.fake
+        .notify_av_transport(&kitchen, TransportState::Stopped, &ours)
+        .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(transport_sent(&sys, &kitchen), [TransportState::Stopped]);
+
+    sys.fake.play_music("Kitchen", &ours);
+    within(
+        "late start",
+        sys.events.wait_for_sonos(|event| {
+            matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+                if *speaker_ip == kitchen && *state == TransportState::Playing)
+        }),
+    )
+    .await;
+    assert_eq!(
+        transport_sent(&sys, &kitchen),
+        [TransportState::Stopped, TransportState::Playing]
+    );
+}
+
+/// Proves: a leader that stopped the cast for something else, with the event
+/// naming its new source late, is not said to play the cast.
+#[tokio::test]
+async fn a_leader_playing_something_else_is_not_reported_playing() {
+    let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+    let kitchen = sys.ip("Kitchen");
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    let ours = sys.fake.speaker_named("Kitchen").current_uri();
+    sys.fake.play_music("Kitchen", "x-sonos-spotify:track");
+    sys.fake
+        .notify_av_transport(&kitchen, TransportState::Stopped, &ours)
+        .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(transport_sent(&sys, &kitchen), [TransportState::Stopped]);
+}
+
+/// Proves: a speaker that leads no cast is not asked, with a cast in another
+/// room.
+#[tokio::test]
+async fn a_speaker_in_no_cast_is_not_asked_whether_it_stopped() {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen", "Office"])
+        .build()
+        .await;
+    let office = sys.ip("Office");
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    let from = sys.fake.next_seq();
+    sys.fake
+        .notify_av_transport(&office, TransportState::Stopped, "")
+        .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let asked = |call: &Call| call.is(&office, "GetTransportInfo");
+    assert!(!sys.fake.calls_since(from).iter().any(asked));
 }
 
 /// Proves: a room that has only ever followed another, and so has no transport

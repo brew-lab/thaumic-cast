@@ -333,6 +333,12 @@ impl SonosState {
             .insert(speaker_ip.to_string(), Instant::now());
     }
 
+    /// When `speaker_ip`'s transport state was last recorded, which tells
+    /// whether an event came while the speaker was being asked.
+    pub fn transport_heard_at(&self, speaker_ip: &str) -> Option<Instant> {
+        self.transport_state_received.get(speaker_ip).map(|t| *t)
+    }
+
     /// Starts showing clients `speaker_ip`'s transport as it is now while it
     /// moves from one PCM segment of a cast to the next: until
     /// [`Self::release_transport`], a STOPPED or TRANSITIONING that is only

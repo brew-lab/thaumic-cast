@@ -6,6 +6,7 @@
 //! - Broadcasting events to WebSocket clients
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, Notify};
@@ -19,6 +20,16 @@ use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 use crate::state::SonosState;
 
+/// How long after a cast's leader reports STOPPED it is first asked whether it
+/// is (see [`GenaEventProcessor::check_stopped`]). Clients act on a STOPPED
+/// that holds for 500 ms, so the answer has to be there by then.
+const FIRST_STOPPED_CHECK: Duration = Duration::from_millis(250);
+
+/// How long between the checks after that, and how many there are in all: past
+/// the 5 s in which clients let a room that has just joined report STOPPED.
+const STOPPED_CHECK_EVERY: Duration = Duration::from_secs(1);
+const STOPPED_CHECKS: usize = 10;
+
 /// Dependencies required for event processing.
 ///
 /// Extracted to allow sharing between sync and async contexts.
@@ -28,6 +39,8 @@ struct EventProcessorDeps {
     emitter: Arc<dyn EventEmitter>,
     refresh_notify: Arc<Notify>,
     stream_coordinator: Arc<StreamCoordinator>,
+    /// Task spawner for background tasks.
+    spawner: TokioSpawner,
 }
 
 /// Processes GENA events and updates application state.
@@ -35,8 +48,6 @@ pub struct GenaEventProcessor {
     gena_manager: Arc<GenaSubscriptionManager>,
     deps: EventProcessorDeps,
     gena_event_rx: Arc<Mutex<Option<mpsc::Receiver<SonosEvent>>>>,
-    /// Task spawner for background tasks.
-    spawner: TokioSpawner,
 }
 
 impl GenaEventProcessor {
@@ -57,9 +68,9 @@ impl GenaEventProcessor {
                 emitter,
                 refresh_notify,
                 stream_coordinator,
+                spawner,
             },
             gena_event_rx: Arc::new(Mutex::new(Some(gena_event_rx))),
-            spawner,
         }
     }
 
@@ -95,7 +106,7 @@ impl GenaEventProcessor {
         };
 
         for event in &events {
-            self.process_event(event);
+            Self::take_event(&self.deps, event);
         }
 
         events
@@ -147,9 +158,66 @@ impl GenaEventProcessor {
         kept
     }
 
-    /// Processes a single GENA event: updates local state cache and broadcasts to clients.
-    fn process_event(&self, event: &SonosEvent) {
-        Self::process_event_with_deps(&self.deps, event);
+    /// Processes an event heard from a speaker and, if it is STOPPED, has the
+    /// speaker asked whether it is. With no cast there is nothing to end.
+    fn take_event(deps: &EventProcessorDeps, event: &SonosEvent) {
+        Self::process_event_with_deps(deps, event);
+        if let SonosEvent::TransportState {
+            speaker_ip,
+            state: TransportState::Stopped,
+            ..
+        } = event
+        {
+            if deps.stream_coordinator.stream_count() > 0 {
+                deps.spawner
+                    .spawn(Self::check_stopped(deps.clone(), speaker_ip.clone()));
+            }
+        }
+    }
+
+    /// Asks a speaker that reported STOPPED whether it is, while it leads a
+    /// cast, and reports what it says as GENA would when that differs.
+    ///
+    /// A speaker can report STOPPED as a cast starts, and the PLAYING after it
+    /// can come late: 24 s in one cast on a Play:1 (2026-12-22), which clients
+    /// had by then taken for a room that stopped. The next event heard from
+    /// the speaker is newer and ends the checks.
+    async fn check_stopped(deps: EventProcessorDeps, speaker_ip: String) {
+        let heard = || deps.sonos_state.transport_heard_at(&speaker_ip);
+        let mut last_heard = heard();
+        let mut recorded = TransportState::Stopped;
+        let mut wait = FIRST_STOPPED_CHECK;
+        for _ in 0..STOPPED_CHECKS {
+            tokio::time::sleep(wait).await;
+            wait = STOPPED_CHECK_EVERY;
+            if heard() != last_heard || deps.stream_coordinator.stream_count() == 0 {
+                return;
+            }
+            // None too while a starting cast has no session yet: look again.
+            let read = deps
+                .stream_coordinator
+                .read_leader_transport(&speaker_ip)
+                .await;
+            if heard() != last_heard {
+                return;
+            }
+            let Some(state) = read.filter(|state| *state != recorded) else {
+                continue;
+            };
+            log::info!(
+                "[GenaEventProcessor] {speaker_ip} reads {state:?}, not the {recorded:?} heard \
+                 last; reporting it"
+            );
+            Self::process_event_with_deps(
+                &deps,
+                &SonosEvent::transport_read(speaker_ip.clone(), state),
+            );
+            if matches!(state, TransportState::Playing | TransportState::Paused) {
+                return;
+            }
+            recorded = state;
+            last_heard = heard();
+        }
     }
 
     /// Core event processing logic shared between sync and async contexts.
@@ -281,11 +349,11 @@ impl GenaEventProcessor {
         let deps = self.deps.clone();
         let gena_event_rx = self.gena_event_rx.clone();
 
-        self.spawner.spawn(async move {
+        self.deps.spawner.spawn(async move {
             let rx = gena_event_rx.lock().take();
             if let Some(mut rx) = rx {
                 while let Some(event) = rx.recv().await {
-                    Self::process_event_with_deps(&deps, &event);
+                    Self::take_event(&deps, &event);
                 }
             }
         });

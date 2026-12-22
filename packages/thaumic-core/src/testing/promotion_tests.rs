@@ -93,6 +93,7 @@ async fn a_promoted_room_that_never_plays_is_shown_stopped_after_the_grace() {
     within("promotion's grace", async {
         let (sys, stream) = cast_in_kitchen_and_office().await;
         let office = sys.ip("Office");
+        sys.fake.firewall("Office", Duration::ZERO);
 
         remove_kitchen_while_office_reports_stopped(&sys, &stream).await;
         assert!(!told(&sys, &office, TransportState::Stopped));
@@ -103,6 +104,24 @@ async fn a_promoted_room_that_never_plays_is_shown_stopped_after_the_grace() {
                     if *speaker_ip == office && *state == TransportState::Stopped)
             })
             .await;
+        assert!(!sys.services.sonos_state.is_transport_held(&office));
+    })
+    .await;
+}
+
+/// Proves: a promoted room that plays, with its PLAYING event late or lost, is
+/// asked and shown playing, and never the STOPPED it reported.
+#[tokio::test]
+async fn a_promoted_room_whose_playing_event_never_comes_is_shown_playing() {
+    within("promotion asked", async {
+        let (sys, stream) = cast_in_kitchen_and_office().await;
+        let office = sys.ip("Office");
+
+        remove_kitchen_while_office_reports_stopped(&sys, &stream).await;
+        tokio::time::sleep(MEMBER_GRACE + Duration::from_millis(500)).await;
+
+        assert!(told(&sys, &office, TransportState::Playing));
+        assert!(!told(&sys, &office, TransportState::Stopped));
         assert!(!sys.services.sonos_state.is_transport_held(&office));
     })
     .await;

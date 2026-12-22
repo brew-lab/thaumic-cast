@@ -1663,11 +1663,7 @@ impl TopologyMonitor {
         }
         let reads = ips.iter().map(|ip| {
             let recorded = self.sonos_state.transport_states.get(ip).map(|s| *s);
-            let since = self
-                .sonos_state
-                .transport_state_received
-                .get(ip)
-                .map(|t| *t);
+            let since = self.sonos_state.transport_heard_at(ip);
             async move {
                 let read = tokio::time::timeout(
                     TRANSPORT_READ_TIMEOUT,
@@ -1679,11 +1675,7 @@ impl TopologyMonitor {
         });
         for (ip, recorded, since, read) in join_all(reads).await {
             let Some(state) = read else { continue };
-            let now = self
-                .sonos_state
-                .transport_state_received
-                .get(ip)
-                .map(|t| *t);
+            let now = self.sonos_state.transport_heard_at(ip);
             if recorded == Some(state) || now != since {
                 continue;
             }
@@ -1691,13 +1683,8 @@ impl TopologyMonitor {
                 "[TopologyMonitor] {ip} reads {state:?} after subscribing, not the {recorded:?} \
                  recorded for it; reporting it"
             );
-            self.gena_manager.report(SonosEvent::TransportState {
-                speaker_ip: ip.clone(),
-                state,
-                current_uri: None,
-                next_uri: None,
-                timestamp: crate::utils::now_millis(),
-            });
+            self.gena_manager
+                .report(SonosEvent::transport_read(ip.clone(), state));
         }
     }
 

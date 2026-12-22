@@ -636,6 +636,28 @@ impl StreamCoordinator {
         echo
     }
 
+    /// Asks the speaker at `speaker_ip` for its transport state, if it leads a
+    /// cast. `None` if it does not, does not answer within a couple of
+    /// seconds, or is on something other than the cast: PLAYING says nothing
+    /// of what plays. `None` too while a handoff or a cut-off holds it, as
+    /// those ask for themselves; a promotion only waits for events.
+    pub async fn read_leader_transport(&self, speaker_ip: &str) -> Option<TransportState> {
+        self.sessions
+            .get_by_speaker_ip(speaker_ip)
+            .filter(|session| session.role == GroupRole::Coordinator)?;
+        let held = || self.continuations.holds(speaker_ip) || self.cut_offs.holds(speaker_ip);
+        if held() {
+            return None;
+        }
+        let (state, position) = tokio::join!(
+            cut_off::ask(self.sonos.get_transport_info(speaker_ip)),
+            cut_off::ask(self.sonos.get_position_info(speaker_ip)),
+        );
+        let (state, position) = (state?.ok()?, position?.ok()?);
+        let expected = self.get_expected_stream(speaker_ip)?;
+        (!held() && same_stream(&position.track_uri, &expected)).then_some(state)
+    }
+
     /// Notes the track `speaker_ip` reports playing. Once it reports the
     /// stream it is now expected to play, it has caught up with a switch, and
     /// a later NOTIFY naming the stream it was switched from is a real source

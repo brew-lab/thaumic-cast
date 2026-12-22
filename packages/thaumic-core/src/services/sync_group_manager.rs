@@ -3182,13 +3182,7 @@ pub(crate) fn tell_released(
     speaker_ip: &str,
 ) {
     if let Some(state) = sonos_state.release_transport(speaker_ip) {
-        emitter.emit_sonos(SonosEvent::TransportState {
-            speaker_ip: speaker_ip.to_string(),
-            state,
-            current_uri: None,
-            next_uri: None,
-            timestamp: now_millis(),
-        });
+        emitter.emit_sonos(SonosEvent::transport_read(speaker_ip.to_string(), state));
     }
 }
 
