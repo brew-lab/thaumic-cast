@@ -78,7 +78,14 @@ pub(super) async fn answer(
     target: &str,
     out: &mpsc::UnboundedSender<String>,
 ) -> Option<Result<Value, Value>> {
-    let on_my_group = target == group_id(speaker) && leads(speaker);
+    let mut on_my_group = target == group_id(speaker) && leads(speaker);
+    if let Some(moved) = system.lan.moved_groups.lock().get(target) {
+        if moved["playerId"] != speaker.uuid {
+            return Some(Err(moved.clone()));
+        }
+        // The promoted room still goes by the group's old id.
+        on_my_group = true;
+    }
     let result = match (frame.namespace(), command) {
         (PLAYBACK, _) if !on_my_group => Err(not_here(target)),
         (PLAYBACK, "getPlaybackStatus") => Ok(status(speaker)),
@@ -102,6 +109,9 @@ pub(super) async fn answer(
         (SESSION, "createSession") => {
             let app_id = frame.body["appId"].as_str().unwrap_or_default();
             Ok(open_session(system, speaker, target, app_id, false))
+        }
+        (SESSION, "joinSession") if system.lan.joins_refused.load(Ordering::SeqCst) => {
+            Err(refusal("ERROR_SESSION_JOIN_FAILED", "refused by the test"))
         }
         (SESSION, "joinSession") => {
             let app_id = frame.body["appId"].as_str().unwrap_or_default();
@@ -181,7 +191,7 @@ pub(super) fn modify_members(
             continue;
         };
         if member.uuid == speaker.uuid && leads(speaker) {
-            coordinator_leaves(system, speaker);
+            coordinator_leaves(system, speaker, TransportState::Paused);
         } else {
             system.leave_group(member, None);
         }
@@ -198,9 +208,9 @@ pub(super) fn modify_members(
 }
 
 /// The coordinator `speaker` leaves its group: the first room left is
-/// promoted and takes the group's session, PAUSED; `speaker`'s subscribers
-/// are told where the group went.
-fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker) {
+/// promoted and takes the group's session, in `state`; `speaker`'s
+/// subscribers are told where the group went.
+fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker, left_in: TransportState) {
     let old_group = group_id(speaker);
     let promoted = system.followers_of(speaker).first().cloned();
     let lan = speaker.state.lock().lan.clone();
@@ -223,22 +233,22 @@ fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker) {
             .insert(group_id(&promoted), session);
         let mut state = promoted.state.lock();
         state.lan = lan;
-        state.transport = TransportState::Paused;
+        state.transport = left_in;
     }
-    let text = event_as(
-        "global",
-        "groupCoordinatorChanged",
-        "groupId",
-        &old_group,
-        json!({
-            "_objectType": "groupCoordinatorChanged",
-            "groupStatus": "GROUP_STATUS_MOVED",
-            "groupName": promoted.name,
-            "websocketUrl": websocket_url(system, &promoted),
-            "playerId": promoted.uuid,
-        }),
-    );
-    system.push_lan_text(PLAYBACK, &old_group, &text);
+    let moved = json!({
+        "_objectType": "groupCoordinatorChanged",
+        "groupStatus": "GROUP_STATUS_MOVED",
+        "groupName": promoted.name,
+        "websocketUrl": websocket_url(system, &promoted),
+        "playerId": promoted.uuid,
+    });
+    if system.lan.moves_untold.load(Ordering::SeqCst) {
+        system.lan.moved_groups.lock().insert(old_group, moved);
+    } else {
+        let kind = "groupCoordinatorChanged";
+        let text = event_as("global", kind, "groupId", &old_group, moved);
+        system.push_lan_text(PLAYBACK, &old_group, &text);
+    }
     system.push_status(&promoted);
 }
 
@@ -247,7 +257,30 @@ impl FakeSonosSystem {
     /// app, as the household would: a cast's session moves with the group to
     /// the room promoted in its place.
     pub fn coordinator_leaves_in_app(&self, name: &str) {
-        coordinator_leaves(self, self.speaker_named(name));
+        coordinator_leaves(self, self.speaker_named(name), TransportState::Paused);
+        if !self.lan.moves_untold.load(Ordering::SeqCst) {
+            self.push_groups();
+        }
+    }
+
+    /// Refuses every `joinSession` from now on.
+    pub fn refuse_session_joins(&self) {
+        self.lan.joins_refused.store(true, Ordering::SeqCst);
+    }
+
+    /// Has no subscriber told from now on that a coordinator left, nor where
+    /// its group went, as when the pushes are lost: a call for the group is
+    /// answered with that, as hardware does.
+    pub fn lose_group_moves(&self) {
+        self.lan.moves_untold.store(true, Ordering::SeqCst);
+    }
+
+    /// [`Self::coordinator_leaves_in_app`], with the promoted room playing on
+    /// by itself: on hardware one asked for the stream from the byte its
+    /// leader had got to (2026-12-22).
+    pub fn coordinator_leaves_playing_in_app(&self, name: &str) {
+        coordinator_leaves(self, self.speaker_named(name), TransportState::Playing);
+        self.push_groups();
     }
 }
 

@@ -88,7 +88,7 @@ impl GenaEventProcessor {
                 let stream_coordinator = Arc::clone(&self.deps.stream_coordinator);
                 let get_expected = move |ip: &str| stream_coordinator.get_expected_stream(ip);
                 let events = gena_parser::parse_av_transport_events(&ip, body, Some(get_expected));
-                self.screen_source_changes(&ip, events)
+                Self::screen_source_changes(&self.deps, &ip, events)
             }
             SonosService::GroupRenderingControl => {
                 gena_parser::parse_group_rendering_events(&ip, body)
@@ -126,8 +126,12 @@ impl GenaEventProcessor {
     /// transport state it carries is handled with the sessions rewritten.
     /// Everything else in the NOTIFY is kept, and a track report tells the
     /// coordinator when the speaker has caught up with a switch.
-    fn screen_source_changes(&self, ip: &str, events: Vec<SonosEvent>) -> Vec<SonosEvent> {
-        let coordinator = &self.deps.stream_coordinator;
+    fn screen_source_changes(
+        deps: &EventProcessorDeps,
+        ip: &str,
+        events: Vec<SonosEvent>,
+    ) -> Vec<SonosEvent> {
+        let coordinator = &deps.stream_coordinator;
         let stopped = events.iter().any(|event| {
             matches!(
                 event,
@@ -353,7 +357,18 @@ impl GenaEventProcessor {
             let rx = gena_event_rx.lock().take();
             if let Some(mut rx) = rx {
                 while let Some(event) = rx.recv().await {
-                    Self::take_event(&deps, &event);
+                    // Port 1443 reports a speaker's track and source here.
+                    let ip = match &event {
+                        SonosEvent::SourceChanged { speaker_ip, .. }
+                        | SonosEvent::TransportState { speaker_ip, .. } => speaker_ip.clone(),
+                        _ => String::new(),
+                    };
+                    for event in &Self::screen_source_changes(&deps, &ip, vec![event]) {
+                        if let SonosEvent::SourceChanged { current_uri, .. } = event {
+                            deps.stream_coordinator.settle_moved_cast(&ip, current_uri);
+                        }
+                        Self::take_event(&deps, event);
+                    }
                 }
             }
         });

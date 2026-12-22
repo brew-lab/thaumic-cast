@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
 use crate::protocol_constants::{SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING};
+use crate::services::GroupRole;
 use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 use crate::stream::{AudioCodec, AudioFormat};
@@ -412,27 +413,222 @@ async fn a_room_that_will_not_join_is_left_out_and_the_rest_plays(route) {
 }
 }
 
-/// Proves: on port 1443 a coordinator the household takes out of its group
-/// mid-cast ends the cast in every room as a takeover, and the session the
-/// promoted room inherited is left there, so nothing plays out of view.
+/// Starts a cast on Kitchen, Patio and Den over port 1443, and waits until it
+/// plays.
+async fn cast_on_three(sys: &TestSystem) -> String {
+    let stream = sys.new_stream();
+    let rooms = ["Kitchen", "Patio", "Den"];
+    let results = sys.start_rooms(&stream, &rooms, None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    until_recorded(sys, &sys.ip("Kitchen"), TransportState::Playing).await;
+    stream
+}
+
+/// Waits until `leader` leads the cast of `stream` with `follower` in its
+/// group, and Kitchen, which led it, has left; then checks that no client was
+/// told the cast ended in a room that plays on.
+async fn assert_carried_on(sys: &TestSystem, stream: &str, leader: &str, follower: &str) {
+    let (leader_ip, kitchen) = (sys.ip(leader), sys.ip("Kitchen"));
+    until(|| {
+        let role = |room: &str| sys.session(stream, room).map(|s| s.role);
+        role(leader) == Some(GroupRole::Coordinator)
+            && role(follower) == Some(GroupRole::Slave)
+            && sys
+                .session(stream, follower)
+                .unwrap()
+                .coordinator_ip
+                .as_deref()
+                == Some(leader_ip.as_str())
+    })
+    .await;
+    // The one refresh asked for after that finds the old leader gone.
+    let monitor = sys.services.discovery_service.topology_monitor();
+    monitor.refresh_asked().await;
+    sys.refresh_topology().await;
+    until(|| sys.session(stream, "Kitchen").is_none()).await;
+    assert!(sys.coordinator().get_stream(stream).is_some());
+    assert!(sys.services.route.is_held());
+    let stopped = sys.events.playback_stopped();
+    let others = stopped.iter().filter(|(_, ip, _)| *ip != kitchen);
+    assert_eq!(others.count(), 0, "{stopped:?}");
+}
+
+/// Proves: on port 1443 a coordinator taken out of its group in the Sonos app
+/// leaves the cast playing in the other rooms, led by the one Sonos promoted.
+/// Left paused by the move, that room is told to play once.
 #[tokio::test]
-async fn on_port_1443_a_coordinator_moved_by_the_household_ends_the_cast() {
-    within("coordinator moved", async {
-        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio"]).await;
-        let (kitchen, patio) = (sys.ip("Kitchen"), sys.ip("Patio"));
-        let stream = sys.new_stream();
-        let results = sys.start_rooms(&stream, &["Kitchen", "Patio"], None).await;
-        assert!(results.iter().all(|r| r.success), "{results:?}");
+async fn on_port_1443_a_cast_plays_on_when_its_leader_is_taken_out() {
+    within("leader taken out", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let patio = sys.ip("Patio");
+        let stream = cast_on_three(&sys).await;
 
         sys.fake.coordinator_leaves_in_app("Kitchen");
-        for ip in [&kitchen, &patio] {
-            until_taken_over(&sys, ip).await;
-        }
-        until(|| sys.fake.lan_session("Patio").is_none()).await;
-        assert!(lan_commands(&sys, &patio)
-            .iter()
-            .any(|(n, c)| n == "playbackSession:1" && c == "leaveSession"));
+        assert_carried_on(&sys, &stream, "Patio", "Den").await;
+        until(|| sys.fake.speaker_named("Patio").is_fetching()).await;
+        until_recorded(&sys, &patio, TransportState::Playing).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(queue_loads(&sys, &patio), 1);
+
+        // It is an ordinary cast from then on.
+        sys.coordinator().remove_stream_async(&stream).await;
         until(|| !sys.services.route.is_held()).await;
+        assert!(!sys.fake.speaker_named("Patio").is_fetching());
+    })
+    .await;
+}
+
+/// Proves: with the news of the move lost, the next poll finds it, and the
+/// room left paused still plays.
+#[tokio::test]
+async fn on_port_1443_a_move_nobody_told_us_of_is_followed() {
+    within("move untold", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let patio = sys.ip("Patio");
+        let stream = cast_on_three(&sys).await;
+        sys.fake.lose_group_moves();
+        sys.fake.coordinator_leaves_in_app("Kitchen");
+        until(|| {
+            let patio = sys.session(&stream, "Patio");
+            patio.is_some_and(|s| s.role == GroupRole::Coordinator)
+        })
+        .await;
+        until_recorded(&sys, &patio, TransportState::Playing).await;
+        assert_eq!(queue_loads(&sys, &patio), 1);
+    })
+    .await;
+}
+
+/// Proves: a room left paused whose session cannot be joined is shown paused,
+/// and plays once told to: the move does not hold it up for good.
+#[tokio::test]
+async fn on_port_1443_a_promoted_room_that_cannot_be_joined_can_be_resumed() {
+    within("not joined after the move", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let patio = sys.ip("Patio");
+        let _stream = cast_on_three(&sys).await;
+        sys.fake.refuse_session_joins();
+        sys.fake.coordinator_leaves_in_app("Kitchen");
+        while !sys.fake.speaker_named("Patio").is_fetching() {
+            sys.coordinator().on_http_resume(&patio).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        until_recorded(&sys, &patio, TransportState::Playing).await;
+    })
+    .await;
+}
+
+/// Proves: a cast stopped just as the household moves it leaves nothing
+/// behind on the room it was moved to.
+#[tokio::test]
+async fn on_port_1443_a_cast_stopped_as_it_is_moved_ends_where_it_went() {
+    within("stopped as it moves", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let stream = cast_on_three(&sys).await;
+        let coordinator = Arc::clone(sys.coordinator());
+        tokio::join!(coordinator.remove_stream_async(&stream), async {
+            // The stop is under way.
+            tokio::task::yield_now().await;
+            sys.fake.coordinator_leaves_in_app("Kitchen");
+        });
+        until(|| !sys.services.route.is_held()).await;
+        until(|| sys.fake.lan_session("Patio").is_none()).await;
+        assert!(!sys.fake.speaker_named("Patio").is_fetching());
+        assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
+    })
+    .await;
+}
+
+/// Proves: a room that asks for the stream just after the cast moved to it
+/// is still known to take over from the leader before, once, so that it is
+/// sent the audio that one was ahead by.
+#[tokio::test]
+async fn on_port_1443_a_promoted_room_takes_over_from_its_old_leader() {
+    within("take over after the move", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let (kitchen, patio) = (sys.ip("Kitchen"), sys.ip("Patio"));
+        let stream = cast_on_three(&sys).await;
+        sys.fake.coordinator_leaves_playing_in_app("Kitchen");
+        until(|| {
+            let patio = sys.session(&stream, "Patio");
+            patio.is_some_and(|s| s.role == GroupRole::Coordinator)
+        })
+        .await;
+        let taken_from = || sys.coordinator().leader_followed_by(&stream, &patio);
+        assert_eq!(taken_from(), Some(kitchen));
+        assert_eq!(taken_from(), None);
+    })
+    .await;
+}
+
+/// Proves: so does an AAC cast, which plays a stream URL and not a queue.
+#[tokio::test]
+async fn on_port_1443_an_aac_cast_plays_on_when_its_leader_is_taken_out() {
+    within("aac, leader taken out", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Patio", "Den"])
+            .codec(AudioCodec::Aac)
+            .route(Route::Lan)
+            .build()
+            .await;
+        let stream = cast_on_three(&sys).await;
+        sys.fake.coordinator_leaves_in_app("Kitchen");
+        assert_carried_on(&sys, &stream, "Patio", "Den").await;
+        until(|| sys.fake.speaker_named("Patio").is_fetching()).await;
+        until_recorded(&sys, &sys.ip("Patio"), TransportState::Playing).await;
+    })
+    .await;
+}
+
+/// Proves: a promoted room that plays on by itself is not told to load
+/// anything, which would break the sound.
+#[tokio::test]
+async fn on_port_1443_a_promoted_room_that_plays_on_is_left_alone() {
+    within("promoted and playing", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let patio = sys.ip("Patio");
+        let stream = cast_on_three(&sys).await;
+
+        sys.fake.coordinator_leaves_playing_in_app("Kitchen");
+        assert_carried_on(&sys, &stream, "Patio", "Den").await;
+        until_recorded(&sys, &patio, TransportState::Playing).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(queue_loads(&sys, &patio), 0);
+    })
+    .await;
+}
+
+/// Proves: a cast that was paused stays paused when its leader is taken out.
+#[tokio::test]
+async fn on_port_1443_a_paused_cast_stays_paused_when_its_leader_is_taken_out() {
+    within("paused, leader taken out", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        let (kitchen, patio) = (sys.ip("Kitchen"), sys.ip("Patio"));
+        let stream = cast_on_three(&sys).await;
+        sys.fake.pause_in_app("Kitchen");
+        until_recorded(&sys, &kitchen, TransportState::Paused).await;
+
+        sys.fake.coordinator_leaves_in_app("Kitchen");
+        assert_carried_on(&sys, &stream, "Patio", "Den").await;
+        until_recorded(&sys, &patio, TransportState::Paused).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(queue_loads(&sys, &patio), 0);
+    })
+    .await;
+}
+
+/// Proves: when another app has the promoted room by the time the cast
+/// follows it there, the cast ends in every room as a takeover.
+#[tokio::test]
+async fn on_port_1443_a_promoted_room_on_another_app_ends_the_cast() {
+    within("promoted and taken over", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Patio", "Den"]).await;
+        cast_on_three(&sys).await;
+        sys.fake.coordinator_leaves_in_app("Kitchen");
+        sys.fake.take_over_unseen("Patio");
+        until_taken_over(&sys, &sys.ip("Patio")).await;
+        until(|| !sys.services.route.is_held()).await;
+        assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
     })
     .await;
 }
@@ -1225,7 +1421,11 @@ async fn on_port_1443_a_room_whose_cast_ended_reads_as_stopped() {
                 sys.coordinator().remove_stream_async(&stream).await;
             } else {
                 sys.fake.coordinator_leaves_in_app("Kitchen");
-                until(|| !sys.services.route.is_held()).await;
+                until(|| {
+                    let patio = sys.session(&stream, "Patio");
+                    patio.is_some_and(|s| s.role == GroupRole::Coordinator)
+                })
+                .await;
             }
             until_read(&sys, &kitchen, TransportState::Stopped).await;
         })
