@@ -6,7 +6,7 @@
 use crate::services::GroupRole;
 
 use super::fake_sonos::Failure;
-use super::harness::{within, TestSystem};
+use super::harness::{joins_since, within, TestSystem};
 
 /// Drops the room `name` from the cached grouping only, as a topology
 /// refresh does that hears nothing from a speaker that just booted. The
@@ -158,6 +158,53 @@ async fn an_added_room_waits_for_a_leader_that_is_restarting() {
     .await;
 }
 
+/// Proves: a room added to a cast whose leader has just restarted waits for
+/// it while the room itself lists the leader nowhere, though the leader
+/// already lists itself as a group of its own, and then joins it without a
+/// refusal. Seen on Kitchen and Office (2026-12-22, issue 376): for 13 s
+/// Kitchen listed itself alone and Office did not list Kitchen. The fake
+/// refuses, with fault 800, a join to a leader the room does not list.
+#[tokio::test]
+async fn an_added_room_waits_until_it_lists_a_restarted_leader() {
+    within("leader restarted, joining room not told", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(first.iter().all(|r| r.success), "{first:?}");
+        let office = sys.ip("Office");
+        sys.fake.vanish("Kitchen");
+        sys.fake.hold_grouping_on("Office");
+        sys.fake.reappear("Kitchen");
+        let fake = std::sync::Arc::clone(&sys.fake);
+        let back = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(13)).await;
+            fake.release_grouping();
+        });
+        let from = sys.fake.next_seq();
+
+        let added = sys.start_rooms(&stream, &["Office"], None).await;
+        back.await.unwrap();
+
+        assert_eq!(
+            sys.outcome(&added),
+            [("Office".to_string(), true)],
+            "{added:?}\n{}",
+            sys.fake.format_log()
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
+        assert_eq!(
+            joins_since(&sys, from, &office),
+            1,
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+
 /// Proves: a Stop asked while an add waits for a restarting leader is not
 /// held up behind the wait, and the add then fails as the stream has ended.
 #[tokio::test]
@@ -225,13 +272,12 @@ async fn a_join_refused_with_800_is_tried_again() {
             sys.fake.format_log()
         );
         assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
-        let joins = sys
-            .fake
-            .calls_since(from)
-            .iter()
-            .filter(|call| call.sets_uri_starting_with(&office, "x-rincon:"))
-            .count();
-        assert_eq!(joins, 2, "{}", sys.fake.format_log());
+        assert_eq!(
+            joins_since(&sys, from, &office),
+            2,
+            "{}",
+            sys.fake.format_log()
+        );
     })
     .await;
 }
@@ -262,13 +308,12 @@ async fn a_join_still_refused_with_800_is_not_tried_a_third_time() {
             "the add took {:?}",
             asked.elapsed()
         );
-        let joins = sys
-            .fake
-            .calls_since(from)
-            .iter()
-            .filter(|call| call.sets_uri_starting_with(&office, "x-rincon:"))
-            .count();
-        assert_eq!(joins, 2, "{}", sys.fake.format_log());
+        assert_eq!(
+            joins_since(&sys, from, &office),
+            2,
+            "{}",
+            sys.fake.format_log()
+        );
     })
     .await;
 }
