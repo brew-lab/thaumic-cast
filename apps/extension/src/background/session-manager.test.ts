@@ -322,6 +322,7 @@ describe('restoring persisted sessions', () => {
           roomIds: [],
           roomTargets: {},
           leftSpeakerIps: [],
+          joinedAt: {},
         },
       ],
     ]);

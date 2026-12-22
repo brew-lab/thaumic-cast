@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import {
   createEmptySonosState,
   createEncoderConfig,
@@ -19,6 +19,7 @@ import {
 import { notificationService } from './notification-service';
 import { clearConnectionState, setDesktopApp } from './connection-state';
 import {
+  addToSession,
   clearAllSessions,
   getSession,
   hasSession,
@@ -28,6 +29,7 @@ import {
 import {
   handleSonosEvent,
   onSourcePlaybackStarted,
+  START_GRACE_MS,
   stopCastForTab,
   stopCastOrThrow,
 } from './sonos-event-handlers';
@@ -62,6 +64,11 @@ function registerOwnCast(tabId: number, streamId: string, speakerIps: string[]):
   registerSession(tabId, streamId, speakerIps, speakerNames, ENCODER, false, 'tab');
 }
 
+/** Moves the clock on by `ms`: by default, past the start of every cast there is. */
+function later(ms = START_GRACE_MS): void {
+  setSystemTime(Date.now() + ms);
+}
+
 const notifications: BackgroundToPopupMessage[] = [];
 let unsubscribe = (): void => {};
 
@@ -76,6 +83,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unsubscribe();
+  setSystemTime();
   resetVideoSyncService();
 });
 
@@ -279,6 +287,7 @@ describe('reconnecting the control socket', () => {
 
   /** The room at `speakerIp` stops from the Sonos side and leaves the cast here. */
   async function leaveFromSonos(speakerIp: string): Promise<void> {
+    later();
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
     await new Promise((resolve) => setTimeout(resolve, 550));
   }
@@ -768,9 +777,54 @@ describe('sonos events', () => {
     });
   });
 
+  it('should keep a new cast whose speaker reports Stopped before its first audio', async () => {
+    const speakerIp = freshIp();
+    registerOwnCast(1, 'own-stream', [speakerIp]);
+
+    await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
+    await Bun.sleep(600);
+    expect(hasSession(1)).toBe(true);
+
+    await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Playing' }));
+    later();
+    await Bun.sleep(600);
+    expect(hasSession(1)).toBe(true);
+    expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
+  });
+
+  it('should stop a new cast whose speaker is still Stopped once its start is over', async () => {
+    const speakerIp = freshIp();
+    registerOwnCast(1, 'own-stream', [speakerIp]);
+    later(START_GRACE_MS - 800);
+
+    await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
+    await Bun.sleep(600);
+    expect(hasSession(1)).toBe(true);
+
+    later(800);
+    await Bun.sleep(900);
+    expect(hasSession(1)).toBe(false);
+  });
+
+  it('should keep a room just added to a cast that reports Stopped before its first audio', async () => {
+    const leader = freshIp();
+    const added = freshIp();
+    registerOwnCast(1, 'own-stream', [leader]);
+    later();
+    addToSession(1, [added], ['Office'], { ids: [], targets: {} });
+
+    await handleSonosEvent(
+      sonosEvent({ type: 'transportState', speakerIp: added, state: 'Stopped' }),
+    );
+    await Bun.sleep(600);
+
+    expect(getSession(1)?.speakerIps).toEqual([leader, added]);
+  });
+
   it('should stop the cast when its only speaker reports Stopped', async () => {
     const speakerIp = freshIp();
     registerOwnCast(1, 'own-stream', [speakerIp]);
+    later();
     notifications.length = 0;
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
