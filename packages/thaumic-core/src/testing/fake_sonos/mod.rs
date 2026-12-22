@@ -178,6 +178,10 @@ pub(crate) enum Failure {
     /// Like [`Failure::Fault`], but only after this long, as a real speaker
     /// refusing a join does.
     SlowFault(u16, Duration),
+    /// Refuse as with UPnP off, this speaker alone: one of another household.
+    UpnpOff,
+    /// Like [`Failure::UpnpOff`], but only for the next request.
+    UpnpOffOnce,
 }
 
 /// One HTTP fetch of a stream URL a fake speaker made.
@@ -1141,7 +1145,7 @@ impl FakeSonosSystem {
         let key = (speaker_ip.to_string(), action.to_string());
         let mut failures = self.failures.lock();
         match failures.get(&key).copied() {
-            Some(once @ Failure::FaultOnce(_)) => {
+            Some(once @ (Failure::FaultOnce(_) | Failure::UpnpOffOnce)) => {
                 failures.remove(&key);
                 Some(once)
             }

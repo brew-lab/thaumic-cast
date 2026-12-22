@@ -157,6 +157,94 @@ async fn on_port_1443_a_room_left_out_of_the_groups_stays_known() {
     .await;
 }
 
+/// Proves: one speaker refusing UPnP does not move a household on it, whether
+/// it did so once or is one of another household on the same network, whose
+/// UPnP is off: every subscription stays, and no cast is moved.
+#[tokio::test]
+async fn one_refusal_does_not_move_a_household_whose_upnp_is_on() {
+    within("one refusal", async {
+        for (refusing, failure) in [
+            ("Office", Failure::UpnpOffOnce),
+            ("Kitchen", Failure::UpnpOff),
+        ] {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office"])
+                .build()
+                .await;
+            let read = |name: &str| {
+                let (ip, uuid) = (sys.ip(name), sys.fake.speaker_named(name).uuid.clone());
+                let sonos = sys.services.sonos.clone();
+                async move { sonos.refresh_zone_groups(&ip, &uuid).await }
+            };
+            read("Office").await.expect("the groups");
+            let subscriptions = sys.fake.subscriptions().len();
+
+            let ip = sys.ip(refusing);
+            sys.fake.fail(&ip, "GetZoneGroupState", failure);
+            let groups = read(refusing).await.expect("the groups").groups;
+            assert_eq!(groups.len(), 2, "{refusing}");
+            assert_eq!(sys.route(), Route::Upnp, "{refusing}");
+            assert_eq!(sys.fake.subscriptions().len(), subscriptions);
+            assert!(sys.fake.lan_calls().is_empty(), "{refusing}");
+        }
+    })
+    .await;
+}
+
+/// Proves: a cast whose room refuses UPnP once, in a household that stays on
+/// it, is started all the same.
+#[tokio::test]
+async fn a_cast_refused_once_with_upnp_on_still_starts() {
+    within("refused once", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        sys.fake.fail(
+            &sys.ip("Kitchen"),
+            "GetZoneGroupState",
+            Failure::UpnpOffOnce,
+        );
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results[0].success, "{:?}", results[0].error);
+        assert_eq!(sys.route(), Route::Upnp);
+    })
+    .await;
+}
+
+/// Proves: with no route left, any read UPnP answers brings the household
+/// back to it: only a refresh did, and a search can find no room to ask.
+#[tokio::test]
+async fn any_read_over_upnp_brings_back_a_household_without_a_route() {
+    within("back from no route", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        sys.fake.set_lan_authentication(true);
+        assert!(sys.try_refresh_topology().await.is_err());
+        assert_eq!(sys.route(), Route::None);
+
+        sys.fake.set_upnp_enabled(true);
+        let kitchen = sys.ip("Kitchen");
+        let read = sys.services.sonos.get_zone_group_state(&kitchen).await;
+        assert!(read.is_ok());
+        assert_eq!(sys.route(), Route::Upnp);
+
+        // And Kitchen counts as having answered: another household's refusal
+        // does not undo it.
+        let office = sys.fake.speaker_named("Office");
+        let (ip, uuid) = (sys.ip("Office"), office.uuid.clone());
+        sys.fake.fail(&ip, "GetZoneGroupState", Failure::UpnpOff);
+        let read = sys.services.sonos.refresh_zone_groups(&ip, &uuid).await;
+        assert!(read.is_ok());
+        assert_eq!(sys.route(), Route::Upnp);
+    })
+    .await;
+}
+
 /// Proves: while a cast is live on port 1443 the household stays there when
 /// UPnP comes back on, without even asking port 1400; once nothing is live
 /// it moves back to UPnP and its coordinators are subscribed.

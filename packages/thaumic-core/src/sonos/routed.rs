@@ -3,11 +3,14 @@
 //!
 //! UPnP stays the main route. [`RoutedClient`] implements the speaker traits
 //! and sends each call to the route the household is on. The route is one
-//! value for the household ([`HouseholdRoute`]), and the topology refresh is
-//! its only writer ([`RoutedClient::refresh_zone_groups`]): it tries UPnP
-//! first on every refresh, and moves to port 1443 only when port 1400 refuses
-//! because UPnP is off. While any cast on port 1443 is live, the route holds
-//! there even if UPnP comes back on, so a cast is never split across routes.
+//! value for the household ([`HouseholdRoute`]), decided by the topology
+//! refresh ([`RoutedClient::refresh_zone_groups`]): it tries UPnP first every
+//! time, and moves to port 1443 only when port 1400 refuses because UPnP is
+//! off, and the speaker that last answered there refuses too, as one refusal
+//! can be another household's. With no route at all, any read of the groups
+//! that UPnP answers brings the household back to it. While any cast on port
+//! 1443 is live, the route holds there even if UPnP comes back on, so a cast
+//! is never split across routes.
 //!
 //! A call about a speaker with a live cast on port 1443 goes there whatever
 //! the route: with Authentication switched on mid-cast the route is lost, and
@@ -18,8 +21,10 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use tokio::sync::{watch, Notify};
 
 use crate::error::{DiscoveryResult, SoapResult};
@@ -104,9 +109,9 @@ impl HouseholdRoute {
         self.live.load(Ordering::SeqCst) > 0
     }
 
-    /// Sets the route and returns the one before. Only the topology refresh
-    /// sets it ([`RoutedClient::refresh_zone_groups`]); tests set it to
-    /// stand in for one.
+    /// Sets the route and returns the one before. Only [`RoutedClient`] sets
+    /// it, by what a read of the groups was answered; tests set it to stand
+    /// in for one.
     pub(crate) fn set(&self, route: Route) -> Route {
         self.route.send_replace(route)
     }
@@ -123,11 +128,21 @@ impl Drop for LanHold {
     }
 }
 
+/// How long after a refusal the same speaker is asked again whether UPnP is
+/// off.
+const REFUSED_AGAIN_AFTER: Duration = Duration::from_millis(500);
+
+/// How long the speaker that last answered over UPnP has to say whether it is
+/// off.
+const CONFIRM_WITHIN: Duration = Duration::from_secs(1);
+
 /// The speaker traits, each call sent to the household's route.
 pub struct RoutedClient {
     upnp: Arc<dyn SonosClient>,
     lan: Arc<LanClient>,
     route: Arc<HouseholdRoute>,
+    /// The speaker that last gave a refresh its groups over UPnP.
+    answered: Mutex<Option<String>>,
     /// Asks the topology monitor for a refresh.
     refresh: Option<Arc<Notify>>,
 }
@@ -144,6 +159,7 @@ impl RoutedClient {
             upnp,
             lan,
             route,
+            answered: Mutex::new(None),
             refresh: None,
         }
     }
@@ -183,6 +199,27 @@ impl RoutedClient {
     #[must_use]
     pub fn route(&self) -> &Arc<HouseholdRoute> {
         &self.route
+    }
+
+    /// The groups by the speaker that last answered over UPnP, when the one at
+    /// `ip` has just refused because it is off: that household's UPnP is on
+    /// then, and it is not moved. `None` if that speaker refuses too, does not
+    /// answer in time, or there is none.
+    async fn still_on_upnp(&self, ip: &str) -> Option<ZoneGroupSnapshot> {
+        if self.route.get() != Route::Upnp {
+            return None;
+        }
+        let answered = self.answered.lock().clone()?;
+        if answered == ip {
+            tokio::time::sleep(REFUSED_AGAIN_AFTER).await;
+        }
+        let read = self.upnp.get_zone_group_state(&answered);
+        let snapshot = tokio::time::timeout(CONFIRM_WITHIN, read)
+            .await
+            .ok()?
+            .ok()?;
+        log::info!("[Route] {ip} refused UPnP, but {answered} answers over it; staying on it");
+        Some(snapshot)
     }
 
     /// Moves the route to `to`, saying so when it changes.
@@ -272,7 +309,12 @@ impl RoutedClient {
 impl SonosTopology for RoutedClient {
     async fn get_zone_group_state(&self, ip: &str) -> SoapResult<ZoneGroupSnapshot> {
         if !self.route.is_lan() {
-            return self.upnp.get_zone_group_state(ip).await;
+            let read = self.upnp.get_zone_group_state(ip).await;
+            if read.is_ok() && self.route.get() == Route::None {
+                *self.answered.lock() = Some(ip.to_string());
+                self.move_to(Route::Upnp, "");
+            }
+            return read;
         }
         let uuid = self.lan.hub().player_at(ip).ok_or_else(|| {
             transport_error(code::CONNECT_FAILED, format!("no player known at {ip}"))
@@ -288,10 +330,14 @@ impl SonosTopology for RoutedClient {
         }
         match self.upnp.get_zone_group_state(ip).await {
             Ok(snapshot) => {
+                *self.answered.lock() = Some(ip.to_string());
                 self.move_to(Route::Upnp, "");
                 Ok(snapshot)
             }
-            Err(SoapError::UpnpDisabled) => self.refresh_over_lan(ip, uuid).await,
+            Err(SoapError::UpnpDisabled) => match self.still_on_upnp(ip).await {
+                Some(snapshot) => Ok(snapshot),
+                None => self.refresh_over_lan(ip, uuid).await,
+            },
             Err(e) => Err(e),
         }
     }
@@ -462,8 +508,6 @@ impl SonosVolumeControl for RoutedClient {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::sonos::client::SonosClientImpl;
     use crate::sonos::lan::fake::FakeConnector;

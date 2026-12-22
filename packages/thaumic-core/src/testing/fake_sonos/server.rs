@@ -117,6 +117,7 @@ async fn handle_soap(
             tokio::time::sleep(delay).await;
             return fault_response(code, "Injected fault");
         }
+        Some(Failure::UpnpOff | Failure::UpnpOffOnce) => return upnp_refusal(),
         Some(Failure::Hang) => std::future::pending::<()>().await,
         Some(Failure::Delay(delay)) => tokio::time::sleep(delay).await,
         None => {}
@@ -243,6 +244,8 @@ fn gena_failure(failure: Failure) -> Response {
         | Failure::FaultOnce(_)
         | Failure::SlowFault(..)
         | Failure::Hang
+        | Failure::UpnpOff
+        | Failure::UpnpOffOnce
         | Failure::Delay(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

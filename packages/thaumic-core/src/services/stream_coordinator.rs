@@ -1453,7 +1453,7 @@ impl StreamCoordinator {
                     // port 1443. As below, a Stop is not held up meanwhile.
                     waited_for_route = true;
                     drop(regroup);
-                    if self.sync_group.moved_to_lan().await && !abandoned() {
+                    if self.sync_group.has_route_after_refusal().await && !abandoned() {
                         continue;
                     }
                     return fail_all(SPEAKERS_UPNP_DISABLED);

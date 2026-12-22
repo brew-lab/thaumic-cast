@@ -1320,8 +1320,9 @@ async fn a_cast_with_upnp_off_moves_nothing_and_says_why() {
                 .iter()
                 .filter(|call| call.action == "GetZoneGroupState")
                 .count(),
-            1,
-            "one refusal speaks for the household"
+            2,
+            "one refusal speaks for the household, and it is asked once more \
+             when no refresh has moved it off UPnP"
         );
         for room in ["Kitchen", "Patio", "Den"] {
             assert!(actions(&sys, &calls, room).is_empty());

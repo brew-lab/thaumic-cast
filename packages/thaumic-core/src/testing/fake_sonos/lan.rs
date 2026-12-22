@@ -261,7 +261,9 @@ async fn answer(
     }
     let action = format!("{} {command}", frame.namespace());
     let refused = match system.failure_for(&speaker.ip.to_string(), &action) {
-        Some(Failure::Fault(_) | Failure::FaultOnce(_)) => true,
+        Some(
+            Failure::Fault(_) | Failure::FaultOnce(_) | Failure::UpnpOff | Failure::UpnpOffOnce,
+        ) => true,
         Some(Failure::SlowFault(_, delay)) => {
             tokio::time::sleep(delay).await;
             true
