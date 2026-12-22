@@ -68,6 +68,7 @@ use super::protocol::{code, transport_error, Command, Frame, Target};
 use super::queue::{CloudQueue, CloudQueues, QueueItem, TrackInfo, API_VERSION, PATH_PREFIX};
 use crate::error::SoapResult;
 use crate::sonos::gena::SonosEvent;
+use crate::sonos::retry::abandoned;
 use crate::sonos::routed::LanHold;
 use crate::sonos::soap::SoapError;
 use crate::sonos::traits::{NextItem, SonosPlayback};
@@ -448,6 +449,10 @@ impl LanClient {
 
     /// The session of the cast on `ip`, or a new one on its group for
     /// `stream_id`, and the queue id of the cast it replaces, if any.
+    ///
+    /// A creation left unanswered is sent once more: the hub has given that
+    /// socket up, which may have died unnoticed, and opens another. Nothing
+    /// plays yet, and a session the first one did create is only replaced.
     async fn session_for(&self, ip: &str, stream_id: &str) -> SoapResult<(String, Option<String>)> {
         let existing = self
             .casts
@@ -457,14 +462,17 @@ impl LanClient {
         if let Some((session_id, gen)) = existing {
             return Ok((session_id, Some(gen)));
         }
-        let body = self
-            .on_group(
-                ip,
-                SESSION,
-                "createSession",
-                json!({ "appId": APP_ID, "appContext": stream_id }),
-            )
-            .await?;
+        let create = || {
+            let body = json!({ "appId": APP_ID, "appContext": stream_id });
+            self.on_group(ip, SESSION, "createSession", body)
+        };
+        let body = match create().await {
+            Err(e) if e.is_transient() && !abandoned() => {
+                log::info!("[Lan] {ip}: creating the session again: {e}");
+                create().await?
+            }
+            created => created?,
+        };
         let session_id = body["sessionId"]
             .as_str()
             .map(str::to_string)
