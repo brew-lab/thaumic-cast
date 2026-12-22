@@ -567,6 +567,11 @@ impl FakeSonosSystem {
         }
     }
 
+    /// Pauses the group the speaker in room `name` leads in the Sonos app.
+    pub fn pause_in_app(&self, name: &str) {
+        set_transport(self, self.speaker_named(name), TransportState::Paused);
+    }
+
     /// The playback session on the group the speaker in room `name` leads.
     pub fn lan_session(&self, name: &str) -> Option<String> {
         let group = group_id(self.speaker_named(name));

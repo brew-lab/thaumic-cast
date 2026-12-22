@@ -2,6 +2,7 @@
 //! cloud queue Thaumic serves, reads as UPnP would, stops cleanly, is ended
 //! by a takeover, and survives a dropped socket.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
@@ -843,6 +844,101 @@ async fn a_segment_set_and_played_on_a_live_cast_loads_once_in_its_session() {
         assert_eq!(sys.fake.lan_session("Kitchen"), session);
         let position = sonos.get_position_info(&kitchen).await.unwrap();
         assert_eq!(position.track_uri, format!("{next}.wav"));
+    })
+    .await;
+}
+
+/// Waits until the services record the room at `ip` as `state`.
+async fn until_recorded(sys: &TestSystem, ip: &str, state: TransportState) {
+    let states = &sys.services.sonos_state.transport_states;
+    until(|| states.get(ip).is_some_and(|s| *s == state)).await;
+}
+
+/// Proves: on port 1443 a cast taken over while a load into its session is on
+/// its way stays ended when that load fails: the route is not held for it,
+/// and the room can be cast to again.
+#[tokio::test]
+async fn a_takeover_during_a_load_leaves_no_cast_behind() {
+    within("takeover during a load", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+
+        let load = "playbackSession:1 loadCloudQueue";
+        sys.fake
+            .fail(&kitchen, load, Failure::Delay(Duration::from_millis(300)));
+        let sonos = Arc::clone(&sys.services.sonos);
+        let (ip, next) = (kitchen.clone(), format!("{}/1", sys.stream_url(&stream)));
+        let loading = tokio::spawn(async move {
+            let format = AudioFormat::default();
+            sonos
+                .play_uri(&ip, &next, AudioCodec::Pcm, &format, None, "")
+                .await
+        });
+        until(|| queue_loads(&sys, &kitchen) == 2).await;
+        sys.fake.take_over_on_lan("Kitchen");
+        assert!(loading.await.expect("the load").is_err());
+        assert!(!sys.services.route.is_held());
+
+        sys.fake
+            .fail(&kitchen, load, Failure::Delay(Duration::ZERO));
+        let again = sys.new_stream();
+        let results = sys.start(&again, &["Kitchen"], false).await;
+        assert!(results[0].success, "{results:?}");
+    })
+    .await;
+}
+
+/// Proves: on port 1443 resuming a cast paused a while ago loads it once,
+/// though a Play comes before that load is answered, as the speaker's own
+/// request for the stream can send one.
+#[tokio::test]
+async fn a_resume_loads_the_cast_once() {
+    within("resume", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+        sys.fake.pause_in_app("Kitchen");
+        until_recorded(&sys, &kitchen, TransportState::Paused).await;
+        tokio::time::sleep(Duration::from_millis(5_100)).await;
+
+        sys.fake.fail(
+            &kitchen,
+            "playbackSession:1 loadCloudQueue",
+            Failure::Delay(Duration::from_millis(300)),
+        );
+        let (sonos, ip) = (Arc::clone(&sys.services.sonos), kitchen.clone());
+        let resuming = tokio::spawn(async move { sonos.play(&ip).await });
+        until(|| queue_loads(&sys, &kitchen) == 2).await;
+        sys.services.sonos.play(&kitchen).await.expect("a Play");
+        resuming.await.expect("the resume").expect("resume");
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+        assert_eq!(queue_loads(&sys, &kitchen), 2);
+        assert!(sys.fake.speaker_named("Kitchen").is_fetching());
+    })
+    .await;
+}
+
+/// Proves: on port 1443 a cast paused in the Sonos app moments after it
+/// started plays again when its client asks, rather than the Play being
+/// taken for one the start is already carrying out.
+#[tokio::test]
+async fn a_cast_paused_just_after_its_start_can_be_resumed_at_once() {
+    within("early resume", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
+        sys.fake.pause_in_app("Kitchen");
+        until_recorded(&sys, &kitchen, TransportState::Paused).await;
+
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        assert_eq!(queue_loads(&sys, &kitchen), 2);
+        until_recorded(&sys, &kitchen, TransportState::Playing).await;
     })
     .await;
 }
