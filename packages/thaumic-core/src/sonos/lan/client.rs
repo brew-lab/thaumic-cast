@@ -23,7 +23,7 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::json;
 
 use super::hub::LanHub;
-use super::playback::Cast;
+use super::playback::{Cast, PLAYBACK};
 use super::protocol::{
     code, host_of, transport_error, Command, Groups, LocalInfo, SpeakerIdentity, Target,
 };
@@ -192,10 +192,9 @@ impl LanClient {
                 log::info!("[Lan] {ip} is in another household now; following it");
                 *self.household_id.write() = Some(now);
                 *self.groups.write() = Groups::default();
-                *self.followed.lock() = None;
-                self.subscribed.lock().clear();
-                // The failure that led here must not hold the next open back.
-                self.hub.forget(ip).await;
+                // With the sockets goes the wait the failure that led here
+                // set before the next is opened.
+                self.let_go();
                 true
             }
             _ => false,
@@ -296,44 +295,73 @@ impl LanClient {
         // event, which asks for a refresh: it must not move with each one.
         let followed = self.followed.lock().clone();
         let household = followed.map(|ip| (ip, GROUPS, String::new()));
-        players.chain(led).chain(household).collect()
+        // The playback of each live cast, until it ends.
+        let casts = self.live_casts().into_iter().filter_map(|ip| {
+            let group = self.led_by(&groups, &ip)?;
+            Some((ip, PLAYBACK, group))
+        });
+        players.chain(led).chain(household).chain(casts).collect()
+    }
+
+    /// Lets go of port 1443, for a household that left it or was changed for
+    /// another: closes every socket, and its subscriptions with it, which
+    /// the speakers would otherwise go on serving for as long as the
+    /// companion runs.
+    pub fn let_go(&self) {
+        self.subscribed.lock().clear();
+        *self.followed.lock() = None;
+        self.hub.close_all();
     }
 
     /// Subscribes to every level the last groups read calls for that is not
-    /// subscribed to yet, and forgets the ones it no longer calls for. A
+    /// subscribed to yet, and unsubscribes from the ones it no longer calls
+    /// for. Does nothing unless the household is on port 1443. A
     /// failure is logged and tried again on the next call. Each is held from
     /// before it is asked for, so two runs do not ask twice: run it to its
     /// end, in a task of its own.
     pub async fn ensure_subscriptions(&self) {
-        let Some(household_id) = self.household_id() else {
+        let Some(household_id) = self.household_id().filter(|_| self.route.is_lan()) else {
             return;
         };
         let wanted = self.wanted_subscriptions();
-        let missing: Vec<Subscription> = {
+        let (unwanted, missing): (HashSet<Subscription>, Vec<Subscription>) = {
             let mut held = self.subscribed.lock();
-            held.retain(|s| wanted.contains(s));
-            wanted
+            let (kept, unwanted) = held.drain().partition(|s| wanted.contains(s));
+            *held = kept;
+            let missing = wanted
                 .into_iter()
                 .filter(|s| held.insert(s.clone()))
-                .collect()
+                .collect();
+            (unwanted, missing)
         };
+        let command = |(_, namespace, id): &Subscription, name| {
+            let target = match *namespace {
+                GROUP_VOLUME | PLAYBACK => Target::Group(id.clone()),
+                GROUPS => Target::Household,
+                _ => Target::Player(id.clone()),
+            };
+            Command::new(namespace, name, target)
+        };
+        let drops = unwanted.iter().map(|sub| {
+            let (household_id, cmd) = (&household_id, command(sub, "unsubscribe"));
+            async move { self.hub.tell_if_open(&sub.0, household_id, &cmd).await }
+        });
         let calls = missing.into_iter().map(|sub| {
             let household_id = household_id.clone();
+            let cmd = command(&sub, "subscribe");
             async move {
                 let (ip, namespace, id) = &sub;
-                let target = match *namespace {
-                    GROUP_VOLUME => Target::Group(id.clone()),
-                    GROUPS => Target::Household,
-                    _ => Target::Player(id.clone()),
-                };
-                let cmd = Command::new(namespace, "subscribe", target);
                 if let Err(e) = self.hub.call(ip, &household_id, &cmd).await {
                     log::warn!("[Lan] {ip}: {namespace} subscribe for {id}: {e}");
                     self.subscribed.lock().remove(&sub);
                 }
             }
         });
-        join_all(calls).await;
+        tokio::join!(join_all(drops), join_all(calls));
+        // Back on UPnP meanwhile: a call may have opened a socket since.
+        if !self.route.is_lan() && !self.route.is_held() {
+            self.let_go();
+        }
     }
 
     /// Forgets the subscriptions held on `ip`'s socket, which closed, and
@@ -343,21 +371,29 @@ impl LanClient {
         self.subscribed.lock().retain(|(at, _, _)| at != ip);
     }
 
+    /// Notes that the playback of the group led by `ip` is subscribed to.
+    pub(super) fn playback_followed(&self, ip: &str) {
+        if let Some(group) = self.led_by(&self.groups.read(), ip) {
+            let mut held = self.subscribed.lock();
+            held.insert((ip.to_string(), PLAYBACK, group));
+        }
+    }
+
+    /// The group the player at `ip` leads in `groups`.
+    fn led_by(&self, groups: &Groups, ip: &str) -> Option<String> {
+        let player = self.hub.player_at(ip)?;
+        let led = groups.groups.iter().find(|g| g.coordinator_id == player)?;
+        Some(led.id.clone())
+    }
+
     /// The group led by the player at `ip`, from the last groups read, or
     /// from a fresh read when that one names none.
     async fn group_led_by(&self, ip: &str, household_id: &str) -> SoapResult<String> {
-        let player = self.player(ip)?;
-        let led = |groups: &Groups| {
-            groups
-                .groups
-                .iter()
-                .find(|g| g.coordinator_id == player)
-                .map(|g| g.id.clone())
-        };
-        if let Some(id) = led(&self.groups.read()) {
+        self.player(ip)?;
+        if let Some(id) = self.led_by(&self.groups.read(), ip) {
             return Ok(id);
         }
-        led(&self.read_groups(ip, household_id).await?)
+        self.led_by(&self.read_groups(ip, household_id).await?, ip)
             .ok_or_else(|| transport_error(code::BAD_REPLY, format!("{ip} leads no group")))
     }
 
@@ -616,6 +652,7 @@ mod tests {
     async fn each_room_s_level_and_each_group_s_on_its_coordinator_is_subscribed_once() {
         let (connector, speaker) = office().await;
         let lan = LanClient::new(connector.clone());
+        lan.route.set(crate::sonos::routed::Route::Lan);
         // A read only reads.
         lan.zone_groups(OFFICE, OFFICE_ID).await.unwrap();
         assert_eq!(speaker.received.lock().len(), 1);

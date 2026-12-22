@@ -405,6 +405,142 @@ async fn a_silent_leader_does_not_have_the_others_asked_in_turn() {
     .await;
 }
 
+/// Proves: when the groups are followed on another speaker the one before is
+/// told to stop sending them, so no speaker is left with a subscription the
+/// companion no longer wants.
+#[tokio::test]
+async fn a_speaker_no_longer_followed_is_unsubscribed_from() {
+    within("moved subscription", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .codec(AudioCodec::Pcm)
+            .route(Route::Lan)
+            .build()
+            .await;
+        let subscribed = |at: &str| {
+            let ip = sys.ip(at);
+            sys.fake.lan_subscribed("groups:1") == [ip]
+        };
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(3), "following Kitchen", || {
+            subscribed("Kitchen")
+        })
+        .await;
+
+        // A cast has its leader followed.
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Office"], None).await;
+        assert!(results[0].success, "{results:?}");
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(3), "following Office only", || {
+            subscribed("Office")
+        })
+        .await;
+    })
+    .await;
+}
+
+/// Proves: once the household is back on UPnP nothing is left open on port
+/// 1443, where the speakers would go on holding its subscriptions.
+#[tokio::test]
+async fn back_on_upnp_port_1443_is_let_go_of() {
+    within("port 1443 let go of", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(3), "both sockets", || {
+            sys.fake.lan_sockets().len() == 2
+        })
+        .await;
+
+        sys.fake.set_upnp_enabled(true);
+        sys.refresh_topology().await;
+        assert_eq!(sys.route(), Route::Upnp);
+        eventually(Duration::from_secs(3), "no sockets", || {
+            sys.fake.lan_sockets().is_empty()
+        })
+        .await;
+        // And none is opened again.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(sys.fake.lan_sockets().is_empty());
+
+        // Off again, everything is subscribed to afresh.
+        sys.fake.set_upnp_enabled(false);
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(3), "subscribed again", || {
+            sys.fake.lan_subscribed("groups:1").len() == 1
+                && sys.fake.lan_subscribed("playerVolume:1").len() == 2
+        })
+        .await;
+    })
+    .await;
+}
+
+/// Proves: port 1443 is let go of too when a cast there was still live as the
+/// household came back to UPnP, at the first refresh after it ended.
+#[tokio::test]
+async fn port_1443_is_let_go_of_once_its_last_cast_ends() {
+    within("let go of after a cast", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        sys.refresh_topology().await;
+        let hold = sys.services.route.hold();
+        // Authentication ends the route, and UPnP comes back.
+        sys.fake.set_lan_authentication(true);
+        let _ = sys.try_refresh_topology().await;
+        assert_eq!(sys.route(), Route::None);
+        sys.fake.set_upnp_enabled(true);
+        sys.refresh_topology().await;
+        assert_eq!(sys.route(), Route::Upnp);
+        assert!(!sys.fake.lan_sockets().is_empty());
+
+        drop(hold);
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(3), "no sockets", || {
+            sys.fake.lan_sockets().is_empty()
+        })
+        .await;
+    })
+    .await;
+}
+
+/// Proves: a cast that ended leaves no playback subscription behind.
+#[tokio::test]
+async fn an_ended_cast_is_no_longer_followed() {
+    within("ended cast", async {
+        let sys = TestSystem::builder()
+            .codec(AudioCodec::Pcm)
+            .route(Route::Lan)
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results[0].success, "{results:?}");
+        // Kept while the cast is live.
+        sys.refresh_topology().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!sys.fake.lan_subscribed("playback:1").is_empty());
+
+        sys.services
+            .sonos
+            .stop(&sys.ip("Kitchen"))
+            .await
+            .expect("stop");
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(3), "no playback followed", || {
+            sys.fake.lan_subscribed("playback:1").is_empty()
+        })
+        .await;
+    })
+    .await;
+}
+
 /// Proves: a room that says it is in the group already is still added to it
 /// when the group's coordinator does not have it: it would play nothing.
 #[tokio::test]

@@ -221,6 +221,16 @@ impl LanHub {
 
     async fn call_once(&self, ip: &str, household_id: &str, cmd: &Command) -> SoapResult<Reply> {
         let sock = self.socket(ip, household_id).await?;
+        self.call_on(&sock, household_id, cmd).await
+    }
+
+    /// Sends `cmd` on `sock`, given up as dead if no reply comes.
+    async fn call_on(
+        &self,
+        sock: &LanSocket,
+        household_id: &str,
+        cmd: &Command,
+    ) -> SoapResult<Reply> {
         let reply = sock.call(household_id, cmd, self.call_timeout).await;
         if matches!(&reply, Err(crate::sonos::soap::SoapError::Lan { code: c, .. }) if c == code::TIMEOUT)
         {
@@ -287,6 +297,28 @@ impl LanHub {
             }
             tokio::time::sleep(GROUPS_POLL).await;
         }
+    }
+
+    /// Sends `cmd` to `ip` if a socket to it is open already. A moved group
+    /// is not followed, and a failure is only logged: for what is no longer
+    /// wanted of that speaker.
+    pub async fn tell_if_open(&self, ip: &str, household_id: &str, cmd: &Command) {
+        let slot = self.slots.lock().get(ip).cloned();
+        let Some(slot) = slot else { return };
+        let sock = slot.lock().await.socket.clone();
+        let Some(sock) = sock.filter(|s| !s.is_closed()) else {
+            return;
+        };
+        let told = self.call_on(&sock, household_id, cmd).await;
+        if let Err(e) = told.and_then(|reply| Self::finish(reply, ip)) {
+            log::debug!("[Lan] {ip}: {}: {e}", cmd.key());
+        }
+    }
+
+    /// Closes every socket, once the calls under way on it are done, and
+    /// forgets each backoff.
+    pub fn close_all(&self) {
+        self.slots.lock().clear();
     }
 
     /// Closes the socket to `ip`, if one is open, and forgets its backoff.
