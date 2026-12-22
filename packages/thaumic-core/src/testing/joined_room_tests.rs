@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::events::StreamEvent;
 use crate::services::GroupRole;
+use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 
 use super::harness::{within, TestSystem};
@@ -245,6 +246,47 @@ async fn a_room_taking_over_is_not_taken_for_one_that_left() {
         sys.refresh_topology().await;
         tokio::time::sleep(PAST_CONFIRM).await;
         assert!(sys.session(&stream, "Office").is_some());
+    })
+    .await;
+}
+
+/// Proves: that holds when the last thing the room reported is a STOPPED
+/// from before it was in the cast, whether it was added in the Sonos app or
+/// was grouped with the leader before the cast began (issue #476).
+#[tokio::test]
+async fn a_room_taking_over_is_not_dropped_for_an_old_stop() {
+    within("slow handover after a stop", async {
+        for grouped_before in [false, true] {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office", "Den"])
+                .build()
+                .await;
+            let office = sys.ip("Office");
+            sys.fake
+                .notify_av_transport(&office, TransportState::Stopped, "")
+                .await;
+            let stream = sys.new_stream();
+            if grouped_before {
+                sys.fake.regroup_externally("Office", "Kitchen");
+                sys.refresh_topology().await;
+                let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+                assert!(results.iter().all(|r| r.success), "{results:?}");
+            } else {
+                let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+                assert!(results.iter().all(|r| r.success), "{results:?}");
+                add_in_sonos_app(&sys, &stream, "Office").await;
+            }
+
+            sys.fake.hold_subscribes(&office, SonosService::AVTransport);
+            sys.fake.make_standalone_externally("Kitchen");
+            // Never done: Office does not answer the SUBSCRIBE.
+            let refresh = tokio::time::timeout(PAST_CONFIRM, sys.refresh_topology()).await;
+            assert!(refresh.is_err());
+            assert!(
+                sys.session(&stream, "Office").is_some(),
+                "grouped_before={grouped_before}"
+            );
+        }
     })
     .await;
 }
