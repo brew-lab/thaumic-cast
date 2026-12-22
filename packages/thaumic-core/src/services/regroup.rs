@@ -133,8 +133,12 @@ pub(crate) fn group_rooms(groups: &[ZoneGroup]) -> Vec<GroupRooms> {
     out
 }
 
-/// Each room's coordinator in `groups`, by primary UUID.
-pub(crate) fn coordinators(groups: &[ZoneGroup]) -> HashMap<String, String> {
+/// Each room's coordinator, by primary UUID; `None` for a room in a group whose
+/// coordinator is not known.
+pub(crate) type Coordinators = HashMap<String, Option<String>>;
+
+/// Each room's coordinator in `groups`.
+pub(crate) fn coordinators(groups: &[ZoneGroup]) -> Coordinators {
     group_rooms(groups)
         .into_iter()
         .flat_map(|group| {
@@ -142,7 +146,7 @@ pub(crate) fn coordinators(groups: &[ZoneGroup]) -> HashMap<String, String> {
             group
                 .rooms
                 .into_iter()
-                .map(move |room| (room.uuid, coordinator.clone()))
+                .map(move |room| (room.uuid, Some(coordinator.clone())))
         })
         .collect()
 }
@@ -348,7 +352,8 @@ pub(crate) struct Rejoin {
 /// - If one of its old partners is still in the household and not in the
 ///   cast, it rejoins that partner's group under whoever coordinates it now
 ///   (its old coordinator may have left, and Sonos promoted another room).
-///   The old coordinator is preferred when it is such a partner.
+///   The old coordinator is preferred when it is such a partner. While
+///   nobody is known to coordinate that group, the room stays alone.
 /// - If its old group was made only of cast rooms (two groups merged for the
 ///   cast), the group is rebuilt among the rooms leaving now: the old
 ///   coordinator, else the smallest UUID, stays alone and the rest rejoin it.
@@ -356,7 +361,7 @@ pub(crate) struct Rejoin {
 /// - Otherwise it stays alone.
 pub(crate) fn plan_restore(
     leaving: &[Leaving],
-    coordinator_of: &HashMap<String, String>,
+    coordinator_of: &Coordinators,
     staying: &HashSet<String>,
 ) -> Vec<Rejoin> {
     let gone: HashSet<&str> = leaving.iter().map(|room| room.uuid.as_str()).collect();
@@ -379,8 +384,8 @@ pub(crate) fn plan_restore(
         );
 
         if let Some(partner) = partners.iter().find(|uuid| present(uuid) && !in_cast(uuid)) {
-            let target = &coordinator_of[*partner];
-            if !in_cast(target) && *target != room.uuid {
+            let target = coordinator_of[*partner].as_ref();
+            if let Some(target) = target.filter(|t| !in_cast(t) && **t != room.uuid) {
                 rejoins.push(Rejoin {
                     ip: room.ip.clone(),
                     coordinator_uuid: target.clone(),

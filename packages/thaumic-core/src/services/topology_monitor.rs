@@ -2497,8 +2497,9 @@ mod tests {
 
     /// Proves: rooms a speaker lists in a group without a leader are kept, by
     /// either refresh, along with what they last reported: under the leader
-    /// they had if it is still with them, else under the first of them. It
-    /// holds when no group has a leader, too (issue #469).
+    /// known for the group of that ID, else one they had that is still with
+    /// them, else the first of them. It holds when no group has a leader, too
+    /// (issue #469).
     #[tokio::test]
     async fn rooms_in_a_group_without_a_leader_are_kept() {
         let a = || group("192.168.1.10", "RINCON_A");
@@ -2516,6 +2517,17 @@ mod tests {
                 vec![a()],
                 household_of(&[("RINCON_A", &["RINCON_A"]), ("", &["RINCON_B"])]),
                 vec!["RINCON_A: RINCON_A", "RINCON_B: RINCON_B"],
+            ),
+            (
+                "leader known by the group's ID",
+                vec![],
+                {
+                    let all = &["RINCON_A", "RINCON_B", "RINCON_C"];
+                    let mut household = household_of(&[("", all)]);
+                    household.groups[0].id = "RINCON_C:1".to_string();
+                    household
+                },
+                vec!["RINCON_C: RINCON_A RINCON_B RINCON_C"],
             ),
             (
                 "no leader anywhere",
