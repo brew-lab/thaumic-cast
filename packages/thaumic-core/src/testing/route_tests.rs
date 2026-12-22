@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
+use crate::services::PlaybackResult;
 use crate::sonos::Route;
 
 use super::fake_sonos::FAKE_HOUSEHOLD_ID;
@@ -231,6 +233,61 @@ async fn a_live_cast_keeps_its_household() {
         drop(hold);
         sys.refresh_topology().await;
         assert_eq!(household_asks(&sys), 2);
+    })
+    .await;
+}
+
+/// Starts a cast on Kitchen with UPnP just switched off, and the household
+/// still on it, while the refresh the start has to ask for is carried out as
+/// the topology monitor would.
+async fn start_with_upnp_just_off(sys: &TestSystem) -> PlaybackResult {
+    let stream = sys.new_stream();
+    sys.fake.set_upnp_enabled(false);
+    let monitor = sys.services.discovery_service.topology_monitor();
+    // A refresh asked for before the start is not the start's.
+    let _ = tokio::time::timeout(Duration::from_millis(50), monitor.refresh_asked()).await;
+    let refresh = async {
+        monitor.refresh_asked().await;
+        let _ = sys.try_refresh_topology().await;
+        std::future::pending().await
+    };
+    let results = tokio::select! {
+        results = sys.start_rooms(&stream, &["Kitchen"], None) => results,
+        () = refresh => unreachable!(),
+    };
+    results.into_iter().next().expect("a result")
+}
+
+/// Proves: a cast started just after UPnP was switched off, before any
+/// refresh has found the household on port 1443, asks for one, waits for it
+/// and plays there.
+#[tokio::test]
+async fn a_start_just_after_upnp_went_off_waits_for_port_1443() {
+    within("start as UPnP goes off", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let result = start_with_upnp_just_off(&sys).await;
+        assert!(result.success, "{result:?}");
+        assert_eq!(sys.route(), Route::Lan);
+        assert!(sys.fake.lan_session("Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Proves: with Authentication on too, such a start still says UPnP is off,
+/// as soon as port 1443 has refused.
+#[tokio::test]
+async fn a_start_with_no_route_left_still_says_upnp_is_off() {
+    within("start with no route", async {
+        let sys = TestSystem::builder().build().await;
+        sys.fake.set_lan_authentication(true);
+        let started = std::time::Instant::now();
+        let result = start_with_upnp_just_off(&sys).await;
+        assert_eq!(result.error.as_deref(), Some(SPEAKERS_UPNP_DISABLED));
+        assert_eq!(sys.route(), Route::None);
+        assert!(started.elapsed() < Duration::from_secs(2));
     })
     .await;
 }
