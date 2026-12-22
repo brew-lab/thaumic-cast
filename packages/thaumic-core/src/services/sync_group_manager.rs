@@ -887,14 +887,31 @@ impl SyncGroupManager {
         reason: SpeakerRemovalReason,
     ) {
         log::info!("[Regroup] {room_ip} was regrouped outside the cast; ending its session");
-        self.sessions.remove(stream_id, room_ip);
-        self.leave_sync_session(room_ip).await;
+        self.end_room_session(stream_id, room_ip).await;
         self.emit_event(StreamEvent::PlaybackStopped {
             stream_id: stream_id.to_string(),
             speaker_ip: room_ip.to_string(),
             reason: Some(reason),
             timestamp: now_millis(),
         });
+    }
+
+    /// Ends the session `room_ip` has left over in `stream_id` from before
+    /// it left the cast's group, as the room is added to the cast again:
+    /// the clients hear only that it starts, once it has joined.
+    pub(crate) async fn end_leftover_session(&self, stream_id: &str, room_ip: &str) {
+        log::info!(
+            "[Regroup] {room_ip} is added to stream {stream_id} again; ending the session it had \
+             left over"
+        );
+        self.end_room_session(stream_id, room_ip).await;
+    }
+
+    /// Ends `room_ip`'s session in `stream_id`, its sync session and any
+    /// promotion's hold on it, sending the speaker nothing.
+    async fn end_room_session(&self, stream_id: &str, room_ip: &str) {
+        self.sessions.remove(stream_id, room_ip);
+        self.leave_sync_session(room_ip).await;
         self.end_promotion(stream_id, room_ip);
     }
 

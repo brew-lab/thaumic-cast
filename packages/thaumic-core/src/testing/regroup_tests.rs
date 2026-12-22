@@ -1740,6 +1740,44 @@ async fn a_resume_does_not_pull_back_a_regrouped_room() {
     .await;
 }
 
+/// Proves: a room that lost power while it followed the cast, and came back
+/// standing alone before the cast let it go, joins again when it is added:
+/// the session it had left over gives way to the add (2026-12-22).
+#[tokio::test]
+async fn a_room_back_from_a_power_cut_joins_again_when_added() {
+    within("added again after a power cut", async {
+        let sys = TestSystem::builder()
+            .speakers(["Office", "Kitchen"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Office", "Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.coordinator().settle_moves();
+
+        sys.fake.vanish("Kitchen");
+        sys.refresh_topology().await;
+        sys.fake.reboot("Kitchen");
+        sys.fake.reappear("Kitchen");
+        sys.refresh_topology().await;
+        assert!(sys.session(&stream, "Kitchen").is_some());
+
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+
+        assert_eq!(
+            sys.outcome(&results),
+            [("Kitchen".to_string(), true)],
+            "{}",
+            sys.fake.format_log()
+        );
+        assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Office");
+        let kitchen = sys.session(&stream, "Kitchen").expect("a room of the cast");
+        assert_eq!(kitchen.role, GroupRole::Slave);
+        assert_eq!(kitchen.coordinator_ip, Some(sys.ip("Office")));
+    })
+    .await;
+}
+
 // ── Older extensions ───────────────────────────────────────────────────────
 
 /// Proves: an older extension's synced start, which names group
