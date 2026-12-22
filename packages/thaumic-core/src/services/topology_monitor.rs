@@ -1511,8 +1511,10 @@ impl TopologyMonitor {
         self.sonos_state.cleanup_stale_entries(current_speaker_ips);
 
         // Over port 1443 there is no GENA: every subscription would be
-        // refused, and the speakers report over their sockets instead.
+        // refused, and the speakers report over their sockets instead. Only
+        // a cast's state is reported there, so the other rooms' is read.
         if self.arbiter.route().is_lan() {
+            self.correct_stale_transport(&coordinator_ips).await;
             return;
         }
 
@@ -1679,8 +1681,9 @@ impl TopologyMonitor {
     }
 
     /// Reads the transport state of each speaker just subscribed to
-    /// AVTransport, and reports the state it reads as GENA would when it
-    /// differs from the one recorded (or none is).
+    /// AVTransport, or on port 1443 of each coordinator without a cast, and
+    /// reports the state it reads as GENA would when it differs from the one
+    /// recorded (or none is).
     ///
     /// A speaker's AVTransport subscription goes while it follows another
     /// room, so the state recorded for it stays whatever it last reported
@@ -1696,15 +1699,19 @@ impl TopologyMonitor {
     /// its group's music to the room it leaves behind. With that room's first
     /// event lost it would read as free while it plays, so it is read too.
     ///
-    /// While nothing at all is recorded, every speaker is left to its events:
-    /// an empty cache is how a refresh tells that no event reaches us (see
-    /// [`refresh_looks_degraded`]), and a read would hide that. An event that
-    /// arrives during the read is newer, and wins.
-    async fn correct_stale_transport(&self, ips: &[String]) {
-        if self.sonos_state.transport_states.is_empty() {
+    /// On port 1443 nothing reports a room that has no cast of ours: one whose
+    /// cast ended would go on reading as playing, and another app's music
+    /// would never show.
+    ///
+    /// While nothing at all is recorded on UPnP, every speaker is left to its
+    /// events: an empty cache is how a refresh tells that no event reaches us
+    /// (see [`refresh_looks_degraded`]), and a read would hide that. An event
+    /// that arrives during the read is newer, and wins.
+    async fn correct_stale_transport(&self, ips: impl IntoIterator<Item = &String>) {
+        if self.arbiter.route().has_gena() && self.sonos_state.transport_states.is_empty() {
             return;
         }
-        let reads = ips.iter().map(|ip| {
+        let reads = ips.into_iter().map(|ip| {
             let recorded = self.sonos_state.transport_states.get(ip).map(|s| *s);
             let since = self.sonos_state.transport_heard_at(ip);
             async move {
@@ -1723,8 +1730,8 @@ impl TopologyMonitor {
                 continue;
             }
             log::info!(
-                "[TopologyMonitor] {ip} reads {state:?} after subscribing, not the {recorded:?} \
-                 recorded for it; reporting it"
+                "[TopologyMonitor] {ip} reads {state:?}, not the {recorded:?} recorded for it; \
+                 reporting it"
             );
             self.gena_manager
                 .report(SonosEvent::transport_read(ip.clone(), state));

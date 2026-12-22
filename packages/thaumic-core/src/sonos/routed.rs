@@ -149,7 +149,7 @@ impl RoutedClient {
     }
 
     /// Asks for a topology refresh through `refresh` whenever port 1400
-    /// refuses a call because UPnP is off.
+    /// refuses a call because UPnP is off, and after a stop on port 1443.
     #[must_use]
     pub fn with_refresh(mut self, refresh: Arc<Notify>) -> Self {
         self.refresh = Some(refresh);
@@ -168,11 +168,15 @@ impl RoutedClient {
         // Only news while the household is on UPnP: off it, refusals are what
         // the route already says, and the periodic refresh looks again.
         if matches!(result, Err(SoapError::UpnpDisabled)) && self.route.get() == Route::Upnp {
-            if let Some(refresh) = &self.refresh {
-                refresh.notify_one();
-            }
+            self.ask_refresh();
         }
         result
+    }
+
+    fn ask_refresh(&self) {
+        if let Some(refresh) = &self.refresh {
+            refresh.notify_one();
+        }
     }
 
     /// The household's route.
@@ -273,10 +277,16 @@ impl SonosTopology for RoutedClient {
     }
 
     async fn read_transport_state(&self, ip: &str) -> Option<TransportState> {
-        if self.route.is_lan() {
+        if !self.route.is_lan() {
+            return self.upnp.read_transport_state(ip).await;
+        }
+        // A cast reports its own state (see `LanClient::poll`), and so does
+        // one that starts during the read, which may have come before it.
+        if self.lan.has_cast(ip) {
             return None;
         }
-        self.upnp.read_transport_state(ip).await
+        let read = self.lan.get_transport_info(ip).await.ok();
+        read.filter(|_| !self.lan.has_cast(ip))
     }
 }
 
@@ -334,7 +344,13 @@ impl SonosPlayback for RoutedClient {
     }
 
     async fn stop(&self, ip: &str) -> SoapResult<()> {
-        routed!(self.stop(ip))
+        if !self.on_lan(ip) {
+            return self.noted(self.upnp.stop(ip).await);
+        }
+        let stopped = self.lan.stop(ip).await;
+        // Nothing there reports a room without a cast: the refresh reads it.
+        self.ask_refresh();
+        stopped
     }
 
     fn forget(&self, ip: &str) {
@@ -422,7 +438,11 @@ impl SonosVolumeControl for RoutedClient {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::sonos::client::SonosClientImpl;
+    use crate::sonos::lan::fake::FakeConnector;
 
     #[test]
     fn a_household_starts_on_upnp_and_a_hold_lasts_as_long_as_its_guard() {
@@ -439,5 +459,25 @@ mod tests {
         assert!(route.is_held());
         drop(second);
         assert!(!route.is_held());
+    }
+
+    /// Proves: a stop sent to port 1443 asks for a topology refresh, which
+    /// reads the room as free again: nothing there reports it.
+    #[tokio::test]
+    async fn a_stop_on_port_1443_asks_for_a_refresh() {
+        let route = Arc::new(HouseholdRoute::default());
+        route.set(Route::Lan);
+        let refresh = Arc::new(Notify::new());
+        let client = RoutedClient::new(
+            Arc::new(SonosClientImpl::new(reqwest::Client::new())),
+            Arc::new(LanClient::new(Arc::new(FakeConnector::default()))),
+            route,
+        )
+        .with_refresh(Arc::clone(&refresh));
+
+        client.stop("192.168.1.10").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), refresh.notified())
+            .await
+            .expect("a refresh asked for");
     }
 }

@@ -206,9 +206,10 @@ pub trait SonosTopology: Send + Sync {
         self.get_zone_group_state(ip).await
     }
 
-    /// Reads a speaker's transport state (`GetTransportInfo`), for a speaker
-    /// just subscribed to whose first event may be lost. `None` when it
-    /// cannot be read, or by a client that does not read it.
+    /// Reads a speaker's transport state, for a speaker just subscribed to
+    /// whose first event may be lost, or one on port 1443 that nothing
+    /// reports. `None` when it cannot be read, when a cast there reports it,
+    /// or by a client that does not read it.
     ///
     /// # Arguments
     /// * `ip` - IP address of the speaker
