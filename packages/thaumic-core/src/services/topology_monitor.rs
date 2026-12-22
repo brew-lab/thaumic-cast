@@ -55,6 +55,23 @@ const TRANSPORT_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// list nor a refresh should wait out a whole SOAP timeout for them.
 const KNOWN_SPEAKERS_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long after each answer that settles nothing the groups are read again,
+/// until one does. Speakers can disagree for about 15 s after a regroup.
+const REREAD_DELAYS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+
+/// The re-reads of the groups since the last complete answer.
+#[derive(Default)]
+struct Rereads {
+    /// How many of [`REREAD_DELAYS`] have been used.
+    asked: usize,
+    /// When the next one is due, if one is waiting.
+    due: Option<tokio::time::Instant>,
+}
+
 /// Current network health state with reason.
 #[derive(Debug, Clone)]
 pub struct NetworkHealthState {
@@ -364,6 +381,8 @@ pub struct TopologyMonitor {
     /// Network configuration (port, local IP).
     network: NetworkContext,
     refresh_notify: Arc<Notify>,
+    /// See [`Self::read_again_unless`].
+    rereads: Mutex<Rereads>,
     /// Token to signal background tasks to stop.
     cancel_token: CancellationToken,
     /// App data directory, for the speakers added by hand and those remembered.
@@ -428,6 +447,7 @@ impl TopologyMonitor {
             topology_refresh_interval_secs,
             network: config.network,
             refresh_notify: config.refresh_notify,
+            rereads: Mutex::new(Rereads::default()),
             cancel_token: CancellationToken::new(),
             app_data_dir: RwLock::new(None),
             http_client: config.http_client,
@@ -522,6 +542,41 @@ impl TopologyMonitor {
         self.refresh_notify.notify_one();
     }
 
+    /// Has the groups read again soon, unless they are `settled`: a complete
+    /// answer has been stored. Waiting for a refresh takes the request for it,
+    /// so one that fails, or brings an incomplete answer, must say here that
+    /// the groups are still wanted, or they would stay as they are until the
+    /// next event or the interval.
+    ///
+    /// Only a complete answer starts [`REREAD_DELAYS`] afresh, so no number of
+    /// events can keep the re-reads going.
+    ///
+    /// Over port 1443 only a failure or an answer without groups is told apart:
+    /// the snapshot there does not say when a group was left out.
+    fn read_again_unless(&self, settled: bool) {
+        let mut rereads = self.rereads.lock();
+        if settled {
+            *rereads = Rereads::default();
+        } else if rereads.due.is_none() {
+            if let Some(delay) = REREAD_DELAYS.get(rereads.asked) {
+                log::info!("[TopologyMonitor] Reading the groups again in {delay:?}");
+                rereads.asked += 1;
+                rereads.due = Some(tokio::time::Instant::now() + *delay);
+            }
+        }
+    }
+
+    /// Returns once a re-read is due, taking it. Waited for by the monitor's
+    /// own loop, so that shutdown and a complete answer both call it off.
+    async fn reread_due(&self) {
+        let due = self.rereads.lock().due;
+        match due {
+            Some(due) => tokio::time::sleep_until(due).await,
+            None => std::future::pending().await,
+        }
+        self.rereads.lock().due = None;
+    }
+
     /// Returns once a refresh has been asked for, taking the request.
     #[cfg(test)]
     pub(crate) async fn refresh_asked(&self) {
@@ -579,6 +634,7 @@ impl TopologyMonitor {
                     log::info!("[TopologyMonitor] Manual refresh triggered");
                     true
                 }
+                _ = self.reread_due() => true,
             };
 
             // Check for IP changes (e.g., laptop moved networks, VPN up or down).
@@ -612,6 +668,7 @@ impl TopologyMonitor {
             }
 
             if let Err(e) = self.refresh_topology().await {
+                self.read_again_unless(false);
                 match &e {
                     ThaumicError::SpeakerNotFound(_) => {
                         log::debug!("[TopologyMonitor] No speakers discovered");
@@ -758,6 +815,7 @@ impl TopologyMonitor {
     /// Stores and broadcasts the groups [`Self::read_groups`] returned, and
     /// reconciles with them.
     async fn take_groups(&self, snapshot: ZoneGroupSnapshot) {
+        self.read_again_unless(snapshot.is_complete());
         let groups = snapshot.groups;
 
         // Update state and emit event
@@ -851,6 +909,7 @@ impl TopologyMonitor {
                         asked = true;
                         unanswered = true;
                     }
+                    _ = self.reread_due(), if !asked => asked = true,
                     groups = self.read_known_groups(), if asked => {
                         asked = false;
                         match groups {
@@ -969,6 +1028,8 @@ impl TopologyMonitor {
                 }
             }
         };
+
+        self.read_again_unless(!snapshot.groups.is_empty() && snapshot.is_complete());
 
         // A search can miss speakers that are in the groups, and those must keep
         // their cached state: Sonos only reports it again when it changes.
@@ -1843,7 +1904,7 @@ mod tests {
     /// comes after discovery and before any subscription is made, so it shows
     /// which callback the first subscriptions are built on.
     struct StubTopologyClient {
-        groups: Vec<ZoneGroup>,
+        groups: Arc<Mutex<Vec<ZoneGroup>>>,
         household: Arc<Mutex<HouseholdTopology>>,
         speakers: Vec<Speaker>,
         network: Option<NetworkContext>,
@@ -1853,6 +1914,8 @@ mod tests {
         upnp_off: Arc<AtomicBool>,
         /// When set, a search ends only once this is notified.
         search_ends: Option<Arc<Notify>>,
+        /// When each zone group read was made.
+        reads: Arc<Mutex<Vec<tokio::time::Instant>>>,
     }
 
     /// An address where nothing ever answers [`StubTopologyClient`].
@@ -1864,13 +1927,14 @@ mod tests {
     impl StubTopologyClient {
         fn new(groups: Vec<ZoneGroup>, household: Arc<Mutex<HouseholdTopology>>) -> Self {
             Self {
-                groups,
+                groups: Arc::new(Mutex::new(groups)),
                 household,
                 speakers: Vec::new(),
                 network: None,
                 ip_at_soap: Arc::new(Mutex::new(None)),
                 upnp_off: Arc::new(AtomicBool::new(false)),
                 search_ends: None,
+                reads: Arc::default(),
             }
         }
     }
@@ -1878,6 +1942,7 @@ mod tests {
     #[async_trait]
     impl crate::sonos::traits::SonosTopology for StubTopologyClient {
         async fn get_zone_group_state(&self, ip: &str) -> SoapResult<ZoneGroupSnapshot> {
+            self.reads.lock().unwrap().push(tokio::time::Instant::now());
             if ip == DEAD_IP.to_string() {
                 std::future::pending::<()>().await;
             }
@@ -1891,7 +1956,7 @@ mod tests {
                 groups: if ip == BOOST_IP {
                     Vec::new()
                 } else {
-                    self.groups.clone()
+                    self.groups.lock().unwrap().clone()
                 },
                 household: self.household.lock().unwrap().clone(),
             })
@@ -2675,6 +2740,206 @@ mod tests {
         settle().await;
 
         assert!(sonos_state.groups.read().is_empty());
+    }
+
+    /// A monitor's real loop on paused time, over a household of the rooms A
+    /// and B. Its speakers are on loopback, where nothing listens.
+    struct Loop {
+        monitor: Arc<TopologyMonitor>,
+        groups: Arc<Mutex<Vec<ZoneGroup>>>,
+        household: Arc<Mutex<HouseholdTopology>>,
+        upnp_off: Arc<AtomicBool>,
+        reads: Arc<Mutex<Vec<tokio::time::Instant>>>,
+        emitter: Arc<CollectingEmitter>,
+        started: tokio::time::Instant,
+    }
+
+    impl Loop {
+        /// Starts the loop, with the groups complete. Its searches end at once,
+        /// or with `search_ends` when that is notified.
+        fn start(search_ends: Option<Arc<Notify>>) -> Self {
+            let household = Arc::new(Mutex::new(Self::complete()));
+            let sonos_state = Arc::new(SonosState::default());
+            let rooms = vec![
+                group("127.0.0.10", "RINCON_A"),
+                group("127.0.0.11", "RINCON_B"),
+            ];
+            *sonos_state.groups.write() = rooms.clone();
+            let mut client = StubTopologyClient::new(rooms, Arc::clone(&household));
+            client.speakers = vec![speaker("127.0.0.10", "RINCON_A")];
+            client.search_ends = search_ends;
+            let (upnp_off, reads) = (Arc::clone(&client.upnp_off), Arc::clone(&client.reads));
+            let groups = Arc::clone(&client.groups);
+            let emitter = Arc::new(CollectingEmitter::new());
+            let monitor = Arc::new(create_monitor_with_client(
+                client,
+                NetworkContext::for_test(),
+                sonos_state,
+                Arc::clone(&emitter) as Arc<dyn EventEmitter>,
+            ));
+            monitor.network.set_port(49400);
+            Arc::clone(&monitor).start_monitoring();
+            Self {
+                monitor,
+                groups,
+                household,
+                upnp_off,
+                reads,
+                emitter,
+                started: tokio::time::Instant::now(),
+            }
+        }
+
+        fn complete() -> HouseholdTopology {
+            household_of(&[("RINCON_A", &["RINCON_A"]), ("RINCON_B", &["RINCON_B"])])
+        }
+
+        /// Has the speakers list B in a group without a leader, or no longer.
+        fn set_leaderless(&self, leaderless: bool) {
+            *self.household.lock().unwrap() = if leaderless {
+                household_of(&[("RINCON_A", &["RINCON_A"]), ("", &["RINCON_B"])])
+            } else {
+                Self::complete()
+            };
+        }
+
+        /// Waits until halfway through the second `secs` after the start.
+        async fn until(&self, secs: u64) {
+            let at = self.started + Duration::from_millis(secs * 1000 + 500);
+            tokio::time::sleep_until(at).await;
+        }
+
+        /// The seconds after the start in which the groups were read.
+        fn read_in(&self) -> Vec<u64> {
+            let reads = self.reads.lock().unwrap();
+            let mut secs: Vec<u64> = reads
+                .iter()
+                .map(|at| (*at - self.started).as_secs())
+                .collect();
+            secs.dedup();
+            secs
+        }
+
+        fn broadcasts(&self) -> usize {
+            let topology = self.emitter.topology.lock().unwrap();
+            let groups = |e: &&TopologyEvent| matches!(e, TopologyEvent::GroupsDiscovered { .. });
+            topology.iter().filter(groups).count()
+        }
+    }
+
+    /// Proves: an incomplete answer is read again after 2 s, a complete one
+    /// ends that, also while a re-read is waiting, and the next incomplete
+    /// answer starts from 2 s again (issue #477).
+    #[tokio::test(start_paused = true)]
+    async fn an_incomplete_answer_is_read_again_until_a_complete_one() {
+        let run = Loop::start(None);
+        run.until(0).await;
+
+        run.set_leaderless(true);
+        run.monitor.trigger_refresh(); // Read at 0.5 s, and so again at 2.5 s.
+        run.until(1).await;
+        run.set_leaderless(false);
+        run.until(9).await;
+        assert_eq!(run.read_in(), [0, 2]);
+        assert_eq!(run.broadcasts(), 3, "clients are sent every answer");
+
+        run.set_leaderless(true);
+        run.monitor.trigger_refresh();
+        run.until(12).await; // Read at 9.5 and 11.5 s; the next is due at 15.5 s.
+        run.set_leaderless(false);
+        run.monitor.trigger_refresh();
+        run.until(29).await;
+        assert_eq!(run.read_in(), [0, 2, 9, 11, 12]);
+    }
+
+    /// Proves: the groups are read again after 2, 4 and 8 s and then left to
+    /// the interval while no answer is complete, whatever events arrive.
+    #[tokio::test(start_paused = true)]
+    async fn re_reads_stop_after_three_whatever_events_arrive() {
+        let run = Loop::start(None);
+        run.set_leaderless(true); // Before the loop first runs, at 0 s.
+        run.until(3).await;
+        run.monitor.trigger_refresh();
+        run.until(20).await;
+        run.monitor.trigger_refresh();
+        run.until(29).await;
+
+        assert_eq!(run.read_in(), [0, 2, 3, 6, 14, 20]);
+    }
+
+    /// Proves: with no speaker answering from the start, the groups are looked
+    /// for again soon too, and an answer without any groups settles nothing.
+    #[tokio::test(start_paused = true)]
+    async fn the_first_refresh_is_tried_again_when_it_brings_no_groups() {
+        for answers_empty in [true, false] {
+            let run = Loop::start(None);
+            let rooms = std::mem::take(&mut *run.groups.lock().unwrap());
+            run.upnp_off.store(!answers_empty, Ordering::Relaxed);
+            run.until(1).await;
+            *run.groups.lock().unwrap() = rooms;
+            run.upnp_off.store(false, Ordering::Relaxed);
+            run.until(29).await;
+            assert_eq!(run.read_in(), [0, 2], "empty: {answers_empty}");
+            run.monitor.shutdown().await;
+        }
+    }
+
+    /// Proves: a refresh asked for that fails on every path is tried again on
+    /// the same schedule, so clients get the groups soon after the speakers
+    /// answer; one that keeps failing is tried again three times.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_refresh_that_was_asked_for_is_tried_again() {
+        for recovers in [true, false] {
+            let run = Loop::start(None);
+            run.until(0).await;
+            run.upnp_off.store(true, Ordering::Relaxed);
+            run.monitor.trigger_refresh();
+            run.until(1).await;
+            assert_eq!(run.broadcasts(), 1, "only the first refresh was answered");
+            run.upnp_off.store(!recovers, Ordering::Relaxed);
+            run.until(29).await;
+
+            if recovers {
+                assert_eq!((run.read_in(), run.broadcasts()), (vec![0, 2], 2));
+            } else {
+                assert_eq!((run.read_in(), run.broadcasts()), (vec![0, 2, 6, 14], 1));
+            }
+            run.monitor.shutdown().await;
+        }
+    }
+
+    /// Proves: a refresh asked for, and a re-read come due, during a search
+    /// are tried again too when they fail along with it.
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_that_fails_with_the_search_is_tried_again() {
+        let search_ends = Arc::new(Notify::new());
+        // An event during the search, answered by no one.
+        let run = Loop::start(Some(Arc::clone(&search_ends)));
+        run.until(0).await;
+        run.upnp_off.store(true, Ordering::Relaxed);
+        run.monitor.trigger_refresh();
+        run.until(1).await;
+        search_ends.notify_one();
+        run.until(2).await;
+        run.upnp_off.store(false, Ordering::Relaxed);
+        run.until(29).await;
+        assert_eq!((run.read_in(), run.broadcasts()), (vec![0, 1, 3], 1));
+        run.monitor.shutdown().await;
+
+        // An event answered incompletely, and a re-read that no one answers.
+        let run = Loop::start(Some(Arc::clone(&search_ends)));
+        run.set_leaderless(true);
+        run.until(0).await;
+        run.monitor.trigger_refresh();
+        run.until(1).await;
+        run.upnp_off.store(true, Ordering::Relaxed);
+        run.until(3).await;
+        search_ends.notify_one();
+        run.until(4).await;
+        run.upnp_off.store(false, Ordering::Relaxed);
+        run.set_leaderless(false);
+        run.until(29).await;
+        assert_eq!((run.read_in(), run.broadcasts()), (vec![0, 2, 3, 7], 2));
     }
 
     #[tokio::test]

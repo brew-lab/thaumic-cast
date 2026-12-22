@@ -228,7 +228,8 @@ impl GenaEventProcessor {
     ///
     /// A transport state that is only a speaker switching from one PCM
     /// segment of a cast to the next is recorded and acted on like any other,
-    /// but not broadcast (see `SonosState::screen_transport`).
+    /// but not broadcast (see `SonosState::screen_transport`). Nor is a
+    /// change of the groups, which clients get from the refresh it asks for.
     fn process_event_with_deps(deps: &EventProcessorDeps, event: &SonosEvent) {
         let mut broadcast = true;
         match event {
@@ -299,6 +300,8 @@ impl GenaEventProcessor {
                 // (e.g., still showing combined groups after an unjoin).
                 // Instead of directly overwriting state with potentially stale
                 // data, signal the topology monitor to do a fresh SOAP fetch.
+                // Clients get the groups from that, for the same reason.
+                broadcast = false;
                 log::info!(
                     "[GenaEventProcessor] Zone groups changed ({} groups), requesting topology refresh",
                     groups.len()

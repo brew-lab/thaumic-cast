@@ -396,7 +396,7 @@ async fn start_with_upnp_just_off(sys: &TestSystem) -> PlaybackResult {
     sys.fake.set_upnp_enabled(false);
     let monitor = sys.services.discovery_service.topology_monitor();
     // A refresh asked for before the start is not the start's.
-    let _ = tokio::time::timeout(Duration::from_millis(50), monitor.refresh_asked()).await;
+    sys.forget_refresh_asked().await;
     let refresh = async {
         monitor.refresh_asked().await;
         let _ = sys.try_refresh_topology().await;
