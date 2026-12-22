@@ -79,6 +79,9 @@ pub(crate) struct SyncGroupManager {
     volume: Option<Arc<dyn SonosVolumeControl>>,
     /// One regroup at a time (see [`Self::lock_regroup`]).
     regroup_lock: AsyncMutex<()>,
+    /// Each room that took a cast's lead over port 1443: the stream, the room
+    /// that led it before, and when (see [`Self::take_led_before`]).
+    led_before: parking_lot::Mutex<HashMap<String, (String, String, Instant)>>,
     /// The coordinator each room was last moved to by a join of ours, and
     /// when (see [`Household::moved`]).
     moves: parking_lot::Mutex<OwnMoves>,
@@ -131,6 +134,11 @@ pub(crate) type HeldElsewhere = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// before a join of ours moved it. A read 0.4 s after one still did
 /// (2026-12-18).
 const OWN_MOVE_SETTLE: Duration = Duration::from_secs(5);
+
+/// How long after a room took a cast's lead over port 1443 its request for the
+/// stream still takes over from the room before. One came in the same second
+/// (2026-12-22).
+const LED_BEFORE_FOR: Duration = Duration::from_secs(3);
 
 /// How long one fresh read of the household's grouping may take.
 const FRESH_TOPOLOGY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -269,6 +277,7 @@ impl SyncGroupManager {
             topology: None,
             volume: None,
             regroup_lock: AsyncMutex::new(()),
+            led_before: parking_lot::Mutex::default(),
             moves: parking_lot::Mutex::new(HashMap::new()),
             moved_at: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
@@ -908,8 +917,8 @@ impl SyncGroupManager {
     /// [`Self::stopped_since_moved`]), leaves the cast: its own report may
     /// name no track, and a session left behind would keep the room from
     /// being added again. On port 1443 no report is waited for: nothing there
-    /// reports a room that follows another, and a room handed the stream ends
-    /// the cast, so one still elsewhere was taken out.
+    /// reports a room that follows another, and a room handed the stream leads
+    /// the cast by then, so one still elsewhere was taken out.
     ///
     /// The grouping is read again, under the regroup lock, some time after
     /// the two were: for a moment after the companion takes a room out of a
@@ -939,7 +948,7 @@ impl SyncGroupManager {
                 let seen_before = departed
                     .iter()
                     .any(|d| d.stream_id == room.stream_id && d.speaker_ip == *ip);
-                let taken_out = self.arbiter.route().is_lan() || self.stopped_since_moved(ip);
+                let taken_out = self.is_lan() || self.stopped_since_moved(ip);
                 if seen_before && taken_out && !self.sessions.is_releasing(ip) {
                     self.drop_regrouped_room(
                         &room.stream_id,
@@ -1254,6 +1263,10 @@ impl SyncGroupManager {
             return Some(uuid);
         };
         self.repoint_followers(stream_id, &old_ip, leader_ip, &uuid);
+        if self.is_lan() {
+            let led = (stream_id.to_string(), old_ip.clone(), Instant::now());
+            self.led_before.lock().insert(leader_ip.to_string(), led);
+        }
         if old_ip == reporter {
             return Some(uuid);
         }
@@ -1288,6 +1301,29 @@ impl SyncGroupManager {
             Placed::Unknown => {}
         }
         Some(uuid)
+    }
+
+    /// Whether the household is controlled over port 1443.
+    pub(crate) fn is_lan(&self) -> bool {
+        self.arbiter.route().is_lan()
+    }
+
+    /// The room that led `stream_id` until `speaker_ip` took its lead over
+    /// port 1443 a moment ago. Given once: only the room's first request for
+    /// the stream after that takes over from it.
+    pub(crate) fn take_led_before(&self, stream_id: &str, speaker_ip: &str) -> Option<String> {
+        let (stream, leader, at) = self.led_before.lock().remove(speaker_ip)?;
+        (stream == stream_id && at.elapsed() < LED_BEFORE_FOR).then_some(leader)
+    }
+
+    /// The address of the room an `x-rincon:` URI names, from the topology.
+    pub(crate) fn room_in(&self, uri: &str) -> Option<String> {
+        let uuid = rincon_uuid(uri)?;
+        let groups = self.sonos_state.groups.read();
+        let mut members = groups.iter().flat_map(|g| &g.members);
+        members
+            .find(|m| m.uuid.eq_ignore_ascii_case(uuid))
+            .map(|m| m.ip.clone())
     }
 
     /// Where the topology has `ip` against the group `leader_ip` leads.
@@ -3074,7 +3110,7 @@ enum Placed {
 const RINCON_SCHEME: &str = "x-rincon:";
 
 /// Whether `uri` is the `x-rincon:` URI of a room following another.
-fn is_rincon(uri: &str) -> bool {
+pub(super) fn is_rincon(uri: &str) -> bool {
     rincon_uuid(uri).is_some()
 }
 

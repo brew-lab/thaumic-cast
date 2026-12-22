@@ -14,7 +14,7 @@
 //! subscriptions, and the pump asks for them again when it reopens.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -33,6 +33,7 @@ use super::volume::{VolumeState, GROUP_VOLUME, PLAYER_VOLUME};
 use crate::error::SoapResult;
 use crate::sonos::routed::HouseholdRoute;
 use crate::sonos::soap::SoapError;
+use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::SonosVolumeControl;
 use crate::sonos::types::{HouseholdTopology, ZoneGroup, ZoneGroupMember, ZoneGroupSnapshot};
 use crate::sonos::zone_groups::group_name;
@@ -77,6 +78,8 @@ pub struct LanClient {
     /// Sessions ended while the speaker refused to leave them (Authentication
     /// on), left again later.
     pub(super) unleft: Mutex<Vec<super::playback::Unleft>>,
+    /// Which rooms are in a cast's group, once the event pump runs.
+    pub(super) sync_rooms: OnceLock<Arc<SubscriptionArbiter>>,
     /// Streams set and not played yet, by coordinator IP.
     pub(super) set: Mutex<HashMap<String, super::playback::SetStream>>,
 }
@@ -109,6 +112,7 @@ impl LanClient {
             casts: Mutex::new(HashMap::new()),
             lost: Mutex::new(HashMap::new()),
             unleft: Mutex::new(Vec::new()),
+            sync_rooms: OnceLock::new(),
             set: Mutex::new(HashMap::new()),
         }
     }

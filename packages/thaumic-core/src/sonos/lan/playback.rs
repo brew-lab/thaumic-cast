@@ -51,9 +51,10 @@
 //!   because the session is gone is looked into the same way.
 //! - **A coordinator moved by the household** (it left its group in the Sonos
 //!   app) hands the group and our session to the room promoted in its place,
-//!   which stays PAUSED. That ends the cast as a takeover, and the session is
-//!   left on the promoted room so nothing plays there out of view. On UPnP the
-//!   promoted room plays on, and carries the cast on in the rooms left.
+//!   which was seen both to stay PAUSED and to ask for the stream from where
+//!   its leader was. The cast goes on there, as on UPnP, and a room left
+//!   paused is told to play. Handed to a room outside the cast, it ends as a
+//!   takeover, and the session is left there so nothing plays out of view.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -182,6 +183,23 @@ impl Loaded {
     }
 }
 
+/// How long a room the household moved a cast to may take to be on our item,
+/// before the cast there counts as taken over.
+const MOVE_GRACE: Duration = Duration::from_secs(3);
+
+/// A room the household moved a playing cast to that is still paused after
+/// this long is told to play. It may play on by itself, which a load would
+/// only interrupt.
+pub(super) const PLAY_AFTER_MOVE: Duration = Duration::from_millis(1_500);
+
+/// A cast's move to the room the household promoted, until it has settled.
+#[derive(Debug, Clone, Copy)]
+struct Moved {
+    at: Instant,
+    /// Whether the cast was playing, so has to play there too.
+    playing: bool,
+}
+
 /// One live cast, on the coordinator it plays on.
 pub struct Cast {
     /// The stream it plays.
@@ -211,6 +229,8 @@ pub struct Cast {
     /// Whether the session may no longer be ours: its socket dropped, or the
     /// speaker said it is gone. Joining it again settles that.
     pub unjoined: bool,
+    /// Its move to the coordinator it is on, while that settles.
+    moved: Option<Moved>,
     /// Keeps the household on port 1443; none once its coordinator is lost.
     hold: Option<LanHold>,
 }
@@ -233,6 +253,7 @@ impl Cast {
             reported: None,
             moved_to: None,
             unjoined: false,
+            moved: None,
             hold: None,
         }
     }
@@ -260,6 +281,28 @@ impl Cast {
                 }),
             ),
         }
+    }
+
+    /// Has it start over on another coordinator, which has its session and is
+    /// on its item: whether it is, the next poll settles.
+    fn move_on(&mut self) {
+        let at = Instant::now();
+        // Moved again before the first move settled, it goes by that one.
+        let playing = self.moved.map_or_else(
+            || !matches!(self.reported, Some((TransportState::Paused, _))),
+            |moved| moved.playing,
+        );
+        self.moved = Some(Moved { at, playing });
+        let stream_item = self.loaded.take().and_then(|load| load.stream_item);
+        self.loaded = Some(Loaded {
+            at,
+            played: true,
+            stream_item,
+        });
+        self.unjoined = true;
+        self.moved_to = None;
+        self.status = None;
+        self.reported = None;
     }
 
     /// Whether this is the cast of queue `gen` in session `session_id`.
@@ -456,6 +499,23 @@ impl LanClient {
     /// being loaded, or loaded less than [`RELOAD_GUARD`] ago and not paused
     /// since, is left.
     async fn resume(&self, ip: &str) -> SoapResult<()> {
+        // Moved to this room while playing, it may be about to play on by
+        // itself; `settle_move` sees to it if it does not.
+        self.load_again(ip, |c| {
+            let moving = c
+                .moved
+                .is_some_and(|m| m.playing && m.at.elapsed() < MOVE_GRACE);
+            let load = !moving && (!c.loading(RELOAD_GUARD) || c.paused());
+            if load {
+                c.moved = None;
+            }
+            load
+        })
+        .await
+    }
+
+    /// Loads the cast on `ip` again, if `wanted` says so of it.
+    async fn load_again(&self, ip: &str, wanted: impl FnOnce(&mut Cast) -> bool) -> SoapResult<()> {
         let (session_id, gen, (command, body), before) = {
             let mut casts = self.casts.lock();
             let Some(c) = casts.get_mut(ip) else {
@@ -464,7 +524,7 @@ impl LanClient {
                     format!("no cast on {ip} to resume"),
                 ));
             };
-            if c.loading(RELOAD_GUARD) && !c.paused() {
+            if !wanted(c) {
                 return Ok(());
             }
             (
@@ -478,7 +538,11 @@ impl LanClient {
         let mut casts = self.casts.lock();
         if let Some(cast) = casts.get_mut(ip).filter(|c| c.is(&session_id, &gen)) {
             cast.loaded = match &result {
-                Ok(()) => Some(Loaded::now()),
+                Ok(()) => {
+                    // Read before the load, it would be reported again.
+                    cast.status = None;
+                    Some(Loaded::now())
+                }
                 Err(_) => before,
             };
             if result.as_ref().is_err_and(may_have_loaded) {
@@ -935,14 +999,28 @@ impl LanClient {
                 }
             },
         };
+        // Answered by the room the group moved to: that is not `ip`'s state.
+        let moved = self.casts.lock().get(ip)?.moved_to.clone();
+        if let Some(to) = moved {
+            return self.coordinator_moved(ip, &to).await;
+        }
         // While a load is on its way the group may be on nothing yet.
         if let Some(loaded_at) = loaded_at.filter(|_| unjoined) {
             if !ours {
+                let casts = self.casts.lock();
+                let moved = casts.get(ip).and_then(|c| c.moved);
+                drop(casts);
+                if moved.is_some_and(|m| m.at.elapsed() < MOVE_GRACE) {
+                    return None;
+                }
                 return self.found_taken_over(ip, loaded_at, &track);
             }
             if let Err(e) = self.rejoin(ip, loaded_at).await {
                 log::debug!("[Lan] {ip}: joining the cast again: {e}");
             }
+        }
+        if !self.settle_move(ip, state).await {
+            return None;
         }
         let mut casts = self.casts.lock();
         let cast = casts.get_mut(ip)?;
@@ -963,14 +1041,92 @@ impl LanClient {
         })
     }
 
-    /// The cast on `ip` lost its coordinator: the household moved the group,
-    /// and our session with it, to the player at `to`. The services are told
-    /// the cast was taken over, and the session is left on `to` (a command
-    /// sent to `ip` for the group follows it there).
+    /// Settles the move of the cast on `ip`, whose room reads as `state` now:
+    /// one that was playing and was left paused is told to play. Returns
+    /// whether `state` is the cast's own, not one the move is passing through.
+    async fn settle_move(&self, ip: &str, state: TransportState) -> bool {
+        {
+            let mut casts = self.casts.lock();
+            let Some(cast) = casts.get_mut(ip) else {
+                return true;
+            };
+            let Some(moved) = cast.moved else {
+                return true;
+            };
+            if state != TransportState::Paused || !moved.playing {
+                if state == TransportState::Playing || moved.at.elapsed() >= MOVE_GRACE {
+                    cast.moved = None;
+                }
+                return true;
+            }
+            if moved.at.elapsed() < PLAY_AFTER_MOVE {
+                return false;
+            }
+            if cast.unjoined {
+                // Its session still cannot be joined: it is shown paused, and
+                // can be told to play from there.
+                let given_up = moved.at.elapsed() >= MOVE_GRACE;
+                if given_up {
+                    log::warn!("[Lan] {ip}: left paused by the move, and not joined");
+                    cast.moved = None;
+                }
+                return given_up;
+            }
+        }
+        log::info!("[Lan] {ip}: left paused by the move; playing the cast again");
+        // Once: whoever takes the move plays it. Its status may be gone by now,
+        // as joining the session has the speaker push it.
+        if let Err(e) = self.load_again(ip, |c| c.moved.take().is_some()).await {
+            log::warn!("[Lan] {ip}: playing after the move: {e}");
+        }
+        false
+    }
+
+    /// The household moved the group casting on `ip`, and our session with it,
+    /// to the player at `to`: `ip` was taken out of its group, or another
+    /// room leads it now. When `to` is a room of the cast, the cast goes on
+    /// there, and the services are told `ip` follows it, as UPnP would say of
+    /// a swap; the grouping tells them whether it does or has left. Any other
+    /// room ends it (see [`Self::end_moved`]).
     pub async fn coordinator_moved(&self, ip: &str, to: &str) -> Option<SonosEvent> {
         if to == ip {
             return None;
         }
+        let in_cast = self.sync_rooms.get();
+        let player = self
+            .hub()
+            .player_at(to)
+            .filter(|_| in_cast.is_some_and(|rooms| rooms.is_in_sync_session(to)))
+            // One that leads another cast of ours keeps that one.
+            .filter(|_| !self.has_cast(to));
+        let Some(player) = player else {
+            return self.end_moved(ip, to).await;
+        };
+        let media_url = {
+            let mut casts = self.casts.lock();
+            let mut cast = casts.remove(ip)?;
+            log::info!(
+                "[Lan] {ip}: the household moved the group casting {} to {to}; it goes on there",
+                cast.stream_id
+            );
+            cast.move_on();
+            let media_url = cast.item.media_url.clone();
+            casts.insert(to.to_string(), cast);
+            media_url
+        };
+        Some(SonosEvent::SourceChanged {
+            speaker_ip: ip.to_string(),
+            current_uri: format!("x-rincon:{player}"),
+            expected_uri: Some(media_url),
+            timestamp: now_millis(),
+        })
+    }
+
+    /// Ends the cast on `ip`, whose group went to the player at `to`, not a
+    /// room of the cast. The services are told the cast was taken over, and
+    /// the session is left on `to` (a command sent to `ip` for the group
+    /// follows it there).
+    async fn end_moved(&self, ip: &str, to: &str) -> Option<SonosEvent> {
         let cast = self.casts.lock().remove(ip)?;
         self.end_queues(&cast);
         log::warn!(

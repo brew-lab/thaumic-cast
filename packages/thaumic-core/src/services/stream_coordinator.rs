@@ -42,7 +42,9 @@ use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionStore,
 };
 use super::regroup::{plan_regroup, with_group, OldGroup, RoomRef};
-use super::sync_group_manager::{GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager};
+use super::sync_group_manager::{
+    is_rincon, GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager,
+};
 use super::topology_monitor::OwnMoves;
 use super::volume_router::VolumeRouter;
 
@@ -313,6 +315,12 @@ const CAPTURE_PACKET_DURATION_MS: u32 = 10;
 /// it is looked for again before that counts. Sonos lists a room in the group it
 /// has just left for a few hundred ms.
 const HOUSEHOLD_CONFIRM: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How often, and how many times, a cast that port 1443 moved to a room no
+/// session followed it to is looked at (see
+/// [`StreamCoordinator::settle_moved_cast`]), once no stop is under way.
+const MOVED_CAST_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+const MOVED_CAST_CHECKS: u32 = 15;
 
 /// How long [`StreamCoordinator::clear_all`] spends on speaker calls in all:
 /// reading the grouping, stopping every speaker and putting rooms back.
@@ -2432,6 +2440,56 @@ impl StreamCoordinator {
             .get(stream_id, speaker_ip)
             .filter(|session| session.role == GroupRole::Slave)
             .and_then(|session| session.coordinator_ip)
+            // Over port 1443 the event can come before the room asks.
+            .or_else(|| self.sync_group.take_led_before(stream_id, speaker_ip))
+    }
+
+    /// Sees to a cast that port 1443 moved from `speaker_ip` to the room in
+    /// `current_uri` (`x-rincon:`), when the sessions did not follow it there
+    /// at once: the companion was taking rooms off the stream, or does not know
+    /// that room yet. Once it is done, the move is tried again if the same
+    /// stream still has `speaker_ip`, and a cast no session leads any more is
+    /// stopped where it went, where nothing else would end it.
+    pub(crate) fn settle_moved_cast(self: &Arc<Self>, speaker_ip: &str, current_uri: &str) {
+        if !self.sync_group.is_lan() || !is_rincon(current_uri) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (coordinator, from) = (Arc::clone(self), speaker_ip.to_string());
+        let uri = current_uri.to_string();
+        let stream_on = |c: &Self, ip: &str| {
+            let key = c.sessions.get_key_by_speaker_ip(ip);
+            key.map(|key| key.stream_id)
+        };
+        let stream_id = stream_on(self, speaker_ip);
+        runtime.spawn(async move {
+            for _ in 0..MOVED_CAST_CHECKS {
+                tokio::time::sleep(MOVED_CAST_CHECK_EVERY).await;
+                while coordinator.sessions.is_releasing(&from) {
+                    tokio::time::sleep(MOVED_CAST_CHECK_EVERY).await;
+                }
+                // Cast to again since, it leads what it was cast.
+                let same = stream_id.is_some() && stream_on(&coordinator, &from) == stream_id;
+                if same && coordinator.follow_regroup(&from, &uri, false) {
+                    return;
+                }
+                let Some(to) = coordinator.sync_group.room_in(&uri) else {
+                    continue;
+                };
+                // No start is under way there while its lock is held.
+                let _start = coordinator.sessions.lock_speaker_start("", &to).await;
+                let session = coordinator.sessions.get_by_speaker_ip(&to);
+                if !session.is_some_and(|s| s.role == GroupRole::Coordinator) {
+                    log::info!("[Regroup] {to} was moved a cast that has ended; stopping it there");
+                    if let Err(e) = coordinator.sonos.stop(&to).await {
+                        log::warn!("[Regroup] Stopping the cast moved to {to}: {e}");
+                    }
+                }
+                return;
+            }
+        });
     }
 
     /// Whether `speaker_ip` reporting `current_uri`, which is not the URI
@@ -2455,6 +2513,11 @@ impl StreamCoordinator {
             return false;
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            if self.sync_group.is_lan() {
+                // Nothing there reports the old leader: the groups say
+                // whether it follows the new one or has left.
+                self.sync_group.schedule_topology_refresh();
+            }
             let coordinator = Arc::clone(self);
             runtime.spawn(async move {
                 coordinator.sync_group.settle_sync_session(&regrouped).await;

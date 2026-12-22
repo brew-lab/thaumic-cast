@@ -9,8 +9,8 @@
 //!   changes, as GENA reports a transport change. The speakers' own
 //!   `playbackStatus` pushes can arrive 26-40 s late, so a push only brings
 //!   the next poll forward; it never sets the state itself.
-//! - **A session evicted** that we did not end is a takeover, and so is a
-//!   cast's group moved to another coordinator by the household.
+//! - **A session evicted** that we did not end is a takeover. A cast's group
+//!   moved to another coordinator by the household takes the cast with it.
 //! - **A socket that drops** under a live cast is reopened by its next polls
 //!   (the hub's backoff paces them), which join the session again; one that
 //!   reopens is given its subscriptions again.
@@ -22,6 +22,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
 use super::client::{zone_groups, LanClient};
+use super::playback::PLAY_AFTER_MOVE;
 use super::protocol::Groups;
 use super::socket::LanEvent;
 use super::volume::volume_events;
@@ -61,6 +62,8 @@ pub fn start(
     spawner: &TokioSpawner,
     cancel: CancellationToken,
 ) {
+    // Fails only when it is set already.
+    let _ = lan.sync_rooms.set(Arc::clone(&arbiter));
     let mut events = lan.hub().subscribe();
     let tasks = spawner.clone();
     {
@@ -104,6 +107,15 @@ pub fn start(
                                 if let Some(event) = lan.coordinator_moved(&ip, &to).await {
                                     sink(event);
                                 }
+                                // How the room promoted took it, now and once
+                                // it has had the time to play on by itself.
+                                for wait in [Duration::ZERO, PLAY_AFTER_MOVE] {
+                                    tokio::time::sleep(wait).await;
+                                    lan.status_stale(&to);
+                                    if let Some(event) = lan.poll(&to).await {
+                                        sink(event);
+                                    }
+                                }
                             });
                         }
                     }
@@ -120,6 +132,11 @@ pub fn start(
                                 groups: zone_groups(&groups),
                                 timestamp: now_millis(),
                             });
+                        }
+                        // One that moved a cast is told by its own event, which
+                        // can be lost: its rooms would be found gone first.
+                        for ip in lan.live_casts() {
+                            poll_now(&lan, &sink, &tasks, ip);
                         }
                     }
                     _ if arbiter.route().is_lan() => {

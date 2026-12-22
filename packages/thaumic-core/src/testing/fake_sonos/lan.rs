@@ -107,6 +107,12 @@ pub(super) struct LanState {
     /// The groups a speaker goes on reporting, by its UUID (see
     /// [`FakeSonosSystem::hold_lan_groups_on`]).
     pub held_groups: Mutex<std::collections::HashMap<String, Value>>,
+    /// See [`FakeSonosSystem::lose_group_moves`].
+    pub moves_untold: std::sync::atomic::AtomicBool,
+    /// See [`FakeSonosSystem::refuse_session_joins`].
+    pub joins_refused: std::sync::atomic::AtomicBool,
+    /// What a call for a group that moved untold is answered, by its old id.
+    pub moved_groups: Mutex<std::collections::HashMap<String, Value>>,
     /// Session ids handed out so far.
     pub next_session: std::sync::atomic::AtomicUsize,
 }
