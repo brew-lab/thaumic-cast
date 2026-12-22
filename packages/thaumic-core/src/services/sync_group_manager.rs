@@ -1772,7 +1772,9 @@ impl SyncGroupManager {
     /// Stops every speaker of `streams` (best effort), puts their rooms back,
     /// and ends the streams: their sessions are removed and their HTTP
     /// closed, before the speaker calls for a stream whose codec needs that
-    /// ([`CleanupOrder::HttpFirst`]) and after them otherwise.
+    /// ([`CleanupOrder::HttpFirst`]) and after them otherwise. Over port 1443
+    /// it is closed before them for every codec: a leader that has run dry by
+    /// the time its followers have left does not answer a pause.
     ///
     /// All of it runs under the regroup lock, and the speakers are read from
     /// the sessions only once the lock is held: a cast start still joining
@@ -1796,8 +1798,9 @@ impl SyncGroupManager {
                 .iter()
                 .flat_map(|(id, _)| self.sessions.get_ips_for_stream(id)),
         );
+        let is_lan = self.is_lan();
         for (stream_id, order) in streams {
-            if *order == CleanupOrder::HttpFirst {
+            if is_lan || *order == CleanupOrder::HttpFirst {
                 self.stream_registry.remove_stream(stream_id);
             }
         }
@@ -1818,7 +1821,7 @@ impl SyncGroupManager {
             for session in self.sessions.remove_all_for_stream(stream_id) {
                 self.end_promotion(stream_id, &session.speaker_ip);
             }
-            if *order == CleanupOrder::SoapFirst {
+            if !is_lan && *order == CleanupOrder::SoapFirst {
                 self.stream_registry.remove_stream(stream_id);
             }
         }
