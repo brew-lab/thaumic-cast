@@ -1377,6 +1377,50 @@ async fn a_cast_starts_while_another_speaker_does_not_answer_its_subscription() 
     .await;
 }
 
+/// Proves: nor does one of several rooms: no follower is handed the paused
+/// cast, which would play it aloud. Every room ends, the leader last, and
+/// each says why.
+#[tokio::test]
+async fn a_paused_cast_of_several_rooms_does_not_play_as_upnp_goes_off() {
+    within("paused group, upnp off", async {
+        let sys = pcm_system(Route::Upnp, &["Kitchen", "Office"]).await;
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.pause_in_app("Kitchen");
+
+        sys.fake.set_upnp_enabled(false);
+        sys.refresh_topology().await;
+        sys.events
+            .wait_for_stream(|e| {
+                matches!(e, StreamEvent::PlaybackStopped { speaker_ip, .. }
+                    if *speaker_ip == sys.ip("Kitchen"))
+            })
+            .await;
+
+        for room in ["Kitchen", "Office"] {
+            assert_eq!(queue_loads(&sys, &sys.ip(room)), 0, "{room} was played");
+        }
+        let ended: Vec<_> = sys
+            .events
+            .stream_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                StreamEvent::PlaybackStopped {
+                    speaker_ip, reason, ..
+                } => Some((speaker_ip, reason)),
+                _ => None,
+            })
+            .collect();
+        let failed = Some(SpeakerRemovalReason::MoveFailed);
+        assert_eq!(
+            ended,
+            [(sys.ip("Office"), failed), (sys.ip("Kitchen"), failed)]
+        );
+    })
+    .await;
+}
+
 /// Proves: a cast paused when UPnP is switched off does not start playing by
 /// itself on port 1443, whether its speaker says it is paused there or, not
 /// answering, last reported so: it ends, and its client is told why.
