@@ -116,6 +116,18 @@ impl SoapError {
         matches!(self, SoapError::Http(e) if e.is_timeout() && !e.is_connect())
     }
 
+    /// Whether the speaker could not be reached: the request failed on the
+    /// way, over either route. A fault, a bad status or a reply that cannot
+    /// be read came from the speaker, so it was reached.
+    #[must_use]
+    pub fn unreachable(&self) -> bool {
+        match self {
+            SoapError::Http(_) => true,
+            SoapError::Lan { code, .. } => super::lan::protocol::is_unreachable_code(code),
+            _ => false,
+        }
+    }
+
     /// Whether the speaker never took the connection: nothing was sent to
     /// it, and nothing it did can be told from the error. A speaker that is
     /// switched off or unplugged answers this way; a slow one does not.

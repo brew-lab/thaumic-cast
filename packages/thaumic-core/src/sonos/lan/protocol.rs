@@ -74,6 +74,13 @@ pub fn is_transient_code(c: &str) -> bool {
     matches!(c, code::TIMEOUT | code::SOCKET_CLOSED)
 }
 
+/// Whether a [`SoapError::Lan`] code means the speaker could not be reached:
+/// the transient codes, and a socket that would not open.
+#[must_use]
+pub fn is_unreachable_code(c: &str) -> bool {
+    is_transient_code(c) || c == code::CONNECT_FAILED
+}
+
 /// The error for a transport failure with the given code.
 pub(crate) fn transport_error(c: &str, message: impl Into<String>) -> SoapError {
     SoapError::Lan {

@@ -278,7 +278,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::sonos::lan::hub::LanHub;
+    use crate::sonos::lan::hub::{LanHub, RECONNECT_BACKOFF};
     use crate::sonos::lan::protocol::tests::recorded;
     use crate::sonos::lan::protocol::{code, Command, Groups, Target};
     use crate::sonos::lan::socket::{LanEvent, LanSocket};
@@ -450,6 +450,15 @@ mod tests {
         let e = hub.call(OFFICE, HH, &status("g")).await.unwrap_err();
         assert_eq!(lan_code(&e), code::GROUP_MOVED);
         assert_eq!(again.received.lock().len(), 1);
+    }
+
+    /// Proves: a speaker back on the network is dialled within 5 s, so a
+    /// cast on it that starved is played again promptly.
+    #[test]
+    fn a_speaker_that_failed_to_open_is_dialled_again_within_5_s() {
+        assert!(RECONNECT_BACKOFF
+            .iter()
+            .all(|wait| *wait <= Duration::from_secs(5)));
     }
 
     #[tokio::test]

@@ -4,8 +4,9 @@
 //! A call goes to one speaker. If that speaker answers that it no longer
 //! leads the group (`GROUP_STATUS_MOVED`), the call is sent once more to the
 //! leader the answer names. A socket that will not open is retried no sooner
-//! than the backoff allows (1, 2, 5, 10, then every 30 s), so a speaker that
-//! has gone away costs one fast failure per call, not a connect each time.
+//! than the backoff allows (1, 2, then every 5 s), so a speaker that has gone
+//! away costs one fast failure per call, not a connect each time, and one back
+//! on the network is reached within about 5 s.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,12 +25,10 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The wait before each further attempt to open a socket that failed to open.
-const RECONNECT_BACKOFF: [Duration; 5] = [
+pub(super) const RECONNECT_BACKOFF: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(5),
-    Duration::from_secs(10),
-    Duration::from_secs(30),
 ];
 
 /// How often [`LanHub::wait_for_groups`] reads the groups again.
