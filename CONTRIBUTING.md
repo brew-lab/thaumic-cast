@@ -128,9 +128,10 @@ The Android app (`@thaumic-cast/android`, `apps/android`) is independent too: it
 ships on its own through Google Play, so it is not in the `fixed` group. Its
 version in `apps/android/package.json` is copied into `build.gradle.kts`
 (`versionName`, and a `versionCode` of major × 10000 + minor × 100 + patch) and
-the native library's `Cargo.toml` by `sync-versions` at release time. The signed
-app bundle to upload to Google Play is the `android-app-bundle` artifact of the
-Release workflow's run.
+the native library's `Cargo.toml` by `sync-versions` at release time. The Release
+workflow submits the signed app bundle to Google Play's production track when the
+version is new there, with the changesets' titles as the release notes. The first
+production release is made by hand, with the run's `android-app-bundle` artifact.
 
 When you change the wire format:
 

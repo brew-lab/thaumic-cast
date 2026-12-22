@@ -483,3 +483,71 @@ jobs:
             -H 'Content-Type: application/json' -d '{"publishType":"DEFAULT_PUBLISH"}'
           summary "v$VERSION submitted for review ($(jq -r '.state // "no state"' "$RESP"))"
           jq -r '.warningInfo.warnings[]? | "::warning::\(.reason): \(.description)"' "$RESP"
+
+  # Like the Chrome Web Store's job: after publish-release, so never on a -dry run, from main
+  # only, and red when Play falls behind. The app has its own version, so a release that does
+  # not change it finds its version code in production already and stops there.
+  publish-google-play:
+    name: Submit the Android app to Google Play
+    needs: [build-android, publish-release]
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    # Play allows one open edit for each account, so two runs would undo each other.
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+    steps:
+      # The store is optional until its variables are set, so without them this is a notice.
+      - name: Check the store is set up
+        id: config
+        env:
+          SERVICE_ACCOUNT: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+        run: |
+          if [ -n "$SERVICE_ACCOUNT" ] && [ -n "$WIF_PROVIDER" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            MSG="Not submitted: set PLAY_SERVICE_ACCOUNT and GCP_WIF_PROVIDER"
+            echo "::notice title=Google Play::$MSG"
+            echo "Google Play: $MSG" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+
+      - name: Setup Bun
+        if: steps.config.outputs.ready == 'true'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Get the app bundle this run built
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: android-app-bundle
+          path: ${{ runner.temp }}/play
+
+      # Keyless, as for the Chrome Web Store. The service account is a user in Play Console,
+      # allowed to release this app and nothing else.
+      - name: Sign in to Google
+        id: auth
+        if: steps.config.outputs.ready == 'true'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Upload and submit for review
+        if: steps.config.outputs.ready == 'true'
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: apps/android/scripts/play-publish.sh "$RUNNER_TEMP/play/app-release.aab"
