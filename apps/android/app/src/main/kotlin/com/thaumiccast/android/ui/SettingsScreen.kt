@@ -1,11 +1,14 @@
 package com.thaumiccast.android.ui
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import com.thaumiccast.android.R
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -25,6 +28,9 @@ private const val HEAD_START_MAX_MS = 2000
 /** The step between head starts; the desktop app's choices are all multiples of it. */
 private const val HEAD_START_STEP_MS = 250
 
+/** The privacy policy, on the website; Google Play asks for a link to it in the app. */
+private const val PRIVACY_URL = "https://www.thaumiccast.com/privacy/"
+
 /**
  * Settings › Saved sets: the [saved] sets, which [onRename] renames (false for an empty name)
  * and [onRemove] removes at once; the set [removed] last, if its Toast still shows, which
@@ -43,7 +49,7 @@ class SettingsSets(
  * The settings, in four Cards: Casting is the phone's own say in any cast, Speakers belongs to
  * what feeds the speakers, which is the core built into the app, Saved sets lists the sets saved
  * on the main screen ([SetList]), and the app's name with its version under it closes the page,
- * with Introduction, whose Show again goes through the first-run tour again.
+ * with Introduction, whose Show again goes through the first-run tour again, and Privacy policy.
  * A set removed shows the Toast at the page's end, "{{name}} removed." with Undo (M-toast),
  * until the next action on the list, its X, or leaving the page.
  *
@@ -72,6 +78,7 @@ fun SettingsScreen(
     onIntroduction: (() -> Unit)? = null,
 ) {
     val words = words()
+    val browser = LocalUriHandler.current
     // The Toast rises in as it opens its room, and stays shown while it leaves.
     val removed = rememberPresent(sets?.removed, TOAST)
     val toast: (@Composable () -> Unit)? = removed.value?.let { r ->
@@ -105,7 +112,19 @@ fun SettingsScreen(
                     DsButton(words.settingsIntroductionShow, it, kind = ButtonKind.QUIET, small = true)
                 }
             }
+            SettingRow(words.privacyPolicy, words.privacyPolicyDescription) {
+                DsButton(words.privacyPolicyRead, { browser.openOrLog(PRIVACY_URL) }, kind = ButtonKind.QUIET, small = true)
+            }
         }
+    }
+}
+
+/** Opens [url] in the browser; on a phone with none, where openUri throws, only logs it. */
+private fun UriHandler.openOrLog(url: String) {
+    try {
+        openUri(url)
+    } catch (e: IllegalArgumentException) {
+        Log.w("SettingsScreen", "nothing opens $url", e)
     }
 }
 

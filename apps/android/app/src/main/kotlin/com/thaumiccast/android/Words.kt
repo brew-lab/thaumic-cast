@@ -267,7 +267,7 @@ class Words(private val res: Resources) {
     val openAppInfo: String get() = res.getString(R.string.open_app_info)
     /** `cast_asks_lead`: "Android has questions first". */
     val castAsksLead: String get() = res.getString(R.string.cast_asks_lead)
-    /** `cast_asks_text`: "It files other apps' sound under the microphone, so it asks about that, and about sharing the screen on every cast. Only the sound is sent, and only to your speakers.". */
+    /** `cast_asks_text`: "While you cast, this app captures other apps' sound and sends it to your speakers, even in the background. Android asks about the microphone and, on every cast, about sharing the screen. Only the sound is sent.". */
     val castAsksText: String get() = res.getString(R.string.cast_asks_text)
     /** `cast_allow`: "Allow and cast". */
     val castAllow: String get() = res.getString(R.string.cast_allow)
@@ -295,7 +295,7 @@ class Words(private val res: Resources) {
     val onboardingSoundSubtitle: String get() = res.getString(R.string.onboarding_sound_subtitle)
     /** `onboarding_sound_prompt`: "Android is about to ask whether this app may record audio. Say yes: it files hearing other apps under the microphone, so that is the question it asks.". */
     val onboardingSoundPrompt: String get() = res.getString(R.string.onboarding_sound_prompt)
-    /** `onboarding_sound_body`: "Thaumic Cast hears what the phone plays, as the speakers will. It never turns the microphone on. Each cast, Android also asks about sharing the screen. Only the sound goes anywhere.". */
+    /** `onboarding_sound_body`: "While you cast, Thaumic Cast captures the sound of other apps and sends it to your Sonos speakers, even when this app is in the background. It never turns the microphone on.". */
     val onboardingSoundBody: String get() = res.getString(R.string.onboarding_sound_body)
     /** `onboarding_sound_note`: "Some apps ask not to be overheard, and Android obliges them. Their sound stays on the phone.". */
     val onboardingSoundNote: String get() = res.getString(R.string.onboarding_sound_note)
@@ -307,6 +307,12 @@ class Words(private val res: Resources) {
     val onboardingNearlySubtitle: String get() = res.getString(R.string.onboarding_nearly_subtitle)
     /** `onboarding_ready_performance`: "Best for music. The speakers play a little behind the phone, which a song will never find out about and a video will.". */
     val onboardingReadyPerformance: String get() = res.getString(R.string.onboarding_ready_performance)
+    /** `privacy_policy`: "Privacy policy". */
+    val privacyPolicy: String get() = res.getString(R.string.privacy_policy)
+    /** `privacy_policy_description`: "What this app does with your data, which is very little.". */
+    val privacyPolicyDescription: String get() = res.getString(R.string.privacy_policy_description)
+    /** `privacy_policy_read`: "Read". */
+    val privacyPolicyRead: String get() = res.getString(R.string.privacy_policy_read)
     /** `tile_offer`: "Next time, Quick Settings can start a cast without opening this app.". */
     val tileOffer: String get() = res.getString(R.string.tile_offer)
     /** `tile_offer_add`: "Add the tile". */
