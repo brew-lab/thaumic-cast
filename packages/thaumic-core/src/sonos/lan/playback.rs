@@ -65,6 +65,7 @@ use super::queue::{CloudQueue, CloudQueues, QueueItem, TrackInfo, API_VERSION, P
 use crate::error::SoapResult;
 use crate::sonos::gena::SonosEvent;
 use crate::sonos::routed::LanHold;
+use crate::sonos::soap::SoapError;
 use crate::sonos::traits::{NextItem, SonosPlayback};
 use crate::sonos::types::{PositionInfo, TransportState};
 use crate::sonos::utils::build_sonos_stream_uri;
@@ -118,6 +119,22 @@ pub struct Unleft {
 /// A resume this soon after a load is the speaker still starting it, and
 /// loading again would only restart it.
 const RELOAD_GUARD: Duration = Duration::from_secs(5);
+
+/// How long after a stream is set a Play still means it. The services send
+/// the Play right behind it, or decide against one: a later Play then resumes
+/// what the speaker has.
+const SET_COUNTS_FOR: Duration = Duration::from_secs(5);
+
+/// A stream set on a speaker, for the Play that follows to load: this route
+/// has no way to load one without playing it.
+pub struct SetStream {
+    uri: String,
+    codec: AudioCodec,
+    audio_format: AudioFormat,
+    metadata: Option<StreamMetadata>,
+    artwork_url: String,
+    at: Instant,
+}
 
 /// What `getPlaybackStatus` and `playbackStatus` events carry that a cast
 /// needs.
@@ -224,6 +241,14 @@ fn read_status(
             .unwrap_or_default(),
     };
     (state, track)
+}
+
+/// The refusal of a FLAC cast.
+fn flac_refused() -> SoapError {
+    transport_error(
+        code::FLAC_NEEDS_UPNP,
+        "FLAC never plays when cast over port 1443",
+    )
 }
 
 /// Whether a cast lists the next segment behind each one: when the services
@@ -482,12 +507,7 @@ impl LanClient {
             AudioCodec::Aac | AudioCodec::Mp3 => {
                 return self.cast_stream(ip, uri, codec, metadata).await;
             }
-            AudioCodec::Flac => {
-                return Err(transport_error(
-                    code::FLAC_NEEDS_UPNP,
-                    "FLAC never plays when cast over port 1443",
-                ));
-            }
+            AudioCodec::Flac => return Err(flac_refused()),
         }
         let media_url = build_sonos_stream_uri(uri, codec);
         let parsed = parse_stream_uri(&media_url)
@@ -609,7 +629,7 @@ impl LanClient {
             .await
         {
             log::warn!("[Lan] {ip}: leaveSession at stop: {e}");
-            if matches!(e, crate::sonos::soap::SoapError::UpnpDisabled) {
+            if matches!(e, SoapError::UpnpDisabled) {
                 let now = Instant::now();
                 self.unleft.lock().push(Unleft {
                     ip: ip.to_string(),
@@ -648,9 +668,7 @@ impl LanClient {
                     log::info!("[Lan] {}: session {} left at last", u.ip, u.session_id);
                     true
                 }
-                Err(crate::sonos::soap::SoapError::Lan { code: c, .. })
-                    if c == "ERROR_INVALID_OBJECT_ID" =>
-                {
+                Err(SoapError::Lan { code: c, .. }) if c == "ERROR_INVALID_OBJECT_ID" => {
                     log::info!("[Lan] {}: session {} is gone", u.ip, u.session_id);
                     true
                 }
@@ -914,6 +932,7 @@ impl SonosPlayback for LanClient {
         metadata: Option<&StreamMetadata>,
         artwork_url: &str,
     ) -> SoapResult<()> {
+        self.set.lock().remove(ip);
         self.cast(ip, uri, codec, audio_format, metadata, artwork_url)
             .await
     }
@@ -921,17 +940,25 @@ impl SonosPlayback for LanClient {
     async fn set_uri(
         &self,
         ip: &str,
-        _uri: &str,
-        _codec: AudioCodec,
-        _audio_format: &AudioFormat,
-        _metadata: Option<&StreamMetadata>,
-        _artwork_url: &str,
+        uri: &str,
+        codec: AudioCodec,
+        audio_format: &AudioFormat,
+        metadata: Option<&StreamMetadata>,
+        artwork_url: &str,
     ) -> SoapResult<()> {
-        // A load that does not play was never measured on this route.
-        Err(transport_error(
-            code::UNSUPPORTED,
-            format!("{ip}: a stream cannot be set without playing it over port 1443"),
-        ))
+        if codec == AudioCodec::Flac {
+            return Err(flac_refused());
+        }
+        let set = SetStream {
+            uri: uri.to_string(),
+            codec,
+            audio_format: *audio_format,
+            metadata: metadata.cloned(),
+            artwork_url: artwork_url.to_string(),
+            at: Instant::now(),
+        };
+        self.set.lock().insert(ip.to_string(), set);
+        Ok(())
     }
 
     async fn set_next_uri(&self, ip: &str, _item: &NextItem<'_>) -> SoapResult<()> {
@@ -953,10 +980,25 @@ impl SonosPlayback for LanClient {
     }
 
     async fn play(&self, ip: &str) -> SoapResult<()> {
-        self.resume(ip).await
+        let set = self.set.lock().remove(ip);
+        match set.filter(|set| set.at.elapsed() < SET_COUNTS_FOR) {
+            Some(set) => {
+                self.cast(
+                    ip,
+                    &set.uri,
+                    set.codec,
+                    &set.audio_format,
+                    set.metadata.as_ref(),
+                    &set.artwork_url,
+                )
+                .await
+            }
+            None => self.resume(ip).await,
+        }
     }
 
     async fn stop(&self, ip: &str) -> SoapResult<()> {
+        self.set.lock().remove(ip);
         self.end_cast(ip).await;
         Ok(())
     }
@@ -964,6 +1006,7 @@ impl SonosPlayback for LanClient {
     /// Its queue lists nothing from now on, and the cast no longer keeps the
     /// household on port 1443.
     fn forget(&self, ip: &str) {
+        self.set.lock().remove(ip);
         let Some(mut cast) = self.casts.lock().remove(ip) else {
             return;
         };

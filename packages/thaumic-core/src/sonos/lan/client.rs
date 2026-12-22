@@ -68,6 +68,8 @@ pub struct LanClient {
     /// Sessions ended while the speaker refused to leave them (Authentication
     /// on), left again later.
     pub(super) unleft: Mutex<Vec<super::playback::Unleft>>,
+    /// Streams set and not played yet, by coordinator IP.
+    pub(super) set: Mutex<HashMap<String, super::playback::SetStream>>,
 }
 
 impl LanClient {
@@ -97,6 +99,7 @@ impl LanClient {
             casts: Mutex::new(HashMap::new()),
             lost: Mutex::new(HashMap::new()),
             unleft: Mutex::new(Vec::new()),
+            set: Mutex::new(HashMap::new()),
         }
     }
 
