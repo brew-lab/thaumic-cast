@@ -19,9 +19,8 @@ export interface RoomCardData {
 
 /**
  * The rooms, one card each, casting rooms first and then by name. A room casts when its speaker, or
- * its group's coordinator, plays one of our streams; its Badge reads the room's own transport
- * state, or its group coordinator's when the room has none of its own (a member follows its
- * coordinator).
+ * its group's coordinator, plays one of our streams; its Badge reads the coordinator's transport
+ * state, as a member's own goes stale once it joins a group.
  * @param groups - The household's Sonos groups
  * @param casting - The IPs of the speakers playing one of our streams
  * @param transportStates - Each speaker's transport state, by IP
@@ -37,7 +36,7 @@ export function roomCards(
     .map((room) => {
       // A cast plays on the group's coordinator, so a member room casts when its coordinator does.
       const isCasting = casting.has(room.ip) || casting.has(room.coordinatorIp);
-      const state = transportStates[room.ip] ?? transportStates[room.coordinatorIp];
+      const state = transportStates[room.coordinatorIp];
       return {
         room,
         model: models.get(room.id) || undefined,
