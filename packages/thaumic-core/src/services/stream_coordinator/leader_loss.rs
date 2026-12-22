@@ -276,25 +276,28 @@ mod tests {
     use crate::state::{SonosState, StreamingConfig};
     use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 
-    /// A real connection refused error: a connect to a loopback port that
-    /// was just freed. Made on its own thread and runtime, so it works under
-    /// a paused clock too.
+    /// A real connection refused error: a connect to a loopback port that is
+    /// bound but does not listen. It stays bound until the connect has failed,
+    /// so no other test can be given the port and answer on it. Made on its own
+    /// thread and runtime, so it works under a paused clock too.
     fn connect_error() -> SoapError {
         std::thread::spawn(|| {
-            let port = std::net::TcpListener::bind("127.0.0.1:0")
-                .and_then(|listener| listener.local_addr())
-                .expect("a free port")
-                .port();
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("runtime")
-                .block_on(
+                .block_on(async {
+                    let reserved = tokio::net::TcpSocket::new_v4().expect("a socket");
+                    reserved
+                        .bind(([127, 0, 0, 1], 0).into())
+                        .expect("a free port");
+                    let port = reserved.local_addr().expect("its address").port();
                     reqwest::Client::new()
                         .get(format!("http://127.0.0.1:{port}/"))
-                        .send(),
-                )
-                .expect_err("nothing listens there")
+                        .send()
+                        .await
+                        .expect_err("nothing listens there")
+                })
         })
         .join()
         .map(SoapError::Http)
