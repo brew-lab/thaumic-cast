@@ -90,7 +90,6 @@ use super::StreamCoordinator;
 use crate::error::SoapResult;
 use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::GroupRole;
-use crate::sonos::soap::SoapError;
 use crate::sonos::types::TransportState;
 use crate::stream::parse_stream_uri;
 
@@ -195,13 +194,14 @@ enum Witnesses {
     Answered(Vec<String>),
 }
 
-/// `call`'s result, or `None` if the speaker could not be reached: the
-/// request failed on the way (no connection, a timeout) or took longer than
-/// [`CUT_PROBE_TIMEOUT`]. A fault, a bad status or a reply that cannot be
-/// read came from the speaker, so it is reachable, and is returned.
+/// `call`'s result, or `None` if the speaker could not be reached (see
+/// [`SoapError::unreachable`]) or took longer than [`CUT_PROBE_TIMEOUT`].
+///
+/// [`SoapError::unreachable`]: crate::sonos::soap::SoapError::unreachable
 pub(super) async fn ask<T>(call: impl Future<Output = SoapResult<T>>) -> Option<SoapResult<T>> {
     match tokio::time::timeout(CUT_PROBE_TIMEOUT, call).await {
-        Err(_) | Ok(Err(SoapError::Http(_))) => None,
+        Err(_) => None,
+        Ok(Err(e)) if e.unreachable() => None,
         Ok(result) => Some(result),
     }
 }
@@ -685,5 +685,27 @@ impl StreamCoordinator {
                     .await
             }
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sonos::lan::protocol::{code, transport_error};
+    use crate::sonos::soap::SoapError;
+
+    /// Proves: over port 1443 a missing reply and a socket that closed or
+    /// would not open mean the speaker cannot be reached, as a failed request
+    /// does over UPnP; what the speaker itself said is an answer.
+    #[tokio::test]
+    async fn only_an_error_that_is_no_answer_counts_as_unreachable() {
+        let unreachable = |e| async { ask(async { Err::<(), _>(e) }).await.is_none() };
+        for c in [code::TIMEOUT, code::SOCKET_CLOSED, code::CONNECT_FAILED] {
+            assert!(unreachable(transport_error(c, "")).await, "{c}");
+        }
+        for c in [code::BAD_REPLY, code::GROUP_MOVED, "ERROR_COMMAND_FAILED"] {
+            assert!(!unreachable(transport_error(c, "")).await, "{c}");
+        }
+        assert!(!unreachable(SoapError::UpnpDisabled).await);
     }
 }

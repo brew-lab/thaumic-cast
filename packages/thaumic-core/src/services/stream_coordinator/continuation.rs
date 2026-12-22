@@ -1597,6 +1597,7 @@ mod tests {
     use crate::error::SoapResult;
     use crate::events::{EventEmitter, NetworkEvent, SonosEvent, StreamEvent, TopologyEvent};
     use crate::sonos::gena::GenaSubscriptionManager;
+    use crate::sonos::lan::protocol::{code, transport_error};
     use crate::sonos::soap::SoapError;
     use crate::sonos::subscription_arbiter::SubscriptionArbiter;
     use crate::sonos::traits::SonosPlayback;
@@ -1629,6 +1630,9 @@ mod tests {
         /// While set, `GetTransportInfo`, `GetPositionInfo` and `Play` are
         /// never answered, as for a companion cut off from its network.
         cut: std::sync::atomic::AtomicBool,
+        /// The error a cut-off speaker's calls fail with at once, as over
+        /// port 1443, instead of never being answered.
+        cut_code: parking_lot::Mutex<Option<&'static str>>,
         /// Speakers that never answer, cut off or not, as if unplugged.
         lost: parking_lot::Mutex<Vec<String>>,
         /// While set, `GetTransportInfo` is answered with a fault.
@@ -1665,11 +1669,16 @@ mod tests {
             self.cut.store(cut, Ordering::SeqCst);
         }
 
-        /// Never answers while cut off, or for a lost speaker.
-        async fn reachable(&self, ip: &str) {
+        /// Never answers while cut off, or for a lost speaker, unless
+        /// `cut_code` says how it fails.
+        async fn reachable(&self, ip: &str) -> SoapResult<()> {
             if self.cut.load(Ordering::SeqCst) || self.lost.lock().iter().any(|lost| lost == ip) {
+                if let Some(code) = *self.cut_code.lock() {
+                    return Err(transport_error(code, "cut off"));
+                }
                 std::future::pending::<()>().await;
             }
+            Ok(())
         }
 
         /// Answers from now on as a speaker stopped on `track_uri`.
@@ -1703,7 +1712,7 @@ mod tests {
             _: Option<&StreamMetadata>,
             _: &str,
         ) -> SoapResult<()> {
-            self.reachable(ip).await;
+            self.reachable(ip).await?;
             self.set.lock().push((ip.to_string(), uri.to_string()));
             let delay = *self.set_delay.lock();
             tokio::time::sleep(delay).await;
@@ -1741,7 +1750,7 @@ mod tests {
             Ok(())
         }
         async fn play(&self, ip: &str) -> SoapResult<()> {
-            self.reachable(ip).await;
+            self.reachable(ip).await?;
             let refused = {
                 let mut left = self.play_refusals.lock();
                 let refused = *left > 0;
@@ -1765,7 +1774,7 @@ mod tests {
             Ok(())
         }
         async fn get_position_info(&self, ip: &str) -> SoapResult<PositionInfo> {
-            self.reachable(ip).await;
+            self.reachable(ip).await?;
             Ok(PositionInfo {
                 track_uri: self.track_uri.lock().clone(),
                 rel_time_ms: 0,
@@ -1773,7 +1782,7 @@ mod tests {
         }
         async fn get_transport_info(&self, ip: &str) -> SoapResult<TransportState> {
             self.polled_at.lock().push(Instant::now());
-            self.reachable(ip).await;
+            self.reachable(ip).await?;
             if self.faults.load(Ordering::SeqCst) {
                 return Err(SoapError::Fault {
                     code: Some(501),
@@ -1783,8 +1792,7 @@ mod tests {
             Ok(self.transport.lock().unwrap_or(TransportState::Playing))
         }
         async fn probe(&self, ip: &str) -> SoapResult<()> {
-            self.reachable(ip).await;
-            Ok(())
+            self.reachable(ip).await
         }
         async fn join_group(&self, _: &str, _: &str) -> SoapResult<()> {
             Ok(())
@@ -2781,7 +2789,21 @@ mod tests {
         /// says PLAYING. Clients never hear it stopped.
         #[tokio::test(start_paused = true)]
         async fn a_leader_that_starved_while_cut_off_is_played_again() {
+            starved_while_cut_off_is_played_again(None).await;
+        }
+
+        /// The same over port 1443, whose calls fail at once while the
+        /// speaker cannot be reached.
+        #[tokio::test(start_paused = true)]
+        async fn a_leader_that_starved_while_cut_off_from_port_1443_is_played_again() {
+            for code in [code::CONNECT_FAILED, code::SOCKET_CLOSED, code::TIMEOUT] {
+                starved_while_cut_off_is_played_again(Some(code)).await;
+            }
+        }
+
+        async fn starved_while_cut_off_is_played_again(cut_code: Option<&'static str>) {
             let rig = cut_rig(true);
+            *rig.sonos.cut_code.lock() = cut_code;
             close_mid(&rig, true).await;
             sleep_ms(2_500).await;
             assert!(rig.state.is_transport_held(COORDINATOR));
