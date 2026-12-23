@@ -215,9 +215,8 @@ AAC, MP3 and FLAC connections are not paced. `body_pipeline` chains the whole pr
 live receiver, as frames arrive, with no silence injection (zeros would corrupt the bitstream), no
 first-connection wait, no head start, no segments and no drift correction. AAC and MP3 are given to
 the speaker under `x-rincon-mp3radio://` and can carry ICY metadata (`stream/icy.rs`); FLAC is plain
-HTTP with a `.flac` extension. Teardown order differs too: PCM closes the HTTP stream before the
-SOAP stop, the compressed codecs stop first. The speaker monitor still watches these connections,
-but their delivered bytes do not convert exactly to playback time, so they get no reserve estimate
+HTTP with a `.flac` extension. The speaker monitor still watches these connections, but their
+delivered bytes do not convert exactly to playback time, so they get no reserve estimate
 (`ConnectionTap::measurable()` and `steerable()` in `stream/tap.rs` name that distinction).
 
 ## The speaker monitor

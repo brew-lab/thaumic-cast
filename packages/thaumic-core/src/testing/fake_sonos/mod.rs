@@ -633,6 +633,7 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::AVTransport, "Stop") => {
+                system.wait_while_dry(self).await;
                 self.abort_fetch();
                 self.state.lock().transport = TransportState::Stopped;
                 vec![]

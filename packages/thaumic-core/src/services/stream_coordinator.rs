@@ -34,7 +34,7 @@ use crate::sonos::SonosPlayback;
 use crate::state::{SonosState, StreamingConfig};
 use crate::stream::{
     apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
-    AudioCodec, AudioFormat, CleanupOrder, StreamMetadata, StreamRegistry, StreamState,
+    AudioCodec, AudioFormat, StreamMetadata, StreamRegistry, StreamState,
 };
 use crate::utils::now_millis;
 
@@ -987,7 +987,7 @@ impl StreamCoordinator {
     /// Broadcasts a `StreamEvent::Ended` event.
     ///
     /// Note: This is the sync version used by `StreamGuard::drop()`. For graceful
-    /// cleanup that stops speakers first, use `remove_stream_async()`.
+    /// cleanup that also stops the speakers, use `remove_stream_async()`.
     pub fn remove_stream(&self, stream_id: &str) -> Vec<String> {
         self.legacy_extras.lock().remove(stream_id);
         // Find and remove ALL playback sessions for this stream (multi-group support)
@@ -1010,11 +1010,9 @@ impl StreamCoordinator {
 
     /// Removes a stream with graceful speaker cleanup.
     ///
-    /// This is the preferred method for stream removal. The codec determines
-    /// cleanup ordering via [`CleanupOrder`] — see [`AudioCodec::cleanup_order`]
-    /// for the rationale behind each variant. Runs under the regroup lock
-    /// (see [`SyncGroupManager::stop_streams`]), so a cast start still
-    /// joining rooms finishes first and its rooms are stopped too.
+    /// This is the preferred method for stream removal. Runs under the
+    /// regroup lock (see [`SyncGroupManager::stop_streams`]), so a cast start
+    /// still joining rooms finishes first and its rooms are stopped too.
     ///
     /// Speaker stop/switch failures are logged but don't prevent cleanup.
     pub async fn remove_stream_async(&self, stream_id: &str) {
@@ -1149,17 +1147,7 @@ impl StreamCoordinator {
     /// regroup lock; with `budget`, the speaker calls are cut off that long
     /// after the lock is held.
     async fn remove_streams(&self, stream_ids: &[String], budget: Option<std::time::Duration>) {
-        let streams: Vec<(String, CleanupOrder)> = stream_ids
-            .iter()
-            .map(|id| {
-                let order = self
-                    .get_stream(id)
-                    .map(|s| s.codec.cleanup_order())
-                    .unwrap_or(CleanupOrder::HttpFirst);
-                (id.clone(), order)
-            })
-            .collect();
-        self.sync_group.stop_streams(&streams, budget).await;
+        self.sync_group.stop_streams(stream_ids, budget).await;
         for stream_id in stream_ids {
             self.legacy_extras.lock().remove(stream_id);
             self.emit_event(StreamEvent::Ended {

@@ -97,9 +97,7 @@ pub(super) async fn answer(
             return None;
         }
         (PLAYBACK, "pause") => {
-            while system.lan.dry.load(Ordering::SeqCst) && speaker.is_fetching() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            system.wait_while_dry(speaker).await;
             if speaker.state.lock().lan.item_id.is_none() {
                 Err(
                     json!({ "_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_NO_CONTENT" }),
@@ -279,10 +277,17 @@ impl FakeSonosSystem {
     }
 
     /// The casts' audio has stopped coming: from now on a speaker answers no
-    /// `pause` while its stream's connection is open, as hardware waiting for
-    /// more does.
+    /// `pause` (port 1443) or `Stop` (UPnP) while its stream's connection is
+    /// open, as hardware waiting for more does for about 10 s.
     pub fn run_dry(&self) {
         self.lan.dry.store(true, Ordering::SeqCst);
+    }
+
+    /// Holds a command back as [`Self::run_dry`] says.
+    pub(super) async fn wait_while_dry(&self, speaker: &FakeSpeaker) {
+        while self.lan.dry.load(Ordering::SeqCst) && speaker.is_fetching() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// Has no subscriber told from now on that a coordinator left, nor where
