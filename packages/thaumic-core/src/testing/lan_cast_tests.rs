@@ -1203,6 +1203,66 @@ async fn an_aac_cast_taken_over_while_its_socket_was_down_is_found_and_not_distu
     .await;
 }
 
+/// Casts AAC to the Kitchen over port 1443, pauses it, and drops its socket
+/// after `meanwhile`. The speaker names no item then.
+async fn aac_paused_as_its_socket_drops(
+    meanwhile: impl FnOnce(&TestSystem),
+) -> (TestSystem, String) {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen"])
+        .codec(AudioCodec::Aac)
+        .route(Route::Lan)
+        .build()
+        .await;
+    let kitchen = sys.ip("Kitchen");
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    until_recorded(&sys, &kitchen, TransportState::Playing).await;
+    sys.fake.pause_in_app("Kitchen");
+    until_recorded(&sys, &kitchen, TransportState::Paused).await;
+    meanwhile(&sys);
+    sys.fake.drop_lan_sockets("Kitchen");
+    (sys, stream)
+}
+
+/// Proves: on port 1443 a paused AAC cast whose socket drops is known by its
+/// session once that is back: it is not taken for one taken over, and plays on
+/// when told to.
+#[tokio::test]
+async fn a_paused_aac_cast_outlives_its_socket() {
+    within("aac paused, socket dropped", async {
+        let (sys, stream) = aac_paused_as_its_socket_drops(|_| {}).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(sys.session(&stream, "Kitchen").is_some());
+        let results = sys.start(&stream, &["Kitchen"], false).await;
+        assert!(results[0].success, "{results:?}");
+        let kitchen = sys.fake.speaker_named("Kitchen");
+        until(|| kitchen.is_fetching()).await;
+        assert!(sys.session(&stream, "Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Proves: one that another app took meanwhile, and left idle, is found taken
+/// over, and no session of ours is opened over that app's.
+#[tokio::test]
+async fn a_paused_aac_cast_taken_over_by_an_idle_app_leaves_that_app_its_session() {
+    within("aac paused, idle takeover", async {
+        let (sys, _) = aac_paused_as_its_socket_drops(|sys| {
+            sys.fake.take_over_unseen("Kitchen");
+            sys.fake.go_idle("Kitchen");
+        })
+        .await;
+        let kitchen = sys.ip("Kitchen");
+        until_taken_over(&sys, &kitchen).await;
+        assert_eq!(
+            sys.fake.lan_session("Kitchen").as_deref(),
+            Some("another app's")
+        );
+    })
+    .await;
+}
+
 /// Proves: on port 1443 a cast whose eviction was never heard is found taken
 /// over once a load into its session is refused because that is gone, and
 /// the app that took the room plays on.
