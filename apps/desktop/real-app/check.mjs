@@ -1186,6 +1186,81 @@ try {
       after: await kept(),
     });
   });
+  // ── Cast: apps of the fake computer, each to its own rooms ────────────────
+  await section('Cast', async () => {
+    await stopEverything();
+    await lib.ipc('set_app_cast_mute', { muted: false });
+    const a = await openApp('default');
+    const button = (name) => a.page.getByRole('button', { name, exact: true });
+    const mute = a.page.getByRole('switch', { name: lib.t('cast.mute') });
+    const casts = async () => (await lib.ipc('get_app_casts')).casts;
+    const stops = (title) => button(lib.t('stop_cast_named', { title }));
+    const start = async (app, rooms) => {
+      await a.page.locator('#cast-app').selectOption({ label: app });
+      const boxes = a.page.locator('main input[type="checkbox"]:not([role="switch"])');
+      for (const box of await boxes.all()) {
+        const name = await box.evaluate((el) =>
+          el.closest('label')?.innerText.split('\n')[0].trim(),
+        );
+        if ((await box.isChecked()) !== rooms.includes(name)) await box.click({ force: true });
+      }
+      await button(lib.t('cast_to_n_rooms', { count: rooms.length })).click();
+      return until(async () =>
+        (await casts()).some((c) => c.name === app && c.phase === 'casting' && c.heard),
+      );
+    };
+
+    await a.goto('/cast');
+    await until(async () => (await a.page.locator('#cast-app option').count()) > 1);
+    await checkShell(a, 'Cast', 'default');
+    await checkAxe(a, 'Cast');
+    check('an app casts to the room chosen', Boolean(await start('Spotify', ['Kitchen'])));
+    await button(lib.t('cast.another')).click();
+    check('a second app casts beside it', Boolean(await start('VLC', ['Office'])));
+    check(
+      'each has its own tile',
+      Boolean(
+        await until(
+          async () => (await stops('Spotify').count()) === 1 && (await stops('VLC').count()) === 1,
+        ),
+      ),
+    );
+    check('two rooms play', (await sessions()).length === 2, await sessions());
+    await a.shot(`14-cast-two-${tag}`);
+    await checkAxe(a, 'Cast with two casts');
+
+    await mute.click({ force: true });
+    const muted = await until(async () => (await lib.ipc('get_app_casts')).mute.on);
+    check('the switch mutes the computer', Boolean(muted) && (await mute.isChecked()));
+    await lib.control('/desk?do=unmute');
+    check(
+      'its own mute key turns the switch off',
+      Boolean(await until(async () => !(await mute.isChecked()))),
+    );
+
+    await a.page.reload();
+    check(
+      'a reload shows both again',
+      Boolean(await until(async () => (await stops('VLC').count()) === 1)) &&
+        (await stops('Spotify').count()) === 1,
+    );
+    await stops('Spotify').click();
+    await until(async () => (await casts()).length === 1);
+    check('Stop ends that cast only', (await casts())[0]?.name === 'VLC', await casts());
+    await lib.control('/desk?app=VLC:1&do=exit');
+    check(
+      'an app that closes ends its cast, and the page says so',
+      Boolean(
+        await until(
+          async () =>
+            (await casts()).length === 0 &&
+            (await a.page.evaluate(() => document.body.innerText)).includes('VLC'),
+        ),
+      ) && (await sessions()).length === 0,
+    );
+    await a.shot(`15-cast-app-closed-${tag}`);
+    await lib.control('/desk?app=VLC:1&do=run');
+  });
   // ── Not found ─────────────────────────────────────────────────────────────
   await section('Not found', async () => {
     for (const size of ['default', 'narrow']) {
