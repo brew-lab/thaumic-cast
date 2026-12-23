@@ -17,6 +17,8 @@
 //!   fetch gets a `playbackError` and leaves the group PAUSED on that item.
 //! * `loadStreamUrl` plays a stream URL, fetched as `loadCloudQueue`'s item
 //!   is, under an item id the speaker makes up.
+//!   While it is paused, which reads as IDLE, it names no item at all, not
+//!   even on a room the paused group is handed to (Play:1, 2026-12-23).
 //! * `playback:1 getPlaybackStatus` reports the state, the item and the item
 //!   before it; the position is a fixed 5 s while playing, as RelTime is.
 //!   `pause` pauses; with nothing loaded it is refused
@@ -501,11 +503,15 @@ fn status(speaker: &FakeSpeaker) -> Value {
         TransportState::Transitioning => "PLAYBACK_STATE_BUFFERING",
         TransportState::Stopped => "PLAYBACK_STATE_IDLE",
     };
+    let item = state.lan.item_id.clone().filter(|id| {
+        let radio = id.starts_with("stream-");
+        !(radio && state.transport == TransportState::Stopped)
+    });
     json!({
         "_objectType": "playbackStatus",
         "playbackState": playback_state,
         "positionMillis": state.lan.position_ms,
-        "itemId": state.lan.item_id.clone().unwrap_or_default(),
+        "itemId": item.unwrap_or_default(),
         "previousItemId": state.lan.previous_item_id.clone().unwrap_or_default(),
     })
 }
@@ -669,6 +675,11 @@ impl FakeSonosSystem {
     pub fn lan_session(&self, name: &str) -> Option<String> {
         let group = group_id(self.speaker_named(name));
         self.lan.sessions.lock().get(&group).map(|s| s.id.clone())
+    }
+
+    /// Whatever the speaker in room `name` plays comes to its end, untold.
+    pub fn go_idle(&self, name: &str) {
+        self.speaker_named(name).state.lock().transport = TransportState::Stopped;
     }
 
     /// Drops every socket to the speaker in room `name` from its side.
