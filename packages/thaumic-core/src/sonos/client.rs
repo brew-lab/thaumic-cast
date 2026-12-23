@@ -182,8 +182,14 @@ impl SonosPlayback for SonosClientImpl {
         grouping::leave_group(&self.client, ip, self.speaker_port).await
     }
 
-    async fn hand_over_group(&self, ip: &str, new_coordinator_uuid: &str) -> SoapResult<()> {
-        grouping::hand_over_group(&self.client, ip, self.speaker_port, new_coordinator_uuid).await
+    async fn hand_over_group(
+        &self,
+        ip: &str,
+        new_coordinator_uuid: &str,
+    ) -> SoapResult<Option<String>> {
+        grouping::hand_over_group(&self.client, ip, self.speaker_port, new_coordinator_uuid)
+            .await?;
+        Ok(None)
     }
 
     async fn rejoin_group(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {

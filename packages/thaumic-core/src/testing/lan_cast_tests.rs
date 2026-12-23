@@ -5,6 +5,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
 use crate::protocol_constants::{SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING};
 use crate::services::GroupRole;
@@ -1526,4 +1528,267 @@ async fn on_port_1443_another_app_s_music_is_read_at_each_refresh() {
         until_read(&sys, &kitchen, TransportState::Stopped).await;
     })
     .await;
+}
+
+/// Pushes audio into `stream` in real time, as the extension does, for as long
+/// as it lasts. Only with audio does core note which rooms have played it.
+fn feed(sys: &TestSystem, stream: &str) {
+    let stream = sys.coordinator().get_stream(stream).expect("the stream");
+    let frame = Bytes::from(vec![0x11; stream.audio_format.frame_bytes(20)]);
+    let stream = Arc::downgrade(&stream);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        while let Some(stream) = stream.upgrade() {
+            stream.push_frame(frame.clone());
+            drop(stream);
+            tick.tick().await;
+        }
+    });
+}
+
+/// Casts `codec` to `rooms` over `route`, the first leading, pauses it in the
+/// Sonos app and takes its leader out from the client.
+async fn remove_paused_leader(
+    route: Route,
+    codec: AudioCodec,
+    rooms: &[&str],
+    before: impl FnOnce(&TestSystem),
+) -> (TestSystem, String) {
+    let sys = TestSystem::builder()
+        .speakers(rooms.iter().copied())
+        .codec(codec)
+        .route(route)
+        .build()
+        .await;
+    let stream = sys.new_stream();
+    feed(&sys, &stream);
+    let results = sys.start_rooms(&stream, rooms, None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    sys.fake.pause_in_app(rooms[0]);
+    before(&sys);
+    let leader = sys.ip(rooms[0]);
+    let stopped = sys
+        .coordinator()
+        .stop_playback_speaker(&stream, &leader, None)
+        .await;
+    assert!(stopped.contains(&leader), "{stopped:?}");
+    // Long enough for a room the household promoted to be told to play.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    (sys, stream)
+}
+
+/// Checks that none of `rooms` fetches the stream or was given it. What a
+/// room following another reports says nothing: it stays PLAYING in a paused
+/// group, on hardware too (2026-12-23).
+fn assert_quiet(sys: &TestSystem, rooms: &[&str]) {
+    for name in rooms {
+        let room = sys.fake.speaker_named(name);
+        assert!(!room.is_fetching(), "{name}; {:?}", sys.sessions());
+        assert_eq!(queue_loads(sys, &sys.ip(name)), 0, "{name} was loaded");
+    }
+}
+
+both_routes! {
+/// Proves: on either route and with any codec, taking the leader of a paused
+/// cast out from the client leaves the cast paused in the other rooms, led by
+/// one of them.
+async fn a_paused_cast_stays_paused_as_its_leader_is_removed(route) {
+    for codec in [AudioCodec::Pcm, AudioCodec::Aac] {
+        for rooms in [&["Kitchen", "Office"][..], &["Kitchen", "Office", "Den"]] {
+            within("paused, leader removed", async {
+                let (sys, stream) = remove_paused_leader(route, codec, rooms, |_| {}).await;
+                assert_quiet(&sys, &rooms[1..]);
+                assert!(sys.session(&stream, "Kitchen").is_none());
+                let leads = |name: &&&str| {
+                    sys.session(&stream, name).expect("still in the cast").role
+                        == GroupRole::Coordinator
+                };
+                let leaders: Vec<_> = rooms[1..].iter().filter(leads).collect();
+                assert_eq!(leaders.len(), 1, "{:?}", sys.sessions());
+                assert_eq!(
+                    sys.fake.speaker_named(leaders[0]).transport_state(),
+                    TransportState::Paused
+                );
+                for name in &rooms[1..] {
+                    assert_eq!(sys.fake.coordinator_name_of(name), *leaders[0]);
+                }
+            })
+            .await;
+        }
+    }
+}
+}
+
+/// Proves: where the leader refuses to hand its paused group over, the cast
+/// ends in every room, and none of them plays it.
+#[tokio::test]
+async fn a_paused_cast_that_cannot_be_handed_over_ends_quietly() {
+    within("paused, hand-over refused", async {
+        let rooms = ["Kitchen", "Office"];
+        let (sys, stream) = remove_paused_leader(Route::Upnp, AudioCodec::Pcm, &rooms, |sys| {
+            let kitchen = sys.ip("Kitchen");
+            sys.fake
+                .fail(&kitchen, "DelegateGroupCoordinationTo", Failure::Fault(402));
+        })
+        .await;
+        assert_quiet(&sys, &rooms);
+        assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
+        assert!(sys.coordinator().get_stream(&stream).is_none());
+    })
+    .await;
+}
+
+/// Proves: so does a paused cast whose leader is lost, which can hand nothing
+/// over.
+#[tokio::test]
+async fn a_paused_cast_whose_leader_is_lost_ends_quietly() {
+    within("paused, leader lost", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen", "Office"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.pause_in_app("Kitchen");
+        until_recorded(&sys, &kitchen, TransportState::Paused).await;
+        sys.fake.unplug("Kitchen");
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &kitchen, Some(SpeakerRemovalReason::SpeakerLost))
+            .await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_quiet(&sys, &["Office"]);
+        assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
+    })
+    .await;
+}
+
+both_routes! {
+/// Proves: a room handed a paused cast it has led before stays paused too: the
+/// request it makes as it takes over is not read as it being played again.
+async fn a_paused_cast_stays_paused_in_a_room_that_led_it_before(route) {
+    within("paused, led before", async {
+        let sys = pcm_system(route, &["Kitchen", "Office"]).await;
+        let (kitchen, office) = (sys.ip("Kitchen"), sys.ip("Office"));
+        let stream = sys.new_stream();
+        feed(&sys, &stream);
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        until(|| sys.fake.speaker_named("Kitchen").is_fetching()).await;
+
+        sys.coordinator().stop_playback_speaker(&stream, &kitchen, None).await;
+        until(|| sys.fake.speaker_named("Office").is_fetching()).await;
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Office");
+        until(|| sys.fake.speaker_named("Office").is_fetching()).await;
+
+        sys.fake.pause_in_app("Office");
+        let loads = queue_loads(&sys, &kitchen);
+        let from = sys.fake.next_seq();
+        sys.coordinator().stop_playback_speaker(&stream, &office, None).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let room = sys.fake.speaker_named("Kitchen");
+        assert_eq!(room.transport_state(), TransportState::Paused, "{:?}", sys.sessions());
+        assert!(!room.is_fetching());
+        assert_eq!(queue_loads(&sys, &kitchen), loads);
+        assert!(!sys.fake.calls_since(from).iter().any(|c| c.is(&kitchen, "Play")));
+        let session = sys.session(&stream, "Kitchen").expect("still in the cast");
+        assert_eq!(session.role, GroupRole::Coordinator);
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a paused cast its leader handed over plays in the room that took it
+/// once that room asks for the stream again, as it does when Play is pressed.
+async fn a_paused_cast_handed_over_can_be_resumed(route) {
+    within("paused, leader removed, resumed", async {
+        let rooms = ["Kitchen", "Office"];
+        let (sys, _) = remove_paused_leader(route, AudioCodec::Pcm, &rooms, |_| {}).await;
+        assert_quiet(&sys, &["Office"]);
+        assert!(sys.coordinator().on_http_resume(&sys.ip("Office")).await);
+        until(|| sys.fake.speaker_named("Office").is_fetching()).await;
+        assert_eq!(
+            sys.fake.speaker_named("Office").transport_state(),
+            TransportState::Playing
+        );
+    })
+    .await;
+}
+}
+
+/// Proves: on port 1443 a paused cast is followed to the room that took it
+/// though the news of the move is lost, and stays paused there.
+#[tokio::test]
+async fn a_paused_cast_stays_paused_though_the_move_is_not_told() {
+    within("paused, move untold", async {
+        let rooms = ["Kitchen", "Office", "Den"];
+        let (sys, stream) = remove_paused_leader(Route::Lan, AudioCodec::Pcm, &rooms, |sys| {
+            sys.fake.lose_group_moves();
+        })
+        .await;
+        assert_quiet(&sys, &rooms[1..]);
+        let sessions = sys.sessions();
+        assert_eq!(sessions.len(), 2, "{sessions:?}");
+        assert!(sessions.iter().all(|s| s.stream_id == stream));
+    })
+    .await;
+}
+
+both_routes! {
+/// Proves: a paused cast whose leader another cast takes ends without playing
+/// in the room left over, which is not told that it was taken.
+async fn a_paused_cast_whose_leader_is_taken_ends_quietly(route) {
+    within("paused, leader taken", async {
+        let sys = pcm_system(route, &["Kitchen", "Office"]).await;
+        let office = sys.ip("Office");
+        let first = sys.new_stream();
+        feed(&sys, &first);
+        let results = sys.start_rooms(&first, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.pause_in_app("Kitchen");
+
+        let second = sys.new_stream();
+        let results = sys.start_rooms(&second, &["Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+
+        assert_quiet(&sys, &["Office"]);
+        assert!(sys.session(&second, "Kitchen").is_some());
+        assert_eq!(sys.sessions().len(), 1, "{:?}", sys.sessions());
+        let told: Vec<_> = sys
+            .events
+            .stream_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                StreamEvent::PlaybackStopped { speaker_ip, reason, .. } if speaker_ip == office => {
+                    Some(reason)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [Some(SpeakerRemovalReason::PlaybackStopped)]);
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a leader found not to answer as it is removed from a paused cast
+/// leaves the cast like the other rooms, and none of them plays.
+async fn a_paused_cast_ends_quietly_as_its_removed_leader_does_not_answer(route) {
+    within("paused, leader unplugged", async {
+        let rooms = ["Kitchen", "Office"];
+        let (sys, _) = remove_paused_leader(route, AudioCodec::Pcm, &rooms, |sys| {
+            let kitchen = sys.ip("Kitchen");
+            let states = &sys.services.sonos_state.transport_states;
+            states.insert(kitchen, TransportState::Paused);
+            sys.fake.unplug("Kitchen");
+        })
+        .await;
+        assert_quiet(&sys, &["Office"]);
+        assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
+    })
+    .await;
+}
 }

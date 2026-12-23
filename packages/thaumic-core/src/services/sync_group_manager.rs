@@ -94,6 +94,9 @@ pub(crate) struct SyncGroupManager {
     settle_lock: AsyncMutex<()>,
     /// Rooms whose transport is held while they are promoted to lead a cast.
     promotions: Arc<PromotionHolds>,
+    /// The rooms one of which is being handed a paused cast (see
+    /// [`Self::hand_over_paused`]).
+    paused_hand_overs: parking_lot::Mutex<HashSet<String>>,
     /// Each speaker told to play a stream as a cast's leader, for the watch
     /// that ends a cast its leader never fetches (see [`LeaderTold`]).
     leaders_told: mpsc::UnboundedSender<LeaderTold>,
@@ -281,6 +284,7 @@ impl SyncGroupManager {
             moves: parking_lot::Mutex::new(HashMap::new()),
             moved_at: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
+            paused_hand_overs: parking_lot::Mutex::new(HashSet::new()),
             promotions: Arc::new(PromotionHolds {
                 sonos_state: Arc::clone(&sonos_state),
                 emitter: Arc::clone(&emitter),
@@ -2269,6 +2273,14 @@ impl SyncGroupManager {
                 .await
             {
                 log::warn!("[GroupSync] Could not hand {other} on ({e}); stopping it");
+                // Only the rooms the other cast takes are reported as taken.
+                for (slave, _) in self.sessions.get_slaves_for_coordinator(&other, ip) {
+                    if !taken.contains(&slave.speaker_ip) {
+                        let ended = Some(SpeakerRemovalReason::PlaybackStopped);
+                        self.stop_slave_speaker(&seen, &other, &slave.speaker_ip, ended)
+                            .await;
+                    }
+                }
                 self.stop_coordinator_and_slaves(&seen, &other, ip, reason, None, lost)
                     .await;
             }
@@ -2634,7 +2646,7 @@ impl SyncGroupManager {
     ///
     /// Only for PCM, which a room taking over can ask for from the byte it
     /// needs, and only while the coordinator plays: a hand-over does not
-    /// start a room.
+    /// start a room (see [`Self::hand_over_paused`]).
     async fn hand_over(
         &self,
         coordinator: &PlaybackSession,
@@ -2643,12 +2655,7 @@ impl SyncGroupManager {
         promoted_uuid: &str,
     ) -> bool {
         let ip = &coordinator.speaker_ip;
-        if coordinator.codec != AudioCodec::Pcm
-            || !matches!(
-                self.sonos.get_transport_info(ip).await,
-                Ok(TransportState::Playing)
-            )
-        {
+        if coordinator.codec != AudioCodec::Pcm {
             return false;
         }
         let since = Instant::now();
@@ -2683,15 +2690,95 @@ impl SyncGroupManager {
         false
     }
 
+    /// Has `coordinator`'s speaker leave its group and hand its paused cast to
+    /// one of `followers`, which stays paused (Play:1, 2026-12-23), and waits
+    /// until that room is on the stream. It is the room at `wanted_ip`, or on
+    /// port 1443 the one Sonos picks. Returns its address, or `None` if no room
+    /// took the cast; `lost` is set if the old coordinator turns out not to
+    /// answer.
+    ///
+    /// Whatever the codec: no audio has to carry on, as a room that is told
+    /// to play requests the stream then.
+    async fn hand_over_paused(
+        &self,
+        coordinator: &PlaybackSession,
+        (wanted_ip, wanted_uuid): (&str, &str),
+        followers: &[String],
+        lost: &mut bool,
+    ) -> Option<String> {
+        let ip = &coordinator.speaker_ip;
+        // Before the speaker is asked: the room requests the stream before the
+        // old coordinator has answered.
+        let _quiet = PausedHandOver::new(&self.paused_hand_overs, followers);
+        let leader = match self.sonos.hand_over_group(ip, wanted_uuid).await {
+            Ok(picked) => picked.unwrap_or_else(|| wanted_ip.to_string()),
+            Err(e) => {
+                log::warn!("[GroupSync] {ip} did not hand its paused group over: {e}");
+                // One that did not answer in time may have done it.
+                if !e.unanswered() {
+                    *lost = e.never_connected();
+                    return None;
+                }
+                wanted_ip.to_string()
+            }
+        };
+        // Someone may press Play meanwhile: it has the cast all the same.
+        let took_it = async {
+            while !matches!(
+                self.has_stream(&leader, &coordinator.stream_url).await,
+                Some(state) if state != TransportState::Stopped
+            ) {
+                tokio::time::sleep(HAND_OVER_POLL).await;
+            }
+        };
+        if tokio::time::timeout(HAND_OVER_WAIT, took_it).await.is_ok() {
+            return Some(leader);
+        }
+        log::warn!("[GroupSync] {leader} did not take the paused cast over from {ip}");
+        if let Err(e) = self.sonos.stop(&leader).await {
+            log::warn!("[GroupSync] Could not stop {leader}: {e}");
+        }
+        None
+    }
+
+    /// Whether a request for the stream from the speaker at `ip` belongs to a
+    /// paused cast it is being handed, and is no sign that it was told to
+    /// play.
+    pub(crate) fn is_taking_over_paused(&self, ip: &str) -> bool {
+        self.paused_hand_overs.lock().contains(ip)
+    }
+
+    /// What the cast led by the speaker at `ip` is doing: as it says now, or
+    /// as last recorded if it is `lost` or does not say. One that never took
+    /// the connection is `lost` from here on.
+    async fn cast_state(&self, ip: &str, lost: &mut bool) -> Option<TransportState> {
+        if !*lost {
+            match self.sonos.get_transport_info(ip).await {
+                Ok(state) => return Some(state),
+                Err(e) => *lost = e.never_connected(),
+            }
+        }
+        let recorded = self.sonos_state.transport_states.get(ip).map(|s| *s);
+        // Only a pause is taken on trust: a cast is not handed over for one
+        // that was playing when last heard.
+        recorded.filter(|state| *state == TransportState::Paused)
+    }
+
     /// Whether the speaker at `ip` says it is playing the stream at
     /// `stream_url`.
     async fn plays(&self, ip: &str, stream_url: &str) -> bool {
+        self.has_stream(ip, stream_url).await == Some(TransportState::Playing)
+    }
+
+    /// The transport state of the speaker at `ip`, if it says it is on the
+    /// stream at `stream_url`.
+    async fn has_stream(&self, ip: &str, stream_url: &str) -> Option<TransportState> {
         let (state, position) = tokio::join!(
             self.sonos.get_transport_info(ip),
             self.sonos.get_position_info(ip),
         );
-        matches!(state, Ok(TransportState::Playing))
-            && position.is_ok_and(|p| same_stream(&p.track_uri, stream_url))
+        let on_stream = position.is_ok_and(|p| same_stream(&p.track_uri, stream_url));
+        state.ok().filter(|_| on_stream)
     }
 
     /// Promotes a slave to coordinator when the current coordinator is removed.
@@ -2706,8 +2793,12 @@ impl SyncGroupManager {
     /// cast: it is not switched to its queue or put back, and no room that
     /// cast takes too is picked.
     ///
+    /// A paused cast is never started afresh, which would play it aloud: it
+    /// is handed over paused (see [`Self::hand_over_paused`]), or the promotion
+    /// fails and the caller ends it.
+    ///
     /// `lost` says the old coordinator is known not to answer, and is set
-    /// when its `Stop` finds it so, for the caller's fallback too: it is then
+    /// when the first call to it finds it so, for the caller's fallback too: it is then
     /// sent nothing (more), its session ends with its subscriptions
     /// forgotten here, and it is not put back. A promotion whose cast ends
     /// meanwhile fails before the stream is given to anyone (see
@@ -2749,12 +2840,16 @@ impl SyncGroupManager {
             .sessions
             .get_slaves_for_coordinator(stream_id, coordinator_ip);
 
-        // 3. Pick the first slave to promote that is not being taken too.
+        // 3. Pick the first slave to promote that is not being taken too, and
+        // still follows the old coordinator if any does.
         // Every room re-forms around it, so none of them stays in a group it
         // was in before the cast.
-        let Some(chosen) = slave_sessions
-            .iter()
-            .position(|(key, _)| !taken.is_some_and(|rooms| rooms.contains(&key.speaker_ip)))
+        let free = |ip: &String| !taken.is_some_and(|rooms| rooms.contains(ip));
+        let follows = |ip: &str| seen.still_follows(ip, coordinator_uuid.as_deref());
+        let ips = || slave_sessions.iter().map(|(key, _)| &key.speaker_ip);
+        let Some(chosen) = ips()
+            .position(|ip| free(ip) && follows(ip))
+            .or_else(|| ips().position(free))
         else {
             return Err("No slaves found to promote".to_string());
         };
@@ -2787,12 +2882,43 @@ impl SyncGroupManager {
         // stopped instead. Its STOPPED is held back until its session ends.
         let since = Instant::now();
         let _left = PromotionHold::new(&self.promotions, stream_id, coordinator_ip);
-        let handed_over = !*lost
+        let state = self.cast_state(coordinator_ip, lost).await;
+        let can_hand_over = !*lost
             && taken.is_none()
-            && seen.still_follows(&promoted_ip, coordinator_uuid.as_deref())
-            && self
-                .hand_over(&coord_session, &stream_state, &promoted_ip, &promoted_uuid)
-                .await;
+            && seen.still_follows(&promoted_ip, coordinator_uuid.as_deref());
+        let (promoted_ip, promoted_uuid, promoted_old_group, handed_over) =
+            if state == Some(TransportState::Paused) {
+                // Starting the stream afresh would play it aloud, so a paused
+                // cast that cannot be handed over ends instead.
+                if !can_hand_over {
+                    return Err("the cast is paused, and cannot be handed over".to_string());
+                }
+                let followers: Vec<String> = slave_sessions
+                    .iter()
+                    .map(|(key, _)| key.speaker_ip.clone())
+                    .collect();
+                let wanted = (promoted_ip.as_str(), promoted_uuid.as_str());
+                let ip = self
+                    .hand_over_paused(&coord_session, wanted, &followers, lost)
+                    .await
+                    .ok_or("the cast is paused, and no room took it over")?;
+                let uuid = self
+                    .sonos_state
+                    .get_member_uuid_by_ip(&ip)
+                    .ok_or_else(|| format!("No UUID for promoted slave {ip}"))?;
+                let old_group = slave_sessions
+                    .iter()
+                    .find(|(key, _)| key.speaker_ip == ip)
+                    .and_then(|(_, session)| moved(session.old_group.clone()));
+                (ip, uuid, old_group, true)
+            } else {
+                let handed_over = can_hand_over
+                    && state == Some(TransportState::Playing)
+                    && self
+                        .hand_over(&coord_session, &stream_state, &promoted_ip, &promoted_uuid)
+                        .await;
+                (promoted_ip, promoted_uuid, promoted_old_group, handed_over)
+            };
 
         // Otherwise stop it, unless it is known not to answer
         if !*lost && !handed_over {
@@ -3278,6 +3404,29 @@ fn uuid_of(groups: &[ZoneGroup], ip: &str) -> Option<String> {
         .flat_map(|g| &g.members)
         .find(|m| m.ip == ip)
         .map(|m| m.uuid.clone())
+}
+
+/// Marks the rooms one of which is being handed a paused cast, until dropped
+/// (see [`SyncGroupManager::is_taking_over_paused`]).
+struct PausedHandOver<'a> {
+    rooms: &'a parking_lot::Mutex<HashSet<String>>,
+    marked: &'a [String],
+}
+
+impl<'a> PausedHandOver<'a> {
+    fn new(rooms: &'a parking_lot::Mutex<HashSet<String>>, marked: &'a [String]) -> Self {
+        rooms.lock().extend(marked.iter().cloned());
+        Self { rooms, marked }
+    }
+}
+
+impl Drop for PausedHandOver<'_> {
+    fn drop(&mut self) {
+        let mut rooms = self.rooms.lock();
+        for ip in self.marked {
+            rooms.remove(ip);
+        }
+    }
 }
 
 /// The rooms whose transport is held while they are promoted to lead a

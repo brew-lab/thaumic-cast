@@ -356,8 +356,8 @@ async fn removing_the_coordinator_promotes_a_slave_and_repoints_the_rest() {
 
         assert_eq!(
             av_actions_since(&sys, &kitchen, from),
-            ["Stop", "SetAVTransportURI"],
-            "old coordinator: Stop, then switched to its queue"
+            ["GetTransportInfo", "Stop", "SetAVTransportURI"],
+            "old coordinator: asked whether it is paused, stopped, then switched to its queue"
         );
         let queue_uri = format!("x-rincon-queue:{}#0", sys.uuid("Kitchen"));
         assert!(sys
