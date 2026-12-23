@@ -62,6 +62,31 @@ test('the narrow rail shows a NavItem tooltip on focus; the wide rail does not',
   await expect(wide.locator('[role="tooltip"]', { hasText: 'Server' })).toBeHidden();
 });
 
+test("a narrow rail item's tooltip leaves the item above it free", async ({ page }) => {
+  const narrow = light(page, 'rail').locator('[data-rail="narrow"]');
+  const items = narrow.getByRole('link');
+  const second = items.nth(1);
+  await second.scrollIntoViewIfNeeded();
+  const above = (await items.first().boundingBox())!;
+  await second.hover();
+  const tip = second.locator('xpath=..').locator('[role="tooltip"]');
+  await expect(tip).toBeVisible();
+  const [box, trigger] = [(await tip.boundingBox())!, (await second.boundingBox())!];
+  expect(box.x).toBeGreaterThanOrEqual(trigger.x + trigger.width);
+  expect(Math.abs(box.y + box.height / 2 - (trigger.y + trigger.height / 2))).toBeLessThan(1);
+  // By the mouse alone: a locator's click waits for what covers it to go.
+  await items.first().evaluate((el) => {
+    el.addEventListener('click', (event) => {
+      event.preventDefault();
+      el.setAttribute('data-clicked', '');
+    });
+  });
+  await page.mouse.move(above.x + above.width / 2, above.y + above.height / 2, { steps: 4 });
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(items.first()).toHaveAttribute('data-clicked', '');
+});
+
 test('the fluid ramp runs from its minimum at 352 px to its maximum at 960 px', async ({
   page,
 }) => {

@@ -19,6 +19,8 @@ import en from './en.json';
 const strings = en as Record<string, string>;
 const SRC = join(import.meta.dir, '..');
 const REPO = join(SRC, '../../..');
+/** The shared cast plan names the CastBar's keys (`castBarLines`). */
+const PROTOCOL = join(REPO, 'packages/protocol/src');
 
 /** Files that send an `error_*` key to the popup, which translates it. */
 const FILES_THAT_SEND_ERROR_KEYS = [
@@ -113,7 +115,7 @@ describe('extension en.json', () => {
   });
 
   it('should have no entry that nothing looks up', () => {
-    expect(entriesWithoutReference(strings, scanSourceKeys(SRC))).toEqual([]);
+    expect(entriesWithoutReference(strings, scanSourceKeys(SRC, PROTOCOL))).toEqual([]);
   });
 
   it('should have both forms of every plural', () => {

@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import { EMPTY_ROOM_SETS, parseRoomSets, type RoomSets } from '@thaumic-cast/protocol';
 import {
-  EMPTY_ROOM_SETS,
   ROOM_SETS_KEY,
   loadRoomSets,
-  parseRoomSets,
   removeRoomSet,
   renameRoomSet,
   restoreRoomSet,
   type RemovedSet,
-  type RoomSets,
   type SaveSetError,
 } from '../../lib/room-sets';
 import { useStorageListener } from '../../popup/hooks/useStorageListener';

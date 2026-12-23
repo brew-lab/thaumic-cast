@@ -268,6 +268,23 @@ test('a lone room has no Remove, and each of several rooms has one', async ({ pa
   await expect(open.getByRole('button', { name: /^Remove / })).toHaveCount(3);
 });
 
+test("the focus ring of an open fold's last control is drawn whole", async ({ page }) => {
+  const folds = light(page, 'group-volume').locator('details[open]');
+  const add = folds.getByRole('button', { name: 'Add a room', expanded: false }).first();
+  await add.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(add).toBeFocused();
+  await page.waitForTimeout(300);
+  // The ring's outer line: 2 to 4 px under the button, clear of its bevelled corners.
+  const { x, y, width, height } = await box(add);
+  const clip = { x: x + width / 2 - 10, y: Math.ceil(y + height) + 2, width: 20, height: 1 };
+  const ring = await page.screenshot({ clip });
+  await add.evaluate((el) => el.blur());
+  await page.waitForTimeout(300);
+  expect((await page.screenshot({ clip })).equals(ring)).toBe(false);
+});
+
 test('Add a room opens the add list of pick rows, with no sets', async ({ page }) => {
   const section = light(page, 'group-volume');
   const add = section.getByRole('button', { name: 'Add a room' }).first();

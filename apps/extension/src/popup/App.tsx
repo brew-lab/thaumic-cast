@@ -2,8 +2,10 @@ import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ActiveCast, Room, RoomId } from '@thaumic-cast/protocol';
 import {
+  castBarLines,
   getDisplaySubtitle,
   getDisplayTitle,
+  planCast,
   roomAvailability,
   roomLevel,
 } from '@thaumic-cast/protocol';
@@ -11,6 +13,7 @@ import { DOWNLOAD_URL } from '@thaumic-cast/shared';
 import {
   Badge,
   CastBar,
+  castHasMaster,
   Notice,
   PopupHeader,
   PopupShell,
@@ -36,12 +39,10 @@ import type {
   StartCastMessage,
 } from '../lib/messages';
 import { autoStopMessageKey } from '../lib/auto-stop-message';
-import { castBarLines, planCast } from '../lib/cast-plan';
 import { castBarFailure, placeNotices, type SlotPlan, type Words } from '../lib/popup-notices';
 import {
   addableRooms,
   barReplaceHint,
-  castHasMaster,
   castRows,
   inCast,
   masterTargets,

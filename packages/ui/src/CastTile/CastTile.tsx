@@ -78,6 +78,7 @@ export function CastTile({
   const titleId = `${ids}-title`;
   const bodyId = `${ids}-body`;
   const tileRef = useRef<HTMLDivElement>(null);
+  const endsInNotice = open && !videoSync && notices.items.length + notes.length > 0;
   const shownOpen = useRef(open);
   // A change of form is instant: what it mounts makes no entrance (§11 call 83).
   useLayoutEffect(() => {
@@ -97,6 +98,7 @@ export function CastTile({
         class={styles.tile}
         data-open={open ? '' : undefined}
         data-band={open && media.band ? '' : undefined}
+        data-ends-in-notice={endsInNotice ? '' : undefined}
       >
         <div class={styles.head}>
           <MediaHeader

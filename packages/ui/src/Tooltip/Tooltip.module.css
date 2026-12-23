@@ -45,6 +45,11 @@
       display var(--dur-fast) allow-discrete;
   }
 
+  .beside {
+    position-area: inline-end;
+    position-try-fallbacks: flip-inline;
+  }
+
   :where([data-density='desktop']) .tip {
     --tip-font: var(--text-3);
     --tip-leading: var(--leading-3);
@@ -73,6 +78,10 @@
       inset-inline-start: var(--tip-x);
       translate: -50% calc(-100% - var(--space-2));
       margin: 0;
+    }
+
+    .beside {
+      translate: var(--space-2) -50%;
     }
   }
 

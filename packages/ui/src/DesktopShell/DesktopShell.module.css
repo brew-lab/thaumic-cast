@@ -28,12 +28,17 @@
 
   .column {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto auto;
     min-inline-size: 0;
     min-block-size: 0;
   }
 
+  /*
+   * Positioned, so visually hidden text far down a long view is held by this scroller; placed
+   * by the window instead, it gave the window a scrollbar of its own.
+   */
   .main {
+    position: relative;
     container: content / inline-size;
     min-inline-size: 0;
     overflow-y: auto;
@@ -51,16 +56,27 @@
     max-inline-size: none;
   }
 
-  /*
-   * The toast row: nothing while there is no Toast, so it takes no room; with one, the
-   * Toast sits on the ground under main, on the view's inline edges.
-   */
-  .toast:not(:empty) {
-    padding-block: var(--space-3);
-    padding-inline: var(--space-7);
+  /* The bar: the view's one action, on --surface with a Divider on its edge. */
+  .bar {
+    --ring-gap: var(--surface);
+
+    min-inline-size: 0;
+    background-color: var(--surface);
   }
 
-  .toast > * {
-    max-inline-size: var(--page-max);
+  /*
+   * The toast row (on the ground, no room taken while there is no Toast) and the bar keep the
+   * view's inline edges by holding what main holds: a `content` container (so --space-7 is the
+   * same length) and the same scrollbar gutter. Neither ever scrolls.
+   */
+  .edge {
+    container: content / inline-size;
+    overflow: hidden;
+  }
+
+  .edge-content {
+    max-inline-size: calc(var(--page-max) + 2 * var(--space-7));
+    padding-block: var(--space-3);
+    padding-inline: var(--space-7);
   }
 }

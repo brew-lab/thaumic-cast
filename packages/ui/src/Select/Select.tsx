@@ -1,5 +1,5 @@
 import { createElement, type JSX } from 'preact';
-import { useId } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef } from 'preact/hooks';
 import { Clacks } from '../Clacks';
 import { Icon } from '../Icon';
 import { cx, dataAttributes, type DataAttributes } from '../utils/cx';
@@ -17,8 +17,11 @@ export interface SelectOption<T extends string | number> {
 
 /** Props for {@link Select}. */
 export interface SelectProps<T extends string | number> extends DataAttributes {
-  /** The name, shown above the trigger unless hidden. */
-  label: string;
+  /**
+   * The name, shown above the trigger unless hidden. Left out only inside a Field, whose own
+   * label names the control by its `id`, so the name is not read twice.
+   */
+  label?: string;
   /** Hide the name visually, when the row beside it already shows it. */
   hideLabel?: boolean;
   /** The chosen value. */
@@ -87,17 +90,27 @@ export function Select<T extends string | number>({
 }: SelectProps<T>): JSX.Element {
   const ownId = useId();
   const selectId = id ?? ownId;
+  const ref = useRef<HTMLSelectElement>(null);
+  const labels = options.map((option) => option.label).join('\n');
+  // WebKit copies the chosen option into <selectedcontent> as the value is set, not as the
+  // options are replaced, and Preact does not set a value that already reads the same.
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.value = String(value);
+  }, [labels, value]);
   return (
     <span class={styles.field}>
-      <label for={selectId} class={hideLabel ? 'visually-hidden' : styles.label}>
-        {label}
-      </label>
+      {label !== undefined && (
+        <label for={selectId} class={hideLabel ? 'visually-hidden' : styles.label}>
+          {label}
+        </label>
+      )}
       <span
         class={cx(styles.control, styles[size], error && styles.invalid)}
         data-size={size}
         data-tone={error ? 'danger' : undefined}
       >
         <select
+          ref={ref}
           id={selectId}
           class={styles.select}
           value={String(value)}

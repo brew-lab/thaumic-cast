@@ -88,8 +88,8 @@ export interface MediaHeaderProps extends DataAttributes {
    * corner and adds the tile's inset to its padding, so nothing on it moves.
    */
   bleed?: boolean;
-  /** The words. */
-  strings: MediaHeaderStrings;
+  /** The words of the transport and Go to tab; left out when the header has neither. */
+  strings?: MediaHeaderStrings;
 }
 
 /**
@@ -157,7 +157,7 @@ export function MediaHeader({
     </span>
   );
 
-  const controls = !browser && transport && (
+  const controls = !browser && transport && strings && (
     <span class={styles.transport}>
       {transport.canPrev && (
         <IconButton glyph="prev" label={strings.previous} onPress={transport.onPrev} />
@@ -215,10 +215,10 @@ export function MediaHeader({
           )}
           {trailing && <span class={styles.trailing}>{trailing}</span>}
         </div>
-        {(controls || (!browser && onGoToTab)) && (
+        {(controls || (!browser && onGoToTab && strings)) && (
           <div class={styles.actions}>
             {controls}
-            {!browser && onGoToTab && (
+            {!browser && onGoToTab && strings && (
               <span class={styles.go}>
                 <Button
                   kind="quiet"

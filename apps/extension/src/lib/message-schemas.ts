@@ -85,7 +85,7 @@ export const StartCastMessageSchema = z.object({
   payload: z.object({
     /**
      * The chosen rooms (player UUIDs), in order. The background plans the
-     * speakers from them (`lib/cast-plan.ts`), from its own Sonos state.
+     * speakers from them (`planCast`), from its own Sonos state.
      */
     roomIds: z.array(RoomIdSchema),
     /**

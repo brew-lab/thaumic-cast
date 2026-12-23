@@ -23,7 +23,9 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--space-1);
+
+    /* Wider than the button's focus ring (2 + 2 px), which would touch the legend. */
+    gap: var(--space-2);
   }
 
   .add-list {

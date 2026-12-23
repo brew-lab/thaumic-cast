@@ -282,7 +282,7 @@ The topology arrives as Sonos groups. Bonded devices (a home theatre's satellite
 speaker of a stereo pair) are sent marked `invisible`, and `roomsOf()` in `packages/protocol`
 folds the groups into rooms, named by the primary's player UUID; core folds the same way
 (`services/start_volume.rs`), and `fixtures/rooms.json` holds the two to it. The extension casts to
-rooms, planned by `lib/cast-plan.ts` in the popup and the background alike.
+rooms, planned by `planCast()` in `packages/protocol` in the popup and the background alike.
 
 ### Regrouping
 
@@ -339,7 +339,7 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   the member out of its group with nothing to put it back. An older extension's `syncSpeakers`
   request goes through the same engine, with the restore.
 
-The extension keeps its own record of the casts for the popup. `lib/room-sets.ts` holds Last cast
+The extension keeps its own record of the casts for the popup. `lib/room-sets.ts` keeps Last cast
 and the saved sets in `chrome.storage.local` (never synced). `background/away-log.ts` keeps what
 happened while the popup was shut in `chrome.storage.session`, and `background/toolbar-badge.ts`
 shows "!" on the toolbar button for what needs a look.

@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useRef } from 'preact/hooks';
+import { Divider } from '../Divider';
 import { useFocusKeeper } from '../utils/focus';
 import { cx } from '../utils/cx';
 import styles from './DesktopShell.module.css';
@@ -10,6 +11,11 @@ export interface DesktopShellProps {
   rail: ComponentChildren;
   /** The one Toast (what Stop all casts stopped), or nothing: the row is 0 tall without one. */
   toast?: ComponentChildren;
+  /**
+   * The view's own action, pinned at the window's end (the Cast view's CastBar), or nothing:
+   * the row is 0 tall without one.
+   */
+  bar?: ComponentChildren;
   /**
    * The view runs the main's full width (Rooms, for its card grid). Otherwise the view
    * keeps to `--page-max` (Server, Settings, Not found).
@@ -26,11 +32,14 @@ export interface DesktopShellProps {
  * (fluid type and space follow the column, not the window) and the one scroller, padded by
  * `--space-7`; the view is a `--space-5` stack in it. The toast row sits under main, outside
  * the scroller, and is 0 tall until a Toast opens it, so a Toast never covers the focused
- * control. When the focused control goes away (Stop all casts once nothing casts), focus
- * moves to the next control rather than falling to the page.
+ * control. The bar sits under the toast row by the same rule, on --surface with a Divider on
+ * its edge, its content on the view's inline edges. When the focused control goes away (Stop
+ * all casts once nothing casts), focus moves to the next control rather than falling to the
+ * page.
  * @param props - Component props
  * @param props.rail - The Rail
  * @param props.toast - The Toast
+ * @param props.bar - The view's pinned action
  * @param props.wide - The view runs the full width
  * @param props.children - The view
  * @returns The window's frame
@@ -38,6 +47,7 @@ export interface DesktopShellProps {
 export function DesktopShell({
   rail,
   toast,
+  bar,
   wide = false,
   children,
 }: DesktopShellProps): JSX.Element {
@@ -51,9 +61,21 @@ export function DesktopShell({
           <main class={styles.main} data-scroller="">
             <div class={cx(styles.view, wide && styles.wide)}>{children}</div>
           </main>
-          <div class={styles.toast} data-toast-row="">
-            {toast}
+          <div data-toast-row="">
+            {toast && (
+              <div class={styles.edge} data-scroller="">
+                <div class={styles.edgeContent}>{toast}</div>
+              </div>
+            )}
           </div>
+          {bar && (
+            <div class={styles.bar}>
+              <Divider />
+              <div class={styles.edge} data-scroller="">
+                <div class={styles.edgeContent}>{bar}</div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

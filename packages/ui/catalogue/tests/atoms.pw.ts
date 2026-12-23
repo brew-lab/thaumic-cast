@@ -123,6 +123,51 @@ test('a pressed Select still shows its value and chevron over the box', async ({
   expect(shown.equals(hidden)).toBe(false);
 });
 
+test('a long option wraps inside the window instead of running out of it', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 640 });
+  const select = light(page, 'select').locator('select:enabled:not([aria-busy])').first();
+  test.skip(
+    !(await page.evaluate(() => CSS.supports('appearance', 'base-select'))),
+    'the native list is the system’s own',
+  );
+  await select.evaluate((el: HTMLSelectElement) => {
+    const words = el.options[0]!.querySelector('[data-text] > span')!;
+    words.textContent = 'A very long name for one option '.repeat(4);
+  });
+  await select.click();
+  const list = await select.evaluate((el: HTMLSelectElement) => {
+    const box = el.options[0]!.getBoundingClientRect();
+    return { start: box.left, end: box.right, tall: box.height, window: innerWidth };
+  });
+  expect(list.start).toBeGreaterThanOrEqual(0);
+  expect(list.end).toBeLessThanOrEqual(list.window);
+  expect(list.tall).toBeGreaterThan(50);
+});
+
+test('a chosen name too long for the trigger is cut off by an ellipsis, on one line', async ({
+  page,
+}) => {
+  const select = light(page, 'select').locator('select:enabled:not([aria-busy])').first();
+  test.skip(
+    !(await page.evaluate(() => CSS.supports('appearance', 'base-select'))),
+    'the native trigger is cut off by the native rule',
+  );
+  const label = await select.evaluate((el: HTMLSelectElement) => {
+    const before = el.getBoundingClientRect().height;
+    const cell = el.querySelector<HTMLElement>('selectedcontent [data-text]')!;
+    const words = 'A very long name for the chosen option '.repeat(4);
+    cell.dataset.text = words;
+    cell.querySelector('span')!.textContent = words;
+    return {
+      cut: cell.scrollWidth > cell.clientWidth,
+      overflow: getComputedStyle(cell).textOverflow,
+      inside: cell.getBoundingClientRect().right <= el.getBoundingClientRect().right,
+      grew: el.getBoundingClientRect().height - before,
+    };
+  });
+  expect(label).toEqual({ cut: true, overflow: 'ellipsis', inside: true, grew: 0 });
+});
+
 test('a busy Select keeps focus but takes no choice', async ({ page }) => {
   const select = light(page, 'select').getByRole('combobox', { name: 'Language, busy' });
   await expect(select).toHaveAttribute('aria-busy', 'true');

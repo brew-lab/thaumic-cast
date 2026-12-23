@@ -212,8 +212,34 @@
       display: none;
     }
 
+    /*
+     * A chosen name too long for the trigger ends in an ellipsis, as in the native fallback:
+     * the clipping box is the words' own. The strong-width twin keeps its width and gives up
+     * its height, so the trigger is as wide as it was.
+     */
+    .trigger :is(selectedcontent, .option-text, .option-label) {
+      display: block;
+      min-inline-size: 0;
+    }
+
+    .trigger .option-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .trigger .option-label::after {
+      display: block;
+      block-size: 0;
+    }
+
+    /*
+     * As wide as its longest option, from the trigger's start to a gap before the window's
+     * end (100 % is that space), where a longer name wraps.
+     */
     .select::picker(select) {
+      inline-size: max-content;
       min-inline-size: calc(anchor-size(inline));
+      max-inline-size: calc(100% - var(--space-3));
       margin-block: var(--space-2);
       padding: var(--space-2);
       border: 0;
@@ -236,6 +262,8 @@
       min-block-size: var(--select-h);
       padding-block: var(--space-2);
       padding-inline: var(--space-3);
+      white-space: normal;
+      overflow-wrap: anywhere;
       border-radius: var(--radius-control);
       background: var(--option-fill);
       color: var(--option-fg);
@@ -287,6 +315,7 @@
       display: flex;
       flex-direction: column;
       gap: var(--space-1);
+      min-inline-size: 0;
     }
 
     /* The chosen option turns 600: its label's cell already holds the strong width. */

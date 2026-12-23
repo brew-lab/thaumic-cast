@@ -30,6 +30,15 @@
   }
 
   /*
+   * A Switch draws its name line a control tall. As the first thing in a card, that spare height
+   * would sit on top of the padding, with more room above the words than under them, so there
+   * the line is only as tall as the track.
+   */
+  .card > .body:first-child > [data-setrow]:first-child {
+    --setrow-line: var(--size-switch-h);
+  }
+
+  /*
    * No padding, and no clipping: overflow would cut off a child's focus ring at the card's
    * edge. A part that paints to the edge (the artwork band) rounds its own corners with
    * --radius-card.

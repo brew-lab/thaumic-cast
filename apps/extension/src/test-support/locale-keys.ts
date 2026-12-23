@@ -30,18 +30,21 @@ export interface SourceKeyScan {
 }
 
 /**
- * Reads every non-test TypeScript file under a directory and collects the
+ * Reads every non-test TypeScript file under the given directories and collects the
  * locale keys it mentions.
- * @param root - The source directory to scan
+ * @param roots - The source directories to scan: the app's, and any shared one that names keys
  * @returns The literal lookups, the dynamic key prefixes and the source text
  */
-export function scanSourceKeys(root: string): SourceKeyScan {
+export function scanSourceKeys(...roots: string[]): SourceKeyScan {
   const literalLookups = new Set<string>();
   const dynamicPrefixes = new Set<string>();
   let text = '';
-  for (const file of new Glob('**/*.{ts,tsx}').scanSync(root)) {
+  const files = roots.flatMap((root) =>
+    [...new Glob('**/*.{ts,tsx}').scanSync(root)].map((file) => join(root, file)),
+  );
+  for (const file of files) {
     if (file.includes('.test.') || file.includes('test-support')) continue;
-    const source = readFileSync(join(root, file), 'utf8');
+    const source = readFileSync(file, 'utf8');
     text += source;
     for (const match of source.matchAll(/\bt\(\s*'([^']+)'/g)) literalLookups.add(match[1]);
     for (const match of source.matchAll(/`([a-z][a-z_.]{3,})\$\{/g)) {

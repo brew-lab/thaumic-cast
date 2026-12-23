@@ -17,6 +17,8 @@ export interface TooltipProps {
   class?: string;
   /** The trigger fills its container's inline size (a NavItem). */
   block?: boolean;
+  /** Beside the trigger, for one of a column's: above, it would cover the next (a NavItem). */
+  beside?: boolean;
   /**
    * Shown from the start, until the pointer or focus leaves it or Esc: for the catalogue,
    * which draws the real tooltip without a hover. It is a manual popover then, so two can
@@ -50,7 +52,7 @@ export function anchorName(id: string): string {
 /**
  * A short label for an icon-only control (DESIGN.md A-tooltip): `popover="hint"`,
  * `role="tooltip"`, anchored above its trigger and flipped below at the edge, on the inverse
- * surface with the overlay shadow. It shows after `TOOLTIP_DELAY_MS` of hover, or at once on
+ * surface with the overlay shadow; `beside` anchors it at the trigger's inline end. It shows after `TOOLTIP_DELAY_MS` of hover, or at once on
  * keyboard focus; it can be hovered, stays while hovered or focused, and Esc hides it
  * (WCAG 1.4.13). It repeats a name the trigger already has, so it is `aria-hidden`. Where
  * anchor positioning is missing (the desktop's WebKit floor) a small placer positions it.
@@ -59,6 +61,7 @@ export function anchorName(id: string): string {
  * @param props.children - The trigger
  * @param props.class - A class for the wrapper
  * @param props.block - The trigger fills its container
+ * @param props.beside - Beside the trigger, not above it
  * @param props.defaultOpen - Shown from the start
  * @returns The trigger with its tooltip
  */
@@ -67,6 +70,7 @@ export function Tooltip({
   children,
   class: className,
   block = false,
+  beside = false,
   defaultOpen = false,
 }: TooltipProps): JSX.Element {
   const anchor = anchorName(useId());
@@ -95,12 +99,13 @@ export function Tooltip({
     if (!el || !trigger) return;
     if (!anchoring) {
       const box = trigger.getBoundingClientRect();
-      el.style.setProperty('--tip-x', `${box.left + box.width / 2}px`);
-      el.style.setProperty('--tip-y', `${box.top}px`);
+      const x = beside ? box.right : box.left + box.width / 2;
+      el.style.setProperty('--tip-x', `${x}px`);
+      el.style.setProperty('--tip-y', `${beside ? box.top + box.height / 2 : box.top}px`);
     }
     if (popoverKind && !el.matches(':popover-open')) el.showPopover();
     el.setAttribute('data-open', '');
-  }, []);
+  }, [beside]);
 
   const maybeHide = (): void => {
     // Let the pointer cross from the trigger onto the tooltip without it closing.
@@ -162,7 +167,7 @@ export function Tooltip({
       {children}
       <span
         ref={tip}
-        class={styles.tip}
+        class={cx(styles.tip, beside && styles.beside)}
         role="tooltip"
         aria-hidden="true"
         {...popover}

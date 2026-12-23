@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Ports of the extension's lib/room-sets.test.ts and the sets cases of lib/popup-rooms.test.ts.
+// Ports of the extension's lib/room-sets.test.ts and packages/protocol's room-sets.test.ts.
 class RoomSetsTest {
     private fun room(name: String, ip: String, groupedWith: List<String> = emptyList(), playing: Boolean = false) =
         Room("RINCON_${name.uppercase()}", name, ip, groupedWith = groupedWith, playing = playing)

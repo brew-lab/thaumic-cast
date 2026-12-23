@@ -25,8 +25,11 @@
     display: grid;
     grid-template-columns: minmax(min-content, 1fr) auto;
 
-    /* The name line is always a control tall, so a description coming or going moves nothing. */
-    grid-template-rows: minmax(var(--control-md), auto);
+    /*
+     * The name line is always a control tall, so a description coming or going moves nothing
+     * (a Card whose first part this is makes it the track's height: --setrow-line).
+     */
+    grid-template-rows: minmax(var(--setrow-line, var(--control-md)), auto);
     gap: var(--space-1) var(--space-4);
     align-items: center;
     min-block-size: var(--control-md);

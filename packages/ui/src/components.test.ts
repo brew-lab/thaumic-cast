@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { allMuted, masterName, meanVolume, volumeSummary } from './GroupVolume/summary';
+import {
+  allMuted,
+  castHasMaster,
+  masterName,
+  meanVolume,
+  volumeSummary,
+} from './GroupVolume/summary';
 import { filterRooms } from './RoomPicker/filter';
 import { artBand, GREY_SEED } from './MediaHeader/band';
 import { startSettable, startShown, startWords, type StartLevelStrings } from './StartLevel/start';
@@ -183,6 +189,28 @@ describe('the group volume (M-groupvol)', () => {
         words,
       ),
     ).toBe('TV Room may cut out · Kitchen 30 · Living Room muted · Garden … · Bedroom is joining…');
+  });
+});
+
+describe('whether a cast shows a master (M-groupvol)', () => {
+  it('should show no master for one playing room alone', () => {
+    expect(castHasMaster(1, 0, 0)).toBe(false);
+  });
+
+  it('should show the master as soon as a room starts joining a one-room cast', () => {
+    expect(castHasMaster(1, 0, 1)).toBe(true);
+  });
+
+  it('should keep the master when a join fails next to one playing room', () => {
+    expect(castHasMaster(1, 1, 0)).toBe(true);
+  });
+
+  it('should show the master for two playing rooms', () => {
+    expect(castHasMaster(2, 0, 0)).toBe(true);
+  });
+
+  it('should show no master when no row is playing', () => {
+    expect(castHasMaster(0, 1, 1)).toBe(false);
   });
 });
 
