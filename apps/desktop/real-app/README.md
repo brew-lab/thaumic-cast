@@ -98,39 +98,6 @@ curl -X POST 127.0.0.1:49509/ipc/get_playback_sessions -d '{}'
 The real-extension companion's control API (`/volume`, `/regroup`, `/vanish`, ...) works on the
 same port; see `apps/extension/real-ext/README.md`.
 
-## The Cast page against a pretend core
-
-The Cast page has states that the rig above cannot reach on demand: an app that closes, a start
-that fails, a PC that slept. `fake/` serves the same production build with every Tauri command
-answered by a small pretend core inside the page (`fake/core.js`), so no Rust, speaker or sound is
-involved. Build the frontend first (`bun run build` in `apps/desktop`), and again after a change.
-
-```sh
-node apps/desktop/real-app/fake/serve.mjs             # by hand: prints an address for every state
-node apps/desktop/real-app/fake/shots.mjs             # every state, screenshotted and checked
-node apps/desktop/real-app/fake/shots.mjs casting-two # only the states named
-node apps/desktop/real-app/fake/use.mjs               # what happens: focus, Undo, endings, scrolling
-```
-
-- `serve.mjs` listens on 49521 (`FAKE_PORT` moves it; give each script its own to run two at
-  once). Open `/?state=casting-two`; the page is live, and starts, stops, adds and removes work.
-  A reload keeps the pretend core's casts and endings, as the real core outlives the window;
-  opening the address with `?state=` again starts afresh.
-- `states.js` lists the states by name: each sets the world up, then may use the page as a person
-  would. Add one there when the page gains a state; `serve.mjs` and `shots.mjs` pick it up.
-- In the browser's console `fake` is the core's side: `fake.closeApp('Spotify')`,
-  `fake.end('slept', 'Spotify')`, `fake.lose('Kitchen', 'source_changed')`,
-  `fake.sound('Spotify', false)`, `fake.next({ start: ... })` for how the next command goes (see
-  `world.next` in `core.js`), `fake.delay(ms)` to slow every command, and `fake.calls`, the
-  commands the page sent.
-- `shots.mjs` draws each state at 840 x 640 and 480 x 360, in light and dark, into `shots/fake/`, and
-  fails on a state it cannot reach, an axe violation, sideways scrolling, a second scrollbar or a
-  console error. `ENGINE=webkit` for WebKit. All the states take several minutes.
-- `use.mjs` runs its checks in Chromium and WebKit at both sizes and exits 1 on a failure.
-
-The pretend core holds a reading of the commands, not the commands: when they change,
-change `fake/core.js` with them. It proves nothing about capture, the mute or real speakers.
-
 ## What it does not cover
 
 The desktop's floor engines: Playwright's WebKit is newer than WebKitGTK 2.44 and Safari 16.4,

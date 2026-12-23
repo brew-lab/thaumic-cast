@@ -1431,6 +1431,23 @@ async fn silence_is_told_from_sound() {
     .await;
 }
 
+/// Proves: a cast begins to play as one that was heard, however long the mute
+/// before the first look takes.
+#[tokio::test]
+async fn sound_during_the_start_is_heard_at_once() {
+    within("sound at once", async {
+        let rig = Rig::new().await;
+        rig.casts.set_mute(true).await;
+        rig.desk.hold_mute.store(true, Ordering::SeqCst);
+        let cast = rig.start(SPOTIFY, &["Kitchen"]).await;
+        let now = rig.cast(&cast).unwrap();
+        rig.desk.hold_mute.store(false, Ordering::SeqCst);
+        assert_eq!(now.phase, AppCastPhase::Casting);
+        assert!(now.sounding && now.heard);
+    })
+    .await;
+}
+
 /// Everything the client connecting from `from` is told, as text.
 async fn listen_in(rig: &Rig, from: Ipv4Addr) -> Arc<Mutex<Vec<String>>> {
     let port = rig.sys.services.network.get_port();
