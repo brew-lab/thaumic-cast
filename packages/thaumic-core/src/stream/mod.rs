@@ -27,7 +27,7 @@ pub use framing::{BodyFraming, DeclaredEnd, EndedBy};
 pub use icy::{IcyMetadataInjector, ICY_METAINT};
 pub use manager::{
     PlaybackEpoch, StreamMetadata, StreamReaderSlot, StreamRegistry, StreamState, StreamTiming,
-    MAX_UNLISTED_STREAM_READERS, STREAM_END_GRACE,
+    TooManyStreams, MAX_UNLISTED_STREAM_READERS, STREAM_END_GRACE,
 };
 pub use pcm_http::{
     PcmContinuation, PcmHttpFraming, PcmHttpSettings, PcmHttpSwitches, PcmSegmentDidl,

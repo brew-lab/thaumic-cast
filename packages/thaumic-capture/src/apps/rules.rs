@@ -44,8 +44,8 @@ pub(crate) struct Running {
     pub processes: HashMap<u32, ProcessInfo>,
     /// The process and the title of each window a user can see, topmost first.
     pub windows: Vec<(u32, String)>,
-    /// The process and activity of each audio session.
-    pub sessions: Vec<(u32, bool)>,
+    /// The process of each audio session.
+    pub sessions: Vec<u32>,
     /// The process of the desktop and the taskbar. It is the parent of nearly
     /// everything, so taking it would be taking nearly the whole computer.
     pub shell: Option<u32>,
@@ -55,31 +55,19 @@ pub(crate) struct Running {
     pub captured: HashSet<u32>,
 }
 
-/// An app, by the process that stands for it.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct FoundApp {
-    /// The title of its topmost window.
-    pub title: Option<String>,
-    /// It has a sound stream running.
-    pub sounding: bool,
-}
-
 impl Running {
-    /// The apps with a window or an audio session, by process.
-    pub fn apps(&self) -> BTreeMap<u32, FoundApp> {
-        let mut apps: BTreeMap<u32, FoundApp> = BTreeMap::new();
+    /// The apps with a window or an audio session, by the process that stands
+    /// for each, with the title of its topmost window.
+    pub fn apps(&self) -> BTreeMap<u32, Option<String>> {
+        let mut apps: BTreeMap<u32, Option<String>> = BTreeMap::new();
         // One being captured stays, should it have lost both.
         for pid in &self.captured {
             if self.processes.contains_key(pid) {
                 apps.entry(*pid).or_default();
             }
         }
-        for (pid, sounding) in &self.sessions {
-            if let Some(app) = self.app_of(*pid) {
-                apps.entry(app).or_default().sounding |= sounding;
-            }
-        }
-        for (pid, _) in &self.windows {
+        let windows = self.windows.iter().map(|(pid, _)| pid);
+        for pid in self.sessions.iter().chain(windows) {
             if let Some(app) = self.app_of(*pid) {
                 apps.entry(app).or_default();
             }
@@ -89,8 +77,8 @@ impl Running {
             // Itself, or the one it was folded into.
             let app = self.app_of(*pid);
             let app = app.and_then(|app| self.lineage(app).find(|pid| apps.contains_key(pid)));
-            if let Some(found) = app.and_then(|app| apps.get_mut(&app)) {
-                found.title.get_or_insert_with(|| title.clone());
+            if let Some(shown) = app.and_then(|app| apps.get_mut(&app)) {
+                shown.get_or_insert_with(|| title.clone());
             }
         }
         apps
@@ -138,26 +126,23 @@ impl Running {
     /// Folds an app into an ancestor in the list that has no window and is the
     /// same program, so that one that shows its window from a child is listed
     /// once.
-    fn fold_into_windowless(&self, apps: &mut BTreeMap<u32, FoundApp>) {
-        let folded: Vec<(u32, u32)> = apps
+    fn fold_into_windowless(&self, apps: &mut BTreeMap<u32, Option<String>>) {
+        let folded: Vec<u32> = apps
             .keys()
+            .copied()
             .filter(|pid| !self.captured.contains(pid))
-            .filter_map(|pid| {
-                let path = self.processes[pid].path.as_ref()?;
-                let into = self.lineage(*pid).skip(1).find(|above| {
-                    apps.contains_key(above)
-                        && !self.has_window(*above)
-                        && self.processes[above].path.as_ref() == Some(path)
-                })?;
-                Some((*pid, into))
+            .filter(|pid| {
+                let path = &self.processes[pid].path;
+                path.is_some()
+                    && self.lineage(*pid).skip(1).any(|above| {
+                        apps.contains_key(&above)
+                            && !self.has_window(above)
+                            && self.processes[&above].path == *path
+                    })
             })
             .collect();
-        for (pid, into) in folded {
-            let sounding = apps.remove(&pid).is_some_and(|app| app.sounding);
-            // Gone if it was folded itself, into one further up.
-            if let Some(into) = apps.get_mut(&into) {
-                into.sounding |= sounding;
-            }
+        for pid in folded {
+            apps.remove(&pid);
         }
     }
 }
@@ -218,7 +203,7 @@ mod tests {
         }
 
         fn sounds(&mut self, pid: u32) -> &mut Self {
-            self.sessions.push((pid, true));
+            self.sessions.push(pid);
             self
         }
 
@@ -227,16 +212,16 @@ mod tests {
             self
         }
 
-        /// Each app's process, title and whether it sounds.
-        fn listed(&self) -> Vec<(u32, String, bool)> {
+        /// Each app's process and title.
+        fn listed(&self) -> Vec<(u32, String)> {
             let apps = self.apps().into_iter();
-            apps.map(|(pid, app)| (pid, app.title.unwrap_or_default(), app.sounding))
+            apps.map(|(pid, title)| (pid, title.unwrap_or_default()))
                 .collect()
         }
     }
 
-    fn app(pid: u32, title: &str, sounding: bool) -> (u32, String, bool) {
-        (pid, title.into(), sounding)
+    fn app(pid: u32, title: &str) -> (u32, String) {
+        (pid, title.into())
     }
 
     #[test]
@@ -259,16 +244,16 @@ mod tests {
             .runs(101, 100, "browser.exe")
             .runs(102, 100, "browser.exe");
         computer.shows(100, "News").shows(100, "Music").sounds(102);
-        assert_eq!(computer.listed(), [app(100, "News", true)]);
+        assert_eq!(computer.listed(), [app(100, "News")]);
     }
 
     #[test]
     fn a_paused_app_is_listed_by_its_window() {
         let mut computer = computer();
         computer.runs(100, SHELL, "player.exe").shows(100, "Song");
-        assert_eq!(computer.listed(), [app(100, "Song", false)]);
-        computer.sessions.push((100, false));
-        assert_eq!(computer.listed(), [app(100, "Song", false)]);
+        assert_eq!(computer.listed(), [app(100, "Song")]);
+        computer.sounds(100);
+        assert_eq!(computer.listed(), [app(100, "Song")]);
     }
 
     #[test]
@@ -279,7 +264,7 @@ mod tests {
             .runs(101, 100, "view.exe")
             .runs(102, 101, "view.exe");
         computer.sounds(102);
-        assert_eq!(computer.listed(), [app(100, "Host", true)]);
+        assert_eq!(computer.listed(), [app(100, "Host")]);
     }
 
     #[test]
@@ -288,7 +273,7 @@ mod tests {
         computer.runs(100, SHELL, "launcher.exe").shows(100, "Shop");
         computer.runs(101, 100, "game.exe").shows(101, "Game");
         computer.sounds(101);
-        let both = [app(100, "Shop", false), app(101, "Game", true)];
+        let both = [app(100, "Shop"), app(101, "Game")];
         assert_eq!(computer.listed(), both);
     }
 
@@ -300,7 +285,7 @@ mod tests {
             .runs(101, 100, "sh.exe")
             .runs(102, 101, "player.exe");
         computer.sounds(102);
-        assert_eq!(computer.listed(), [app(100, "~", true)]);
+        assert_eq!(computer.listed(), [app(100, "~")]);
     }
 
     #[test]
@@ -312,7 +297,7 @@ mod tests {
             .runs(102, 101, "tray.exe");
         assert_eq!(computer.listed(), [], "nothing tells of it");
         computer.sounds(102);
-        assert_eq!(computer.listed(), [app(100, "", true)]);
+        assert_eq!(computer.listed(), [app(100, "")]);
     }
 
     #[test]
@@ -320,7 +305,7 @@ mod tests {
         let mut computer = computer();
         computer.runs(100, SHELL, "service.exe");
         computer.runs(101, 100, "tray.exe").sounds(101);
-        assert_eq!(computer.listed(), [app(101, "", true)]);
+        assert_eq!(computer.listed(), [app(101, "")]);
     }
 
     #[test]
@@ -342,14 +327,14 @@ mod tests {
             .runs(15, SHELL, "terminal.exe")
             .runs(ME, 15, "thaumic.exe");
         computer.shows(15, "~");
-        assert_eq!(computer.listed(), [app(15, "~", false)]);
+        assert_eq!(computer.listed(), [app(15, "~")]);
     }
 
     #[test]
     fn an_app_with_a_window_that_we_started_is_listed() {
         let mut computer = computer();
         computer.runs(100, ME, "browser.exe").shows(100, "Help");
-        assert_eq!(computer.listed(), [app(100, "Help", false)]);
+        assert_eq!(computer.listed(), [app(100, "Help")]);
     }
 
     #[test]
@@ -358,7 +343,7 @@ mod tests {
         computer.runs(100, SHELL, "other.exe").shows(100, "Other");
         computer.runs(101, 100, "tray.exe").sounds(101);
         computer.created(100, Some(500));
-        assert!(computer.listed().contains(&app(101, "", true)));
+        assert!(computer.listed().contains(&app(101, "")));
     }
 
     #[test]
@@ -368,7 +353,7 @@ mod tests {
             computer.runs(100, SHELL, "host.exe").shows(100, "Host");
             computer.runs(101, 100, "child.exe").sounds(101);
             computer.created(unknown, None);
-            assert!(computer.listed().contains(&app(101, "", true)));
+            assert!(computer.listed().contains(&app(101, "")));
         }
     }
 
@@ -379,7 +364,7 @@ mod tests {
         computer.created(100, Some(1)).created(101, Some(1));
         computer.runs(102, 102, "c.exe");
         computer.sounds(100).sounds(102);
-        assert_eq!(computer.listed(), [app(100, "", true), app(102, "", true)]);
+        assert_eq!(computer.listed(), [app(100, ""), app(102, "")]);
     }
 
     #[test]
@@ -389,7 +374,7 @@ mod tests {
         for pid in [100, 101] {
             computer.processes.get_mut(&pid).unwrap().path = None;
         }
-        assert_eq!(computer.listed(), [app(101, "", true)]);
+        assert_eq!(computer.listed(), [app(101, "")]);
     }
 
     #[test]
@@ -404,10 +389,10 @@ mod tests {
         let mut computer = computer();
         computer.runs(100, SHELL, "app.exe").sounds(100);
         computer.runs(101, 100, "app.exe").shows(101, "Window");
-        assert_eq!(computer.listed(), [app(100, "Window", true)]);
+        assert_eq!(computer.listed(), [app(100, "Window")]);
         // Another program with a window stays.
         computer.runs(102, 100, "game.exe").shows(102, "Game");
-        let both = [app(100, "Window", true), app(102, "Game", false)];
+        let both = [app(100, "Window"), app(102, "Game")];
         assert_eq!(computer.listed(), both);
     }
 
@@ -419,13 +404,13 @@ mod tests {
             .runs(101, 100, "app.exe");
         computer.runs(102, 101, "app.exe").sounds(102);
         computer.captured.insert(101);
-        assert_eq!(computer.listed(), [app(101, "", true)]);
+        assert_eq!(computer.listed(), [app(101, "")]);
         computer.sessions.clear();
-        assert_eq!(computer.listed(), [app(101, "", false)]);
+        assert_eq!(computer.listed(), [app(101, "")]);
         computer.shows(102, "Back");
-        assert_eq!(computer.listed(), [app(101, "Back", false)]);
+        assert_eq!(computer.listed(), [app(101, "Back")]);
         computer.processes.remove(&101);
-        assert!(!computer.listed().iter().any(|(pid, ..)| *pid == 101));
+        assert!(!computer.listed().iter().any(|(pid, _)| *pid == 101));
     }
 
     #[test]
@@ -436,7 +421,6 @@ mod tests {
             name: name.into(),
             window_title: None,
             icon: None,
-            sounding: false,
             blocked: false,
         };
         let apps = tell_apart(vec![

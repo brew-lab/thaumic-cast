@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { plannedStartLevel } from '@thaumic-cast/protocol';
+import { plannedStartLevel, roomByIp } from '@thaumic-cast/protocol';
 import { CastTile, castHasMaster, type GroupVolumeRoom } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
 import type { AppCast } from '../../lib/app-casts';
@@ -28,9 +28,6 @@ import {
 } from '../../state/cast';
 import { pickRow } from './pick-row';
 
-const dismissed = (list: readonly RowFailure[], ip: string): RowFailure[] =>
-  list.map((row) => (row.ip === ip ? { ...row, dismissed: true } : row));
-
 interface AppCastTileProps {
   /** The cast. */
   cast: AppCast;
@@ -55,13 +52,10 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
   const tile = tileOf(castId);
   const open = lone || (tile.open ?? newest === castId);
 
-  const idAt = (ip: string): string => rooms.value.find((room) => room.ip === ip)?.id ?? '';
-  // Until the cast plays, all its rooms are on their way in.
-  const joining = tile.played
-    ? tile.joining
-    : cast.rooms.map((ip) => ({ ip, level: tile.levels[idAt(ip)] }));
-  const elsewhere = [...joining, ...tile.joinFailed].map((room) => room.ip);
+  const idAt = (ip: string): string => roomByIp(rooms.value, ip)?.id ?? '';
   const playing = playingRooms(cast);
+  // One that is tried again is joining, or plays, before the command answers.
+  const joinFailed = tile.joinFailed.filter(({ ip }) => !cast.rooms.includes(ip));
 
   const volumeOf = (ip: string): Omit<GroupVolumeRoom, 'badge' | 'failure'> => ({
     room: { id: ip, name: roomName(ip) },
@@ -71,50 +65,69 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
     onVolume: (volume) => void setVolume(ip, volume),
     onMute: (muted) => void setMuted(ip, muted),
   });
+  /**
+   * The Badge and the line of a room that failed; the Badge stays when the line is dismissed.
+   * @param list - The list its failure is kept in
+   * @param row - Its failure, if it has one
+   * @param words - What is said of it
+   * @param words.badge - The Badge
+   * @param words.lead - The line
+   * @param onRetry - Tries again
+   * @returns The row's part
+   */
+  const failedRow = (
+    list: 'joinFailed' | 'stopFailed',
+    row: RowFailure | undefined,
+    { badge, lead }: { badge: string; lead: string },
+    onRetry: () => Promise<void>,
+  ): Pick<GroupVolumeRoom, 'badge' | 'failure'> => {
+    if (!row) return {};
+    const dismiss = (other: RowFailure): RowFailure =>
+      other.ip === row.ip ? { ...other, dismissed: true } : other;
+    return {
+      badge: { tone: 'danger', label: badge },
+      failure: row.dismissed
+        ? undefined
+        : {
+            lead,
+            retry: { label: t('try_again'), onAction: onRetry },
+            onDismiss: () => patchTile(castId, (now) => ({ [list]: now[list].map(dismiss) })),
+          },
+    };
+  };
   const playingRows = playing.map((ip): GroupVolumeRoom => {
     const failed = tile.stopFailed.find((row) => row.ip === ip);
     return {
       ...volumeOf(ip),
       // The last room is taken out by Stop, also while others join or did not.
       onRemove: playing.length > 1 ? () => void removeRoom(castId, ip) : undefined,
-      badge: failed ? { tone: 'danger', label: t('badge_still_playing') } : undefined,
-      failure:
-        failed && !failed.dismissed
-          ? {
-              lead: t('room_still_playing', { name: roomName(ip) }),
-              retry: { label: t('try_again'), onAction: () => removeRoom(castId, ip) },
-              onDismiss: () =>
-                patchTile(castId, ({ stopFailed }) => ({ stopFailed: dismissed(stopFailed, ip) })),
-            }
-          : undefined,
+      ...failedRow(
+        'stopFailed',
+        failed,
+        { badge: t('badge_still_playing'), lead: t('room_still_playing', { name: roomName(ip) }) },
+        () => removeRoom(castId, ip),
+      ),
     };
   });
-  const failedRows = tile.joinFailed.map(
+  const failedRows = joinFailed.map(
     (row): GroupVolumeRoom => ({
       ...volumeOf(row.ip),
       onRemove: () =>
-        patchTile(castId, ({ joinFailed }) => ({
-          joinFailed: joinFailed.filter((other) => other.ip !== row.ip),
+        patchTile(castId, (now) => ({
+          joinFailed: now.joinFailed.filter((other) => other.ip !== row.ip),
         })),
       outside: true,
-      badge: { tone: 'danger', label: t('badge_did_not_join') },
-      failure: row.dismissed
-        ? undefined
-        : {
-            lead: t('room_join_failed', { name: roomName(row.ip) }),
-            retry: {
-              label: t('try_again'),
-              onAction: () => addRooms(castId, [idAt(row.ip)], {}),
-            },
-            onDismiss: () =>
-              patchTile(castId, ({ joinFailed }) => ({
-                joinFailed: dismissed(joinFailed, row.ip),
-              })),
-          },
+      ...failedRow(
+        'joinFailed',
+        row,
+        { badge: t('badge_did_not_join'), lead: t('room_join_failed', { name: roomName(row.ip) }) },
+        () => addRooms(castId, [idAt(row.ip)], {}),
+      ),
     }),
   );
-  const joiningRows = joining.map(({ ip, level }): GroupVolumeRoom => {
+  const joiningRows = cast.joining.map((ip): GroupVolumeRoom => {
     const now = levelAt(ip).volume;
+    const level = tile.joinLevels[idAt(ip)];
     return {
       room: { id: ip, name: roomName(ip) },
       muted: false,
@@ -127,7 +140,9 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
 
   const addable =
     cast.phase === 'casting'
-      ? rooms.value.filter(({ ip }) => !cast.rooms.includes(ip) && !elsewhere.includes(ip))
+      ? rooms.value.filter(
+          ({ ip }) => !cast.rooms.includes(ip) && !joinFailed.some((row) => row.ip === ip),
+        )
       : [];
   const adding = addList?.castId === castId ? addList : null;
 

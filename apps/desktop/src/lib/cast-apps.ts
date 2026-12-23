@@ -28,6 +28,28 @@ export function listedApps(
 }
 
 /**
+ * Whether two lists show the same: an answer that brings nothing new changes nothing.
+ * @param a - One list
+ * @param b - The other
+ * @returns True when every app is the same, in the same order
+ */
+export function sameApps(a: readonly CastableApp[], b: readonly CastableApp[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((app, i) => {
+      const other = b[i]!;
+      return (
+        app.id === other.id &&
+        app.rememberKey === other.rememberKey &&
+        app.name === other.name &&
+        app.windowTitle === other.windowTitle &&
+        app.blocked === other.blocked
+      );
+    })
+  );
+}
+
+/**
  * The listed app a choice stands for: the copy picked, else the only copy. Never another app, and
  * neither of two copies.
  * @param choice - The choice

@@ -5,7 +5,6 @@ import {
   openChoice,
   returnedChoice,
   roomsLine,
-  startVolumeOf,
   toggled,
   withoutTaken,
   type RoomsNow,
@@ -180,18 +179,5 @@ describe('roomsLine', () => {
     const keys = roomsLine(['Kitchen'], now, list).effects.map((words) => words.key);
     expect(keys).toContain('cast_music_restarts');
     expect(keys).not.toContain('hint_replace_source');
-  });
-});
-
-describe('startVolumeOf', () => {
-  it('should send the limit, and the levels of the rooms being cast to', () => {
-    expect(startVolumeOf(['Kitchen'], 30, { Kitchen: 45, Office: 10 })).toEqual({
-      limit: 30,
-      rooms: { Kitchen: 45 },
-    });
-  });
-
-  it('should send nothing when nothing was set', () => {
-    expect(startVolumeOf(['Kitchen'], null, { Office: 10 })).toBeUndefined();
   });
 });

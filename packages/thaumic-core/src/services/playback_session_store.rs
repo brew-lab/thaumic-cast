@@ -468,6 +468,15 @@ impl PlaybackSessionStore {
             .collect()
     }
 
+    /// Gets all sessions for a specific stream.
+    pub fn sessions_for_stream(&self, stream_id: &str) -> Vec<PlaybackSession> {
+        self.sessions
+            .iter()
+            .filter(|r| r.key().stream_id == stream_id)
+            .map(|r| r.value().clone())
+            .collect()
+    }
+
     /// Removes all sessions for a stream, returning the removed sessions.
     pub fn remove_all_for_stream(&self, stream_id: &str) -> Vec<PlaybackSession> {
         let keys: Vec<PlaybackSessionKey> = self
@@ -909,6 +918,23 @@ mod tests {
         store.insert(make_session("s2", "192.168.1.101", GroupRole::Coordinator));
 
         assert_eq!(store.all_sessions().len(), 2);
+    }
+
+    #[test]
+    fn sessions_for_stream_leaves_other_streams_out() {
+        let store = PlaybackSessionStore::new();
+        store.insert(make_session("s1", "192.168.1.100", GroupRole::Coordinator));
+        store.insert(make_session("s1", "192.168.1.101", GroupRole::Slave));
+        store.insert(make_session("s2", "192.168.1.102", GroupRole::Coordinator));
+
+        let mut ips: Vec<String> = store
+            .sessions_for_stream("s1")
+            .into_iter()
+            .map(|session| session.speaker_ip)
+            .collect();
+        ips.sort();
+        assert_eq!(ips, ["192.168.1.100", "192.168.1.101"]);
+        assert!(store.sessions_for_stream("s3").is_empty());
     }
 
     #[test]

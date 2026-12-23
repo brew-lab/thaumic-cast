@@ -9,14 +9,13 @@ use std::time::Duration;
 
 use parking_lot::RwLock;
 use tauri::{AppHandle, Emitter, Manager};
-use thaumic_core::app_cast::{AppCasts, AppCastsState};
+use thaumic_core::app_cast::AppCasts;
 use thaumic_core::{
     bootstrap_services, AppInfo, AppState as CoreAppState, AppType, ArtworkConfig, ArtworkSource,
     BootstrappedServices, CompanionSettings, Config, SettingNames, SpeakerEnv, StopAllOutcome,
 };
 #[cfg(windows)]
 use thaumic_core::{AudioSource, CaptureError, CaptureSourceFactory};
-use tokio::sync::watch;
 
 use crate::settings::DesktopSettings;
 use crate::tauri_emitter::TauriEventEmitter;
@@ -268,19 +267,8 @@ impl AppState {
     }
 
     /// The casts of this computer's apps, where they can be cast.
-    fn app_casts(&self) -> Option<&Arc<AppCasts>> {
+    pub(crate) fn app_casts(&self) -> Option<&Arc<AppCasts>> {
         self.app_casts.get()
-    }
-
-    /// Whether the apps of this computer can be cast.
-    pub fn can_cast_apps(&self) -> bool {
-        self.app_casts().is_some()
-    }
-
-    /// The casts of this computer's apps and every change of them, where they
-    /// can be cast.
-    pub fn watch_app_casts(&self) -> Option<watch::Receiver<AppCastsState>> {
-        self.app_casts().map(|casts| casts.watch())
     }
 
     /// Starts all background services (GENA renewal, topology monitor, latency monitor).

@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Imaging::{
     IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapUsePremultipliedAlpha,
 };
 use windows::Win32::Media::Audio::{
-    eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription};
 use windows::Win32::System::Com::{
@@ -33,7 +33,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::rules::{process_of, tell_apart, ProcessInfo, Running};
-use crate::process::{from_wide, running_processes, take_string, Com, Listed, Process};
+use crate::process::{
+    from_wide, running_processes, take_string, Com, Listed, Process, LONGEST_NAME,
+};
 use crate::wasapi::WasapiSource;
 
 /// The class of the window that frames a Store app. The app is in a child,
@@ -49,8 +51,18 @@ const ICON_SIZE: i32 = 64;
 pub(crate) struct RunningApps {
     /// Those being captured: a capture keeps its process open.
     captured: Mutex<Vec<Weak<Process>>>,
+    /// The program of each process in the last list, by its id and when it was
+    /// created.
+    programs: Mutex<HashMap<(u32, u64), Program>>,
     /// The name and icon of each program seen so far.
     looks: Mutex<HashMap<String, Look>>,
+}
+
+/// What a process runs, which never changes.
+#[derive(Clone, Default)]
+struct Program {
+    path: Option<String>,
+    package: Option<String>,
 }
 
 /// How a program shows itself.
@@ -66,10 +78,7 @@ impl AppAudio for RunningApps {
         // the other kind can still ask, only more slowly.
         let _com = Com::join(COINIT_APARTMENTTHREADED).ok();
         let listed = running_processes()?;
-        let processes = listed
-            .iter()
-            .map(|(pid, p)| (*pid, info(*pid, p)))
-            .collect();
+        let processes = self.processes(&listed);
         let running = Running {
             windows: windows_in_sight(&processes)
                 .map_err(|e| CaptureError::Platform(format!("Window enumeration failed: {e}")))?,
@@ -80,7 +89,7 @@ impl AppAudio for RunningApps {
             captured: self.captured(),
             processes,
         };
-        let apps = running.apps().into_iter().filter_map(|(pid, found)| {
+        let apps = running.apps().into_iter().filter_map(|(pid, title)| {
             let blocked = match Process::pin(pid) {
                 Ok(_) => false,
                 Err(CaptureError::AccessDenied) => true,
@@ -101,10 +110,9 @@ impl AppAudio for RunningApps {
                 name: look.name.unwrap_or_else(|| exe_name.clone()),
                 window_title: None,
                 icon: look.icon,
-                sounding: found.sounding,
                 blocked,
             };
-            Some((app, found.title))
+            Some((app, title))
         });
         Ok(tell_apart(apps.collect()))
     }
@@ -129,6 +137,38 @@ impl RunningApps {
             .iter()
             .filter_map(|p| Some(p.upgrade()?.pid))
             .collect()
+    }
+
+    /// What is known of the processes in `listed`. The program of each is asked
+    /// for once: the list is read every 2 s, and few are new.
+    fn processes(&self, listed: &HashMap<u32, Listed>) -> HashMap<u32, ProcessInfo> {
+        let mut known = lock(&self.programs);
+        let mut still = HashMap::with_capacity(listed.len());
+        let mut buffer = vec![0; LONGEST_NAME];
+        let mut processes = HashMap::with_capacity(listed.len());
+        for (&pid, listed) in listed {
+            let process = Process::look(pid);
+            let created = process.as_ref().and_then(Process::created);
+            // Its id alone can be another's by now.
+            let copy = created.map(|created| (pid, created));
+            let program = copy.and_then(|copy| known.remove(&copy));
+            let program = program.unwrap_or_else(|| Program {
+                path: process.as_ref().and_then(|p| p.path(&mut buffer)),
+                package: process.as_ref().and_then(|p| p.package_app(&mut buffer)),
+            });
+            if let Some(copy) = copy {
+                still.insert(copy, program.clone());
+            }
+            let info = ProcessInfo {
+                parent: listed.parent,
+                created,
+                path: program.path,
+                package: program.package,
+            };
+            processes.insert(pid, info);
+        }
+        *known = still;
+        processes
     }
 
     /// The name and icon of a program, asked for once.
@@ -172,16 +212,6 @@ fn id(pid: u32, created: Option<u64>) -> String {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn info(pid: u32, listed: &Listed) -> ProcessInfo {
-    let process = Process::look(pid);
-    ProcessInfo {
-        parent: listed.parent,
-        created: process.as_ref().and_then(Process::created),
-        path: process.as_ref().and_then(Process::path),
-        package: process.as_ref().and_then(Process::package_app),
-    }
 }
 
 /// The process of a window.
@@ -272,8 +302,8 @@ fn in_sight(
     }
 }
 
-/// The process of each audio session, and whether it is active.
-fn sessions() -> Result<Vec<(u32, bool)>> {
+/// The process of each audio session.
+fn sessions() -> Result<Vec<u32>> {
     let mut sessions = Vec::new();
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -290,18 +320,19 @@ fn sessions() -> Result<Vec<(u32, bool)>> {
     Ok(sessions)
 }
 
-unsafe fn sessions_of(output: &IMMDevice) -> Result<Vec<(u32, bool)>> {
+unsafe fn sessions_of(output: &IMMDevice) -> Result<Vec<u32>> {
     let mut found = Vec::new();
     unsafe {
         let manager: IAudioSessionManager2 = output.Activate(CLSCTX_ALL, None)?;
         let sessions = manager.GetSessionEnumerator()?;
         for at in 0..sessions.GetCount()? {
             let session: IAudioSessionControl2 = sessions.GetSession(at)?.cast()?;
-            let state = session.GetState()?;
-            if state == AudioSessionStateExpired || session.IsSystemSoundsSession() == S_OK {
+            if session.GetState()? == AudioSessionStateExpired
+                || session.IsSystemSoundsSession() == S_OK
+            {
                 continue;
             }
-            found.push((session.GetProcessId()?, state == AudioSessionStateActive));
+            found.push(session.GetProcessId()?);
         }
     }
     Ok(found)
@@ -402,6 +433,46 @@ mod tests {
                 "{gone}"
             );
         }
+    }
+
+    #[test]
+    fn the_program_of_a_process_is_kept_while_that_process_is_listed() {
+        let apps = RunningApps::default();
+        let me = std::process::id();
+        let mut listed = running_processes().unwrap();
+        listed.retain(|pid, _| *pid == me);
+        let path = apps.processes(&listed)[&me].path.clone().unwrap();
+        assert!(path.ends_with(&listed[&me].exe_name), "{path}");
+
+        // Kept: it is not asked for again.
+        let created = Process::look(me).unwrap().created().unwrap();
+        let known = |copy, path: &str| {
+            let program = Program {
+                path: Some(path.into()),
+                package: None,
+            };
+            apps.programs.lock().unwrap().insert(copy, program);
+        };
+        known((me, created), "kept");
+        // One that had the same id before.
+        known((me, created - 1), "gone");
+        for _ in 0..2 {
+            assert_eq!(apps.processes(&listed)[&me].path.as_deref(), Some("kept"));
+            assert_eq!(apps.programs.lock().unwrap().len(), 1);
+        }
+        assert!(apps.processes(&HashMap::new()).is_empty());
+        assert!(apps.programs.lock().unwrap().is_empty());
+    }
+
+    /// Windows does not say when the idle process, 0, was created.
+    #[test]
+    fn a_process_of_unknown_age_is_not_kept() {
+        let apps = RunningApps::default();
+        let mut listed = running_processes().unwrap();
+        listed.retain(|pid, _| *pid == 0);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(apps.processes(&listed)[&0].created, None);
+        assert!(apps.programs.lock().unwrap().is_empty());
     }
 
     /// Reads only. What it finds depends on who runs it: over SSH or from WSL

@@ -73,10 +73,9 @@ fn list(computer: &ThisComputer) -> Result<(), CaptureError> {
     for app in &apps {
         let title = app.window_title.as_deref().unwrap_or_default();
         let icon = app.icon.as_ref().map_or(0, String::len);
-        let sounding = if app.sounding { "sounding" } else { "" };
         let blocked = if app.blocked { "blocked" } else { "" };
         println!(
-            "{:<28} {:<32} {:<28} icon {icon:>6} {sounding} {blocked} {title}",
+            "{:<28} {:<32} {:<28} icon {icon:>6} {blocked} {title}",
             app.id, app.name, app.remember_key
         );
     }

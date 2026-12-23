@@ -25,8 +25,6 @@ const APPS: CastableApp[] = ['Spotify', 'VLC'].map((name) => ({
   id: `${name}-now`,
   rememberKey: name,
   name,
-  icon: null,
-  sounding: true,
   blocked: false,
 }));
 
@@ -65,19 +63,23 @@ const NOTHING: AppCastsState = { casts: [], ended: [], mute: { on: false, failed
 const aCast = (name: string, rest: Partial<AppCast> = {}): AppCast => ({
   castId: `${name}-cast`,
   phase: 'casting',
+  played: true,
   appId: `${name}-now`,
   rememberKey: name,
   name,
   icon: null,
   rooms: ['ip-Kitchen'],
+  joining: [],
   streamId: `${name}-stream`,
   sounding: true,
   heard: true,
   ...rest,
 });
+/** A start, none of whose rooms has played. */
+const aStart = (name: string, rooms: string[]): AppCast =>
+  aCast(name, { phase: 'starting', played: false, rooms, joining: rooms, heard: false });
 const anEnd = (name: string, rest: Partial<AppCastEnded> = {}): AppCastEnded => ({
   castId: `${name}-cast`,
-  rememberKey: name,
   name,
   reason: 'app_closed',
   rooms: ['ip-Kitchen'],
@@ -156,11 +158,7 @@ beforeEach(async () => {
 });
 
 describe('a start', () => {
-  const starting = aCast('Spotify', {
-    phase: 'starting',
-    rooms: ['ip-Kitchen', 'ip-Office'],
-    heard: false,
-  });
+  const starting = aStart('Spotify', ['ip-Kitchen', 'ip-Office']);
 
   it('should show its tile, open, and remember the app and rooms only once it plays', async () => {
     cast.patchCast({ startLevels: { Kitchen: 45, Bedroom: 9 } });
@@ -178,7 +176,7 @@ describe('a start', () => {
     expect(cast.barJob.value).toBeNull();
     expect(view().lastRooms).toEqual([]);
 
-    await state({ casts: [{ ...starting, phase: 'casting' }] });
+    await state({ casts: [{ ...starting, phase: 'casting', played: true, joining: [] }] });
     asked.start_app_cast!.resolve({
       castId: 'Spotify-cast',
       rooms: [played('ip-Kitchen'), played('ip-Office')],
@@ -371,7 +369,7 @@ describe('the rooms of a cast', () => {
   it('should have none for one the user took out, or gave to a newer cast', async () => {
     await state({ casts: [two] });
     await stopped('user_removed');
-    await state({ casts: [two, aCast('VLC', { phase: 'starting' })] });
+    await state({ casts: [two, aStart('VLC', ['ip-Kitchen'])] });
     await stopped('speaker_taken_over');
     expect(cast.tileOf('Spotify-cast').left).toEqual([]);
   });
@@ -385,14 +383,13 @@ describe('the rooms of a cast', () => {
   it('should count as held while they are being added', async () => {
     await state({ casts: [aCast('Spotify')] });
     const adding = cast.addRooms('Spotify-cast', ['Office'], {});
+    await state({ casts: [{ ...two, joining: ['ip-Office'] }] });
     expect(cast.roomsNow.value.held.has('ip-Office')).toBe(true);
+    await state({ casts: [aCast('Spotify')] });
     asked.add_app_cast_rooms!.resolve([{ speakerIp: 'ip-Office', success: false, error: 'x' }]);
     await adding;
     expect(cast.roomsNow.value.held.has('ip-Office')).toBe(false);
-    expect(cast.tileOf('Spotify-cast')).toMatchObject({
-      joining: [],
-      joinFailed: [{ ip: 'ip-Office', dismissed: false }],
-    });
+    expect(cast.tileOf('Spotify-cast').joinFailed).toEqual([{ ip: 'ip-Office', dismissed: false }]);
   });
 
   it('should come back at the level they had, on Undo', async () => {
@@ -436,17 +433,16 @@ describe('the rooms of a cast', () => {
   });
 
   it('should title it once they play, not while they join', async () => {
-    await state({ casts: [aCast('Spotify')] });
-    const adding = cast.addRooms('Spotify-cast', ['Office'], {});
-    await state({ casts: [two] });
-    expect(cast.titleRooms(two)).toEqual(['ip-Kitchen']);
-    asked.add_app_cast_rooms!.resolve([played('ip-Office')]);
-    await adding;
+    // Known from the core alone, so it holds after a reload too.
+    const joining = { ...two, joining: ['ip-Office'] };
+    await state({ casts: [joining] });
+    expect(cast.playingRooms(joining)).toEqual(['ip-Kitchen']);
+    expect(cast.titleRooms(joining)).toEqual(['ip-Kitchen']);
     expect(cast.titleRooms(two)).toEqual(['ip-Kitchen', 'ip-Office']);
   });
 
   it('should title a start with all it asked for', async () => {
-    const start = { ...two, phase: 'starting' as const };
+    const start = aStart('Spotify', two.rooms);
     await state({ casts: [start] });
     expect(cast.titleRooms(start)).toEqual(['ip-Kitchen', 'ip-Office']);
   });
@@ -498,7 +494,7 @@ describe('the rooms of a cast', () => {
 
 describe('"Add a room"', () => {
   const vlc = aCast('VLC', { rooms: ['ip-Bedroom'] });
-  const starting = aCast('Spotify', { phase: 'starting', rooms: ['ip-Kitchen'] });
+  const starting = aStart('Spotify', ['ip-Kitchen']);
 
   it('should keep its levels apart from those of a start that fails meanwhile', async () => {
     await state({ casts: [vlc] });
@@ -525,5 +521,25 @@ describe('"Add a room"', () => {
     expect(cast.barJob.value).toBe('add');
     await state({ casts: [{ ...vlc, phase: 'stopping' }] });
     expect(cast.barJob.value).toBe('another');
+  });
+});
+
+describe('what has not changed', () => {
+  it('should leave the page alone when the list of apps is the same', async () => {
+    const before = view();
+    const offered = cast.offeredApps.value;
+    await cast.refreshApps();
+    expect(view()).toBe(before);
+    expect(cast.offeredApps.value).toBe(offered);
+  });
+
+  it('should leave the rooms alone when only the page or a sound changed', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    const before = cast.roomsNow.value;
+    cast.patchCast({ query: 'kit' });
+    await state({ casts: [aCast('Spotify', { sounding: false })] });
+    expect(cast.roomsNow.value).toBe(before);
+    await state();
+    expect(cast.roomsNow.value).not.toBe(before);
   });
 });

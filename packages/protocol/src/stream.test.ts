@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { StartVolumeSchema, plannedStartLevel } from './stream.js';
+import { StartVolumeSchema, handSetLevelsOf, plannedStartLevel, startVolumeOf } from './stream.js';
 
 describe('plannedStartLevel', () => {
   it('should turn a room above the limit down to it', () => {
@@ -23,6 +23,28 @@ describe('plannedStartLevel', () => {
 
   it('should start where the room is when the limit is off', () => {
     expect(plannedStartLevel(90, undefined)).toBe(90);
+  });
+});
+
+describe('handSetLevelsOf', () => {
+  it('should keep the levels of the rooms asked for, 0 included', () => {
+    expect(handSetLevelsOf(['A', 'B'], { A: 0, C: 12 })).toEqual({ A: 0 });
+  });
+});
+
+describe('startVolumeOf', () => {
+  it('should send the limit when it is on', () => {
+    expect(startVolumeOf(['A'], 30)).toEqual({ limit: 30 });
+  });
+
+  it('should send nothing with the limit off and nothing set by hand for these rooms', () => {
+    expect(startVolumeOf(['A'], undefined)).toBeUndefined();
+    expect(startVolumeOf(['A'], undefined, { B: 10 })).toBeUndefined();
+  });
+
+  it('should send hand-set levels for these rooms only', () => {
+    expect(startVolumeOf(['A'], undefined, { A: 45, B: 12 })).toEqual({ rooms: { A: 45 } });
+    expect(startVolumeOf(['A', 'B'], 30, { B: 12 })).toEqual({ limit: 30, rooms: { B: 12 } });
   });
 });
 

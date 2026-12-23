@@ -103,7 +103,6 @@ impl FakeDesk {
                 name: name.to_string(),
                 window_title,
                 icon: None,
-                sounding: !blocked,
                 blocked,
             };
             Arc::new_cyclic(|this| FakeApp {

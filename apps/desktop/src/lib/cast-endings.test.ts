@@ -15,7 +15,6 @@ const names = { app: 'Spotify', max: 5, room: (ip: string) => `room ${ip}` };
 const failed = (speakerIp: string, error: string) => ({ speakerIp, success: false, error });
 const ended = (rest: Partial<AppCastEnded>): AppCastEnded => ({
   castId: '1',
-  rememberKey: 'spotify',
   name: 'Spotify',
   reason: 'app_closed',
   rooms: ['a'],

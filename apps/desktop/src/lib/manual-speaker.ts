@@ -1,4 +1,5 @@
 import { probeSpeakerIp, addManualSpeakerIp } from '../state/store';
+import { commandErrorCode } from './command-error';
 
 /** What adding a speaker by its address came to. */
 export type AddSpeakerOutcome = { ok: true; ip: string } | { ok: false; code: string };
@@ -18,7 +19,7 @@ export async function addManualSpeaker(ip: string): Promise<AddSpeakerOutcome> {
   const [result] = await Promise.all([
     probeSpeakerIp(ip.trim()).then(
       (speaker) => ({ ok: true as const, ip: speaker.ip }),
-      (e: unknown) => ({ ok: false as const, code: probeErrorCode(e) }),
+      (e: unknown) => ({ ok: false as const, code: commandErrorCode(e) }),
     ),
     new Promise((resolve) => setTimeout(resolve, MIN_FEEDBACK_MS)),
   ]);
@@ -28,22 +29,8 @@ export async function addManualSpeaker(ip: string): Promise<AddSpeakerOutcome> {
     await addManualSpeakerIp(result.ip);
     return result;
   } catch (e) {
-    return { ok: false, code: probeErrorCode(e) };
+    return { ok: false, code: commandErrorCode(e) };
   }
-}
-
-/**
- * Reads the error code off a rejected probe. A Tauri command rejects with
- * `{ code, message }`, which `String()` would turn into "[object Object]".
- *
- * @param e - Whatever the probe rejected with
- * @returns The machine-readable code when there is one, else the value as text
- */
-export function probeErrorCode(e: unknown): string {
-  if (typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string') {
-    return e.code;
-  }
-  return String(e);
 }
 
 /**

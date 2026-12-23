@@ -1180,7 +1180,7 @@ impl SyncGroupManager {
         }
         let session = self.sessions.get_by_speaker_ip(speaker_ip)?;
         let stream_id = session.stream_id.clone();
-        let cast = self.stream_sessions(&stream_id);
+        let cast = self.sessions.sessions_for_stream(&stream_id);
         // The cast's own stream, as a room leading one of its groups has it,
         // or as the companion serves it when no such room is left (the
         // leader joined another group, leaving its followers the stream).
@@ -1555,15 +1555,6 @@ impl SyncGroupManager {
     // Stop orchestration
     // ─────────────────────────────────────────────────────────────────────────────
 
-    /// Session store's sessions for `stream_id`.
-    fn stream_sessions(&self, stream_id: &str) -> Vec<PlaybackSession> {
-        self.sessions
-            .get_ips_for_stream(stream_id)
-            .iter()
-            .filter_map(|ip| self.sessions.get(stream_id, ip))
-            .collect()
-    }
-
     /// Room UUIDs of the speakers of `sessions`, as `seen` names them.
     fn room_uuids(&self, seen: &Household, sessions: &[PlaybackSession]) -> HashSet<String> {
         sessions
@@ -1777,7 +1768,6 @@ impl SyncGroupManager {
         if leaving.is_empty() {
             return 0;
         }
-        let mut rejoins = plan_restore(leaving, &seen.coordinator_of, other_cast_rooms);
         // The leaving rooms can still have the sessions that are ending.
         let busy: HashSet<String> = self
             .sessions
@@ -1786,7 +1776,7 @@ impl SyncGroupManager {
             .filter_map(|session| session.coordinator_uuid)
             .filter(|uuid| !leaving.iter().any(|room| room.uuid == *uuid))
             .collect();
-        rejoins.retain(|rejoin| !busy.contains(&rejoin.coordinator_uuid));
+        let rejoins = plan_restore(leaving, &seen.coordinator_of, other_cast_rooms, &busy);
         let futures = rejoins.iter().map(|rejoin| async move {
             match self
                 .sonos
@@ -2184,7 +2174,7 @@ impl SyncGroupManager {
             .sessions
             .release(self.sessions.get_ips_for_stream(stream_id));
         let seen = self
-            .household_for_stop(&self.stream_sessions(stream_id))
+            .household_for_stop(&self.sessions.sessions_for_stream(stream_id))
             .await;
         let grouped = self.sessions.has_slaves_for_stream(stream_id);
         let stopped = self
@@ -2317,7 +2307,9 @@ impl SyncGroupManager {
             let _releasing = self
                 .sessions
                 .release(self.sessions.get_ips_for_stream(&other));
-            let seen = self.household_for_stop(&self.stream_sessions(&other)).await;
+            let seen = self
+                .household_for_stop(&self.sessions.sessions_for_stream(&other))
+                .await;
             let reason = Some(SpeakerRemovalReason::SpeakerTakenOver);
             let mut lost = false;
             if let Err(e) = self
@@ -2419,7 +2411,7 @@ impl SyncGroupManager {
             .sessions
             .release(self.sessions.get_ips_for_stream(stream_id));
         let seen = self
-            .household_for_stop(&self.stream_sessions(stream_id))
+            .household_for_stop(&self.sessions.sessions_for_stream(stream_id))
             .await;
 
         let is_sync =
@@ -2499,7 +2491,7 @@ impl SyncGroupManager {
         let Some(session) = self.sessions.get(stream_id, speaker_ip) else {
             return Vec::new();
         };
-        let cast_rooms = self.room_uuids(seen, &self.stream_sessions(stream_id));
+        let cast_rooms = self.room_uuids(seen, &self.sessions.sessions_for_stream(stream_id));
         let ours = seen.still_follows(speaker_ip, session.coordinator_uuid.as_deref());
 
         if ours {
@@ -2582,7 +2574,7 @@ impl SyncGroupManager {
         let in_store = self.sessions.get(stream_id, coordinator_ip);
         let has_session = in_store.is_some();
         let coordinator = in_store.or(old_coordinator);
-        let mut stream_sessions = self.stream_sessions(stream_id);
+        let mut stream_sessions = self.sessions.sessions_for_stream(stream_id);
         if let (false, Some(session)) = (has_session, &coordinator) {
             stream_sessions.push(session.clone());
         }
@@ -2910,7 +2902,7 @@ impl SyncGroupManager {
         let stream_url = coord_session.stream_url.clone();
         let codec = coord_session.codec;
         let coordinator_uuid = coord_session.coordinator_uuid.clone();
-        let cast_rooms = self.room_uuids(seen, &self.stream_sessions(stream_id));
+        let cast_rooms = self.room_uuids(seen, &self.sessions.sessions_for_stream(stream_id));
         let taken = match promotion {
             Promotion::Removed => None,
             Promotion::Taken(rooms) => Some(rooms),
@@ -3266,7 +3258,7 @@ impl SyncGroupManager {
         if !leaving.is_empty() {
             let going_back: HashSet<&str> = leaving.iter().map(|l| l.uuid.as_str()).collect();
             let others: HashSet<String> = self
-                .room_uuids(seen, &self.stream_sessions(stream_id))
+                .room_uuids(seen, &self.sessions.sessions_for_stream(stream_id))
                 .into_iter()
                 .filter(|uuid| !going_back.contains(uuid.as_str()))
                 .collect();
@@ -3796,6 +3788,7 @@ mod tests {
         let plan = plan_restore(
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
             &seen.coordinator_of,
+            &HashSet::new(),
             &HashSet::new(),
         );
         assert_eq!(plan.len(), 1);

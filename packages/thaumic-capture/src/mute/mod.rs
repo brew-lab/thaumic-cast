@@ -83,7 +83,12 @@ impl ComputerMute {
 }
 
 fn serve<O: Outputs>(mut muter: Muter<O>, asked: &mpsc::Receiver<Ask>) {
-    for ask in asked {
+    let mut next = None;
+    while let Some(ask) = next.take().or_else(|| asked.recv().ok()) {
+        if matches!(ask, Ask::Look) {
+            // One look sees what all the notices in a row tell of.
+            next = asked.try_iter().find(|ask| !matches!(ask, Ask::Look));
+        }
         match ask {
             Ask::Set { muted, over, done } => {
                 let result = if over.is_cancelled() {
@@ -219,6 +224,33 @@ mod tests {
         mute.asks.send(Ask::Look).unwrap();
         mute.settle().unwrap();
         assert_eq!(*mute.standing().borrow(), MuteStanding::Unmuted);
+    }
+
+    #[test]
+    fn notices_in_a_row_are_looked_into_once() {
+        let (outputs, dir) = (
+            FakeOutputs::with(&["speakers"]),
+            tempfile::tempdir().unwrap(),
+        );
+        let record = Record::new(dir.path().join("pc-mute.json"), copy(1));
+        let muter = Muter::new(outputs.clone(), record, |_| false, watch::Sender::default());
+        let before = outputs.desk().looks;
+        let (asks, asked) = mpsc::channel();
+        let (done, answer) = mpsc::sync_channel(1);
+        for ask in [
+            Ask::Look,
+            Ask::Look,
+            Ask::Look,
+            Ask::Settle(done),
+            Ask::Look,
+            Ask::Look,
+        ] {
+            asks.send(ask).unwrap();
+        }
+        drop(asks);
+        serve(muter, &asked);
+        assert_eq!(outputs.desk().looks - before, 2);
+        answer.recv().unwrap().unwrap();
     }
 
     #[test]

@@ -513,7 +513,7 @@ fn start_status_listener(app: AppHandle) {
     };
 
     let mut rx = app_state.services.event_bridge.subscribe();
-    let mut app_casts = app_state.watch_app_casts();
+    let mut app_casts = app_state.app_casts().map(|casts| casts.watch());
     let app_state = app_state.inner().clone();
 
     tauri::async_runtime::spawn(async move {

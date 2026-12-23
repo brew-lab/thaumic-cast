@@ -1,7 +1,10 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { createLogger } from '@thaumic-cast/shared';
 import { Card, Field, Select, useAnnouncer } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
+import type { AppTrouble } from '../../lib/cast-apps';
 import { APP_ID } from '../../lib/cast-focus';
 import {
   appProblem,
@@ -13,6 +16,17 @@ import {
 } from '../../state/cast';
 import styles from './Cast.module.css';
 
+const log = createLogger('Cast');
+
+/** The line under the app for each reason it cannot be cast; none while the first list comes. */
+const REASONS: Record<AppTrouble, string | null> = {
+  asking: null,
+  empty: 'cast.no_apps',
+  missing: 'cast.app_missing',
+  blocked: 'cast.app_blocked',
+  failed: 'cast.list_failed',
+};
+
 /** The value of "Choose an app", which is no app. */
 const NO_APP = '';
 
@@ -23,28 +37,50 @@ const MISSING = 'missing';
 const LIST_INTERVAL_MS = 2000;
 
 /**
+ * Whether the window can be seen. The webview is not told of a window that is in the tray, nor
+ * always of one that is minimised, so `document.hidden` alone would say yes all day.
+ * @returns False when nobody can see it; true also when the system does not say
+ */
+async function isWindowShown(): Promise<boolean> {
+  if (document.hidden) return false;
+  try {
+    const main = getCurrentWindow();
+    const [visible, minimized] = await Promise.all([main.isVisible(), main.isMinimized()]);
+    return visible && !minimized;
+  } catch (error) {
+    log.debug('The window does not say whether it shows:', error);
+    return true;
+  }
+}
+
+/**
  * Keeps the list up to date while it shows. An open list is left alone under the pointer; one
  * cannot stay open while the window is away, so coming back always asks: an app was just opened.
  */
 function useOpenApps(): void {
   useEffect(() => {
+    let gone = false;
     let asking = false;
-    const ask = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const isDue = async (): Promise<boolean> => {
+      const used = document.activeElement?.id === APP_ID && castView.peek().apps !== null;
+      return !used && (await isWindowShown());
+    };
+    // The next turn is set once this one has its answer, so a slow list never has two waiting.
+    const ask = async (wanted?: () => Promise<boolean>): Promise<void> => {
       if (asking) return;
       asking = true;
-      await refreshApps();
+      clearTimeout(timer);
+      if (!wanted || (await wanted())) await refreshApps();
       asking = false;
-    };
-    const askUnlessUsed = (): void => {
-      const used = document.activeElement?.id === APP_ID && castView.peek().apps !== null;
-      if (!used && !document.hidden) void ask();
+      if (!gone) timer = setTimeout(() => void ask(isDue), LIST_INTERVAL_MS);
     };
     const onReturn = (): void => void ask();
     void ask();
-    const timer = setInterval(askUnlessUsed, LIST_INTERVAL_MS);
     window.addEventListener('focus', onReturn);
     return () => {
-      clearInterval(timer);
+      gone = true;
+      clearTimeout(timer);
       window.removeEventListener('focus', onReturn);
     };
   }, []);
@@ -63,16 +99,8 @@ export function AppCard({ words: { t } }: { words: CastWords }): JSX.Element {
   const problem = appProblem.value;
   const listed = offeredApps.value;
   const name = app?.name ?? '';
-  const reason =
-    problem === 'empty'
-      ? t('cast.no_apps')
-      : problem === 'missing'
-        ? t('cast.app_missing', { app: name })
-        : problem === 'blocked'
-          ? t('cast.app_blocked', { app: name })
-          : problem === 'failed'
-            ? t('cast.list_failed')
-            : null;
+  const reasonKey = problem && REASONS[problem];
+  const reason = reasonKey && t(reasonKey, { app: name });
   // Said when it changes. The first answer is the page opening, which says nothing.
   const asking = problem === 'asking';
   const said = useRef(asking ? undefined : reason);

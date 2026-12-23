@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 use crate::capture::diagnostics::{tap_dir_from_env, ContentStats, WavTap};
-use crate::capture::{AudioSink, AudioSource, BufferFlags, CaptureHandle};
+use crate::capture::{AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle};
 
 use crate::context::NetworkContext;
 use crate::error::ThaumicResult;
@@ -34,7 +34,7 @@ use crate::sonos::SonosPlayback;
 use crate::state::{SonosState, StreamingConfig};
 use crate::stream::{
     apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
-    AudioCodec, AudioFormat, StreamMetadata, StreamRegistry, StreamState,
+    AudioCodec, AudioFormat, StreamMetadata, StreamRegistry, StreamState, TooManyStreams,
 };
 use crate::utils::now_millis;
 
@@ -381,6 +381,20 @@ fn lists_room(groups: &[ZoneGroup], session: &PlaybackSession) -> bool {
         .iter()
         .flat_map(|g| &g.members)
         .any(|m| is_session_room(session, &m.uuid, &m.ip))
+}
+
+/// Why a capture could not become a stream.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum CaptureStreamError {
+    /// The server has as many streams as it takes.
+    #[error(transparent)]
+    TooManyStreams(#[from] TooManyStreams),
+    /// The source did not start.
+    #[error("Failed to start capture: {0}")]
+    Capture(#[from] CaptureError),
+    /// The source delivers neither mono nor stereo.
+    #[error("Unsupported capture channel count: {0}")]
+    UnsupportedChannels(u16),
 }
 
 /// Active browser capture session returned by [`StreamCoordinator::start_capture_stream`].
@@ -925,7 +939,7 @@ impl StreamCoordinator {
         audio_format: AudioFormat,
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
-    ) -> Result<String, String> {
+    ) -> Result<String, TooManyStreams> {
         let stream_id = self.stream_registry.create_stream(
             codec,
             audio_format,
@@ -961,20 +975,17 @@ impl StreamCoordinator {
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
         metadata: Option<StreamMetadata>,
-    ) -> Result<CaptureStreamSession, String> {
+    ) -> Result<CaptureStreamSession, CaptureStreamError> {
         // The source negotiates its format on start, so start it against a
         // sink that drops audio until the stream is created and bound below.
         let sink = Arc::new(LateBoundSink::default());
-        let handle = source
-            .start(Arc::clone(&sink) as Arc<dyn AudioSink>)
-            .map_err(|e| format!("Failed to start capture: {}", e))?;
+        let handle = source.start(Arc::clone(&sink) as Arc<dyn AudioSink>)?;
 
         let source_format = source.format();
         if !matches!(source_format.channels, 1 | 2) {
             handle.stop_and_wait();
-            return Err(format!(
-                "Unsupported capture channel count: {}",
-                source_format.channels
+            return Err(CaptureStreamError::UnsupportedChannels(
+                source_format.channels,
             ));
         }
         // The bridge converts whatever the source delivers to PCM16.
@@ -999,7 +1010,7 @@ impl StreamCoordinator {
             Ok(id) => id,
             Err(e) => {
                 handle.stop_and_wait();
-                return Err(e);
+                return Err(e.into());
             }
         };
 
@@ -2422,6 +2433,11 @@ impl StreamCoordinator {
     /// role plus speakers whose start is still in flight.
     pub fn allowed_reader_ips(&self, stream_id: &str) -> Vec<String> {
         self.sessions.allowed_reader_ips(stream_id)
+    }
+
+    /// Gets the playback sessions of `stream_id`.
+    pub(crate) fn sessions_for_stream(&self, stream_id: &str) -> Vec<PlaybackSession> {
+        self.sessions.sessions_for_stream(stream_id)
     }
 
     /// Gets all active playback sessions.
@@ -3978,6 +3994,24 @@ mod tests {
             let frames = drain(&mut rx);
             assert_eq!(frames.len(), 2, "one backfill packet + audio");
             assert_eq!(&frames[0][1918..], &[0, 0]);
+        }
+
+        /// The extension shows these words.
+        #[test]
+        fn a_capture_that_cannot_be_streamed_says_why() {
+            let words = |error: CaptureStreamError| error.to_string();
+            assert_eq!(
+                words(TooManyStreams.into()),
+                "Maximum number of concurrent streams reached"
+            );
+            assert_eq!(
+                words(CaptureError::AppGone.into()),
+                "Failed to start capture: The app has closed"
+            );
+            assert_eq!(
+                words(CaptureStreamError::UnsupportedChannels(6)),
+                "Unsupported capture channel count: 6"
+            );
         }
 
         /// Whether anything can be heard: a packet flagged silent and one of

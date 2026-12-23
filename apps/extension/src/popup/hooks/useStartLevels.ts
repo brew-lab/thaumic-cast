@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'preact/hooks';
-import type { RoomId } from '@thaumic-cast/protocol';
-import { pendingStartsFor, withPendingStart } from '../../lib/start-level';
+import { handSetLevelsOf, type RoomId } from '@thaumic-cast/protocol';
+import { withPendingStart } from '../../lib/start-level';
 
 /** What {@link useStartLevels} returns. */
 export interface StartLevels {
@@ -32,10 +32,7 @@ export function useStartLevels(): StartLevels {
     setLevels((prev) => withPendingStart(prev, id, level));
   }, []);
 
-  const levelsFor = useCallback(
-    (ids: readonly RoomId[]) => pendingStartsFor([...ids], levels),
-    [levels],
-  );
+  const levelsFor = useCallback((ids: readonly RoomId[]) => handSetLevelsOf(ids, levels), [levels]);
 
   const clear = useCallback((ids: readonly RoomId[]) => {
     setLevels((prev) =>
