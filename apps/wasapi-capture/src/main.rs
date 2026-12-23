@@ -160,7 +160,13 @@ mod cli {
         eprintln!("  Output:    {}", output_path.display());
 
         // Create source from library
-        let source = thaumic_capture::WasapiSource::new(cli.pid).with_buffer_ms(cli.buffer_ms);
+        let source = match thaumic_capture::WasapiSource::open(cli.pid) {
+            Ok(source) => source.with_buffer_ms(cli.buffer_ms),
+            Err(e) => {
+                eprintln!("Error: Cannot capture process {}: {}", cli.pid, e);
+                std::process::exit(1);
+            }
+        };
 
         // Pre-allocate diagnostic sink
         let sample_rate = 48000u32;
