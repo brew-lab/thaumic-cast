@@ -17,7 +17,7 @@ use crate::app_cast::{
     AppCast, AppCastEnded, AppCastError, AppCastPhase, AppCastRequest, AppCastStarted, AppCasts,
     AppCastsState, CastRoom, ComputerMute, EndReason, LastRoom,
 };
-use crate::capture::CaptureError;
+use crate::capture::{CaptureError, OutputMute};
 use crate::error::ErrorCode;
 use crate::events::{SpeakerRemovalReason, StreamEvent};
 use crate::services::{GroupRole, PlaybackResult};
@@ -917,6 +917,41 @@ async fn a_refused_mute_is_shown() {
     .await;
 }
 
+/// Proves: a refused unmute leaves the switch on, so that the next press asks
+/// for it again, and an unmute that only came late is heeded.
+#[tokio::test]
+async fn a_refused_unmute_leaves_the_switch_on() {
+    let refused = ComputerMute {
+        on: true,
+        failed: true,
+    };
+    within("a refused unmute", async {
+        let rig = Rig::new().await;
+        rig.start(SPOTIFY, &["Kitchen"]).await;
+        rig.casts.set_mute(true).await;
+        rig.desk.mute_refused.store(true, Ordering::SeqCst);
+        rig.casts.set_mute(false).await;
+        assert!(rig.desk.is_muted());
+        assert_eq!(rig.mute(), refused);
+
+        rig.desk.mute_refused.store(false, Ordering::SeqCst);
+        rig.casts.set_mute(false).await;
+        assert!(!rig.desk.is_muted());
+        assert_eq!(rig.mute(), ComputerMute::default());
+
+        rig.casts.set_mute(true).await;
+        rig.desk.mute_refused.store(true, Ordering::SeqCst);
+        rig.casts.set_mute(false).await;
+        assert_eq!(rig.mute(), refused);
+        rig.desk.put_back();
+        rig.wait_for("the late unmute", |state| {
+            state.mute == ComputerMute::default()
+        })
+        .await;
+    })
+    .await;
+}
+
 // ── One cast ───────────────────────────────────────────────────────────────
 
 both_routes! {
@@ -1396,6 +1431,12 @@ async fn a_level_reaches_one_room_or_one_cast() {
 
         services.set_room_volume(&kitchen, 40, false).await.unwrap();
         assert_eq!((level("Kitchen"), level("Office")), (40, 20));
+        let now = services.room_volume(&kitchen).await.unwrap();
+        assert_eq!((now.volume, now.muted, now.fixed), (40, false, false));
+
+        // Whether the output is fixed can be left out of the answer.
+        let refuses = Failure::Fault(501);
+        rig.sys.fake.fail(&kitchen, "GetOutputFixed", refuses);
         let now = services.room_volume(&kitchen).await.unwrap();
         assert_eq!((now.volume, now.muted, now.fixed), (40, false, false));
 

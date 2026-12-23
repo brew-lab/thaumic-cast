@@ -6,7 +6,7 @@ import type { AppCast } from '../../lib/app-casts';
 import { tileId } from '../../lib/cast-focus';
 import { toggled } from '../../lib/cast-rooms';
 import {
-  addRooms,
+  retryRoom,
   castView,
   levelAt,
   limitNow,
@@ -121,7 +121,7 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
         'joinFailed',
         row,
         { badge: t('badge_did_not_join'), lead: t('room_join_failed', { name: roomName(row.ip) }) },
-        () => addRooms(castId, [idAt(row.ip)], {}),
+        () => retryRoom(castId, idAt(row.ip)),
       ),
     }),
   );

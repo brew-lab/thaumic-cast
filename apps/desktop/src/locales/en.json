@@ -222,6 +222,7 @@
   "cast.mute": "Mute this computer while casting",
   "cast.mute_description": "Otherwise it plays along, a little ahead of the rooms. While an app is cast, this turns off the sound output Windows is using, for every program on it. The microphone is left alone.",
   "cast.mute_failed": "Windows would not mute this computer. Try again.",
+  "cast.unmute_failed": "Windows would not unmute this computer. Try again.",
 
   "cast_to_n_rooms_one": "Cast to {{count}} room",
   "cast_to_n_rooms_other": "Cast to {{count}} rooms",

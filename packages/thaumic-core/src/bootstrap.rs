@@ -164,15 +164,16 @@ impl BootstrappedServices {
     /// When the speaker does not answer.
     pub async fn room_volume(&self, speaker_ip: &str) -> ThaumicResult<RoomVolume> {
         let (casts, sonos) = (&self.stream_coordinator, &*self.sonos);
-        let (volume, muted, fixed) = tokio::try_join!(
+        let (volume, muted, fixed) = tokio::join!(
             casts.get_volume_routed(sonos, speaker_ip),
             casts.get_mute_routed(sonos, speaker_ip),
             sonos.get_speaker_output_fixed(speaker_ip),
-        )?;
+        );
         Ok(RoomVolume {
-            volume,
-            muted,
-            fixed,
+            volume: volume?,
+            muted: muted?,
+            // Unread, it counts as not fixed, as where a cast starts.
+            fixed: fixed.unwrap_or(false),
         })
     }
 

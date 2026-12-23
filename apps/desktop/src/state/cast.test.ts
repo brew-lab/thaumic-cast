@@ -190,6 +190,20 @@ describe('a start', () => {
     });
   });
 
+  it('should start a room at the level set for it when it is tried again', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    void cast.addRooms('Spotify-cast', ['Office'], { Office: 10 });
+    asked.add_app_cast_rooms!.resolve([{ speakerIp: 'ip-Office', success: false }]);
+    await settle();
+    void cast.retryRoom('Spotify-cast', 'Office');
+    expect(asked.add_app_cast_rooms!.args.startVolume).toEqual({
+      limit: 30,
+      rooms: { Office: 10 },
+    });
+    asked.add_app_cast_rooms!.resolve([played('ip-Office')]);
+    await settle();
+  });
+
   it('should keep a row for a room that did not join', async () => {
     const start = cast.startCast();
     await state({ casts: [starting] });
@@ -445,6 +459,18 @@ describe('the rooms of a cast', () => {
     const start = aStart('Spotify', two.rooms);
     await state({ casts: [start] });
     expect(cast.titleRooms(start)).toEqual(['ip-Kitchen', 'ip-Office']);
+  });
+
+  it('should forget the level of a room that joins a Sonos group', async () => {
+    expect(cast.levelAt('ip-Bedroom').volume).toBe(20);
+    const [bedroom, kitchen, office] = GROUPS;
+    const joined = { ...kitchen!, members: [...kitchen!.members, ...bedroom!.members] };
+    main.groups.value = [joined, office!];
+    await settle();
+    expect(cast.levelAt('ip-Bedroom').volume).toBeUndefined();
+    main.groups.value = GROUPS;
+    await settle();
+    expect(cast.levelAt('ip-Bedroom').volume).toBe(20);
   });
 
   it('should have a level that is read again after a read that failed', async () => {
