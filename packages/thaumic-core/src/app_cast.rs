@@ -480,7 +480,8 @@ impl Mute {
         if self.wanted == muted {
             self.pending = false;
             self.failed = !succeeded;
-            self.wanted &= succeeded;
+            // The switch goes back to how it is, so that a press tries again.
+            self.wanted = muted == succeeded;
         }
     }
 
@@ -492,6 +493,12 @@ impl Mute {
             self.applied = false;
             self.wanted = false;
             self.failed = standing == MuteStanding::Refused;
+        }
+        // An unmute that was given up as failed, and came all the same.
+        if self.applied && !self.pending && standing == MuteStanding::Off {
+            self.applied = false;
+            self.failed &= !self.wanted;
+            self.wanted = false;
         }
     }
 

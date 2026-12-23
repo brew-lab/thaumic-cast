@@ -579,6 +579,16 @@ function readNewLevels(): void {
     if (!as.has(ip) && groupedWith.length === 0) as.set(ip, 'alone');
   }
   const changed = [...as].filter(([ip, how]) => readAs.get(ip) !== how);
+  // In a Sonos group a room's level is no longer told: the last one would go stale.
+  const grouped = [...readAs.keys()].filter((ip) => !as.has(ip));
+  if (grouped.length > 0) {
+    const kept = { ...levels.peek() };
+    for (const ip of grouped) {
+      delete kept[ip];
+      setSince.delete(ip);
+    }
+    levels.value = kept;
+  }
   readAs = as;
   for (const [ip] of changed) void readLevel(ip);
 }
@@ -799,6 +809,16 @@ export async function addRooms(
     joinFailed: [...joinFailed.filter((room) => !ips.includes(room.ip)), ...didNotJoin(refused)],
   }));
   sayJoined(ips.filter((ip) => !refused.includes(ip)));
+}
+
+/**
+ * Tries a room again that did not join, at the level set for it if one was.
+ * @param castId - The cast
+ * @param id - The room
+ */
+export async function retryRoom(castId: string, id: RoomId): Promise<void> {
+  const level = tileOf(castId).joinLevels[id];
+  await addRooms(castId, [id], level === undefined ? {} : { [id]: level });
 }
 
 /** Adds the rooms ticked in "Add a room". */

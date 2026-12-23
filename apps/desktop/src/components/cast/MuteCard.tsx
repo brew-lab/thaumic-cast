@@ -15,15 +15,17 @@ import styles from './Cast.module.css';
 export function MuteCard({ words: { t } }: { words: CastWords }): JSX.Element {
   const { say } = useAnnouncer();
   const { on, failed } = appCasts.value.mute;
+  // The switch shows how it still is: on, if Windows would not unmute.
+  const failure = failed ? t(on ? 'cast.unmute_failed' : 'cast.mute_failed') : undefined;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!failed) return;
-    say(t('cast.mute_failed'));
+    if (!failure) return;
+    say(failure);
     // The reason is the card's last line: brought into view for the one who pressed.
     if (ref.current?.contains(document.activeElement)) {
       ref.current.scrollIntoView({ block: 'nearest' });
     }
-  }, [failed, say, t]);
+  }, [failure, say]);
   return (
     <div ref={ref} class={styles.anchor}>
       <Card>
@@ -32,7 +34,7 @@ export function MuteCard({ words: { t } }: { words: CastWords }): JSX.Element {
           description={t('cast.mute_description')}
           checked={on}
           onChange={setMute}
-          error={failed ? t('cast.mute_failed') : undefined}
+          error={failure}
         />
       </Card>
     </div>

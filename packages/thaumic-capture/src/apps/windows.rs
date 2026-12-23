@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Imaging::{
     IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapUsePremultipliedAlpha,
 };
 use windows::Win32::Media::Audio::{
-    eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eRender, AudioSessionStateExpired, IAudioSessionControl, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription};
 use windows::Win32::System::Com::{
@@ -326,16 +326,30 @@ unsafe fn sessions_of(output: &IMMDevice) -> Result<Vec<u32>> {
         let manager: IAudioSessionManager2 = output.Activate(CLSCTX_ALL, None)?;
         let sessions = manager.GetSessionEnumerator()?;
         for at in 0..sessions.GetCount()? {
-            let session: IAudioSessionControl2 = sessions.GetSession(at)?.cast()?;
-            if session.GetState()? == AudioSessionStateExpired
-                || session.IsSystemSoundsSession() == S_OK
+            // A session can go while it is asked; the others still count.
+            match sessions
+                .GetSession(at)
+                .and_then(|session| player_of(&session))
             {
-                continue;
+                Ok(pid) => found.extend(pid),
+                Err(e) => log::debug!("[Apps] A session does not tell its process: {e}"),
             }
-            found.push(session.GetProcessId()?);
         }
     }
     Ok(found)
+}
+
+/// The process of a session that is still in use and an app's.
+unsafe fn player_of(session: &IAudioSessionControl) -> Result<Option<u32>> {
+    unsafe {
+        let session: IAudioSessionControl2 = session.cast()?;
+        if session.GetState()? == AudioSessionStateExpired
+            || session.IsSystemSoundsSession() == S_OK
+        {
+            return Ok(None);
+        }
+        session.GetProcessId().map(Some)
+    }
 }
 
 fn shell_item(name: &str) -> Option<IShellItem2> {
