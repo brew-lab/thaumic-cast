@@ -471,7 +471,7 @@ const BEST_EFFORT_SOAP_ACTION_WORST_CASE_SECS: u64 = SOAP_TIMEOUT_SECS;
 /// `START_PLAYBACK` against a single wedged speaker, which is a best-effort
 /// prefix plus a retried pair:
 ///
-/// - coordinator/standalone speaker (`start_single_playback`): up to two
+/// - coordinator/standalone speaker (`start_single`): up to two
 ///   best-effort actions first — `leave_group` when promoting a slave, `stop`
 ///   when the speaker is switching away from another stream — then `play_uri`,
 ///   which is two retried actions (`SetAVTransportURI` + `Play`);

@@ -4,11 +4,13 @@
 //!
 //! These run on the real clock (see `failure_tests` for why).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::events::SpeakerRemovalReason;
 use crate::protocol_constants::{SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING};
+use crate::services::sync_group_manager::LeaderTold;
 use crate::sonos::types::TransportState;
+use crate::stream::AudioCodec;
 
 use super::fake_sonos::Failure;
 use super::harness::{eventually, TestSystem};
@@ -36,6 +38,12 @@ fn stopped(sys: &TestSystem) -> Vec<(String, Option<SpeakerRemovalReason>)> {
         .into_iter()
         .map(|(_, ip, reason)| (sys.fake.speaker_at(&ip).name.clone(), reason))
         .collect()
+}
+
+/// Whether any room was said never to have requested the stream.
+fn blamed_the_network(sys: &TestSystem) -> bool {
+    let never_fetched = Some(SpeakerRemovalReason::NeverFetched);
+    stopped(sys).iter().any(|(_, why)| *why == never_fetched)
 }
 
 /// Waits up to `limit` for the room `name` to stop as never fetched.
@@ -127,10 +135,7 @@ async fn a_speaker_that_left_first_is_not_reported() {
         .play_music("Office", "x-sonos-spotify:spotify%3atrack%3a1");
 
     tokio::time::sleep(NOTICED_BY).await;
-    let reported = |(_, reason): &(String, Option<SpeakerRemovalReason>)| {
-        *reason == Some(SpeakerRemovalReason::NeverFetched)
-    };
-    assert!(!stopped(&sys).iter().any(reported), "{:?}", stopped(&sys));
+    assert!(!blamed_the_network(&sys), "{:?}", stopped(&sys));
     assert_eq!(
         sys.fake.speaker_named("Office").transport_state(),
         TransportState::Playing
@@ -205,4 +210,57 @@ async fn a_speaker_blocked_since_it_last_played_ends_the_cast() {
     assert!(results[0].success, "{results:?}");
 
     never_fetched_within(&sys, "Kitchen", NOTICED_BY).await;
+}
+
+/// Proves: a start repeated to a speaker that plays the stream already sends
+/// it nothing, so it is not then expected to fetch, whatever it does next.
+/// Clients repeat a start when they hear that the speaker plays.
+#[tokio::test]
+async fn a_repeated_start_that_sends_nothing_is_not_watched() {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen"])
+        .codec(AudioCodec::Pcm)
+        .build()
+        .await;
+    let stream = sys.new_stream();
+    sys.start_rooms(&stream, &["Kitchen"], None).await;
+    let kitchen = sys.fake.speaker_named("Kitchen");
+    assert_eq!(kitchen.fetches().len(), 1);
+    let playing = TransportState::Playing;
+    let states = &sys.services.sonos_state.transport_states;
+    states.insert(sys.ip("Kitchen"), playing);
+    let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+    assert!(results[0].success, "{results:?}");
+    assert_eq!(kitchen.fetches().len(), 1, "the repeat reloaded the stream");
+
+    let stop = sys.services.sonos.stop(&sys.ip("Kitchen")).await;
+    assert!(stop.is_ok(), "{stop:?}");
+    tokio::time::sleep(NOTICED_BY / 2).await;
+    assert!(!blamed_the_network(&sys), "{:?}", stopped(&sys));
+}
+
+/// Proves: a speaker the companion itself is stopping has not given up. The
+/// stop is still being carried out as the speaker is looked at, 2 s in.
+#[tokio::test]
+async fn a_speaker_being_stopped_has_not_given_up() {
+    let (sys, stream) = household().await;
+    let kitchen = sys.ip("Kitchen");
+    sys.fake.firewall("Kitchen", Duration::from_secs(60));
+    let told = LeaderTold {
+        stream_id: stream.clone(),
+        speaker_ip: kitchen.clone(),
+        since: Instant::now(),
+    };
+    sys.start(&stream, &["Kitchen"], false).await;
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // The switch back to the queue, after the Stop, takes until 2.5 s.
+        sys.fake.fail(&kitchen, "SetAVTransportURI", Failure::Hang);
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &kitchen, None)
+            .await;
+    };
+    let (gave_up, _) = tokio::join!(sys.coordinator().gave_up_unfetched(&told), stop);
+    assert!(!gave_up, "its own stop was taken for the speaker giving up");
+    assert!(sys.sessions().is_empty());
 }

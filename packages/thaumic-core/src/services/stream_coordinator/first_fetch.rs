@@ -67,7 +67,7 @@ impl StreamCoordinator {
 
     /// Waits until the speaker requests the stream, leaves the cast or does
     /// something else (`false`), or gives up without a request (`true`).
-    async fn gave_up_unfetched(&self, told: &LeaderTold) -> bool {
+    pub(crate) async fn gave_up_unfetched(&self, told: &LeaderTold) -> bool {
         let key = HandoffKey {
             stream_id: told.stream_id.clone(),
             speaker_ip: told.speaker_ip.clone(),
@@ -78,11 +78,17 @@ impl StreamCoordinator {
         let began = Instant::now();
         tokio::time::sleep(STOPPED_COUNTS_AFTER).await;
         while waiting() {
-            // A start given to a room that plays already has it request nothing.
+            // An AAC or MP3 cast paused meanwhile reports STOPPED, as radio does.
             let state = ask(self.sonos.get_transport_info(&key.speaker_ip))
                 .await
                 .map(|state| state.map(|state| self.cast_reads(&key.speaker_ip, state, None)));
             let out_of_time = began.elapsed() >= GIVE_UP_AFTER;
+            // A stop of ours says nothing of the speaker. It may leave this
+            // one leading, as when another room is taken out.
+            if self.sessions.is_releasing(&key.speaker_ip) {
+                tokio::time::sleep(CHECK_EVERY).await;
+                continue;
+            }
             match state {
                 Some(Ok(TransportState::Stopped)) => return waiting(),
                 Some(Ok(TransportState::Transitioning)) if out_of_time => return waiting(),
