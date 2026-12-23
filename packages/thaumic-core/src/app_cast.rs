@@ -384,6 +384,13 @@ impl Cast {
         self.playing.load(Ordering::SeqCst)
     }
 
+    /// Notes whether the app sounded since this was last asked.
+    fn hear(&self, sounded: &AtomicBool) {
+        let sounding = sounded.swap(false, Ordering::Relaxed);
+        self.sounding.store(sounding, Ordering::SeqCst);
+        self.heard.fetch_or(sounding, Ordering::SeqCst);
+    }
+
     /// The cast as the window is told of it.
     fn state(&self) -> AppCast {
         AppCast {
@@ -933,6 +940,7 @@ impl AppCasts {
                 playing: started,
                 coming: Vec::new(),
             };
+            cast.hear(&sounded);
             cast.playing.store(true, Ordering::SeqCst);
             if cast.is_live() {
                 casts.mute.open();
@@ -1071,11 +1079,9 @@ impl AppCasts {
     }
 
     async fn look(&self, cast: &Cast, watch: &mut RoomWatch, sounded: &AtomicBool) {
-        let sounding = sounded.swap(false, Ordering::Relaxed);
         let sessions = self.sessions(&watch.stream_id);
         self.change(|_| {
-            cast.sounding.store(sounding, Ordering::SeqCst);
-            cast.heard.fetch_or(sounding, Ordering::SeqCst);
+            cast.hear(sounded);
             cast.rooms.lock().see(&sessions);
         });
         watch.note();
