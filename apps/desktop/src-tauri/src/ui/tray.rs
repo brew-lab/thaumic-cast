@@ -23,7 +23,9 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt;
 use thiserror::Error;
 
+use thaumic_core::app_cast::AppCastsState;
 use thaumic_core::{BroadcastEvent, StreamEvent};
+use tokio::sync::watch;
 
 use crate::api::commands::{warn_if_server_wide, ClearAllImpact};
 use crate::api::AppState;
@@ -51,13 +53,14 @@ pub struct TrayState {
 
 impl TrayState {
     /// Updates the status text based on current stream count, and enables
-    /// "Stop all casts" only while something casts (DESIGN.md C-tray).
-    fn update_status(&self, stream_count: usize) {
+    /// "Stop all casts" only while there is something to stop (DESIGN.md
+    /// C-tray): a cast, or one of this computer's apps that has no stream yet.
+    fn update_status(&self, stream_count: usize, can_stop: bool) {
         let text = format_status_text(stream_count);
         if let Err(e) = self.status_item.set_text(&text) {
             log::warn!("Failed to update tray status: {}", e);
         }
-        if let Err(e) = self.stop_item.set_enabled(stream_count > 0) {
+        if let Err(e) = self.stop_item.set_enabled(can_stop) {
             log::warn!("Failed to update tray Stop all casts: {}", e);
         }
     }
@@ -487,6 +490,21 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), TrayError> {
     Ok(())
 }
 
+/// Waits until this computer casts an app where it did not, or no longer does
+/// where it did, and returns which. Never where apps cannot be cast.
+async fn app_cast_change(
+    casts: &mut Option<watch::Receiver<AppCastsState>>,
+    casts_app: bool,
+) -> bool {
+    if let Some(casts) = casts {
+        let changed = casts.wait_for(|state| state.casts.is_empty() == casts_app);
+        if let Ok(state) = changed.await {
+            return !state.casts.is_empty();
+        }
+    }
+    std::future::pending().await
+}
+
 /// Starts a background task that listens for stream events and updates the tray.
 fn start_status_listener(app: AppHandle) {
     let Some(app_state) = app.try_state::<AppState>() else {
@@ -495,11 +513,25 @@ fn start_status_listener(app: AppHandle) {
     };
 
     let mut rx = app_state.services.event_bridge.subscribe();
+    let mut app_casts = app_state.watch_app_casts();
     let app_state = app_state.inner().clone();
 
     tauri::async_runtime::spawn(async move {
+        // Whether an app of this computer is cast, starting ones included.
+        let mut casts_app = false;
         loop {
-            match rx.recv().await {
+            let event = tokio::select! {
+                event = rx.recv() => event,
+                now = app_cast_change(&mut app_casts, casts_app) => {
+                    casts_app = now;
+                    let stream_count = app_state.services.stream_coordinator.stream_count();
+                    if let Some(tray_state) = app.try_state::<TrayState>() {
+                        tray_state.update_status(stream_count, casts_app || stream_count > 0);
+                    }
+                    continue;
+                }
+            };
+            match event {
                 Ok(BroadcastEvent::Stream(event)) => {
                     // Update tray on stream created/ended events
                     let created = matches!(event, StreamEvent::Created { .. });
@@ -507,7 +539,7 @@ fn start_status_listener(app: AppHandle) {
                         let stream_count = app_state.services.stream_coordinator.stream_count();
 
                         if let Some(tray_state) = app.try_state::<TrayState>() {
-                            tray_state.update_status(stream_count);
+                            tray_state.update_status(stream_count, casts_app || stream_count > 0);
                             tray_state.update_icon(stream_count > 0);
                             if created {
                                 // Casting has resumed: last stop-all's report
@@ -632,7 +664,7 @@ fn stop_all_streams(app: &AppHandle) {
     spawn_with_state(app, move |state| async move {
         let impact = warn_if_server_wide("Tray:stop_all_streams", &state);
 
-        let count = state.clear_all_streams().await;
+        let count = state.stop_all().await.stopped;
         log::info!(
             "Stopped {} stream(s) via tray ({})",
             count,
