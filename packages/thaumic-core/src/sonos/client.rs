@@ -10,9 +10,12 @@
 //! - `volume` - Group and per-speaker volume/mute control
 //! - `grouping` - Group join/leave coordination
 
-use async_trait::async_trait;
-use reqwest::Client;
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+
+use async_trait::async_trait;
+use parking_lot::Mutex;
+use reqwest::Client;
 
 use crate::error::{DiscoveryResult, SoapResult};
 use crate::sonos::discovery::{DiscoveryConfig, DiscoveryCoordinator, Speaker};
@@ -40,6 +43,10 @@ pub struct SonosClientImpl {
     discovery_coordinator: OnceLock<Arc<DiscoveryCoordinator>>,
     /// Discovery configuration.
     discovery_config: DiscoveryConfig,
+    /// The level each group was last set to, by its coordinator's IP, while
+    /// nothing else of ours has moved its rooms. See
+    /// [`Self::record_levels_if_moved`].
+    group_levels: Arc<Mutex<HashMap<String, u8>>>,
 }
 
 impl std::fmt::Debug for SonosClientImpl {
@@ -59,6 +66,7 @@ impl Clone for SonosClientImpl {
             speaker_port: self.speaker_port,
             discovery_coordinator: OnceLock::new(),
             discovery_config: self.discovery_config.clone(),
+            group_levels: Arc::clone(&self.group_levels),
         }
     }
 }
@@ -90,6 +98,7 @@ impl SonosClientImpl {
             speaker_port,
             discovery_coordinator: OnceLock::new(),
             discovery_config: DiscoveryConfig::default(),
+            group_levels: Arc::default(),
         }
     }
 
@@ -97,6 +106,38 @@ impl SonosClientImpl {
     fn get_discovery_coordinator(&self) -> &Arc<DiscoveryCoordinator> {
         self.discovery_coordinator
             .get_or_init(|| Arc::new(DiscoveryCoordinator::new(self.discovery_config.clone())))
+    }
+
+    /// Has Sonos record the rooms' levels anew before a group change, if
+    /// anything but a group change of ours moved them since the last one: the
+    /// change is shared out from the recorded levels, and from old ones it can
+    /// turn a room down that should go up (issue #346).
+    ///
+    /// Not before every change, nor at 0: levels of 0 say nothing of the rooms'
+    /// balance, which the record from before still holds. A move made elsewhere
+    /// shows in the group's own level. One of ours is known at once, where that
+    /// level takes a moment to follow. The record itself takes in a room's new
+    /// level within about 0.15 s, sooner than anyone moves two controls
+    /// (measured 2026-12-23).
+    async fn record_levels_if_moved(&self, coordinator_ip: &str) -> SoapResult<()> {
+        let set_to = self.group_levels.lock().remove(coordinator_ip);
+        let level = self.get_group_volume(coordinator_ip).await?;
+        if level == 0 || set_to == Some(level) {
+            return Ok(());
+        }
+        match volume::snapshot_group_volume(&self.client, coordinator_ip, self.speaker_port).await {
+            Err(e) if !e.unreachable() => {
+                log::warn!("[Sonos] {coordinator_ip} did not record its rooms' levels: {e}");
+                Ok(())
+            }
+            done => done,
+        }
+    }
+
+    /// Notes that something other than a group change moves rooms' levels, or
+    /// which rooms are together.
+    fn rooms_moved(&self) {
+        self.group_levels.lock().clear();
     }
 }
 
@@ -175,10 +216,12 @@ impl SonosPlayback for SonosClientImpl {
     }
 
     async fn join_group(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {
+        self.rooms_moved();
         grouping::join_group(&self.client, ip, self.speaker_port, coordinator_uuid).await
     }
 
     async fn leave_group(&self, ip: &str) -> SoapResult<()> {
+        self.rooms_moved();
         grouping::leave_group(&self.client, ip, self.speaker_port).await
     }
 
@@ -187,12 +230,14 @@ impl SonosPlayback for SonosClientImpl {
         ip: &str,
         new_coordinator_uuid: &str,
     ) -> SoapResult<Option<String>> {
+        self.rooms_moved();
         grouping::hand_over_group(&self.client, ip, self.speaker_port, new_coordinator_uuid)
             .await?;
         Ok(None)
     }
 
     async fn rejoin_group(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {
+        self.rooms_moved();
         grouping::rejoin_group(&self.client, ip, self.speaker_port, coordinator_uuid).await
     }
 }
@@ -217,7 +262,12 @@ impl SonosVolumeControl for SonosClientImpl {
     }
 
     async fn set_group_volume(&self, coordinator_ip: &str, volume: u8) -> SoapResult<()> {
-        volume::set_group_volume(&self.client, coordinator_ip, self.speaker_port, volume).await
+        self.record_levels_if_moved(coordinator_ip).await?;
+        volume::set_group_volume(&self.client, coordinator_ip, self.speaker_port, volume).await?;
+        self.group_levels
+            .lock()
+            .insert(coordinator_ip.to_string(), volume.min(100));
+        Ok(())
     }
 
     async fn get_group_mute(&self, coordinator_ip: &str) -> SoapResult<bool> {
@@ -233,6 +283,7 @@ impl SonosVolumeControl for SonosClientImpl {
     }
 
     async fn set_speaker_volume(&self, speaker_ip: &str, volume: u8) -> SoapResult<()> {
+        self.rooms_moved();
         volume::set_speaker_volume(&self.client, speaker_ip, self.speaker_port, volume).await
     }
 

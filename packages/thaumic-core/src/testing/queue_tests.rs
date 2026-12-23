@@ -196,6 +196,7 @@ async fn every_call_of_the_sonos_traits_is_answered() {
                 "SetMute",
                 "SetNextAVTransportURI",
                 "SetVolume",
+                "SnapshotGroupVolume",
                 "Stop",
             ]
         );

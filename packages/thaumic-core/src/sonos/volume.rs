@@ -39,9 +39,38 @@ pub async fn get_group_volume(client: &Client, coordinator_ip: &str, port: u16) 
     volume_str.parse().map_err(|_| SoapError::Parse)
 }
 
+/// Has the coordinator record its rooms' levels (the group volume snapshot).
+///
+/// [`set_group_volume`] shares a change out between the rooms from the levels
+/// recorded last, and Sonos does not renew that record when a room's own level
+/// is set.
+///
+/// # Arguments
+/// * `client` - The HTTP client to use for the request
+/// * `coordinator_ip` - IP address of the group coordinator
+/// * `port` - TCP port the speaker's UPnP services listen on (1400 on real hardware)
+pub async fn snapshot_group_volume(
+    client: &Client,
+    coordinator_ip: &str,
+    port: u16,
+) -> SoapResult<()> {
+    soap_request(
+        client,
+        coordinator_ip,
+        port,
+        SonosService::GroupRenderingControl,
+        "SnapshotGroupVolume",
+        &[("InstanceID", "0")],
+    )
+    .await?;
+
+    Ok(())
+}
+
 /// Sets the group volume on the coordinator (0-100).
 ///
-/// This adjusts volume proportionally across all speakers in the group.
+/// This adjusts volume proportionally across all speakers in the group, from
+/// the levels [`snapshot_group_volume`] recorded.
 ///
 /// # Arguments
 /// * `client` - The HTTP client to use for the request

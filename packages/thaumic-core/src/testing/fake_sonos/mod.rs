@@ -718,6 +718,7 @@ impl FakeSpeaker {
             (SonosService::GroupRenderingControl, "GetGroupVolume") => {
                 pairs(&[("CurrentVolume", &self.state.lock().group_volume.to_string())])
             }
+            (SonosService::GroupRenderingControl, "SnapshotGroupVolume") => vec![],
             (SonosService::GroupRenderingControl, "SetGroupVolume") => {
                 self.state.lock().group_volume = parse_u8("DesiredVolume")?;
                 vec![]

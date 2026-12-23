@@ -81,6 +81,72 @@ async fn each_room_and_each_group_is_set_through_its_route(route) {
 }
 }
 
+/// Sets the level of Kitchen's group, and says whether Sonos was told to
+/// record the rooms' levels first.
+async fn recorded(sys: &TestSystem, level: u8) -> bool {
+    let kitchen = sys.ip("Kitchen");
+    let seq = sys.fake.next_seq();
+    let sonos = sys.services.sonos.as_ref();
+    sonos.set_group_volume(&kitchen, level).await.unwrap();
+    let calls = sys.fake.calls_since(seq);
+    let sent: Vec<&str> = calls
+        .iter()
+        .filter(|call| call.action != "GetGroupVolume")
+        .map(|call| call.action.as_str())
+        .collect();
+    match sent[..] {
+        ["SetGroupVolume"] => false,
+        ["SnapshotGroupVolume", "SetGroupVolume"] => true,
+        _ => panic!("{sent:?}"),
+    }
+}
+
+/// Proves: Sonos is told to record the rooms' levels before a group change
+/// when anything but a group change of ours moved them since the last one, so
+/// that it does not share the change out from old levels (issue #346). It is
+/// not told to in between, as the rooms' balance would be lost at 0.
+#[tokio::test]
+async fn the_rooms_levels_are_recorded_only_when_something_else_moved_them() {
+    within("group level", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Dining Room", "Office"])
+            .groups(&[&["Kitchen", "Dining Room"]])
+            .build()
+            .await;
+        let sonos = sys.services.sonos.as_ref();
+        let (dining, office) = (sys.ip("Dining Room"), sys.ip("Office"));
+        let uuid = sys.uuid("Kitchen");
+        assert!(recorded(&sys, 20).await, "the first change");
+        assert!(!recorded(&sys, 0).await, "down to 0");
+        assert!(!recorded(&sys, 20).await, "and back");
+
+        // At 0 the levels say nothing of the balance, so the old record stays.
+        assert!(!recorded(&sys, 0).await);
+        sonos.set_speaker_volume(&office, 12).await.unwrap();
+        assert!(
+            !recorded(&sys, 20).await,
+            "up from 0 after another room was set"
+        );
+
+        sonos.set_speaker_volume(&dining, 33).await.unwrap();
+        assert!(
+            recorded(&sys, 22).await,
+            "a room set by us, not in the group's level yet"
+        );
+        assert!(!recorded(&sys, 24).await);
+
+        sys.fake.speaker_named("Kitchen").set_group_volume(31);
+        assert!(recorded(&sys, 26).await, "a room set in another app");
+        assert!(!recorded(&sys, 28).await);
+
+        sonos.join_group(&office, &uuid).await.unwrap();
+        assert!(recorded(&sys, 30).await, "a room that joined");
+        sonos.leave_group(&office).await.unwrap();
+        assert!(recorded(&sys, 32).await, "a room that left");
+    })
+    .await;
+}
+
 both_routes! {
 /// Proves: before a cast, each room is turned down to the limit on its own
 /// through the household's route, a quiet room is left alone, and a fixed
