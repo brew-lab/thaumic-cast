@@ -78,7 +78,10 @@ impl StreamCoordinator {
         let began = Instant::now();
         tokio::time::sleep(STOPPED_COUNTS_AFTER).await;
         while waiting() {
-            let state = ask(self.sonos.get_transport_info(&key.speaker_ip)).await;
+            // A start given to a room that plays already has it request nothing.
+            let state = ask(self.sonos.get_transport_info(&key.speaker_ip))
+                .await
+                .map(|state| state.map(|state| self.cast_reads(&key.speaker_ip, state, None)));
             let out_of_time = began.elapsed() >= GIVE_UP_AFTER;
             match state {
                 Some(Ok(TransportState::Stopped)) => return waiting(),

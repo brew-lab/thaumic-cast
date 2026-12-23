@@ -629,7 +629,7 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::AVTransport, "Pause") => {
-                self.state.lock().transport = TransportState::Paused;
+                self.pause();
                 vec![]
             }
             (SonosService::AVTransport, "Stop") => {
@@ -751,6 +751,29 @@ fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
         .iter()
         .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
         .collect()
+}
+
+impl FakeSpeaker {
+    /// Pauses what the speaker plays. A radio stream has no pause: it stops,
+    /// its connection closes, and the speaker stays on it (Play:1,
+    /// 2026-12-23).
+    pub(super) fn pause(&self) {
+        let radio = {
+            let mut state = self.state.lock();
+            let loaded = state.lan.item_id.as_deref();
+            let radio = state.current_uri.starts_with("x-rincon-mp3radio://")
+                || loaded.is_some_and(|id| id.starts_with("stream-"));
+            state.transport = if radio {
+                TransportState::Stopped
+            } else {
+                TransportState::Paused
+            };
+            radio
+        };
+        if radio {
+            self.abort_fetch();
+        }
+    }
 }
 
 /// The URL a speaker fetches for a transport URI, if that URI is a stream.

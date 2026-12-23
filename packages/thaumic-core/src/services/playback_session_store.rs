@@ -168,6 +168,10 @@ pub(crate) struct PlaybackSessionStore {
     /// rooms are switched to their queue last, and a late NOTIFY naming the
     /// queue cannot be told from the household choosing it by URI alone.
     superseded: DashMap<String, String>,
+    /// Speakers the companion gave a stream to play that have not yet said
+    /// they play it, mapped to the URL they were given. A STOPPED from one is
+    /// the start, not a pause.
+    starting: DashMap<String, String>,
 }
 
 /// Held while the companion moves speakers off a stream itself; see
@@ -233,6 +237,7 @@ impl PlaybackSessionStore {
             pending_starts: DashSet::new(),
             releasing: DashMap::new(),
             superseded: DashMap::new(),
+            starting: DashMap::new(),
         }
     }
 
@@ -263,6 +268,27 @@ impl PlaybackSessionStore {
     /// reported the stream it has now, or no longer plays one of ours.
     pub(crate) fn clear_superseded(&self, speaker_ip: &str) {
         self.superseded.remove(speaker_ip);
+    }
+
+    /// Notes that `speaker_ip` is being given `stream_url` to play. Call it
+    /// before the speaker is asked: it can say it plays before it answers.
+    pub(crate) fn note_starting(&self, speaker_ip: &str, stream_url: &str) {
+        self.starting
+            .insert(speaker_ip.to_string(), stream_url.to_string());
+    }
+
+    /// Notes that `speaker_ip` plays, and `track` if it named one.
+    pub(crate) fn note_playing(&self, speaker_ip: &str, track: Option<&str>) {
+        self.starting.remove_if(speaker_ip, |_, given| {
+            track.map_or(true, |track| same_stream(track, given))
+        });
+    }
+
+    /// Whether `speaker_ip` was given `stream_url` and has yet to play it.
+    pub(crate) fn is_starting(&self, speaker_ip: &str, stream_url: &str) -> bool {
+        self.starting
+            .get(speaker_ip)
+            .is_some_and(|given| same_stream(&given, stream_url))
     }
 
     /// Marks `ips` as being moved off their stream by the companion itself,

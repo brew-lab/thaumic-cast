@@ -298,7 +298,10 @@ impl Cast {
         // Moved again before the first move settled, it goes by that one.
         let playing = !std::mem::take(&mut self.stays_paused)
             && self.moved.map_or_else(
-                || !matches!(self.reported, Some((TransportState::Paused, _))),
+                || {
+                    let last = self.reported.as_ref().map(|(state, _)| *state);
+                    !matches!(last, Some(TransportState::Paused | TransportState::Stopped))
+                },
                 |moved| moved.playing,
             );
         self.moved = Some(Moved { at, playing });
@@ -1062,7 +1065,10 @@ impl LanClient {
             let Some(moved) = cast.moved else {
                 return true;
             };
-            if state != TransportState::Paused || !moved.playing {
+            // One that Sonos plays as radio has no pause: it is left stopped.
+            let left_paused = state == TransportState::Paused
+                || (state == TransportState::Stopped && cast.stream.is_some());
+            if !left_paused || !moved.playing {
                 if state == TransportState::Playing || moved.at.elapsed() >= MOVE_GRACE {
                     cast.moved = None;
                 }
@@ -1379,7 +1385,11 @@ impl SonosPlayback for LanClient {
         // A coordinator that leaves has its session moved, paused, to a member
         // Sonos picks. That is a hand-over only for a cast that is paused: the
         // caller starts one that plays afresh instead.
-        let paused = self.status(ip).await?.0 == TransportState::Paused;
+        // One that Sonos plays as radio reads as stopped when it is paused.
+        let paused = matches!(
+            self.status(ip).await?.0,
+            TransportState::Paused | TransportState::Stopped
+        );
         let session_id = self
             .casts
             .lock()
