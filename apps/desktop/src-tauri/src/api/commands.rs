@@ -563,7 +563,7 @@ pub struct CaptureCapabilities {
 pub fn get_capture_capabilities(state: tauri::State<'_, AppState>) -> CaptureCapabilities {
     CaptureCapabilities {
         wasapi_available: thaumic_capture::wasapi_available(),
-        can_cast_apps: state.can_cast_apps(),
+        can_cast_apps: state.app_casts().is_some(),
     }
 }
 

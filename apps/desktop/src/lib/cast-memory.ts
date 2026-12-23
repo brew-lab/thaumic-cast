@@ -2,7 +2,12 @@
  * What this window keeps about casting: the last app and rooms, "Start no louder than", and
  * which endings it has told. The mute is never kept.
  */
-import { parseRoomSets, type RoomRef } from '@thaumic-cast/protocol';
+import {
+  EMPTY_ROOM_SETS,
+  parseRoomSets,
+  VolumeLevelSchema,
+  type RoomRef,
+} from '@thaumic-cast/protocol';
 import type { AppChoice } from './cast-apps';
 
 const LAST_APP_KEY = 'thaumic-cast-last-app';
@@ -77,7 +82,7 @@ export const lastRooms = (): RoomRef[] => parseRoomSets(read(kept, ROOM_SETS_KEY
  */
 export function rememberCast(app: AppChoice, rooms: RoomRef[]): void {
   write(kept, LAST_APP_KEY, { key: app.key, name: app.name });
-  write(kept, ROOM_SETS_KEY, { version: 1, lastCast: rooms, saved: [] });
+  write(kept, ROOM_SETS_KEY, { ...EMPTY_ROOM_SETS, lastCast: rooms });
 }
 
 /**
@@ -86,9 +91,9 @@ export function rememberCast(app: AppChoice, rooms: RoomRef[]): void {
  */
 export function loadStartLimit(): StartLimit {
   const stored = read(kept, START_LIMIT_KEY);
-  const { on, level } = stored ?? {};
-  return typeof on === 'boolean' && typeof level === 'number' && level >= 0 && level <= 100
-    ? { on, level }
+  const level = VolumeLevelSchema.safeParse(stored?.level);
+  return typeof stored?.on === 'boolean' && level.success
+    ? { on: stored.on, level: level.data }
     : START_LIMIT_DEFAULT;
 }
 

@@ -392,7 +392,7 @@ async fn cast(State(sys): Sys, Query(q): Params) -> Result<String, (StatusCode, 
     let stream_id = sys
         .coordinator()
         .create_stream(codec, AudioFormat::default(), 200, 20)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     let results = sys.start_rooms(&stream_id, &names, None).await;
     if let Some(failed) = results.iter().find(|r| !r.success) {
         return Err((StatusCode::BAD_REQUEST, format!("{failed:?}")));

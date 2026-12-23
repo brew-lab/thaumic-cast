@@ -25,6 +25,7 @@ import {
   planCast,
   refOf,
   roomsOf,
+  startVolumeOf,
 } from '@thaumic-cast/protocol';
 import type {
   StartCastMessage,
@@ -39,7 +40,7 @@ import { captureDeniedError } from '../../lib/capture-denied';
 import { getSourceFromUrl } from '../../lib/url-utils';
 import { getActiveTab, getActiveTabId } from '../../lib/tab-utils';
 import { loadExtensionSettings } from '../../lib/settings';
-import { buildStartVolume } from '../../lib/start-level';
+import { startLimitOf } from '../../lib/start-level';
 import { playbackTargets } from '../../lib/cast-plan';
 import { recordLastCast } from '../../lib/room-sets';
 import { getCachedCodecSupport } from '../../lib/codec-cache';
@@ -275,9 +276,9 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         ...playbackTargets(plan, regroup),
         metadata: initialMetadata,
         videoSyncEnabled: settings.videoSyncEnabled,
-        startVolume: buildStartVolume(
-          settings,
+        startVolume: startVolumeOf(
           plan.rooms.map((room) => room.id),
+          startLimitOf(settings),
           startLevels,
         ),
       });
@@ -508,9 +509,9 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
         ...playbackTargets(startPlan, regroup),
         metadata: metadataFor(tabId),
         videoSyncEnabled: session.videoSync,
-        startVolume: buildStartVolume(
-          settings,
+        startVolume: startVolumeOf(
           starting.map((room) => room.id),
+          startLimitOf(settings),
           startLevels,
         ),
       });

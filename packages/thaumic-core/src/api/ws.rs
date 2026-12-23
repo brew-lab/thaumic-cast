@@ -1465,7 +1465,7 @@ fn handle_handshake(
         config.frame_duration_ms,
     ) {
         Ok(id) => HandshakeResult::Success(id),
-        Err(e) => HandshakeResult::Error(e),
+        Err(e) => HandshakeResult::Error(e.to_string()),
     }
 }
 
@@ -1634,12 +1634,9 @@ async fn handle_start_browser_capture(
     let jitter_buffer_ms = stream_config.jitter_buffer_ms;
     let frame_duration_ms = stream_config.frame_duration_ms;
     let started = tokio::task::spawn_blocking(move || {
-        coordinator.start_capture_stream(
-            source,
-            jitter_buffer_ms,
-            frame_duration_ms,
-            Some(metadata),
-        )
+        coordinator
+            .start_capture_stream(source, jitter_buffer_ms, frame_duration_ms, Some(metadata))
+            .map_err(|e| e.to_string())
     })
     .await
     .unwrap_or_else(|e| Err(format!("Failed to start capture: {}", e)));

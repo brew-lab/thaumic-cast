@@ -21,5 +21,5 @@ pub use speaker_monitor::control::{drift_compensation_mode, DriftMode, DRIFT_COM
 pub use speaker_monitor::monitor::{
     parse_speaker_monitor_switch, SpeakerMonitor, SPEAKER_DIAGNOSTICS_ENV, SPEAKER_MONITOR_ENV,
 };
-pub use stream_coordinator::{CaptureStreamSession, StreamCoordinator};
+pub use stream_coordinator::{CaptureStreamError, CaptureStreamSession, StreamCoordinator};
 pub use topology_monitor::{TopologyMonitor, TopologyMonitorConfig};

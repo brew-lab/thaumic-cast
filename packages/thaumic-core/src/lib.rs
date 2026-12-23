@@ -97,8 +97,8 @@ pub use services::playback_session_store::PlaybackSession;
 
 // Re-export capture types
 pub use capture::{
-    AppAudio, AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle,
-    CaptureSourceFactory, CastableApp, MuteStanding, OutputMute,
+    AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle, CaptureSourceFactory,
+    CastableApp,
 };
 
 // Re-export stream types

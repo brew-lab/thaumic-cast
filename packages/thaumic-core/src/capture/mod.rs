@@ -208,10 +208,10 @@ pub struct CastableApp {
     /// The title of its window, only when two share a name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_title: Option<String>,
-    /// A PNG data URL.
+    /// A PNG data URL. Not in the list the window is sent every 2 s: a cast
+    /// tells its app's.
+    #[serde(skip)]
     pub icon: Option<String>,
-    /// It has a sound stream running now.
-    pub sounding: bool,
     /// The system refuses to have it captured, usually because it runs as
     /// administrator.
     pub blocked: bool,

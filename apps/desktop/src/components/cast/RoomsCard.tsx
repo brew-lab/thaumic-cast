@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import type { RoomId } from '@thaumic-cast/protocol';
-import { setViews } from '@thaumic-cast/protocol';
+import { EMPTY_ROOM_SETS, setViews } from '@thaumic-cast/protocol';
 import { Card, RoomPicker } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
 import { toggled } from '../../lib/cast-rooms';
@@ -21,7 +21,7 @@ export function RoomsCard({ words }: { words: CastWords }): JSX.Element {
   const { t, list } = words;
   const { lastRooms, pickerFold, query } = castView.value;
   const chosen = chosenRooms.value;
-  const sets = setViews({ version: 1, lastCast: lastRooms, saved: [] }, rooms.value, chosen);
+  const sets = setViews({ ...EMPTY_ROOM_SETS, lastCast: lastRooms }, rooms.value, chosen);
   return (
     <Card flush>
       <div class={styles.picker} data-picker="">

@@ -27,10 +27,8 @@ export const tileId = (castId: string): string => TILE + castId;
 
 /** A place asked for. */
 export interface FocusRequest {
-  /** The App select, a cast's title, or "Cast another app". */
-  to: 'app' | 'tile' | 'another';
-  /** The cast, for a tile. */
-  castId?: string;
+  /** An element's id: {@link APP_ID}, {@link ANOTHER_ID}, or a {@link tileId} for its title. */
+  id: string;
   /** Take focus from a control that stays; otherwise only focus that was lost is moved. */
   take?: boolean;
   /** Put the App card at the page's top. */
@@ -52,7 +50,7 @@ export interface FocusPlace {
  * @param was - Where the control was
  * @param tiles - The ids of the tiles there are now, in order
  * @param picker - The App select shows
- * @returns A tile's id for its title, 'app' for the App select, or null for neither
+ * @returns A tile's id or {@link APP_ID}, as {@link FocusRequest.id} takes it, or null for neither
  */
 export function nextPlace(
   was: FocusPlace,
@@ -60,7 +58,7 @@ export function nextPlace(
   picker: boolean,
 ): string | null {
   const { tile, order, above } = was;
-  const app = picker ? 'app' : null;
+  const app = picker ? APP_ID : null;
   if (tile) {
     const at = order.indexOf(tile);
     const near = [tile, ...order.slice(at + 1), ...order.slice(0, at).reverse()];
@@ -82,22 +80,24 @@ export function askFocus(next: FocusRequest | null): void {
 
 const scroller = (): HTMLElement | null => document.querySelector('main');
 
-const appSelect = (): HTMLElement | null => document.getElementById(APP_ID);
-
 const tileElements = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>(`[id^="${TILE}"]`),
 ];
 
-// A tile's title: a heading on a lone cast, else the disclosure that holds it.
-const titleOf = (id: string): HTMLElement | null =>
-  document.getElementById(id)?.querySelector<HTMLElement>('h3, button[aria-expanded]') ?? null;
+const isTile = (id: string): boolean => id.startsWith(TILE);
 
-const placeOf = ({ to, castId = '' }: FocusRequest): HTMLElement | null =>
-  to === 'app'
-    ? appSelect()
-    : to === 'tile'
-      ? titleOf(tileId(castId))
-      : document.getElementById(ANOTHER_ID);
+/**
+ * What takes focus for an id: the element itself, or a tile's title (a heading on a lone cast,
+ * else the disclosure that holds it).
+ * @param id - The element's id
+ * @returns The element, or null while it is not drawn
+ */
+function placeOf(id: string): HTMLElement | null {
+  const element = document.getElementById(id);
+  return isTile(id)
+    ? (element?.querySelector<HTMLElement>('h3, button[aria-expanded]') ?? null)
+    : element;
+}
 
 /** Puts the page back at its top once it is drawn, so what heads it is in view. */
 export function showTop(): void {
@@ -125,7 +125,7 @@ function revealTile(id: string): void {
 export function holdPlace(): void {
   const page = scroller();
   const active = document.activeElement;
-  const held = active?.closest('[data-picker]') ? active : appSelect();
+  const held = active?.closest('[data-picker]') ? active : placeOf(APP_ID);
   if (!page || !held) return;
   const top = held.getBoundingClientRect().top;
   requestAnimationFrame(() => {
@@ -142,7 +142,7 @@ export function holdPlace(): void {
 export function showPlaying(castId: string): void {
   requestAnimationFrame(() => {
     const id = tileId(castId);
-    const title = titleOf(id);
+    const title = placeOf(id);
     if (title && document.activeElement === title) revealTile(id);
   });
 }
@@ -172,20 +172,20 @@ export function useCastFocus(): void {
           : null;
     };
 
-    const focusAsked = ({ take, top, to, castId = '' }: FocusRequest, place: HTMLElement): void => {
+    const focusAsked = ({ id, take, top }: FocusRequest, place: HTMLElement): void => {
       if (!take && !lost()) return;
-      place.focus({ preventScroll: top || to === 'tile' });
+      place.focus({ preventScroll: top || isTile(id) });
       if (top) {
         place.closest('[data-picker]')?.scrollIntoView({ block: 'start', behavior: 'instant' });
       }
-      if (to === 'tile') revealTile(tileId(castId));
+      if (isTile(id)) revealTile(id);
     };
 
     const answer = (): void => {
       const tiles = tileElements().map((tile) => tile.id);
-      const picker = appSelect() !== null;
+      const picker = placeOf(APP_ID) !== null;
       if (!picker && tiles.length === 0) return;
-      const place = request && placeOf(request);
+      const place = request && placeOf(request.id);
       if (request && place) {
         const asked = request;
         request = null;
@@ -196,8 +196,7 @@ export function useCastFocus(): void {
       const next = nextPlace(held, tiles, picker);
       if (!next) return;
       // In the tile that lost a row or a note, the user is looking already.
-      const element = next === 'app' ? appSelect() : titleOf(next);
-      element?.focus({ preventScroll: next === held.tile });
+      placeOf(next)?.focus({ preventScroll: next === held.tile });
     };
 
     const observer = new MutationObserver(answer);

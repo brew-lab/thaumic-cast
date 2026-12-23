@@ -25,6 +25,8 @@ pub(crate) trait Outputs {
     fn is_muted(&self, output: &str) -> Result<bool, CaptureError>;
     fn set_muted(&self, output: &str, muted: bool) -> Result<(), CaptureError>;
     /// Has a change of this output's mute told of, and no longer another's.
+    /// Every change of its volume is told of too, dozens a second as it is
+    /// dragged.
     fn watch(&mut self, output: Option<&str>);
 }
 
@@ -182,8 +184,10 @@ impl<O: Outputs> Muter<O> {
     pub fn look(&mut self) {
         match self.outputs.in_use() {
             Ok(in_use) => {
-                // First, so that no change after the look is missed.
-                self.outputs.watch(in_use.as_deref());
+                if self.is_kept() {
+                    // First, so that no change after the look is missed.
+                    self.outputs.watch(in_use.as_deref());
+                }
                 let moved = in_use != self.in_use;
                 self.in_use = in_use;
                 if self.is_kept() && !self.follow(moved) {
@@ -199,6 +203,11 @@ impl<O: Outputs> Muter<O> {
                     return;
                 }
             }
+        }
+        if !self.is_kept() {
+            // Only a mute that is kept can be ended by hand. What is owed waits
+            // for a change of the outputs, which is always told of.
+            self.outputs.watch(None);
         }
         for output in self.owed.clone() {
             if !self.is_kept() || self.in_use.as_ref() != Some(&output) {
@@ -316,6 +325,8 @@ pub(super) mod tests {
         /// Becomes the output in use as soon as another is muted.
         overtakes: Option<String>,
         watched: Option<String>,
+        /// How often the output in use was asked for.
+        pub looks: usize,
         /// What the file held each time an output was muted.
         recorded: Vec<String>,
         file: PathBuf,
@@ -355,7 +366,8 @@ pub(super) mod tests {
 
     impl Outputs for FakeOutputs {
         fn in_use(&self) -> Result<Option<String>, CaptureError> {
-            let desk = self.desk();
+            let mut desk = self.desk();
+            desk.looks += 1;
             if desk.in_use_unknown {
                 return Err(CaptureError::Platform("no answer".into()));
             }
@@ -471,6 +483,26 @@ pub(super) mod tests {
         rig.outputs.press("speakers", true);
         muter.undo().unwrap();
         assert!(rig.outputs.is("speakers"));
+    }
+
+    #[test]
+    fn the_output_is_watched_only_while_it_is_kept_muted() {
+        let rig = Rig::new(&["speakers"]);
+        let watched = || rig.outputs.desk().watched.clone();
+        let mut muter = rig.start(1, &[]);
+        assert_eq!(watched(), None);
+        muter.mute().unwrap();
+        assert_eq!(watched().as_deref(), Some("speakers"));
+        rig.outputs.desk().in_use_unknown = true;
+        muter.undo().unwrap();
+        assert_eq!(watched(), None);
+
+        rig.outputs.desk().in_use_unknown = false;
+        muter.mute().unwrap();
+        rig.outputs.press("speakers", false);
+        muter.look();
+        assert_eq!(standing(&muter), Unmuted);
+        assert_eq!(watched(), None);
     }
 
     #[test]

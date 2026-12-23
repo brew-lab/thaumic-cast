@@ -17,6 +17,7 @@ import {
   type SpeakerStreams,
 } from '../lib/speaker-notices';
 import type { AppCastsState } from '../lib/app-casts';
+import type { Ending } from '../lib/cast-endings';
 import type {
   NetworkHealthPayload,
   PlaybackStoppedPayload,
@@ -356,6 +357,10 @@ export interface ToastMessage {
   words: Words[];
   /** Puts back what was just removed. */
   onUndo?: () => Promise<void>;
+  /** The ending it tells, for another one to join. */
+  ending?: Ending;
+  /** The cast its Undo is for: it goes when that cast does. */
+  castId?: string;
 }
 
 /**

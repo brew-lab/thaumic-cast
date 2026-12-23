@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { nextPlace } from './cast-focus';
+import { APP_ID, nextPlace } from './cast-focus';
 
 const order = ['one', 'two', 'three'];
 
@@ -14,16 +14,16 @@ describe('nextPlace', () => {
   });
 
   it('should go to the App select when the last cast ends', () => {
-    expect(nextPlace({ tile: 'one', order: ['one'], above: true }, [], true)).toBe('app');
+    expect(nextPlace({ tile: 'one', order: ['one'], above: true }, [], true)).toBe(APP_ID);
   });
 
   it('should go to the first cast from a Notice above them, and to the App select without one', () => {
     expect(nextPlace({ tile: null, order, above: true }, order, true)).toBe('one');
-    expect(nextPlace({ tile: null, order: [], above: true }, [], true)).toBe('app');
+    expect(nextPlace({ tile: null, order: [], above: true }, [], true)).toBe(APP_ID);
   });
 
   it('should go to the App select from the bar, and to the first cast while it does not show', () => {
-    expect(nextPlace({ tile: null, order, above: false }, order, true)).toBe('app');
+    expect(nextPlace({ tile: null, order, above: false }, order, true)).toBe(APP_ID);
     expect(nextPlace({ tile: null, order, above: false }, order, false)).toBe('one');
   });
 });

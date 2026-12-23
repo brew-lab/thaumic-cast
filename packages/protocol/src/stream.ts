@@ -85,6 +85,42 @@ export function plannedStartLevel(
   return limit === undefined ? current : Math.min(current, limit);
 }
 
+/**
+ * Picks the hand-set start levels of the rooms a cast starts on.
+ * @param rooms - The rooms (player UUIDs)
+ * @param handSet - Levels set by hand, keyed by room
+ * @returns The levels of those rooms only
+ */
+export function handSetLevelsOf(
+  rooms: readonly string[],
+  handSet: Readonly<Record<string, number>>,
+): Record<string, number> {
+  const levels: Record<string, number> = {};
+  for (const room of rooms) {
+    const level = handSet[room];
+    if (level !== undefined) levels[room] = level;
+  }
+  return levels;
+}
+
+/**
+ * Builds the start volume a cast to these rooms sends.
+ * @param rooms - The rooms (player UUIDs)
+ * @param limit - The start limit, or undefined when the limit is off
+ * @param handSet - Levels set by hand, keyed by room
+ * @returns The start volume, or undefined when there is nothing to change
+ */
+export function startVolumeOf(
+  rooms: readonly string[],
+  limit: number | undefined,
+  handSet: Readonly<Record<string, number>> = {},
+): StartVolume | undefined {
+  const levels = handSetLevelsOf(rooms, handSet);
+  const hasHandSet = Object.keys(levels).length > 0;
+  if (limit === undefined && !hasHandSet) return undefined;
+  return { ...(limit !== undefined && { limit }), ...(hasHandSet && { rooms: levels }) };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Multi-Group Playback Types
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { CastableApp } from './app-casts';
-import { appTrouble, choiceInList, chosenApp, listedApps } from './cast-apps';
+import { appTrouble, choiceInList, chosenApp, listedApps, sameApps } from './cast-apps';
 
 const app = (id: string, name: string, rest: Partial<CastableApp> = {}): CastableApp => ({
   id,
   rememberKey: name.toLowerCase(),
   name,
-  icon: null,
-  sounding: false,
   blocked: false,
   ...rest,
 });
@@ -21,6 +19,15 @@ describe('listedApps', () => {
       '1',
       '3',
     ]);
+  });
+});
+
+describe('sameApps', () => {
+  it('should see an app that came, went, was blocked or got a title, and nothing else', () => {
+    expect(sameApps(firefox, structuredClone(firefox))).toBe(true);
+    expect(sameApps(firefox, [firefox[0]!])).toBe(false);
+    expect(sameApps([spotify], [{ ...spotify, blocked: true }])).toBe(false);
+    expect(sameApps([spotify], [{ ...spotify, windowTitle: 'Radio' }])).toBe(false);
   });
 });
 

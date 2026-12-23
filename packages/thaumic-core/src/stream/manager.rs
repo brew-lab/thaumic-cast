@@ -665,6 +665,12 @@ fn ring_frames(codec: AudioCodec, configured: usize, frame_duration_ms: u32) -> 
     frames.min(crate::protocol_constants::MAX_RING_FRAMES)
 }
 
+/// There are as many streams as [`StreamingConfig::max_concurrent_streams`]
+/// allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Maximum number of concurrent streams reached")]
+pub struct TooManyStreams;
+
 /// Thread-safe registry of active audio streams.
 ///
 /// Provides keyed storage and concurrency-limited creation of [`StreamState`]
@@ -705,10 +711,10 @@ impl StreamRegistry {
         audio_format: AudioFormat,
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
-    ) -> Result<String, String> {
+    ) -> Result<String, TooManyStreams> {
         let _creating = self.creating.lock();
         if self.streams.len() >= self.config.max_concurrent_streams {
-            return Err("Maximum number of concurrent streams reached".to_string());
+            return Err(TooManyStreams);
         }
 
         let id = Uuid::new_v4().to_string();

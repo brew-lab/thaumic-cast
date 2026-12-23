@@ -18,8 +18,9 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
 
-/// The most characters a path or an app id can have.
-const LONGEST_NAME: usize = 32_768;
+/// The most characters a path or an app id can have: the length of a buffer
+/// for one.
+pub(crate) const LONGEST_NAME: usize = 32_768;
 
 /// An open process. Windows does not give its id to another while it is open.
 pub(crate) struct Process {
@@ -89,25 +90,24 @@ impl Process {
         Some(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
     }
 
-    /// The full path of its executable.
-    pub fn path(&self) -> Option<String> {
-        let mut path = vec![0u16; LONGEST_NAME];
-        let mut length = path.len() as u32;
-        let start = PWSTR(path.as_mut_ptr());
+    /// The full path of its executable, read into `buffer`.
+    pub fn path(&self, buffer: &mut [u16]) -> Option<String> {
+        let mut length = buffer.len() as u32;
+        let start = PWSTR(buffer.as_mut_ptr());
         unsafe { QueryFullProcessImageNameW(*self.handle, PROCESS_NAME_WIN32, start, &mut length) }
             .ok()?;
-        Some(String::from_utf16_lossy(&path[..length as usize]))
+        Some(String::from_utf16_lossy(&buffer[..length as usize]))
     }
 
-    /// The id of its app, if it is one that was installed as a package.
-    pub fn package_app(&self) -> Option<String> {
-        let mut id = vec![0u16; LONGEST_NAME];
-        let mut length = id.len() as u32;
-        let start = PWSTR(id.as_mut_ptr());
+    /// The id of its app, read into `buffer`, if it is one that was installed as
+    /// a package.
+    pub fn package_app(&self, buffer: &mut [u16]) -> Option<String> {
+        let mut length = buffer.len() as u32;
+        let start = PWSTR(buffer.as_mut_ptr());
         unsafe { GetApplicationUserModelId(*self.handle, &mut length, Some(start)) }
             .ok()
             .ok()?;
-        Some(from_wide(&id))
+        Some(from_wide(&buffer[..length as usize]))
     }
 }
 
@@ -197,10 +197,11 @@ mod tests {
         let me = Process::pin(std::process::id()).unwrap();
         assert!(!me.has_exited());
         assert!(me.created().is_some());
-        let path = me.path().unwrap();
+        let mut buffer = vec![0; LONGEST_NAME];
+        let path = me.path(&mut buffer).unwrap();
         let running = running_processes().unwrap();
         assert!(path.ends_with(&running[&me.pid].exe_name), "{path}");
-        assert_eq!(me.package_app(), None);
+        assert_eq!(me.package_app(&mut buffer), None);
     }
 
     #[test]

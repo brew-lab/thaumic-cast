@@ -1339,12 +1339,14 @@ async fn a_cast_names_its_rooms() {
         let ips =
             |names: &[&str]| -> Vec<String> { names.iter().map(|name| rig.sys.ip(name)).collect() };
         let rooms = |cast: &str| rig.cast(cast).expect("a cast").rooms;
+        let joining = |cast: &str| rig.cast(cast).expect("a cast").joining;
 
         rig.sys
             .fake
             .fail(&rig.sys.ip("Den"), JOIN, Failure::Fault(501));
         let (cast, start) = rig.start_held(SPOTIFY, &["Kitchen", "Den"]).await;
         assert_eq!(rooms(&cast), ips(&["Kitchen", "Den"]), "those asked for");
+        assert_eq!(joining(&cast), rooms(&cast));
         rig.let_open(SPOTIFY);
         start.await.unwrap().expect("one room");
         assert_eq!(rooms(&cast), ips(&["Kitchen"]), "those that play");
@@ -1354,8 +1356,17 @@ async fn a_cast_names_its_rooms() {
         rig.wait_for("Office on its way", |state| state.casts[0].rooms.len() == 2)
             .await;
         assert!(!add.is_finished());
+        assert_eq!(rooms(&cast), ips(&["Kitchen", "Office"]));
+        assert_eq!(joining(&cast), ips(&["Office"]));
+        let office = rig.sys.ip("Office");
+        assert_eq!(
+            rig.casts.remove_room(&cast, &office).await,
+            Err(AppCastError::StillPlaying),
+            "not in yet, and not kept out"
+        );
         add.await.unwrap().expect("an answer");
         assert_eq!(rooms(&cast), ips(&["Kitchen", "Office"]));
+        assert!(joining(&cast).is_empty());
 
         let kitchen = rig.sys.ip("Kitchen");
         rig.casts.remove_room(&cast, &kitchen).await.unwrap();
@@ -1545,9 +1556,10 @@ async fn the_window_is_told_in_the_agreed_words() {
 
         let (cast, start) = rig.start_held(SPOTIFY, &["Kitchen"]).await;
         let mut words = json!({
-            "castId": cast, "phase": "starting", "appId": "Spotify:1",
+            "castId": cast, "phase": "starting", "played": false, "appId": "Spotify:1",
             "rememberKey": "spotify.exe", "name": "Spotify", "icon": null,
-            "rooms": [rig.sys.ip("Kitchen")], "streamId": null,
+            "rooms": [rig.sys.ip("Kitchen")], "joining": [rig.sys.ip("Kitchen")],
+            "streamId": null,
             "sounding": false, "heard": false,
         });
         assert_eq!(told()["casts"], json!([words]));
@@ -1558,6 +1570,8 @@ async fn the_window_is_told_in_the_agreed_words() {
 
         rig.wait_for("sound", |state| state.casts[0].sounding).await;
         words["phase"] = json!("casting");
+        words["played"] = json!(true);
+        words["joining"] = json!([]);
         words["streamId"] = json!(rig.stream(&cast));
         words["sounding"] = json!(true);
         words["heard"] = json!(true);
@@ -1567,6 +1581,7 @@ async fn the_window_is_told_in_the_agreed_words() {
         let stop = rig.stop_soon(&cast);
         rig.stopping(&cast).await;
         assert_eq!(told()["casts"][0]["phase"], "stopping");
+        assert_eq!(told()["casts"][0]["played"], true);
         stop.await.unwrap();
         let mut ended = rig.ended(&cast).await;
         assert_eq!(
@@ -1594,7 +1609,7 @@ async fn the_window_is_told_in_the_agreed_words() {
             apps[3],
             json!({
                 "id": "Spotify:1", "rememberKey": "spotify.exe", "name": "Spotify",
-                "icon": null, "sounding": true, "blocked": false,
+                "blocked": false,
             })
         );
     })

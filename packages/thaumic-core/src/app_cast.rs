@@ -43,7 +43,9 @@ use crate::protocol_constants::{
     DEFAULT_JITTER_BUFFER_MS, WS_HEARTBEAT_CHECK_INTERVAL_SECS, WS_HEARTBEAT_TIMEOUT_SECS,
 };
 pub use crate::services::start_volume::StartVolumeRequest;
-use crate::services::stream_coordinator::{RoomsRequest, StartLevels, CAPTURE_PACKET_DURATION_MS};
+use crate::services::stream_coordinator::{
+    CaptureStreamError, RoomsRequest, StartLevels, CAPTURE_PACKET_DURATION_MS,
+};
 use crate::services::{CaptureStreamSession, GroupRole, PlaybackResult, PlaybackSession};
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::types::TransportState;
@@ -86,18 +88,6 @@ pub struct AppCastRequest {
     pub artwork_url: String,
 }
 
-/// The app being cast.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CastingApp {
-    /// See [`CastableApp::remember_key`].
-    pub remember_key: String,
-    /// See [`CastableApp::name`].
-    pub name: String,
-    /// See [`CastableApp::icon`].
-    pub icon: Option<String>,
-}
-
 /// What the desktop app is casting. The payload of `app-casts-changed`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,14 +109,22 @@ pub struct AppCast {
     pub cast_id: String,
     /// How far it has come.
     pub phase: AppCastPhase,
+    /// At least one room took the cast. Stays true while it is stopping.
+    pub played: bool,
     /// The app's [`CastableApp::id`].
     pub app_id: String,
-    /// The app being cast.
-    #[serde(flatten)]
-    pub app: CastingApp,
+    /// See [`CastableApp::remember_key`].
+    pub remember_key: String,
+    /// See [`CastableApp::name`].
+    pub name: String,
+    /// See [`CastableApp::icon`].
+    pub icon: Option<String>,
     /// The addresses of its rooms: those that play, as last seen, then those
-    /// asked for and not tried yet.
+    /// in `joining`.
     pub rooms: Vec<String>,
+    /// The addresses of the rooms on their way in: asked for, and not tried
+    /// yet.
+    pub joining: Vec<String>,
     /// The cast's stream. `None` until the app is open.
     pub stream_id: Option<String>,
     /// The app made a sound in the last second or so.
@@ -283,6 +281,16 @@ impl From<CaptureError> for AppCastError {
     }
 }
 
+impl From<CaptureStreamError> for AppCastError {
+    fn from(error: CaptureStreamError) -> Self {
+        match error {
+            CaptureStreamError::TooManyStreams(_) => Self::TooManyCasts,
+            CaptureStreamError::Capture(e) => e.into(),
+            CaptureStreamError::UnsupportedChannels(_) => Self::StartFailed(error.to_string()),
+        }
+    }
+}
+
 impl From<EndReason> for AppCastError {
     /// What a start says when its cast ended before a room played.
     fn from(reason: EndReason) -> Self {
@@ -320,22 +328,22 @@ impl CastRooms {
         }
     }
 
-    fn all(&self) -> Vec<String> {
-        let mut all = self.playing.clone();
+    /// Those that do not play yet, each once.
+    fn joining(&self) -> Vec<String> {
+        let mut joining: Vec<String> = Vec::new();
         for ip in &self.coming {
-            if !all.contains(ip) {
-                all.push(ip.clone());
+            if !self.playing.contains(ip) && !joining.contains(ip) {
+                joining.push(ip.clone());
             }
         }
-        all
+        joining
     }
 }
 
 /// One cast, from the press of Cast until everything is put back.
 struct Cast {
     id: String,
-    app_id: String,
-    app: CastingApp,
+    app: CastableApp,
     rooms: Mutex<CastRooms>,
     /// Set once the capture runs and its stream exists.
     stream_id: OnceLock<String>,
@@ -355,12 +363,7 @@ impl Cast {
     fn new(app: &CastableApp, rooms: &[CastRoom]) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
-            app_id: app.id.clone(),
-            app: CastingApp {
-                remember_key: app.remember_key.clone(),
-                name: app.name.clone(),
-                icon: app.icon.clone(),
-            },
+            app: app.clone(),
             rooms: Mutex::new(CastRooms {
                 playing: Vec::new(),
                 coming: rooms.iter().map(|room| room.ip.clone()).collect(),
@@ -393,6 +396,10 @@ impl Cast {
 
     /// The cast as the window is told of it.
     fn state(&self) -> AppCast {
+        let (playing, joining) = {
+            let rooms = self.rooms.lock();
+            (rooms.playing.clone(), rooms.joining())
+        };
         AppCast {
             cast_id: self.id.clone(),
             phase: match (self.is_live(), self.is_playing()) {
@@ -400,9 +407,13 @@ impl Cast {
                 (true, true) => AppCastPhase::Casting,
                 (true, false) => AppCastPhase::Starting,
             },
-            app_id: self.app_id.clone(),
-            app: self.app.clone(),
-            rooms: self.rooms.lock().all(),
+            played: self.is_playing(),
+            app_id: self.app.id.clone(),
+            remember_key: self.app.remember_key.clone(),
+            name: self.app.name.clone(),
+            icon: self.app.icon.clone(),
+            rooms: [playing, joining.clone()].concat(),
+            joining,
             stream_id: self.stream_id.get().cloned(),
             sounding: self.sounding.load(Ordering::SeqCst),
             heard: self.heard.load(Ordering::SeqCst),
@@ -646,10 +657,13 @@ impl AppCasts {
         if casts.closed || self.services.network.get_port() == 0 {
             return Err(AppCastError::NotReady);
         }
-        if casts.casts.iter().any(|cast| cast.app_id == *app_id) {
+        if casts.casts.iter().any(|cast| cast.app.id == *app_id) {
             return Err(AppCastError::AlreadyCasting);
         }
-        if self.is_full() {
+        // Asked again as the stream is created: another can come before it.
+        if self.services.stream_coordinator.stream_count()
+            >= self.config.read().streaming.max_concurrent_streams
+        {
             return Err(AppCastError::TooManyCasts);
         }
         let cast = self
@@ -664,12 +678,6 @@ impl AppCasts {
             .retain(|ended| ended.remember_key != cast.app.remember_key);
         casts.casts.push(Arc::clone(&cast));
         Ok(cast)
-    }
-
-    /// Whether the server has as many streams as it takes, everyone's counted.
-    fn is_full(&self) -> bool {
-        self.services.stream_coordinator.stream_count()
-            >= self.config.read().streaming.max_concurrent_streams
     }
 
     /// Adds rooms to the cast `cast_id`. Name only rooms that are not in it.
@@ -712,7 +720,9 @@ impl AppCasts {
     /// # Errors
     ///
     /// [`AppCastError::NoCast`] when that cast is not playing, and
-    /// [`AppCastError::StillPlaying`] when the speaker refused to stop.
+    /// [`AppCastError::StillPlaying`] when the room stays in it: the speaker
+    /// refused to stop, or the room is still on its way in, which only a stop
+    /// of the whole cast calls off.
     pub async fn remove_room(&self, cast_id: &str, speaker_ip: &str) -> Result<(), AppCastError> {
         let (cast, stream_id) = self.playing(cast_id)?;
         let plays = |sessions: &[PlaybackSession]| {
@@ -720,16 +730,22 @@ impl AppCasts {
                 .iter()
                 .any(|session| session.speaker_ip == speaker_ip)
         };
+        // Before the sessions, as it leaves the one once it is in the other.
+        let joins = cast.rooms.lock().coming.iter().any(|ip| ip == speaker_ip);
         let sessions = self.sessions(&stream_id);
         if !plays(&sessions) {
-            return Ok(());
+            return if joins {
+                Err(AppCastError::StillPlaying)
+            } else {
+                Ok(())
+            };
         }
         // A room on its way in takes the cast over: taking this one out waits
         // for it behind the regroup lock.
         let is_last = self.change(|_| {
             let mut rooms = cast.rooms.lock();
             rooms.see(&sessions);
-            rooms.all() == [speaker_ip]
+            rooms.playing == [speaker_ip] && rooms.joining().is_empty()
         });
         if is_last {
             self.stop(cast_id).await;
@@ -861,9 +877,8 @@ impl AppCasts {
     }
 
     fn sessions(&self, stream_id: &str) -> Vec<PlaybackSession> {
-        let mut sessions = self.services.stream_coordinator.get_all_sessions();
-        sessions.retain(|session| session.stream_id == stream_id);
-        sessions
+        let coordinator = &self.services.stream_coordinator;
+        coordinator.sessions_for_stream(stream_id)
     }
 
     /// Mutes or unmutes this computer as last asked, if that is due.
@@ -976,25 +991,17 @@ impl AppCasts {
     ) -> Result<CaptureStreamSession, AppCastError> {
         let (this, cast) = (Arc::clone(self), Arc::clone(cast));
         blocking(move || {
-            let source = this.apps.open(&cast.app_id)?;
+            let source = this.apps.open(&cast.app.id)?;
             if cast.ending.is_cancelled() {
                 return Err(AppCastError::Stopped);
             }
-            this.services
-                .stream_coordinator
-                .start_capture_stream(
-                    source,
-                    DEFAULT_JITTER_BUFFER_MS,
-                    CAPTURE_PACKET_DURATION_MS,
-                    Some(metadata(&cast)),
-                )
-                .map_err(|e| {
-                    if this.is_full() {
-                        AppCastError::TooManyCasts
-                    } else {
-                        AppCastError::StartFailed(e)
-                    }
-                })
+            let session = this.services.stream_coordinator.start_capture_stream(
+                source,
+                DEFAULT_JITTER_BUFFER_MS,
+                CAPTURE_PACKET_DURATION_MS,
+                Some(metadata(&cast)),
+            )?;
+            Ok(session)
         })
         .await
     }
@@ -1267,21 +1274,5 @@ mod tests {
         mute.press(true);
         mute.carried_out(false, false);
         assert!(!mute.failed && mute.wanted && mute.due().is_some());
-    }
-
-    #[test]
-    fn a_closed_period_leaves_only_the_wish() {
-        let mut mute = muted();
-        let period = mute.period.clone().expect("open");
-        mute.failed = true;
-        assert!(mute.close() && !mute.close());
-        assert!(period.is_cancelled());
-        assert_eq!(
-            mute.state(),
-            ComputerMute {
-                on: true,
-                failed: false
-            }
-        );
     }
 }

@@ -347,15 +347,18 @@ pub(crate) struct Rejoin {
 /// `leaving` are the rooms leaving now, each standing alone by the time it
 /// is put back; `staying` are the cast's rooms that keep playing.
 /// `coordinator_of` is each room's coordinator as the household stood when
-/// the rooms left (see [`coordinators`]). For each leaving room:
+/// the rooms left (see [`coordinators`]). `busy` are the coordinators of
+/// groups that a cast plays in: a room put back there would take up its
+/// sound. For each leaving room:
 ///
-/// - If one of its old partners is still in the household and not in the
-///   cast, it rejoins that partner's group under whoever coordinates it now
-///   (its old coordinator may have left, and Sonos promoted another room).
+/// - If one of its old partners is still in the household, not in the
+///   cast and in no `busy` group, it rejoins that partner's group under
+///   whoever coordinates it now (its old coordinator may have left, and Sonos
+///   promoted another room).
 ///   The old coordinator is preferred when it is such a partner. While
 ///   nobody is known to coordinate that group, the room stays alone.
-/// - If its old group was made only of cast rooms (two groups merged for the
-///   cast), the group is rebuilt among the rooms leaving now: the old
+/// - If all that is left of its old group is cast rooms (two groups merged for
+///   the cast, say), the group is rebuilt among the rooms leaving now: the old
 ///   coordinator, else the smallest UUID, stays alone and the rest rejoin it.
 ///   Every room of that group picks the same anchor, so nothing loops.
 /// - Otherwise it stays alone.
@@ -363,6 +366,7 @@ pub(crate) fn plan_restore(
     leaving: &[Leaving],
     coordinator_of: &Coordinators,
     staying: &HashSet<String>,
+    busy: &HashSet<String>,
 ) -> Vec<Rejoin> {
     let gone: HashSet<&str> = leaving.iter().map(|room| room.uuid.as_str()).collect();
     let in_cast = |uuid: &str| gone.contains(uuid) || staying.contains(uuid);
@@ -383,7 +387,14 @@ pub(crate) fn plan_restore(
                 .filter(|uuid| *uuid != old.coordinator_uuid),
         );
 
-        if let Some(partner) = partners.iter().find(|uuid| present(uuid) && !in_cast(uuid)) {
+        let in_other_cast = |uuid: &str| {
+            let leader = coordinator_of.get(uuid).and_then(Option::as_ref);
+            leader.is_some_and(|leader| busy.contains(leader))
+        };
+        if let Some(partner) = partners
+            .iter()
+            .find(|uuid| present(uuid) && !in_cast(uuid) && !in_other_cast(uuid))
+        {
             let target = coordinator_of[*partner].as_ref();
             if let Some(target) = target.filter(|t| !in_cast(t) && **t != room.uuid) {
                 rejoins.push(Rejoin {
@@ -772,6 +783,7 @@ mod tests {
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
             &coordinators(&groups),
             &staying(&["Office"]),
+            &HashSet::new(),
         );
         assert_eq!(rejoins(&plan), [("Patio".into(), "Kitchen".into())]);
     }
@@ -785,6 +797,7 @@ mod tests {
             &[leaving("Kitchen", "Kitchen", &["Patio", "Dining"])],
             &coordinators(&groups),
             &HashSet::new(),
+            &HashSet::new(),
         );
         assert_eq!(rejoins(&plan), [("Kitchen".into(), "Patio".into())]);
     }
@@ -795,6 +808,7 @@ mod tests {
         let plan = plan_restore(
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
             &coordinators(&groups),
+            &HashSet::new(),
             &HashSet::new(),
         );
         assert!(plan.is_empty());
@@ -807,8 +821,48 @@ mod tests {
             &[leaving("Patio", "Den", &["Den"])],
             &coordinators(&groups),
             &staying(&["Office", "Den"]),
+            &HashSet::new(),
         );
         assert!(plan.is_empty());
+    }
+
+    #[test]
+    fn a_partner_in_another_cast_is_passed_over_for_the_next() {
+        // Kitchen led Patio and Dining. Another cast plays in Kitchen since.
+        let old = || leaving("Patio", "Kitchen", &["Kitchen", "Dining"]);
+        let groups = household(&[&["Kitchen"], &["Dining"], &["Patio"]]);
+        let plan = plan_restore(
+            &[old()],
+            &coordinators(&groups),
+            &HashSet::new(),
+            &staying(&["Kitchen"]),
+        );
+        assert_eq!(rejoins(&plan), [("Patio".into(), "Dining".into())]);
+
+        // Dining plays that cast too, as a member of Kitchen's group.
+        let groups = household(&[&["Kitchen", "Dining"], &["Patio"]]);
+        let plan = plan_restore(
+            &[old()],
+            &coordinators(&groups),
+            &HashSet::new(),
+            &staying(&["Kitchen"]),
+        );
+        assert!(plan.is_empty());
+    }
+
+    #[test]
+    fn rooms_whose_old_leader_is_in_another_cast_go_back_to_each_other() {
+        let groups = household(&[&["Kitchen"], &["Dining"], &["Patio"]]);
+        let plan = plan_restore(
+            &[
+                leaving("Patio", "Kitchen", &["Kitchen", "Dining"]),
+                leaving("Dining", "Kitchen", &["Kitchen", "Patio"]),
+            ],
+            &coordinators(&groups),
+            &HashSet::new(),
+            &staying(&["Kitchen"]),
+        );
+        assert_eq!(rejoins(&plan), [("Patio".into(), "Dining".into())]);
     }
 
     #[test]
@@ -822,6 +876,7 @@ mod tests {
                 leaving("Patio", "Kitchen", &["Kitchen"]),
             ],
             &coordinators(&groups),
+            &HashSet::new(),
             &HashSet::new(),
         );
         assert_eq!(
@@ -843,6 +898,7 @@ mod tests {
             ],
             &coordinators(&groups),
             &HashSet::new(),
+            &HashSet::new(),
         );
         assert_eq!(rejoins(&plan), [("Hall".into(), "Den".into())]);
     }
@@ -860,6 +916,7 @@ mod tests {
                 leaving("Bedroom", "Living Room", &["Living Room"]),
             ],
             &coordinators(&groups),
+            &HashSet::new(),
             &HashSet::new(),
         );
         assert_eq!(
@@ -880,6 +937,7 @@ mod tests {
             &[leaving("Patio", "Kitchen", &["Kitchen"])],
             &coordinators(&groups),
             &staying(&["Office"]),
+            &HashSet::new(),
         );
         assert!(plan.is_empty());
     }

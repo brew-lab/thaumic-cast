@@ -500,7 +500,7 @@ try {
   await section('Onboarding', async () => {
     for (const size of ['default', 'narrow', 'tall']) {
       const a = await openApp(size, { onboarded: false });
-      await a.goto('/rooms');
+      await a.goto('/');
       const rooms = lib.ROOMS.length;
       // Where Carry on ends on each step: the footer is pinned to the window's end (§11 call 106).
       const ends = [];

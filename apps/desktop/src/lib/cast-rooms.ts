@@ -6,15 +6,16 @@
 import {
   castBarLines,
   choiceOnOpen,
+  EMPTY_ROOM_SETS,
   EVERYWHERE_FROM,
   planCast,
   roomAvailability,
+  roomByIp,
   type Room,
   type RoomId,
   type RoomRef,
   type SonosStateSnapshot,
   type SpeakerAvailability,
-  type StartVolume,
 } from '@thaumic-cast/protocol';
 import type { Words } from './words';
 
@@ -52,7 +53,7 @@ export function availabilityOf(room: Room, now: RoomsNow): SpeakerAvailability {
  */
 export function openChoice(lastCast: RoomRef[], now: RoomsNow): RoomId[] {
   return choiceOnOpen(
-    { version: 1, lastCast, saved: [] },
+    { ...EMPTY_ROOM_SETS, lastCast },
     now.rooms.filter((room) => !now.held.has(room.ip)),
     now.sonos,
     [...now.casting],
@@ -67,7 +68,7 @@ export function openChoice(lastCast: RoomRef[], now: RoomsNow): RoomId[] {
  */
 export function returnedChoice(ips: readonly string[], now: RoomsNow): RoomId[] {
   return ips.flatMap((ip) => {
-    const room = now.rooms.find((r) => r.ip === ip);
+    const room = roomByIp(now.rooms, ip);
     return room && availabilityOf(room, now) !== 'casting' ? [room.id] : [];
   });
 }
@@ -147,22 +148,4 @@ export function roomsLine(
   if (names.length === 1 && effects.length > 0) return { rooms: [], effects };
   const every = names.length === now.rooms.length && names.length >= EVERYWHERE_FROM;
   return { rooms: every ? 'everywhere' : names, effects };
-}
-
-/**
- * The levels a start or an add sends.
- * @param ids - The rooms
- * @param limit - "Start no louder than", or null when it is off
- * @param levels - The levels set by hand, by room
- * @returns The start volume, or undefined when there is nothing to say
- */
-export function startVolumeOf(
-  ids: readonly RoomId[],
-  limit: number | null,
-  levels: Readonly<Record<RoomId, number>>,
-): StartVolume | undefined {
-  const rooms = Object.fromEntries(Object.entries(levels).filter(([id]) => ids.includes(id)));
-  const set = Object.keys(rooms).length > 0;
-  if (limit === null && !set) return undefined;
-  return { ...(limit !== null && { limit }), ...(set && { rooms }) };
 }

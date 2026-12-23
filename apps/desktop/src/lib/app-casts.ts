@@ -16,10 +16,6 @@ export interface CastableApp {
   name: string;
   /** Its window's title, only when two entries share a name. */
   windowTitle?: string;
-  /** Its picture, as a data URL. */
-  icon: string | null;
-  /** It has a sound stream running. */
-  sounding: boolean;
   /** The system refuses to have it captured. */
   blocked: boolean;
 }
@@ -30,6 +26,8 @@ export interface AppCast {
   castId: string;
   /** How far it has come. `stopping` can follow either of the others. */
   phase: 'starting' | 'casting' | 'stopping';
+  /** A room of it has played. It stays true while the cast stops. */
+  played: boolean;
   /** The running copy ({@link CastableApp.id}). */
   appId: string;
   /** See {@link CastableApp.rememberKey}. */
@@ -38,8 +36,10 @@ export interface AppCast {
   name: string;
   /** Its picture, as a data URL. */
   icon: string | null;
-  /** Speaker IPs: the rooms that play, then those asked for and not tried yet. */
+  /** Speaker IPs: the rooms that play, then those {@link joining}. */
   rooms: string[];
+  /** Speaker IPs: the rooms on their way in, asked for and not tried yet. */
+  joining: string[];
   /** Its stream, or null until the app is open. */
   streamId: string | null;
   /** The app made a sound in the last second or so. */
@@ -52,8 +52,6 @@ export interface AppCast {
 export interface AppCastEnded {
   /** The cast. */
   castId: string;
-  /** See {@link CastableApp.rememberKey}. */
-  rememberKey: string;
   /** The app's name. */
   name: string;
   /** Why it ended. */

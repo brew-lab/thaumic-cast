@@ -4,17 +4,17 @@
  * The level a cast starts each speaker at. Before Cast the popup only keeps a
  * pending value; nothing reaches a speaker until Cast, when the companion
  * applies the rule in `plannedStartLevel` (protocol) to every room. What a
- * row shows before Cast is StartLevel's own rule (`@thaumic-cast/ui`).
+ * row shows before Cast is StartLevel's own rule (`@thaumic-cast/ui`), and
+ * START_PLAYBACK's `startVolume` is built by `startVolumeOf` (protocol).
  *
  * Responsibilities:
- * - Turn the settings and the popup's hand-set levels into START_PLAYBACK's
- *   `startVolume`
+ * - Read the start limit from the settings
+ * - Keep the popup's hand-set levels until Cast
  *
  * Non-responsibilities:
  * - Setting any volume (the companion does that, at Cast)
  */
 
-import type { StartVolume } from '@thaumic-cast/protocol';
 import type { ExtensionSettings } from './settings';
 
 /** The settings the start level reads. */
@@ -27,46 +27,6 @@ export type StartLimitSettings = Pick<ExtensionSettings, 'startCeilingEnabled' |
  */
 export function startLimitOf(settings: StartLimitSettings): number | undefined {
   return settings.startCeilingEnabled ? settings.startCeiling : undefined;
-}
-
-/**
- * Picks the hand-set start levels of the rooms (or speakers) a cast starts on.
- * @param keys - The rooms the cast starts on
- * @param pending - Levels set by hand, keyed the same way
- * @returns The levels of those rooms only
- */
-export function pendingStartsFor(
-  keys: readonly string[],
-  pending: Readonly<Record<string, number>>,
-): Record<string, number> {
-  const levels: Record<string, number> = {};
-  for (const key of keys) {
-    const level = pending[key];
-    if (level !== undefined) levels[key] = level;
-  }
-  return levels;
-}
-
-/**
- * Builds the `startVolume` a new cast sends with START_PLAYBACK.
- * @param settings - The extension settings
- * @param roomIds - The rooms the cast starts on (player UUIDs)
- * @param startLevels - Levels set by hand in the popup, keyed by room id
- * @returns The start volume, or undefined when there is nothing to change
- */
-export function buildStartVolume(
-  settings: StartLimitSettings,
-  roomIds: readonly string[],
-  startLevels: Readonly<Record<string, number>> = {},
-): StartVolume | undefined {
-  const limit = startLimitOf(settings);
-  const rooms = pendingStartsFor(roomIds, startLevels);
-  const hasHandSet = Object.keys(rooms).length > 0;
-  if (limit === undefined && !hasHandSet) return undefined;
-  return {
-    ...(limit !== undefined && { limit }),
-    ...(hasHandSet && { rooms }),
-  };
 }
 
 /**
