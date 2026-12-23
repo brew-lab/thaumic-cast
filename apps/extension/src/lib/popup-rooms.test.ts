@@ -1,22 +1,18 @@
 import { describe, expect, it } from 'bun:test';
-import type { Room } from '@thaumic-cast/protocol';
-import { createEmptySonosState } from '@thaumic-cast/protocol';
+import type { CastPlan, Room } from '@thaumic-cast/protocol';
+import { EMPTY_ROOM_SETS, createEmptySonosState, setViews } from '@thaumic-cast/protocol';
 
 import {
   addableRooms,
   barReplaceHint,
   canSaveSet,
-  castHasMaster,
   castRows,
   inCast,
   masterTargets,
   replaceHint,
   scaleLevels,
-  setViews,
   undoLevels,
 } from './popup-rooms';
-import type { CastPlan } from './cast-plan';
-import { EMPTY_ROOM_SETS, type RoomSets } from './room-sets';
 
 /**
  * A room in a Sonos group.
@@ -44,87 +40,6 @@ const PATIO = room('Patio', '10.0.0.2', ['Kitchen', '10.0.0.1']);
 const STUDY = room('Study', '10.0.0.4');
 const BEDROOM = room('Bedroom', '10.0.0.5');
 const ROOMS = [BEDROOM, KITCHEN, PATIO, STUDY];
-
-const ref = (r: Room) => ({ id: r.id, name: r.name });
-
-describe('setViews', () => {
-  it('should offer Last cast, the saved sets, then Everywhere from three rooms', () => {
-    const sets: RoomSets = {
-      version: 1,
-      lastCast: [ref(KITCHEN)],
-      saved: [{ id: 'evenings', name: 'Evenings', rooms: [ref(KITCHEN), ref(STUDY)] }],
-    };
-    const views = setViews(sets, ROOMS, [KITCHEN.id]);
-    expect(views.map((view) => [view.id, view.pressed])).toEqual([
-      ['last', true],
-      ['evenings', false],
-      ['everywhere', false],
-    ]);
-    expect(views[1].name).toBe('Evenings');
-    expect(setViews(EMPTY_ROOM_SETS, [KITCHEN, STUDY], []).map((view) => view.id)).toEqual([]);
-  });
-
-  it('should keep a set with a missing room, naming it, and drop one with none here', () => {
-    const gone = { id: 'RINCON_GARDEN', name: 'Garden' };
-    const sets: RoomSets = {
-      version: 1,
-      lastCast: [gone],
-      saved: [{ id: 'out', name: 'Outside', rooms: [gone, ref(STUDY)] }],
-    };
-    const views = setViews(sets, [KITCHEN, STUDY], [STUDY.id]);
-    expect(views.map((view) => view.id)).toEqual(['out']);
-    expect(views[0].missing).toEqual([gone]);
-    expect(views[0].present).toEqual([STUDY]);
-    expect(views[0].pressed).toBe(true);
-  });
-
-  it('should press Everywhere only when every room is chosen', () => {
-    const all = setViews(
-      EMPTY_ROOM_SETS,
-      ROOMS,
-      ROOMS.map((r) => r.id),
-    );
-    expect(all.find((view) => view.id === 'everywhere')?.pressed).toBe(true);
-  });
-
-  it('should press only one set when the choice is several: Everywhere, then saved, then Last cast', () => {
-    const pressed = (sets: RoomSets, choice: string[]) =>
-      setViews(sets, ROOMS, choice)
-        .filter((view) => view.pressed)
-        .map((view) => view.id);
-    const both = [KITCHEN.id, STUDY.id];
-    const all = ROOMS.map((r) => r.id);
-    const sets = (lastCast: Room[]): RoomSets => ({
-      version: 1,
-      lastCast: lastCast.map(ref),
-      saved: [
-        { id: 'evenings', name: 'Evenings', rooms: [ref(KITCHEN), ref(STUDY)] },
-        { id: 'again', name: 'Again', rooms: [ref(STUDY), ref(KITCHEN)] },
-        { id: 'house', name: 'House', rooms: ROOMS.map(ref) },
-      ],
-    });
-
-    expect(pressed(sets([KITCHEN, STUDY]), both)).toEqual(['evenings']);
-    expect(pressed(sets(ROOMS), all)).toEqual(['everywhere']);
-    expect(pressed(sets([KITCHEN]), [KITCHEN.id])).toEqual(['last']);
-  });
-
-  it('should leave out Last cast when a saved set or Everywhere holds exactly its rooms', () => {
-    const ids = (lastCast: Room[]) =>
-      setViews(
-        {
-          version: 1,
-          lastCast: lastCast.map(ref),
-          saved: [{ id: 'evenings', name: 'Evenings', rooms: [ref(STUDY), ref(KITCHEN)] }],
-        },
-        ROOMS,
-        [],
-      ).map((view) => view.id);
-    expect(ids([KITCHEN, STUDY])).toEqual(['evenings', 'everywhere']);
-    expect(ids(ROOMS)).toEqual(['evenings', 'everywhere']);
-    expect(ids([KITCHEN])).toEqual(['last', 'evenings', 'everywhere']);
-  });
-});
 
 describe('canSaveSet', () => {
   it('should offer saving two or more rooms that equal no set', () => {
@@ -257,28 +172,6 @@ describe('undoLevels', () => {
     const row = { ip: STUDY.ip, name: 'Study', roomIds: [STUDY.id] };
     expect(undoLevels(row, ROOMS, state)).toEqual({ [STUDY.id]: 12 });
     expect(undoLevels(row, ROOMS, createEmptySonosState())).toEqual({});
-  });
-});
-
-describe('castHasMaster', () => {
-  it('should show no master for one playing room alone', () => {
-    expect(castHasMaster(1, 0, 0)).toBe(false);
-  });
-
-  it('should show the master as soon as a room starts joining a one-room cast', () => {
-    expect(castHasMaster(1, 0, 1)).toBe(true);
-  });
-
-  it('should keep the master when a join fails next to one playing room', () => {
-    expect(castHasMaster(1, 1, 0)).toBe(true);
-  });
-
-  it('should show the master for two playing rooms', () => {
-    expect(castHasMaster(2, 0, 0)).toBe(true);
-  });
-
-  it('should show no master when no row is playing', () => {
-    expect(castHasMaster(0, 1, 1)).toBe(false);
   });
 });
 

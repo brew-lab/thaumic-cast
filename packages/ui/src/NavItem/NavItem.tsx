@@ -48,7 +48,7 @@ export function NavItem({
 }: NavItemProps): JSX.Element {
   const press = usePress(['enter']);
   return (
-    <Tooltip content={label} block class={styles.tipHost}>
+    <Tooltip content={label} block beside class={styles.tipHost}>
       <a
         class={cx(styles.item, disabled && styles.disabled)}
         href={disabled ? undefined : href}

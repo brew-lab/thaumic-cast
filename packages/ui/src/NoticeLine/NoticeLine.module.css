@@ -80,11 +80,13 @@
 
   /*
    * Plain wrapping, not pretty or balanced: a lead that fits one row stays on it, and one
-   * that does not fills its first line before it wraps (M-noticeline, §11 call 39).
+   * that does not fills its first line before it wraps (M-noticeline, §11 call 39). A word
+   * longer than the row (a room's name) breaks rather than running under the action and the X.
    */
   .words {
     flex: 1 1 0;
     min-inline-size: 0;
+    overflow-wrap: anywhere;
     text-wrap: wrap;
   }
 

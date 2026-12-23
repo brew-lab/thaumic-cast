@@ -26,6 +26,12 @@ export * from './src/sonos.js';
 // Rooms folded from Sonos groups (bonded devices, grouped rooms)
 export * from './src/rooms.js';
 
+// Room sets: Last cast, saved sets, and the rooms chosen as a picker opens
+export * from './src/room-sets.js';
+
+// Cast plan: the speakers a choice of rooms is sent to, and what that does to Sonos groups
+export * from './src/cast-plan.js';
+
 // Event types (sonos, stream, latency and its playout estimate, broadcast)
 export * from './src/events.js';
 

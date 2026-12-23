@@ -9,6 +9,7 @@ import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { AnnouncerProvider } from '../../src/Announcer';
 import { Button } from '../../src/Button';
+import { CastBar } from '../../src/CastBar';
 import { CopyField } from '../../src/CopyField';
 import { DescriptionList } from '../../src/DescriptionList';
 import { DesktopShell } from '../../src/DesktopShell';
@@ -345,7 +346,8 @@ function NotFoundView(): JSX.Element {
 
 /**
  * The desktop window, as the app draws it: `?frame=desktop&view=speakers|server|notfound`, with
- * `&toast=1` for a Toast in the toast row and `&long=1` for a view long enough to scroll.
+ * `&toast=1` for a Toast in the toast row, `&bar=1` for a view's pinned action and `&long=1`
+ * for a view long enough to scroll.
  * @returns The frame
  */
 export function DesktopFrame(): JSX.Element {
@@ -372,6 +374,17 @@ export function DesktopFrame(): JSX.Element {
               text="Stopped 2 casts. 1 of them was not started on this computer."
               onDismiss={() => setToast(false)}
               dismissLabel="Dismiss"
+            />
+          )
+        }
+        bar={
+          params.get('bar') === '1' && (
+            <CastBar
+              mode="cast"
+              label="Cast to 2 rooms"
+              busyLabel="Starting…"
+              onCast={async () => undefined}
+              lines={['Kitchen and Study.']}
             />
           )
         }

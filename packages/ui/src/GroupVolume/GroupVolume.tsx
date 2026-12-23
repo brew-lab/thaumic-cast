@@ -189,9 +189,11 @@ export function GroupVolume({
           : only && (
               <VolumeLine
                 name={only.room.name}
-                volume={only.volume}
+                // Folded while its only room is still joining: shown, not yet movable.
+                volume={only.joining ? only.joining.level : only.volume}
                 muted={only.muted}
                 fixed={only.fixed}
+                disabled={only.joining !== undefined}
                 onVolume={only.onVolume}
                 onMute={only.onMute}
                 strings={strings}

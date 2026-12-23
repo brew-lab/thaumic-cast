@@ -31,9 +31,31 @@
     padding-inline: calc(var(--casttile-inset) + var(--space-4));
   }
 
+  /*
+   * A window's cards start their content at the Card's desktop padding, so the tile does too:
+   * the artwork (or the disclosure's chevron, --space-1 inside its button), the volume and Stop
+   * share the edges of the cards round it. No desktop cast has a band.
+   */
+  :where([data-density='desktop']) .tile:not([data-band]) > .head {
+    padding-inline: var(--space-5);
+  }
+
+  :where([data-density='desktop']) .tile:not([data-band]) > .head:has([aria-expanded]) {
+    padding-inline-start: calc(var(--space-5) - var(--space-1));
+  }
+
+  :where([data-density='desktop']) .tile:not([data-band]) > .body {
+    padding-inline: var(--space-5);
+  }
+
   .tile[data-open] {
     gap: var(--space-3-5);
     padding-block-end: var(--space-3);
+  }
+
+  /* A notice or a note is a box, with no spare height of its own: as far from the end as the sides. */
+  :where([data-density='desktop']) .tile[data-ends-in-notice]:not([data-band]) {
+    padding-block-end: var(--space-5);
   }
 
   /*

@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Room, RoomId, SonosStateSnapshot } from '@thaumic-cast/protocol';
+import type { Room, RoomId, RoomSets, SetView, SonosStateSnapshot } from '@thaumic-cast/protocol';
 import {
   EMPTY_ROOM_SETS,
-  ROOM_SETS_KEY,
   choiceOnOpen,
-  loadRoomSets,
   parseRoomSets,
   refOf,
-  saveRoomSet,
-  type RoomSets,
-  type SaveSetError,
-} from '../../lib/room-sets';
-import { canSaveSet, setViews, type SetView } from '../../lib/popup-rooms';
+  setViews,
+} from '@thaumic-cast/protocol';
+import { ROOM_SETS_KEY, loadRoomSets, saveRoomSet, type SaveSetError } from '../../lib/room-sets';
+import { canSaveSet } from '../../lib/popup-rooms';
 import { useMountedRef } from './useMountedRef';
 import { useStorageListener } from './useStorageListener';
 

@@ -85,9 +85,21 @@
     transition: color var(--dur-change) var(--ease-effects);
   }
 
+  /*
+   * A title that takes focus from script (a heading, not the disclosure's words) draws its ring
+   * inside its own box, so it never cuts through the subtitle under it; the box runs --space-1
+   * past the words at both ends, so the ring clears them too.
+   * It takes the place of the ring outside the box that base.css draws.
+   */
+  .title[tabindex] {
+    margin-inline: calc(-1 * var(--space-1));
+    padding-inline: var(--space-1);
+  }
+
   .title:focus-visible {
     outline: var(--line-bold) solid var(--focus);
-    outline-offset: var(--line-bold);
+    outline-offset: calc(-1 * var(--line-bold));
+    box-shadow: none;
   }
 
   /* F-textbox does not trim a heading that truncates: its descenders would be clipped. */

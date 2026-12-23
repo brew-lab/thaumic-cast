@@ -22,6 +22,8 @@ import {
   SPEAKER_NOT_ANSWERING,
   SPEAKERS_UPNP_DISABLED,
   countRemoteStreams,
+  planCast,
+  refOf,
   roomsOf,
 } from '@thaumic-cast/protocol';
 import type {
@@ -38,8 +40,8 @@ import { getSourceFromUrl } from '../../lib/url-utils';
 import { getActiveTab, getActiveTabId } from '../../lib/tab-utils';
 import { loadExtensionSettings } from '../../lib/settings';
 import { buildStartVolume } from '../../lib/start-level';
-import { planCast, playbackTargets } from '../../lib/cast-plan';
-import { recordLastCast, refOf } from '../../lib/room-sets';
+import { playbackTargets } from '../../lib/cast-plan';
+import { recordLastCast } from '../../lib/room-sets';
 import { getCachedCodecSupport } from '../../lib/codec-cache';
 import { describeEncoderConfig } from '../../lib/presets';
 import { resolveAudio } from '../../lib/audio-resolver';

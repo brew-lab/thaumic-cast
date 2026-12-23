@@ -1,93 +1,22 @@
 /**
  * Popup Rooms
  *
- * The popup's pure rules over rooms: the sets it offers, what the CastBar
- * says about a choice, a running cast's rows, and how a master moves them.
- * The hooks wire these to state and Chrome; nothing here reads either.
+ * The popup's pure rules over rooms: when a choice can be saved, what the
+ * CastBar says a cast ends, a running cast's rows, and how a master moves
+ * them. The hooks wire these to state and Chrome; nothing here reads either.
+ * The rules the desktop window shares are in `@thaumic-cast/protocol`
+ * (`room-sets`, `cast-plan`) and `@thaumic-cast/ui` (`castHasMaster`).
  */
 
-import type { ActiveCast, Room, RoomId, SonosStateSnapshot } from '@thaumic-cast/protocol';
+import type {
+  ActiveCast,
+  CastPlan,
+  Room,
+  RoomId,
+  SetView,
+  SonosStateSnapshot,
+} from '@thaumic-cast/protocol';
 import { roomAvailability, roomLevel } from '@thaumic-cast/protocol';
-import { choiceIsSet, setRooms, type RoomRef, type RoomSets } from './room-sets';
-import type { CastPlan } from './cast-plan';
-
-/** The id of the Last cast set. */
-export const LAST_CAST_ID = 'last';
-
-/** The id of the Everywhere set. */
-export const EVERYWHERE_ID = 'everywhere';
-
-/** Everywhere is offered from this many rooms. */
-export const EVERYWHERE_FROM = 3;
-
-/** One set as the picker shows it, before its words are translated. */
-export interface SetView {
-  /** Its id: `last`, `everywhere`, or a saved set's. */
-  id: string;
-  /** last, saved or everywhere. */
-  kind: 'last' | 'saved' | 'everywhere';
-  /** A saved set's name (Last cast and Everywhere are named by the popup). */
-  name?: string;
-  /** The rooms it holds that are here now. */
-  present: Room[];
-  /** The rooms it holds that are not here, by their stored names. */
-  missing: RoomRef[];
-  /**
-   * The set the choice reads as: at most one set is pressed. Of the sets the choice is exactly,
-   * Everywhere wins, then the first saved set, then Last cast.
-   */
-  pressed: boolean;
-}
-
-/**
- * The sets the picker offers: Last cast, then the saved sets, then Everywhere
- * from three rooms. A set none of whose rooms is here is left out, and so is
- * Last cast when a saved set or Everywhere holds exactly its rooms: the same
- * rooms twice under two names read as two choices.
- *
- * One set at most reads pressed, although a choice can be exactly several: Last cast is often
- * also a saved set or every room, and two rows selected for one choice read as two choices.
- * The most specific name wins: Everywhere when every room is chosen, else the first saved set
- * of exactly those rooms, else Last cast.
- * @param sets - The stored sets
- * @param rooms - The rooms here now
- * @param choice - The chosen room ids
- * @returns The sets, in order
- */
-export function setViews(
-  sets: RoomSets,
-  rooms: readonly Room[],
-  choice: readonly RoomId[],
-): SetView[] {
-  const out: SetView[] = [];
-  const add = (id: string, kind: SetView['kind'], refs: readonly RoomRef[], name?: string) => {
-    const { present, missing } = setRooms(refs, rooms);
-    if (present.length === 0) return;
-    out.push({ id, kind, name, present, missing, pressed: choiceIsSet(choice, refs, rooms) });
-  };
-  add(LAST_CAST_ID, 'last', sets.lastCast);
-  for (const saved of sets.saved) add(saved.id, 'saved', saved.rooms, saved.name);
-  if (rooms.length >= EVERYWHERE_FROM) {
-    add(
-      EVERYWHERE_ID,
-      'everywhere',
-      rooms.map((room) => ({ id: room.id, name: room.name })),
-    );
-  }
-  const idsOf = (view: SetView) =>
-    [...view.present.map((room) => room.id), ...view.missing.map((ref) => ref.id)].sort().join();
-  const last = out.find((view) => view.kind === 'last');
-  if (last && out.some((view) => view !== last && idsOf(view) === idsOf(last))) {
-    out.splice(out.indexOf(last), 1);
-  }
-  const rank: Record<SetView['kind'], number> = { everywhere: 0, saved: 1, last: 2 };
-  const winner = out
-    .filter((view) => view.pressed)
-    .reduce<
-      SetView | undefined
-    >((best, view) => (best && rank[best.kind] <= rank[view.kind] ? best : view), undefined);
-  return out.map((view) => (view.pressed && view !== winner ? { ...view, pressed: false } : view));
-}
 
 /**
  * Whether "Save these rooms as a set" is offered: two or more rooms chosen
@@ -217,19 +146,6 @@ export function undoLevels(
     if (now !== undefined) levels[id] = now;
   }
   return levels;
-}
-
-/**
- * Whether a cast card shows a master line over its rooms. Joining and did-not-join rows count
- * toward the card's shape, so it changes once when a room starts joining a one-room cast
- * (#407); a card with no playing row has nothing for the master to move.
- * @param playing - The cast's playing rows
- * @param failed - Its did-not-join rows
- * @param joining - Its joining rows
- * @returns True when the card shows a master
- */
-export function castHasMaster(playing: number, failed: number, joining: number): boolean {
-  return playing > 0 && playing + failed + joining > 1;
 }
 
 /** Who a cast's master moves. */

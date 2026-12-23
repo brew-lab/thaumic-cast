@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // The rooms the last cast ended with ("Last cast") and the sets the user saved, by room id, as
-// the extension's lib/room-sets.ts and lib/popup-rooms.ts keep and offer them (DESIGN.md
+// packages/protocol's room-sets.ts and the extension's lib/room-sets.ts offer and keep them (DESIGN.md
 // C-picker, P-picker). They live on this phone only: the speakers are on this network, and the
 // app's data is never backed up.
 

@@ -657,7 +657,7 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
 }
 
 /**
- * The extension's cast bar line about Sonos groups (lib/cast-plan `castBarLines`
+ * The extension's cast bar line about Sonos groups (protocol's cast-plan `castBarLines`
  * `cast_leaves_group`): which of the rooms with ids [chosen] leave a Sonos group they share with
  * rooms not chosen, until the cast stops; null when none do.
  */

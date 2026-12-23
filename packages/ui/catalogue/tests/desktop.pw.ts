@@ -185,6 +185,34 @@ test('a Toast sits in the row under main, outside the scroller, and never over f
   expect((await shell(page)).row).toBe(0);
 });
 
+for (const width of [480, 840, 1280]) {
+  test(`the bar and a Toast share the cards' edges at ${width} px, outside the scroller`, async ({
+    page,
+  }) => {
+    await open(page, 'desktop&view=server&long=1&toast=1&bar=1', width, 640);
+    const f = await shell(page);
+    expect(f.scrollers).toEqual(['main']);
+    expect(f.documentScrolls).toBe(false);
+    expect(f.rowTop).toBeGreaterThanOrEqual(f.mainBottom - 0.5);
+    const edges = await page.evaluate(() => {
+      const of = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return [r.left, r.right];
+      };
+      const cast = [...document.querySelectorAll('button')].find((b) =>
+        b.innerText.includes('Cast to 2 rooms'),
+      )!;
+      const card = document.querySelector('main section')!;
+      const toast = document.querySelector('[data-toast-row] > * > * > *')!;
+      return { card: of(card), toast: of(toast), cast: of(cast) };
+    });
+    for (const i of [0, 1]) {
+      expect(Math.abs(edges.toast[i] - edges.card[i])).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(edges.cast[i] - edges.card[i])).toBeLessThanOrEqual(0.5);
+    }
+  });
+}
+
 test("Not found's title is the page heading and its action a link", async ({ page }) => {
   await open(page, 'desktop&view=notfound', 600, 360);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('There is no page here');
