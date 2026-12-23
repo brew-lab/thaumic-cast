@@ -1263,6 +1263,32 @@ async fn a_paused_aac_cast_taken_over_by_an_idle_app_leaves_that_app_its_session
     .await;
 }
 
+/// Proves: on port 1443, where a speaker sends no level as a cast ends
+/// (Play:1, 2026-12-23), the group's own is read then: during the cast the
+/// leader's level was recorded in its place.
+#[tokio::test]
+async fn on_port_1443_the_group_s_level_is_back_once_the_cast_ends() {
+    within("group level", async {
+        let sys = pcm_system(Route::Lan, &["Kitchen"]).await;
+        let kitchen = sys.ip("Kitchen");
+        let speaker = sys.fake.speaker_named("Kitchen");
+        speaker.set_volume(4);
+        speaker.set_group_volume(8);
+        let levels = &sys.services.sonos_state.group_volumes;
+        let shown = || levels.get(&kitchen).map(|l| *l);
+
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results[0].success, "{results:?}");
+        until(|| shown() == Some(4)).await;
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &kitchen, None)
+            .await;
+        until(|| shown() == Some(8)).await;
+    })
+    .await;
+}
+
 /// Proves: on port 1443 a cast whose eviction was never heard is found taken
 /// over once a load into its session is refused because that is gone, and
 /// the app that took the room plays on.

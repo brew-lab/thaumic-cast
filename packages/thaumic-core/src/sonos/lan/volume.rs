@@ -66,6 +66,12 @@ pub fn volume_events(ip: &str, frame: &Frame, in_sync: bool) -> Vec<SonosEvent> 
         log::warn!("[Lan] {ip}: unreadable {} event", frame.namespace());
         return Vec::new();
     };
+    level_events(ip, state, own)
+}
+
+/// The events for a level read on the speaker at `ip`: its `own`, or its
+/// group's.
+pub(super) fn level_events(ip: &str, state: VolumeState, own: bool) -> Vec<SonosEvent> {
     let timestamp = now_millis();
     vec![
         SonosEvent::GroupVolume {

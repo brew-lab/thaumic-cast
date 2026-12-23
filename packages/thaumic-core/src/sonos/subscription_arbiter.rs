@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use dashmap::DashSet;
+use tokio::sync::mpsc;
 
 use super::gena::{GenaResult, GenaSubscriptionManager};
 use super::routed::HouseholdRoute;
@@ -35,6 +36,10 @@ pub struct SubscriptionArbiter {
     sync_ips: DashSet<String>,
     /// How the household is controlled; off UPnP there is no GENA.
     route: Arc<HouseholdRoute>,
+    /// Each speaker that left a sync session on port 1443, for
+    /// [`Self::take_left`].
+    left: mpsc::UnboundedSender<String>,
+    left_rx: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
 }
 
 impl SubscriptionArbiter {
@@ -45,11 +50,21 @@ impl SubscriptionArbiter {
 
     /// Creates a SubscriptionArbiter that follows the household's `route`.
     pub fn with_route(gena: Arc<GenaSubscriptionManager>, route: Arc<HouseholdRoute>) -> Self {
+        let (left, left_rx) = mpsc::unbounded_channel();
         Self {
             gena,
             sync_ips: DashSet::new(),
             route,
+            left,
+            left_rx: parking_lot::Mutex::new(Some(left_rx)),
         }
+    }
+
+    /// Takes the speakers that leave a sync session on port 1443, whose
+    /// group's level is to be read: no subscription is made that would bring
+    /// it, as GroupRenderingControl's does on UPnP. `None` once taken.
+    pub(crate) fn take_left(&self) -> Option<mpsc::UnboundedReceiver<String>> {
+        self.left_rx.lock().take()
     }
 
     /// The household's route.
@@ -207,8 +222,12 @@ impl SubscriptionArbiter {
     ///
     /// Called by StreamCoordinator when a speaker leaves a sync group.
     pub async fn leave_sync_session(&self, ip: &str, callback_url: &str) {
-        self.sync_ips.remove(ip);
+        let was_in = self.sync_ips.remove(ip).is_some();
         if !self.route.has_gena() {
+            if was_in {
+                // Fails only when nothing listens any more.
+                let _ = self.left.send(ip.to_string());
+            }
             return;
         }
 

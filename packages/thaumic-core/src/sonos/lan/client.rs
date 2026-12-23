@@ -29,8 +29,9 @@ use super::protocol::{
 };
 use super::queue::CloudQueues;
 use super::socket::LanConnector;
-use super::volume::{VolumeState, GROUP_VOLUME, PLAYER_VOLUME};
+use super::volume::{level_events, VolumeState, GROUP_VOLUME, PLAYER_VOLUME};
 use crate::error::SoapResult;
+use crate::sonos::gena::SonosEvent;
 use crate::sonos::routed::HouseholdRoute;
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
@@ -366,6 +367,30 @@ impl LanClient {
         if !self.route.is_lan() && !self.route.is_held() {
             self.let_go();
         }
+    }
+
+    /// The level of the group the player at `ip` leads, as events, once it has
+    /// left a cast: its own was recorded in its place meanwhile, and a speaker
+    /// sends none as a cast ends (Play:1, 2026-12-23). None if it leads no
+    /// group, or is in a cast again.
+    pub(super) async fn group_level_after_cast(&self, ip: &str) -> Vec<SonosEvent> {
+        let leads = self.led_by(&self.groups.read(), ip).is_some();
+        if !leads || !self.route.is_lan() {
+            return Vec::new();
+        }
+        let read = self.group(ip, "getVolume", json!({})).await;
+        let level = match read.and_then(|body| VolumeState::from_body(&body)) {
+            Ok(level) => level,
+            Err(e) => {
+                log::debug!("[Lan] {ip}: reading its group's level: {e}");
+                return Vec::new();
+            }
+        };
+        let in_cast = self.sync_rooms.get();
+        if in_cast.is_some_and(|rooms| rooms.is_in_sync_session(ip)) {
+            return Vec::new();
+        }
+        level_events(ip, level, false)
     }
 
     /// Forgets the subscriptions held on `ip`'s socket, which closed, and
