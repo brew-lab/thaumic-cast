@@ -2703,13 +2703,9 @@ impl SyncGroupManager {
         &self,
         coordinator: &PlaybackSession,
         (wanted_ip, wanted_uuid): (&str, &str),
-        followers: &[String],
         lost: &mut bool,
     ) -> Option<String> {
         let ip = &coordinator.speaker_ip;
-        // Before the speaker is asked: the room requests the stream before the
-        // old coordinator has answered.
-        let _quiet = PausedHandOver::new(&self.paused_hand_overs, followers);
         let leader = match self.sonos.hand_over_group(ip, wanted_uuid).await {
             Ok(picked) => picked.unwrap_or_else(|| wanted_ip.to_string()),
             Err(e) => {
@@ -2724,10 +2720,11 @@ impl SyncGroupManager {
         };
         // Someone may press Play meanwhile: it has the cast all the same.
         let took_it = async {
-            while !matches!(
-                self.has_stream(&leader, &coordinator.stream_url).await,
-                Some(state) if state != TransportState::Stopped
-            ) {
+            while self
+                .has_stream(&leader, &coordinator.stream_url)
+                .await
+                .is_none()
+            {
                 tokio::time::sleep(HAND_OVER_POLL).await;
             }
         };
@@ -2748,13 +2745,42 @@ impl SyncGroupManager {
         self.paused_hand_overs.lock().contains(ip)
     }
 
+    /// What `state`, reported by the speaker at `ip`, says of the cast it
+    /// leads: a cast that Sonos plays as radio (see [`AudioCodec::is_radio`])
+    /// reads as STOPPED when it is paused (Play:1, 2026-12-23), and is told
+    /// from one that is over only by its session still being there. One that
+    /// was just given the stream is still starting. `track` is the track
+    /// reported with it, if any.
+    pub(crate) fn cast_reads(
+        &self,
+        ip: &str,
+        state: TransportState,
+        track: Option<&str>,
+    ) -> TransportState {
+        if state == TransportState::Playing {
+            self.sessions.note_playing(ip, track);
+        }
+        let paused = state == TransportState::Stopped
+            && self.sessions.get_by_speaker_ip(ip).is_some_and(|s| {
+                s.role == GroupRole::Coordinator
+                    && s.codec.is_radio()
+                    && !self.sessions.is_starting(ip, &s.stream_url)
+                    && track.map_or(true, |track| same_stream(track, &s.sonos_uri()))
+            });
+        if paused {
+            TransportState::Paused
+        } else {
+            state
+        }
+    }
+
     /// What the cast led by the speaker at `ip` is doing: as it says now, or
     /// as last recorded if it is `lost` or does not say. One that never took
     /// the connection is `lost` from here on.
     async fn cast_state(&self, ip: &str, lost: &mut bool) -> Option<TransportState> {
         if !*lost {
             match self.sonos.get_transport_info(ip).await {
-                Ok(state) => return Some(state),
+                Ok(state) => return Some(self.cast_reads(ip, state, None)),
                 Err(e) => *lost = e.never_connected(),
             }
         }
@@ -2886,6 +2912,11 @@ impl SyncGroupManager {
         let can_hand_over = !*lost
             && taken.is_none()
             && seen.still_follows(&promoted_ip, coordinator_uuid.as_deref());
+        // Before the speaker is asked: the room requests the stream before the
+        // old coordinator has answered. Until its session says it leads.
+        let followers: Vec<String> = ips().cloned().collect();
+        let _quiet = (state == Some(TransportState::Paused))
+            .then(|| PausedHandOver::new(&self.paused_hand_overs, &followers));
         let (promoted_ip, promoted_uuid, promoted_old_group, handed_over) =
             if state == Some(TransportState::Paused) {
                 // Starting the stream afresh would play it aloud, so a paused
@@ -2893,13 +2924,9 @@ impl SyncGroupManager {
                 if !can_hand_over {
                     return Err("the cast is paused, and cannot be handed over".to_string());
                 }
-                let followers: Vec<String> = slave_sessions
-                    .iter()
-                    .map(|(key, _)| key.speaker_ip.clone())
-                    .collect();
                 let wanted = (promoted_ip.as_str(), promoted_uuid.as_str());
                 let ip = self
-                    .hand_over_paused(&coord_session, wanted, &followers, lost)
+                    .hand_over_paused(&coord_session, wanted, lost)
                     .await
                     .ok_or("the cast is paused, and no room took it over")?;
                 let uuid = self
@@ -3000,6 +3027,7 @@ impl SyncGroupManager {
             self.cast_ended(stream_id, promotion)?;
 
             hold.told_to_play();
+            self.sessions.note_starting(&promoted_ip, &stream_url);
             self.sonos
                 .play_uri(
                     &promoted_ip,
@@ -3035,7 +3063,11 @@ impl SyncGroupManager {
         // `OwnMoves`).
         self.note_rejoin(&promoted_ip, &promoted_uuid);
         drop(promoted_start);
-        self.note_leader_told(stream_id, &promoted_ip, since);
+        // One that took over a paused cast was not told to play: it requests
+        // the stream only once someone presses Play.
+        if state != Some(TransportState::Paused) {
+            self.note_leader_told(stream_id, &promoted_ip, since);
+        }
 
         log::info!(
             "[GroupSync] Promoted {} to coordinator successfully",
@@ -3058,6 +3090,15 @@ impl SyncGroupManager {
                 }
             }
             self.repoint_followers(stream_id, coordinator_ip, &promoted_ip, &promoted_uuid);
+        }
+        if state == Some(TransportState::Paused) {
+            // It may have reported STOPPED before its session said it leads.
+            self.sonos_state
+                .record_transport_state(&promoted_ip, TransportState::Paused);
+            self.emitter.emit_sonos(SonosEvent::transport_read(
+                promoted_ip.clone(),
+                TransportState::Paused,
+            ));
         }
 
         let repoint_futures: Vec<_> = remaining_slaves

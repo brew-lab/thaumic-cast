@@ -655,6 +655,23 @@ impl StreamCoordinator {
         echo
     }
 
+    /// What a transport state `speaker_ip` reported says of the cast it leads
+    /// (see `SyncGroupManager::cast_reads`), unless the companion is stopping
+    /// it.
+    pub(crate) fn cast_reads(
+        &self,
+        speaker_ip: &str,
+        state: TransportState,
+        track: Option<&str>,
+    ) -> TransportState {
+        if self.sessions.is_releasing(speaker_ip)
+            && !self.sync_group.is_taking_over_paused(speaker_ip)
+        {
+            return state;
+        }
+        self.sync_group.cast_reads(speaker_ip, state, track)
+    }
+
     /// Asks the speaker at `speaker_ip` for its transport state, if it leads a
     /// cast. `None` if it does not, does not answer within a couple of
     /// seconds, or is on something other than the cast: PLAYING says nothing
@@ -674,7 +691,8 @@ impl StreamCoordinator {
         );
         let (state, position) = (state?.ok()?, position?.ok()?);
         let expected = self.get_expected_stream(speaker_ip)?;
-        (!held() && same_stream(&position.track_uri, &expected)).then_some(state)
+        (!held() && same_stream(&position.track_uri, &expected))
+            .then(|| self.sync_group.cast_reads(speaker_ip, state, None))
     }
 
     /// Notes the track `speaker_ip` reports playing. Once it reports the
@@ -1049,6 +1067,8 @@ impl StreamCoordinator {
             }
             let metadata = stream.metadata.read().clone();
             let artwork_url = self.network.url_builder().artwork_url();
+            self.sessions
+                .note_starting(&session.speaker_ip, &session.stream_url);
             match self
                 .sonos
                 .play_uri(
@@ -1112,7 +1132,7 @@ impl StreamCoordinator {
     /// if it does not say.
     async fn is_paused(&self, speaker_ip: &str) -> bool {
         let state = match cut_off::ask(self.sonos.get_transport_info(speaker_ip)).await {
-            Some(Ok(state)) => Some(state),
+            Some(Ok(state)) => Some(self.sync_group.cast_reads(speaker_ip, state, None)),
             _ => self
                 .sonos_state
                 .transport_states
@@ -2135,6 +2155,7 @@ impl StreamCoordinator {
 
         log::info!("Starting playback: {} -> {}", speaker_ip, stream_url);
 
+        self.sessions.note_starting(speaker_ip, stream_url);
         let since = Instant::now();
         let given = self
             .sonos

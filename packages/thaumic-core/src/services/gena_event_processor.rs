@@ -165,6 +165,19 @@ impl GenaEventProcessor {
     /// Processes an event heard from a speaker and, if it is STOPPED, has the
     /// speaker asked whether it is. With no cast there is nothing to end.
     fn take_event(deps: &EventProcessorDeps, event: &SonosEvent) {
+        let mut event = event.clone();
+        if let SonosEvent::TransportState {
+            speaker_ip,
+            state,
+            current_uri,
+            ..
+        } = &mut event
+        {
+            *state = deps
+                .stream_coordinator
+                .cast_reads(speaker_ip, *state, current_uri.as_deref());
+        }
+        let event = &event;
         Self::process_event_with_deps(deps, event);
         if let SonosEvent::TransportState {
             speaker_ip,

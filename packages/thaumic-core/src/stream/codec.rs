@@ -152,6 +152,14 @@ impl AudioCodec {
         }
     }
 
+    /// Whether Sonos plays the stream as internet radio rather than as a track.
+    /// It has no pause then: pausing stops it (STOPPED, still on the stream),
+    /// and Play joins it again live.
+    #[must_use]
+    pub const fn is_radio(self) -> bool {
+        matches!(self.facts().uri, CodecUri::Mp3Radio)
+    }
+
     /// Returns the cleanup ordering required for this codec during stream teardown.
     #[must_use]
     pub const fn cleanup_order(&self) -> CleanupOrder {

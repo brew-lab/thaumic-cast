@@ -1428,12 +1428,21 @@ async fn a_paused_cast_of_several_rooms_does_not_play_as_upnp_goes_off() {
 /// answering, last reported so: it ends, and its client is told why.
 #[tokio::test]
 async fn a_paused_cast_does_not_play_as_upnp_goes_off() {
-    for answers in [true, false] {
+    for (codec, answers) in [
+        (AudioCodec::Pcm, true),
+        (AudioCodec::Pcm, false),
+        (AudioCodec::Aac, true),
+    ] {
         within("paused as UPnP goes off", async {
-            let sys = pcm_system(Route::Upnp, &["Kitchen"]).await;
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen"])
+                .codec(codec)
+                .build()
+                .await;
             let kitchen = sys.ip("Kitchen");
             let stream = sys.new_stream();
             assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+            says_playing(&sys, Route::Upnp, &stream, "Kitchen").await;
             sys.fake.pause_in_app("Kitchen");
             if !answers {
                 let uri = sys.speaker_uri(&stream);
@@ -1460,7 +1469,7 @@ async fn a_paused_cast_does_not_play_as_upnp_goes_off() {
             assert_eq!(
                 sys.events.playback_stopped(),
                 [(stream, kitchen.clone(), reason)],
-                "answers: {answers}"
+                "{codec:?}, answers: {answers}"
             );
             assert_eq!(queue_loads(&sys, &kitchen), 0);
             assert_eq!(sys.fake.speaker_named("Kitchen").fetches().len(), 1);
@@ -1546,6 +1555,28 @@ fn feed(sys: &TestSystem, stream: &str) {
     });
 }
 
+/// Has room `name`, which leads the cast of `stream`, report `state`: over UPnP
+/// a NOTIFY says so, and port 1443 has told it already.
+async fn says(sys: &TestSystem, route: Route, stream: &str, name: &str, state: TransportState) {
+    if route == Route::Upnp {
+        let uri = sys.session(stream, name).expect("it leads").sonos_uri();
+        let ip = sys.ip(name);
+        assert_eq!(sys.fake.notify_av_transport(&ip, state, &uri).await, 200);
+    }
+}
+
+/// Waits until clients are told room `name` plays the cast of `stream`.
+async fn says_playing(sys: &TestSystem, route: Route, stream: &str, name: &str) {
+    let ip = sys.ip(name);
+    says(sys, route, stream, name, TransportState::Playing).await;
+    sys.events
+        .wait_for_sonos(|e| {
+            matches!(e, SonosEvent::TransportState { speaker_ip, state: TransportState::Playing, .. }
+                if *speaker_ip == ip)
+        })
+        .await;
+}
+
 /// Casts `codec` to `rooms` over `route`, the first leading, pauses it in the
 /// Sonos app and takes its leader out from the client.
 async fn remove_paused_leader(
@@ -1564,6 +1595,7 @@ async fn remove_paused_leader(
     feed(&sys, &stream);
     let results = sys.start_rooms(&stream, rooms, None).await;
     assert!(results.iter().all(|r| r.success), "{results:?}");
+    says_playing(&sys, route, &stream, rooms[0]).await;
     sys.fake.pause_in_app(rooms[0]);
     before(&sys);
     let leader = sys.ip(rooms[0]);
@@ -1605,10 +1637,12 @@ async fn a_paused_cast_stays_paused_as_its_leader_is_removed(route) {
                 };
                 let leaders: Vec<_> = rooms[1..].iter().filter(leads).collect();
                 assert_eq!(leaders.len(), 1, "{:?}", sys.sessions());
-                assert_eq!(
-                    sys.fake.speaker_named(leaders[0]).transport_state(),
-                    TransportState::Paused
-                );
+                let state = sys.fake.speaker_named(leaders[0]).transport_state();
+                let radio = codec.is_radio();
+                assert_eq!(state == TransportState::Stopped, radio, "{codec:?}: {state:?}");
+                assert_eq!(state == TransportState::Paused, !radio, "{codec:?}: {state:?}");
+                let ip = sys.ip(leaders[0]);
+                assert_eq!(told_states(&sys, &ip).last(), Some(&TransportState::Paused));
                 for name in &rooms[1..] {
                     assert_eq!(sys.fake.coordinator_name_of(name), *leaders[0]);
                 }
@@ -1788,6 +1822,87 @@ async fn a_paused_cast_ends_quietly_as_its_removed_leader_does_not_answer(route)
         .await;
         assert_quiet(&sys, &["Office"]);
         assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
+    })
+    .await;
+}
+}
+
+/// The states clients were told for the room at `ip`, in order.
+fn told_states(sys: &TestSystem, ip: &str) -> Vec<TransportState> {
+    let events = sys.events.sonos_events();
+    let of_room = |e| match e {
+        SonosEvent::TransportState {
+            speaker_ip, state, ..
+        } if speaker_ip == ip => Some(state),
+        _ => None,
+    };
+    events.into_iter().filter_map(of_room).collect()
+}
+
+both_routes! {
+/// Proves: clients are told that a paused AAC cast is paused, though Sonos,
+/// which plays it as radio, says it stopped; and that it stopped when it is
+/// stopped, or has not played yet.
+async fn a_paused_radio_cast_is_told_as_paused(route) {
+    within("radio paused", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen"])
+            .codec(AudioCodec::Aac)
+            .route(route)
+            .build()
+            .await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        feed(&sys, &stream);
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        says(&sys, route, &stream, "Kitchen", TransportState::Stopped).await;
+        assert!(!told_states(&sys, &kitchen).contains(&TransportState::Paused));
+
+        says_playing(&sys, route, &stream, "Kitchen").await;
+        // The extension starts the cast again whenever it hears it plays.
+        let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.pause_in_app("Kitchen");
+        assert_eq!(sys.fake.speaker_named("Kitchen").transport_state(), TransportState::Stopped);
+        says(&sys, route, &stream, "Kitchen", TransportState::Stopped).await;
+        until(|| told_states(&sys, &kitchen).last() == Some(&TransportState::Paused)).await;
+        assert!(sys.session(&stream, "Kitchen").is_some());
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: an AAC cast whose leader is removed while it plays is told as paused
+/// when it is paused in the room promoted, though that room may say it plays
+/// before its session says it leads.
+async fn a_promoted_radio_cast_is_told_as_paused(route) {
+    within("radio promoted, then paused", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .codec(AudioCodec::Aac)
+            .route(route)
+            .build()
+            .await;
+        let (kitchen, office) = (sys.ip("Kitchen"), sys.ip("Office"));
+        let stream = sys.new_stream();
+        feed(&sys, &stream);
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        says_playing(&sys, route, &stream, "Kitchen").await;
+
+        let stopped = sys.coordinator().stop_playback_speaker(&stream, &kitchen, None).await;
+        assert_eq!(stopped, [kitchen]);
+        let leads = || sys.session(&stream, "Office").is_some_and(|s| s.role == GroupRole::Coordinator);
+        until(leads).await;
+        let plays = || sys.fake.speaker_named("Office").is_fetching();
+        until(plays).await;
+        says_playing(&sys, route, &stream, "Office").await;
+
+        sys.fake.pause_in_app("Office");
+        says(&sys, route, &stream, "Office", TransportState::Stopped).await;
+        until(|| told_states(&sys, &office).last() == Some(&TransportState::Paused)).await;
     })
     .await;
 }

@@ -105,7 +105,8 @@ pub(super) async fn answer(
                     json!({ "_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_NO_CONTENT" }),
                 )
             } else {
-                set_transport(system, speaker, TransportState::Paused);
+                speaker.pause();
+                system.push_status(speaker);
                 Ok(json!({}))
             }
         }
@@ -236,8 +237,13 @@ fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker, left_in: 
             .lock()
             .insert(group_id(&promoted), session);
         let mut state = promoted.state.lock();
+        let radio = lan.item_id.as_deref();
+        let radio = radio.is_some_and(|id| id.starts_with("stream-"));
         state.lan = lan;
-        state.transport = left_in;
+        state.transport = match left_in {
+            TransportState::Paused if radio => TransportState::Stopped,
+            left_in => left_in,
+        };
     }
     let moved = json!({
         "_objectType": "groupCoordinatorChanged",
@@ -481,11 +487,6 @@ async fn read_queue(system: &FakeSonosSystem, speaker: &FakeSpeaker, url: &str) 
     response.json().await.ok()
 }
 
-fn set_transport(system: &FakeSonosSystem, speaker: &FakeSpeaker, transport: TransportState) {
-    speaker.state.lock().transport = transport;
-    system.push_status(speaker);
-}
-
 /// The status `getPlaybackStatus` reports for the group `speaker` leads.
 fn status(speaker: &FakeSpeaker) -> Value {
     let state = speaker.state.lock();
@@ -634,7 +635,9 @@ impl FakeSonosSystem {
 
     /// Pauses the group the speaker in room `name` leads in the Sonos app.
     pub fn pause_in_app(&self, name: &str) {
-        set_transport(self, self.speaker_named(name), TransportState::Paused);
+        let speaker = self.speaker_named(name);
+        speaker.pause();
+        self.push_status(speaker);
     }
 
     /// Cuts the companion off from every speaker (see [`Self::unplug`]), as a
