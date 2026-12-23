@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(ips, vec!["192.168.1.100", "192.168.1.101"]);
     }
 
-    /// The window this closes: `start_single_playback` calls `play_uri` and only
+    /// The window this closes: `start_single` calls `play_uri` and only
     /// inserts the session afterwards, but the speaker fetches the moment it
     /// receives `Play`. The start guard must admit it for that whole stretch.
     #[tokio::test]

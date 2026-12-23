@@ -456,6 +456,9 @@ struct SingleOutcome {
     /// Whether the speaker left a Sonos group on the way, so a failure has a
     /// room to put back.
     left_group: bool,
+    /// Whether the speaker was told to play, and so is to fetch the stream. A
+    /// start repeated to one that plays it already sends it nothing.
+    told: bool,
 }
 
 /// A cast to rooms, as `START_PLAYBACK` carries it with `rooms`.
@@ -1621,6 +1624,7 @@ impl StreamCoordinator {
                 .await;
             let started = outcome.result.success;
             let left_group = outcome.left_group;
+            let told = outcome.told;
             first.push(outcome.result);
             if !started {
                 log::warn!(
@@ -1653,8 +1657,10 @@ impl StreamCoordinator {
                 );
                 return first;
             }
-            self.sync_group
-                .note_leader_told(stream_id, &coordinator.ip, since);
+            if told {
+                self.sync_group
+                    .note_leader_told(stream_id, &coordinator.ip, since);
+            }
         } else if let Some(levels) = start_levels {
             levels.apply(&stay_levels).await;
         }
@@ -1830,8 +1836,8 @@ impl StreamCoordinator {
 
         // Single speaker: no grouping needed, use direct playback
         if speaker_ips.len() == 1 {
-            let result = self
-                .start_single_playback(SinglePlaybackParams::plain(
+            let outcome = self
+                .start_single(SinglePlaybackParams::plain(
                     &speaker_ips[0],
                     stream_id,
                     &stream_url,
@@ -1840,7 +1846,7 @@ impl StreamCoordinator {
                     metadata,
                 ))
                 .await;
-            return self.told(stream_id, since, vec![result]);
+            return self.told(stream_id, since, vec![outcome]);
         }
 
         // Several speakers as one group: an older client names group
@@ -1903,7 +1909,7 @@ impl StreamCoordinator {
         let futures: Vec<_> = speaker_ips
             .iter()
             .map(|speaker_ip| {
-                self.start_single_playback(SinglePlaybackParams::plain(
+                self.start_single(SinglePlaybackParams::plain(
                     speaker_ip,
                     stream_id,
                     &stream_url,
@@ -1914,11 +1920,11 @@ impl StreamCoordinator {
             })
             .collect();
 
-        let results = futures::future::join_all(futures).await;
-        self.told(stream_id, since, results)
+        let outcomes = futures::future::join_all(futures).await;
+        self.told(stream_id, since, outcomes)
     }
 
-    /// Reports each speaker that `results` says plays `stream_id` as a leader
+    /// Reports each speaker that was told to play `stream_id` as a leader
     /// (see [`SyncGroupManager::note_leader_told`]). Only once every start is
     /// done: a client told a cast ended before it hears it began would not
     /// know what ended.
@@ -1926,13 +1932,13 @@ impl StreamCoordinator {
         &self,
         stream_id: &str,
         since: Instant,
-        results: Vec<PlaybackResult>,
+        outcomes: Vec<SingleOutcome>,
     ) -> Vec<PlaybackResult> {
-        for result in results.iter().filter(|r| r.success) {
+        for SingleOutcome { result, .. } in outcomes.iter().filter(|o| o.told) {
             self.sync_group
                 .note_leader_told(stream_id, &result.speaker_ip, since);
         }
-        results
+        outcomes.into_iter().map(|o| o.result).collect()
     }
 
     /// The rooms an older client's synced start means: every room of each
@@ -1978,12 +1984,6 @@ impl StreamCoordinator {
     /// lock, which it shares with the sync-group slave path so a slave join and
     /// a coordinator start on the same speaker cannot interleave. Starts on
     /// *other* speakers are unaffected.
-    async fn start_single_playback(&self, params: SinglePlaybackParams<'_>) -> PlaybackResult {
-        self.start_single(params).await.result
-    }
-
-    /// [`Self::start_single_playback`], also saying whether the speaker left
-    /// a Sonos group on the way.
     ///
     /// With `leave_first`, the speaker leaves its group before it is given
     /// the stream; if it cannot, nothing else is sent. Start levels are set
@@ -2004,8 +2004,11 @@ impl StreamCoordinator {
             level_rooms,
             old_group,
         } = params;
-        let outcome =
-            |result: PlaybackResult, left_group: bool| SingleOutcome { result, left_group };
+        let outcome = |result: PlaybackResult, left_group: bool| SingleOutcome {
+            told: result.success,
+            result,
+            left_group,
+        };
 
         // Held until this function returns, on every path.
         let _start = self
@@ -2014,7 +2017,7 @@ impl StreamCoordinator {
             .await;
 
         log::debug!(
-            "[Playback] start_single_playback called: speaker={}, stream={}",
+            "[Playback] start_single called: speaker={}, stream={}",
             speaker_ip,
             stream_id
         );
@@ -2056,20 +2059,24 @@ impl StreamCoordinator {
                 // Coordinator session exists - check if Sonos is paused and needs a Play command.
                 // This enables bi-directional control: user can resume from extension
                 // after pausing from Sonos app.
-                if let Err(e) = self.ensure_playing(speaker_ip).await {
-                    log::warn!("Failed to resume playback on {}: {}", speaker_ip, e);
-                    return outcome(failed(speaker_ip, start_error(&e)), false);
-                }
+                let told = match self.ensure_playing(speaker_ip).await {
+                    Ok(told) => told,
+                    Err(e) => {
+                        log::warn!("Failed to resume playback on {}: {}", speaker_ip, e);
+                        return outcome(failed(speaker_ip, start_error(&e)), false);
+                    }
+                };
 
-                return outcome(
-                    PlaybackResult {
+                return SingleOutcome {
+                    result: PlaybackResult {
                         speaker_ip: speaker_ip.to_string(),
                         success: true,
                         stream_url: Some(stream_url.to_string()),
                         error: None,
                     },
-                    false,
-                );
+                    left_group: false,
+                    told,
+                };
             }
         }
 
