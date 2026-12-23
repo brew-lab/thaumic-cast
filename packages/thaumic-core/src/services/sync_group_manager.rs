@@ -1765,7 +1765,8 @@ impl SyncGroupManager {
     /// Puts rooms that have just left a cast back into the groups they were
     /// in (see [`plan_restore`]), with no Play. Every room of the cast that
     /// is not being put back is listed in `other_cast_rooms`, so no room is
-    /// ever sent into a group the cast still plays in. Best effort: a room
+    /// ever sent into a group the cast still plays in, nor into one where
+    /// another cast plays, whose sound it would take up. Best effort: a room
     /// that cannot be put back is left standing alone.
     async fn put_back(
         &self,
@@ -1776,7 +1777,16 @@ impl SyncGroupManager {
         if leaving.is_empty() {
             return 0;
         }
-        let rejoins = plan_restore(leaving, &seen.coordinator_of, other_cast_rooms);
+        let mut rejoins = plan_restore(leaving, &seen.coordinator_of, other_cast_rooms);
+        // The leaving rooms can still have the sessions that are ending.
+        let busy: HashSet<String> = self
+            .sessions
+            .all_sessions()
+            .into_iter()
+            .filter_map(|session| session.coordinator_uuid)
+            .filter(|uuid| !leaving.iter().any(|room| room.uuid == *uuid))
+            .collect();
+        rejoins.retain(|rejoin| !busy.contains(&rejoin.coordinator_uuid));
         let futures = rejoins.iter().map(|rejoin| async move {
             match self
                 .sonos

@@ -9,6 +9,8 @@ pub(crate) mod diagnostics;
 
 use std::sync::Arc;
 
+use serde::Serialize;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::stream::AudioFormat;
@@ -136,6 +138,14 @@ pub enum CaptureError {
     #[error("'{0}' is not running, so it cannot be captured")]
     BrowserNotRunning(&'static str),
 
+    /// The system refuses to let this app at the one to capture.
+    #[error("Windows does not allow this app to be captured. It may be running as administrator.")]
+    AccessDenied,
+
+    /// The running copy of the app to capture is no longer there.
+    #[error("The app has closed")]
+    AppGone,
+
     /// Platform-specific error.
     #[error("Platform error: {0}")]
     Platform(String),
@@ -183,6 +193,94 @@ pub trait CaptureSourceFactory: Send + Sync {
     ///
     /// [`CaptureError::BrowserNotRunning`] when it is not running. Never captures another instead.
     fn create_source(&self, browser: &'static str) -> Result<Arc<dyn AudioSource>, CaptureError>;
+}
+
+/// A running app whose sound can be cast.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastableApp {
+    /// This running copy of the app. Opaque, and not to be stored.
+    pub id: String,
+    /// The same the next time the app runs, for "the last app".
+    pub remember_key: String,
+    /// What to call it.
+    pub name: String,
+    /// The title of its window, only when two share a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_title: Option<String>,
+    /// A PNG data URL.
+    pub icon: Option<String>,
+    /// It has a sound stream running now.
+    pub sounding: bool,
+    /// The system refuses to have it captured, usually because it runs as
+    /// administrator.
+    pub blocked: bool,
+}
+
+/// The apps whose sound can be cast.
+///
+/// Unlike [`CaptureSourceFactory`] this can name any app, so it is given to
+/// [`crate::app_cast::AppCasts`] alone, which no HTTP or WebSocket handler can
+/// reach.
+pub trait AppAudio: Send + Sync {
+    /// The apps that can be cast now. Blocking.
+    ///
+    /// # Errors
+    ///
+    /// When the system cannot be asked. No app at all is an empty list.
+    fn list(&self) -> Result<Vec<CastableApp>, CaptureError>;
+
+    /// Pins exactly the process `id` named when it was listed. Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`CaptureError::AppGone`] when that copy is no longer running, and
+    /// [`CaptureError::AccessDenied`] when the system refuses it. Never
+    /// opens another instead.
+    fn open(&self, id: &str) -> Result<Arc<dyn AudioSource>, CaptureError>;
+}
+
+/// How the mute asked of an [`OutputMute`] stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MuteStanding {
+    /// None is asked for.
+    #[default]
+    Off,
+    /// The output in use is kept muted, whichever it is.
+    Kept,
+    /// Someone else unmuted the output, which ended it.
+    Unmuted,
+    /// The system would not mute a new output, which ended it.
+    Refused,
+}
+
+/// This computer's own sound.
+pub trait OutputMute: Send + Sync {
+    /// Mutes the output in use and follows it to a new one, or undoes what is
+    /// still ours of that: an output someone else muted stays muted. Does
+    /// nothing once `period` is cancelled. Blocking, for a second at most;
+    /// [`Self::standing`] shows the result before it returns.
+    ///
+    /// # Errors
+    ///
+    /// When the system refuses, or takes longer. A mute that failed is not
+    /// carried out later.
+    fn set(&self, muted: bool, period: &CancellationToken) -> Result<(), CaptureError>;
+
+    /// Undoes what is still ours, as [`Self::set`] does. Only posts the
+    /// request, and is harmless to repeat.
+    fn put_back(&self);
+
+    /// Waits until all that was asked for before is done. Blocking, for a
+    /// second at most.
+    ///
+    /// # Errors
+    ///
+    /// When it is not done by then.
+    fn settle(&self) -> Result<(), CaptureError>;
+
+    /// How the mute stands. What ended it stays until the next is asked for.
+    fn standing(&self) -> watch::Receiver<MuteStanding>;
 }
 
 #[cfg(test)]

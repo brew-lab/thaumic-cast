@@ -533,11 +533,9 @@ async fn execute_control_command(state: &AppState, command: ControlCommand) -> O
         ControlCommand::SetVolume(payload) => {
             let ip = payload.ip.clone();
             let volume = payload.volume;
-            let result = if payload.group {
-                sc.set_sync_group_volume(&*state.sonos, &ip, volume).await
-            } else {
-                sc.set_volume_routed(&*state.sonos, &ip, volume).await
-            };
+            let result = sc
+                .set_room_volume(&*state.sonos, &ip, volume, payload.group)
+                .await;
             Some(reply_from_result(result, |()| WsOutgoing::VolumeState {
                 payload: WsVolumePayload { ip, volume },
             }))
@@ -545,11 +543,9 @@ async fn execute_control_command(state: &AppState, command: ControlCommand) -> O
         ControlCommand::SetMute(payload) => {
             let ip = payload.ip.clone();
             let mute = payload.mute;
-            let result = if payload.group {
-                sc.set_sync_group_mute(&*state.sonos, &ip, mute).await
-            } else {
-                sc.set_mute_routed(&*state.sonos, &ip, mute).await
-            };
+            let result = sc
+                .set_room_mute(&*state.sonos, &ip, mute, payload.group)
+                .await;
             Some(reply_from_result(result, |()| WsOutgoing::MuteState {
                 payload: WsMutePayload { ip, mute },
             }))

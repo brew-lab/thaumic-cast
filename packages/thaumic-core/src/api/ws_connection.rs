@@ -100,12 +100,28 @@ pub struct RemotePeers {
     pub streams: usize,
 }
 
-/// Which connection owns a stream.
-struct StreamOwner {
-    /// `ConnectionState::owner_ip` of the creator.
-    owner_ip: IpAddr,
-    /// Connection that created it, so its disconnect releases the record.
-    connection_id: String,
+/// Who created a stream.
+enum StreamOwner {
+    /// A client, over a WebSocket.
+    Connection {
+        /// `ConnectionState::owner_ip` of the creator.
+        owner_ip: IpAddr,
+        /// Connection that created it, so its disconnect releases the record.
+        connection_id: String,
+    },
+    /// This app itself. No client is ever its owner, one on this machine
+    /// included.
+    ThisApp,
+}
+
+impl StreamOwner {
+    /// The address of the client that owns the stream, if one does.
+    fn client_ip(&self) -> Option<IpAddr> {
+        match self {
+            Self::Connection { owner_ip, .. } => Some(*owner_ip),
+            Self::ThisApp => None,
+        }
+    }
 }
 
 /// Manages all active WebSocket connections.
@@ -116,7 +132,7 @@ struct StreamOwner {
 pub struct WsConnectionManager {
     /// Active connections: connection_id -> ConnectionState
     connections: DashMap<String, Arc<ConnectionState>>,
-    /// Streams created over a WebSocket: stream_id -> owner.
+    /// Streams a client or this app created: stream_id -> owner.
     stream_owners: DashMap<String, StreamOwner>,
     /// Counter for generating unique connection IDs.
     next_id: AtomicU64,
@@ -179,7 +195,7 @@ impl WsConnectionManager {
     /// Unregisters a connection by ID and releases the streams it claimed.
     fn unregister(&self, id: &str) {
         self.stream_owners
-            .retain(|_, owner| owner.connection_id != id);
+            .retain(|_, owner| !matches!(owner, StreamOwner::Connection { connection_id, .. } if connection_id == id));
         if self.connections.remove(id).is_some() {
             log::info!(
                 "[WS] Connection unregistered: {} (remaining: {})",
@@ -193,11 +209,23 @@ impl WsConnectionManager {
     fn claim_stream(&self, state: &ConnectionState, stream_id: &str) {
         self.stream_owners.insert(
             stream_id.to_string(),
-            StreamOwner {
+            StreamOwner::Connection {
                 owner_ip: state.owner_ip(),
                 connection_id: state.connection_id().to_string(),
             },
         );
+    }
+
+    /// Records that this app itself created `stream_id`, so no client is told
+    /// its real id.
+    ///
+    /// The record is never released. Events are redacted as each client
+    /// receives them, not as they are sent, so a late `Ended` would otherwise
+    /// go out under the real id, and a client that knows the cast by its alias
+    /// would show the room as busy for ever.
+    pub(crate) fn claim_for_this_app(&self, stream_id: &str) {
+        self.stream_owners
+            .insert(stream_id.to_string(), StreamOwner::ThisApp);
     }
 
     /// Drops the ownership record for `stream_id`.
@@ -209,14 +237,15 @@ impl WsConnectionManager {
     fn owns_stream(&self, state: &ConnectionState, stream_id: &str) -> bool {
         self.stream_owners
             .get(stream_id)
-            .is_some_and(|owner| owner.owner_ip == state.owner_ip())
+            .is_some_and(|owner| owner.client_ip() == Some(state.owner_ip()))
     }
 
-    /// Returns `true` if `stream_id` is currently claimed by a different client.
+    /// Returns `true` if `stream_id` is currently claimed by a different client
+    /// or by this app.
     fn stream_is_owned_by_other(&self, state: &ConnectionState, stream_id: &str) -> bool {
         self.stream_owners
             .get(stream_id)
-            .is_some_and(|owner| owner.owner_ip != state.owner_ip())
+            .is_some_and(|owner| owner.client_ip() != Some(state.owner_ip()))
     }
 
     /// Returns the number of active connections.
@@ -247,7 +276,7 @@ impl WsConnectionManager {
     #[must_use]
     pub fn remote_peers(&self, host_ip: Option<IpAddr>) -> RemotePeers {
         let host_ip = host_ip.map(|ip| ip.to_canonical());
-        // `owner_ip()` and `StreamOwner::owner_ip` are already canonical, so
+        // `owner_ip()` and `StreamOwner::client_ip` are already canonical, so
         // both sides of this comparison are.
         let is_remote = |ip: IpAddr| !is_loopback_ip(ip) && Some(ip) != host_ip;
 
@@ -264,7 +293,7 @@ impl WsConnectionManager {
         let streams = self
             .stream_owners
             .iter()
-            .filter(|entry| is_remote(entry.value().owner_ip))
+            .filter(|entry| entry.value().client_ip().is_some_and(is_remote))
             .count();
 
         RemotePeers {
@@ -638,5 +667,23 @@ mod tests {
         conn.claim_stream("stream-1");
         conn.manager().release_stream("stream-1");
         assert!(!conn.owns_stream("stream-1"));
+    }
+
+    #[test]
+    fn a_cast_of_this_app_belongs_to_no_client() {
+        let manager = manager();
+        let here = manager.register(addr("127.0.0.1:5001"), None);
+        let elsewhere = manager.register(addr("192.168.1.9:5002"), None);
+        manager.claim_for_this_app("app-cast");
+
+        for conn in [&here, &elsewhere] {
+            assert!(!conn.owns_stream("app-cast"));
+            assert!(conn.stream_is_owned_by_other("app-cast"));
+        }
+        assert_eq!(manager.remote_peers(None).streams, 0);
+
+        // It ends with the app, not with a connection.
+        drop(here);
+        assert!(elsewhere.stream_is_owned_by_other("app-cast"));
     }
 }

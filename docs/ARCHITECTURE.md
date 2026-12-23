@@ -17,7 +17,7 @@ to the repository root unless they start with a module name, in which case they 
 | `packages/thaumic-core`    | Rust library. The whole companion: HTTP and WebSocket API, stream serving, Sonos control, speaker monitor.                 |
 | `apps/desktop`             | Desktop shell: a Tauri app (Rust in `src-tauri`, Preact window in `src`) around `thaumic-core`.                            |
 | `apps/server`              | Headless shell: a single binary around `thaumic-core`, configured by file, flags and environment.                          |
-| `packages/thaumic-capture` | WASAPI process-loopback capture for Windows, used by the desktop shell. A stub on other platforms.                         |
+| `packages/thaumic-capture` | For the desktop shell on Windows: process-loopback capture, the running apps, the computer's mute. A stub elsewhere.       |
 | `apps/wasapi-capture`      | A diagnostic CLI over `thaumic-capture`. Not part of the product.                                                          |
 | `packages/protocol`        | TypeScript types and Zod schemas for the WebSocket messages and events. Its `fixtures/` are also read by core's tests.     |
 | `packages/shared`          | TypeScript utilities (the logger).                                                                                         |
@@ -89,6 +89,21 @@ the browser the extension names, which must be Chrome, Edge or Brave and running
 only to clients on the companion's own machine, and needs Windows build 20348 or later (Windows 11, or
 Windows Server 2022) for process loopback; no Windows 10 release reaches that build.
 
+The desktop app can also cast apps of its own computer, several at once and each to its own rooms, with
+no client involved. `AppCasts` (`app_cast.rs`) runs one task per cast: it opens the app through the
+`AppAudio` trait, captures it into a stream, starts the rooms through `StreamCoordinator`, looks at
+their sessions once a second and tears everything down. The computer's mute (`OutputMute`) is shared:
+the first cast that plays carries it out, and the end of the last gives the sound back. These streams
+are claimed for the app itself (`WsConnectionManager::claim_for_this_app`), so every client sees them
+as another's. `AppCasts` is not among the bootstrapped services on purpose: only the shell's own
+window may choose an app to capture, so nothing in `api` can reach it.
+
+Both traits come from `thaumic_capture::this_computer`, on Windows only. An app is the process whose
+window the user sees, captured with its children (`apps/rules.rs`). The mute is the output device's,
+never an app's in the volume mixer, which would silence the capture too. What was muted is written to
+`pc-mute.json` in the app's data folder first, so that the next start undoes it after a crash
+(`mute/rules.rs`).
+
 ## Core's modules
 
 | Module               | Holds                                                                                                                                                         |
@@ -100,6 +115,7 @@ Windows Server 2022) for process loopback; no Windows 10 release reaches that bu
 | `events`             | The event types sent to clients, the `EventEmitter` trait and the bridge to the WebSocket broadcast channel                                                   |
 | `model`              | Small value types shared by all of the above: drift mode, head start and monitor settings, speaker notice, playout timeline, topology change                  |
 | `state`              | `Config`, `StreamingConfig`, `SonosState` (groups and transport states), manual speakers                                                                      |
+| `app_cast`           | The casts of this computer's apps, started from the desktop app's own window: one task per cast, and the mute they share                                      |
 | `companion_settings` | Resolves the three speaker settings from flag, environment, file and default, once at start-up                                                                |
 | `context`            | `NetworkContext`: the port, the advertised address, URL building                                                                                              |
 | `bootstrap`          | The composition root: builds every service and wires them together                                                                                            |
@@ -113,7 +129,8 @@ From the top down: `api`, then `services`, then `stream` and `sonos`, then `mode
 `protocol_constants`.
 
 - **`api`** is the top. Handlers are thin and call services. Nothing outside `api` imports it,
-  except `bootstrap`, which constructs the `WsConnectionManager`.
+  except `bootstrap`, which constructs the `WsConnectionManager`, and through it `app_cast`.
+- **`app_cast`** stands beside `api`: like it, a caller of the services. Nothing in core imports it.
 - **`services`** imports `stream`, `sonos`, `events`, `state`, `context` and `model`. It never
   imports `api`.
 - **`stream`** imports `model`, `protocol_constants`, the `EventEmitter` trait and `LinkQuality`
@@ -359,7 +376,8 @@ tray. `api/mod.rs` wraps the bootstrapped services in its own `AppState`, instal
 `TauriEventEmitter` (`tauri_emitter.rs`) as the bridge's external emitter and, on Windows, supplies
 the WASAPI capture factory. Network services start only when the window calls
 `start_network_services`, after the firewall notice in onboarding. `api/commands.rs` has the Tauri
-commands the window calls. `settings.rs` persists the three speaker settings as `settings.json` in
+commands the window calls, and `api/app_casts.rs` those that cast this computer's apps, whose
+`AppCasts` the same `AppState` holds. `settings.rs` persists the three speaker settings as `settings.json` in
 the app data directory; changing one applies it to `Config` and broadcasts `companionAudioChanged`.
 The network address is auto-detected. The window (`apps/desktop/src/`) is Preact: views for
 speakers, server and settings.

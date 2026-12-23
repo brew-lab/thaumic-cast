@@ -6,10 +6,13 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use tokio_util::sync::CancellationToken;
+
 use crate::events::SonosEvent;
 use crate::protocol_constants::{SPEAKERS_UPNP_DISABLED, SPEAKER_NOT_ANSWERING};
 use crate::services::start_volume::StartVolumeRequest;
 use crate::services::GroupRole;
+use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 
@@ -1507,6 +1510,92 @@ async fn a_room_taken_over_is_put_back_by_neither_cast() {
             sys.fake.format_log()
         );
         assert_eq!(sys.fake.coordinator_name_of("Patio"), "Patio");
+    })
+    .await;
+}
+
+/// Proves: a room that left its group for a cast does not go back to it while
+/// another cast plays there, whichever of the two led the group; rooms of two
+/// casts stopped at once both go back to the one that stayed.
+#[tokio::test]
+async fn a_room_is_not_put_back_into_another_cast() {
+    for stopped_first in ["Kitchen", "Office"] {
+        within("an old partner in another cast", async {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office"])
+                .groups(&[&["Kitchen", "Office"]])
+                .build()
+                .await;
+            let other = if stopped_first == "Kitchen" {
+                "Office"
+            } else {
+                "Kitchen"
+            };
+            let (first, second) = (sys.new_stream(), sys.new_stream());
+            for (stream, room) in [(&first, stopped_first), (&second, other)] {
+                let results = sys.start_rooms(stream, &[room], None).await;
+                assert!(results.iter().all(|r| r.success), "{results:?}");
+            }
+
+            sys.coordinator().remove_stream_async(&first).await;
+
+            assert_eq!(sys.fake.coordinator_name_of(stopped_first), stopped_first);
+            assert_eq!(sys.fake.coordinator_name_of(other), other);
+            assert!(sys.session(&second, other).is_some());
+        })
+        .await;
+    }
+
+    within("both stopped at once", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .groups(&[&["Kitchen", "Office", "Den"]])
+            .build()
+            .await;
+        for room in ["Kitchen", "Office"] {
+            sys.start_rooms(&sys.new_stream(), &[room], None).await;
+        }
+        assert_eq!(sys.fake.grouping().len(), 3);
+        assert_eq!(sys.coordinator().clear_all().await, 2);
+        assert_eq!(sys.fake.grouping().len(), 1);
+    })
+    .await;
+}
+
+/// Proves: a start stopped while it waits for another to finish regrouping
+/// takes no room from the cast that plays there.
+#[tokio::test]
+async fn a_start_stopped_while_it_waits_takes_no_room() {
+    within("a queued start is stopped", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let (playing, slow, stopped) = (sys.new_stream(), sys.new_stream(), sys.new_stream());
+        sys.start_rooms(&playing, &["Kitchen"], None).await;
+        let delay = Failure::Delay(Duration::from_millis(600));
+        sys.fake.fail(&sys.ip("Office"), "SetAVTransportURI", delay);
+
+        let seq = sys.fake.next_seq();
+        let token = CancellationToken::new();
+        let ((), _, results) = tokio::join!(
+            async {
+                sys.fake
+                    .wait_for_call(seq, |call| call.action == "SetAVTransportURI")
+                    .await;
+                token.cancel();
+            },
+            sys.start_rooms(&slow, &["Office"], None),
+            run_abandonable(token.clone(), sys.start_rooms(&stopped, &["Kitchen"], None)),
+        );
+
+        assert!(results.iter().all(|r| !r.success), "{results:?}");
+        assert!(sys.session(&playing, "Kitchen").is_some());
+        assert!(
+            actions(&sys, &sys.fake.calls_since(seq), "Kitchen").is_empty(),
+            "{}",
+            sys.fake.format_log()
+        );
     })
     .await;
 }
