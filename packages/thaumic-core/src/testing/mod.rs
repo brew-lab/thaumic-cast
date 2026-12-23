@@ -1,12 +1,15 @@
 //! In-process test doubles and the integration tests built on them.
 //!
 //! Compiled for tests only. [`fake_sonos`] is a household of fake speakers
-//! served over real HTTP; [`harness`] wires the crate's real services to it;
+//! served over real HTTP; [`fake_desk`] is the computer
+//! whose apps are cast; [`harness`] wires the crate's real services to it;
 //! the remaining modules are the integration tests.
 
+pub(crate) mod fake_desk;
 pub(crate) mod fake_sonos;
 pub(crate) mod harness;
 
+mod app_cast_tests;
 mod failure_tests;
 mod first_fetch_tests;
 mod gena_tests;

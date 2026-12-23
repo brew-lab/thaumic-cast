@@ -26,6 +26,28 @@ pub fn frontend_event(event: &BroadcastEvent) -> Option<(&'static str, Value)> {
             "transport-state-changed",
             json!({ "speakerIp": speaker_ip, "state": state.to_string() }),
         )),
+        BroadcastEvent::Sonos(SonosEvent::GroupVolume {
+            speaker_ip,
+            volume,
+            fixed,
+            own,
+            ..
+        }) => {
+            let mut payload = json!({ "speakerIp": speaker_ip, "volume": volume, "own": own });
+            if let Some(fixed) = fixed {
+                payload["fixed"] = json!(fixed);
+            }
+            Some(("room-volume-changed", payload))
+        }
+        BroadcastEvent::Sonos(SonosEvent::GroupMute {
+            speaker_ip,
+            muted,
+            own,
+            ..
+        }) => Some((
+            "room-mute-changed",
+            json!({ "speakerIp": speaker_ip, "muted": muted, "own": own }),
+        )),
         BroadcastEvent::Sonos(_) | BroadcastEvent::Latency(_) => None,
         BroadcastEvent::Network(NetworkEvent::HealthChanged { health, reason, .. }) => Some((
             "network-health-changed",
@@ -196,5 +218,44 @@ mod tests {
             timestamp: 1,
         });
         assert_eq!(frontend_event(&event), None);
+    }
+
+    #[test]
+    fn a_volume_says_whose_it_is() {
+        let volume = |fixed, own| {
+            frontend_event(&BroadcastEvent::Sonos(SonosEvent::GroupVolume {
+                speaker_ip: "192.168.1.31".into(),
+                volume: 30,
+                fixed,
+                own,
+                timestamp: 1,
+            }))
+        };
+        assert_eq!(
+            volume(None, true),
+            Some((
+                "room-volume-changed",
+                json!({ "speakerIp": "192.168.1.31", "volume": 30, "own": true })
+            ))
+        );
+        assert_eq!(
+            volume(Some(true), false),
+            Some((
+                "room-volume-changed",
+                json!({ "speakerIp": "192.168.1.31", "volume": 30, "fixed": true, "own": false })
+            ))
+        );
+        assert_eq!(
+            frontend_event(&BroadcastEvent::Sonos(SonosEvent::GroupMute {
+                speaker_ip: "192.168.1.31".into(),
+                muted: true,
+                own: false,
+                timestamp: 1,
+            })),
+            Some((
+                "room-mute-changed",
+                json!({ "speakerIp": "192.168.1.31", "muted": true, "own": false })
+            ))
+        );
     }
 }

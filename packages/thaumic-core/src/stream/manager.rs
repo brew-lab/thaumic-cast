@@ -672,6 +672,9 @@ fn ring_frames(codec: AudioCodec, configured: usize, frame_duration_ms: u32) -> 
 /// (playback, speaker control, events) lives in [`StreamCoordinator`].
 pub struct StreamRegistry {
     streams: DashMap<String, Arc<StreamState>>,
+    /// Held while a stream is created, so that two at once cannot both take
+    /// the last place.
+    creating: parking_lot::Mutex<()>,
     /// Streaming configuration (concurrency, buffering, channel capacity).
     config: StreamingConfig,
 }
@@ -684,6 +687,7 @@ impl StreamRegistry {
     pub fn new(config: StreamingConfig) -> Self {
         Self {
             streams: DashMap::new(),
+            creating: parking_lot::Mutex::default(),
             config,
         }
     }
@@ -702,6 +706,7 @@ impl StreamRegistry {
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
     ) -> Result<String, String> {
+        let _creating = self.creating.lock();
         if self.streams.len() >= self.config.max_concurrent_streams {
             return Err("Maximum number of concurrent streams reached".to_string());
         }
@@ -793,6 +798,34 @@ mod tests {
 
     fn payloads(prefill: &[TimestampedFrame]) -> Vec<Bytes> {
         prefill.iter().map(|f| f.data.clone()).collect()
+    }
+
+    /// Two casts started at once cannot both take the last place.
+    #[test]
+    fn the_limit_holds_for_streams_created_at_once() {
+        for _ in 0..200 {
+            let registry = StreamRegistry::new(StreamingConfig {
+                max_concurrent_streams: 1,
+                ..StreamingConfig::default()
+            });
+            let ready = std::sync::Barrier::new(8);
+            let created = std::thread::scope(|scope| {
+                let tries: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            ready.wait();
+                            registry.create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10)
+                        })
+                    })
+                    .collect();
+                tries
+                    .into_iter()
+                    .map(|t| t.join().expect("no panic"))
+                    .filter(Result::is_ok)
+                    .count()
+            });
+            assert_eq!(created, 1);
+        }
     }
 
     /// Video sync will read a connection's inserted audio through the epoch

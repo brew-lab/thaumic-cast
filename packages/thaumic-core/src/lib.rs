@@ -18,6 +18,7 @@
 //! - [`state`]: `Config`, `StreamingConfig`, Sonos group and transport state, manual speakers
 //! - [`companion_settings`]: resolves the three speaker settings once at start-up
 //! - [`context`]: `NetworkContext`: the port, the advertised address, URL building
+//! - [`app_cast`]: the cast of an app on this computer, started from the desktop app's own window
 //! - [`bootstrap`]: the composition root that builds and wires every service
 //! - [`streaming_runtime`]: a separate high-priority Tokio runtime for the HTTP server
 //! - [`capture`]: traits for a platform audio source and sink, and capture diagnostics
@@ -45,6 +46,7 @@
 #![warn(clippy::all)]
 
 pub mod api;
+pub mod app_cast;
 pub mod artwork;
 pub mod bootstrap;
 pub mod capture;
@@ -95,7 +97,8 @@ pub use services::playback_session_store::PlaybackSession;
 
 // Re-export capture types
 pub use capture::{
-    AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle, CaptureSourceFactory,
+    AppAudio, AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle,
+    CaptureSourceFactory, CastableApp, MuteStanding, OutputMute,
 };
 
 // Re-export stream types
@@ -103,7 +106,8 @@ pub use stream::{AudioCodec, AudioFormat, StreamMetadata};
 
 // Re-export bootstrap types
 pub use bootstrap::{
-    bootstrap_services, bootstrap_services_with_network, BootstrappedServices, StopAllOutcome,
+    bootstrap_services, bootstrap_services_with_network, BootstrappedServices, RoomVolume,
+    StopAllOutcome,
 };
 
 // Re-export streaming runtime

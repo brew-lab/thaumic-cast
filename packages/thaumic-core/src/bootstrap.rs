@@ -155,6 +155,76 @@ impl BootstrappedServices {
     }
 }
 
+impl BootstrappedServices {
+    /// The level of the room at `speaker_ip`: its own while it plays in a cast
+    /// of several rooms, else its Sonos group's.
+    ///
+    /// # Errors
+    ///
+    /// When the speaker does not answer.
+    pub async fn room_volume(&self, speaker_ip: &str) -> ThaumicResult<RoomVolume> {
+        let (casts, sonos) = (&self.stream_coordinator, &*self.sonos);
+        let (volume, muted, fixed) = tokio::try_join!(
+            casts.get_volume_routed(sonos, speaker_ip),
+            casts.get_mute_routed(sonos, speaker_ip),
+            sonos.get_speaker_output_fixed(speaker_ip),
+        )?;
+        Ok(RoomVolume {
+            volume,
+            muted,
+            fixed,
+        })
+    }
+
+    /// Sets the level of the room at `speaker_ip`, or with `group` that of the
+    /// whole cast it plays in.
+    ///
+    /// # Errors
+    ///
+    /// When the speaker refuses or does not answer.
+    pub async fn set_room_volume(
+        &self,
+        speaker_ip: &str,
+        volume: u8,
+        group: bool,
+    ) -> ThaumicResult<()> {
+        let casts = &self.stream_coordinator;
+        Ok(casts
+            .set_room_volume(&*self.sonos, speaker_ip, volume, group)
+            .await?)
+    }
+
+    /// Mutes or unmutes the room at `speaker_ip`, or with `group` the whole
+    /// cast it plays in.
+    ///
+    /// # Errors
+    ///
+    /// When the speaker refuses or does not answer.
+    pub async fn set_room_mute(
+        &self,
+        speaker_ip: &str,
+        muted: bool,
+        group: bool,
+    ) -> ThaumicResult<()> {
+        let casts = &self.stream_coordinator;
+        Ok(casts
+            .set_room_mute(&*self.sonos, speaker_ip, muted, group)
+            .await?)
+    }
+}
+
+/// A room's level, as the desktop window shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomVolume {
+    /// 0 to 100.
+    pub volume: u8,
+    /// Whether it is muted.
+    pub muted: bool,
+    /// Its output is fixed (line level), so its volume cannot be set.
+    pub fixed: bool,
+}
+
 /// What "Stop all casts" ended, for the feedback after it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct StopAllOutcome {

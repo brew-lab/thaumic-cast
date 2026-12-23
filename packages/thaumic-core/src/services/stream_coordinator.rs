@@ -88,6 +88,11 @@ struct StreamSinkBridge {
     /// Lost frames below one packet carried to the next loss, so repeated
     /// small losses are backfilled in total rather than rounded away.
     backfill_residual: Mutex<u64>,
+    /// Set by any packet that is not silence. Whoever wants to know since when
+    /// clears it as it reads it.
+    sounded: Arc<AtomicBool>,
+    /// Whether the log has said that the stream is gone while the capture runs.
+    stream_gone_logged: AtomicBool,
     /// Sample rate of the source, for content statistics.
     sample_rate: u32,
     /// What the captured samples contain, summarised to the log periodically.
@@ -135,6 +140,8 @@ impl StreamSinkBridge {
             last_backfill_log: Mutex::new(None),
             last_sample_pair: Mutex::new(None),
             backfill_residual: Mutex::new(0),
+            sounded: Arc::new(AtomicBool::new(false)),
+            stream_gone_logged: AtomicBool::new(false),
             sample_rate: audio_format.sample_rate,
             content: Mutex::new(ContentStats::new()),
             tap: Mutex::new(tap),
@@ -159,7 +166,13 @@ impl StreamSinkBridge {
         match self.coordinator.push_frame(&self.stream_id, frame) {
             Some(first) => first,
             None => {
-                log::warn!("push_frame failed for stream {}", self.stream_id);
+                // A capture outlives its stream until its owner stops it.
+                if !self.stream_gone_logged.swap(true, Ordering::Relaxed) {
+                    log::warn!(
+                        "[Capture] Stream {} is gone; dropping its audio",
+                        self.stream_id
+                    );
+                }
                 false
             }
         }
@@ -258,10 +271,15 @@ impl AudioSink for StreamSinkBridge {
         } else {
             // Convert Float32 [-1.0, 1.0] → PCM16 [-32768, 32767]
             buf.reserve(data.len() * 2);
+            let mut any = 0;
             for &sample in data {
                 // Clamp first to avoid i16 overflow, then scale by 32767 (i16::MAX)
                 let clamped = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
+                any |= clamped;
                 buf.extend_from_slice(&clamped.to_le_bytes());
+            }
+            if any != 0 {
+                self.sounded.store(true, Ordering::Relaxed);
             }
             if flags.discontinuity && channels > 0 {
                 // The previous packet ended wherever the loss cut it; soften
@@ -309,7 +327,7 @@ impl AudioSink for LateBoundSink {
 /// WASAPI shared-mode loopback delivers one engine period (10 ms) per packet
 /// regardless of the client's preset, so a capture stream's cadence must run
 /// at this rate or the jitter buffer fills faster than it drains.
-const CAPTURE_PACKET_DURATION_MS: u32 = 10;
+pub(crate) const CAPTURE_PACKET_DURATION_MS: u32 = 10;
 
 /// How long after a room is first seen to have joined or left a cast's group
 /// it is looked for again before that counts. Sonos lists a room in the group it
@@ -373,6 +391,9 @@ pub struct CaptureStreamSession {
     pub handle: CaptureHandle,
     /// Notified when the first audio frame arrives (for STREAM_READY signal).
     pub ready_notify: Arc<Notify>,
+    /// Set by any captured packet that is not silence, and cleared by whoever
+    /// reads it.
+    pub(crate) sounded: Arc<AtomicBool>,
 }
 
 /// Moves a URL we serve from `old_base` onto `new_base`, leaving any other URL
@@ -835,6 +856,38 @@ impl StreamCoordinator {
             .await
     }
 
+    /// Sets the volume of the room at `speaker_ip`, or with `group` that of the
+    /// whole cast it plays in.
+    pub async fn set_room_volume(
+        &self,
+        sonos: &dyn crate::sonos::traits::SonosVolumeControl,
+        speaker_ip: &str,
+        volume: u8,
+        group: bool,
+    ) -> crate::error::SoapResult<()> {
+        if group {
+            self.set_sync_group_volume(sonos, speaker_ip, volume).await
+        } else {
+            self.set_volume_routed(sonos, speaker_ip, volume).await
+        }
+    }
+
+    /// Mutes or unmutes the room at `speaker_ip`, or with `group` the whole
+    /// cast it plays in.
+    pub async fn set_room_mute(
+        &self,
+        sonos: &dyn crate::sonos::traits::SonosVolumeControl,
+        speaker_ip: &str,
+        mute: bool,
+        group: bool,
+    ) -> crate::error::SoapResult<()> {
+        if group {
+            self.set_sync_group_mute(sonos, speaker_ip, mute).await
+        } else {
+            self.set_mute_routed(sonos, speaker_ip, mute).await
+        }
+    }
+
     /// Inserts a playback session for testing purposes.
     ///
     /// This allows tests to set up coordinator state without going through
@@ -962,6 +1015,7 @@ impl StreamCoordinator {
             &audio_format,
             jitter_buffer_ms,
         ));
+        let sounded = Arc::clone(&bridge.sounded);
         sink.bind(bridge);
 
         log::info!(
@@ -976,6 +1030,7 @@ impl StreamCoordinator {
             stream_id,
             handle,
             ready_notify,
+            sounded,
         })
     }
 
@@ -1448,6 +1503,10 @@ impl StreamCoordinator {
             if self.get_stream(stream_id).is_none() {
                 log::warn!("[Regroup] Stream {stream_id} ended before its rooms could be cast");
                 return fail_all(&not_found);
+            }
+            // Stopped while it waited: it must not take a room from another cast.
+            if abandoned() {
+                return fail_all("The cast was stopped");
             }
             // A running cast led by a room this one takes plays on in its other
             // rooms; the grouping below is read once it has been handed on.
@@ -2398,6 +2457,14 @@ impl StreamCoordinator {
     #[must_use]
     pub fn stream_count(&self) -> usize {
         self.stream_registry.stream_count()
+    }
+
+    /// Whether any room holds a session for `stream_id` once whatever is
+    /// regrouping rooms now is done: a cast being handed from one room to
+    /// another has none for a moment.
+    pub(crate) async fn has_rooms_settled(&self, stream_id: &str) -> bool {
+        let _regroup = self.sync_group.lock_regroup().await;
+        self.sessions.has_sessions_for_stream(stream_id)
     }
 
     /// Returns a reference to the stream registry.
@@ -3911,6 +3978,26 @@ mod tests {
             let frames = drain(&mut rx);
             assert_eq!(frames.len(), 2, "one backfill packet + audio");
             assert_eq!(&frames[0][1918..], &[0, 0]);
+        }
+
+        /// Whether anything can be heard: a packet flagged silent and one of
+        /// zeros are both silence, whatever stale bytes the first carries.
+        #[tokio::test]
+        async fn capture_bridge_tells_sound_from_silence() {
+            let (bridge, _rx) = capture_bridge(200);
+            let silent = BufferFlags {
+                silent: true,
+                ..BufferFlags::default()
+            };
+            bridge.push_audio(&packet(), 480, 2, silent);
+            bridge.push_audio(&[0.0; 960], 480, 2, BufferFlags::default());
+            assert!(!bridge.sounded.load(Ordering::Relaxed));
+
+            bridge.push_audio(&packet(), 480, 2, BufferFlags::default());
+            assert!(bridge.sounded.swap(false, Ordering::Relaxed));
+
+            bridge.push_audio(&[0.0; 960], 480, 2, BufferFlags::default());
+            assert!(!bridge.sounded.load(Ordering::Relaxed));
         }
 
         #[tokio::test]

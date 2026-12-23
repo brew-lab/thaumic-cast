@@ -26,6 +26,11 @@
 //! - `POST /health?room=&reserve=&floor=&target=` sends one speaker-health
 //!   reading for the room's cast. Injected: the fake speakers have no
 //!   playout clock, so the monitor never measures a reserve here.
+//! - `POST /desk?app=Spotify:1&do=exit|run|fail|loud|silent|hold|release` is
+//!   what an app of the fake computer does ([`super::fake_desk`]): it exits,
+//!   runs again, its capture fails, it makes a sound or none, or opening it
+//!   takes until it is released. `do=mute|unmute|refuse|accept` with no app is
+//!   the computer's mute: its key, and whether the system lets us change it.
 //! - `GET /ipc/calls` lists the stubs called so far, one per line.
 //!
 //! Ignored, so it never runs with the suite. `apps/desktop/real-app/run.sh`
@@ -34,7 +39,8 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -45,13 +51,18 @@ use axum::routing::{get, post};
 use axum::Json;
 use futures::Stream;
 use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::StreamExt;
 
+use super::fake_desk::{FakeDesk, Sound, APPS};
 use super::harness::TestSystem;
 use super::real_ext_companion::{control_routes, param, serve_control, start_companion};
 use crate::api::AppType;
+use crate::app_cast::{AppCastRequest, AppCasts};
+use crate::capture::CaptureError;
+use crate::error::ErrorCode;
 use crate::events::{frontend_event, EventEmitter, NetworkEvent, SpeakerHealthState};
 use crate::services::DriftMode;
 use crate::stream::{AudioCodec, AudioFormat};
@@ -76,16 +87,27 @@ static DESK: LazyLock<Mutex<Desk>> = LazyLock::new(|| {
     })
 });
 
+/// The computer whose apps are cast, and its casts.
+static COMPUTER: OnceLock<(Arc<FakeDesk>, Arc<AppCasts>)> = OnceLock::new();
+
+fn computer() -> &'static (Arc<FakeDesk>, Arc<AppCasts>) {
+    COMPUTER.get().expect("set as the companion starts")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "a long-running companion for the real-desktop check, started by hand"]
 async fn real_desktop_companion() {
     let system = start_companion(AppType::Desktop).await;
+    let desk = FakeDesk::new(&system.fake, APPS);
+    let casts = desk.app_casts(&system);
+    assert!(COMPUTER.set((desk, casts)).is_ok(), "one companion");
     let app = control_routes()
         .route("/ipc/events", get(events))
         .route("/ipc/calls", get(|| async { DESK.lock().calls.join("\n") }))
         .route("/ipc/{command}", post(ipc))
         .route("/cast", post(cast))
         .route("/health", post(health))
+        .route("/desk", post(desk_does))
         .with_state(system);
     serve_control(app, "REALAPP").await;
 }
@@ -104,6 +126,17 @@ fn arg_str(args: &Value, name: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+/// An argument of any shape, a missing one as `null`.
+fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, (StatusCode, Json<Value>)> {
+    serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
+        .map_err(|e| fail("bad_argument", format!("{name}: {e}")))
+}
+
+/// A failed command that has a code of its own.
+fn refuse(error: impl ErrorCode + std::fmt::Display) -> (StatusCode, Json<Value>) {
+    fail(error.code(), error.to_string())
 }
 
 /// Records a stub call for `GET /ipc/calls`.
@@ -129,6 +162,7 @@ fn drift(sys: &TestSystem) -> Value {
 async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcResult {
     let args: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let services = &sys.services;
+    let casts = &computer().1;
     let value = match command.as_str() {
         // Stub: the real command runs SSDP and mDNS discovery; the household's
         // topology names the same speakers.
@@ -200,7 +234,7 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
         }
         "clear_all_streams" => {
             let host_ip = services.network.get_local_ip().parse().ok();
-            json!(services.stop_all_casts(host_ip).await)
+            json!(casts.stop_all(host_ip).await)
         }
         "clear_all_connections" => json!(services.ws_manager.close_all()),
         // Stub: launch at login, in memory.
@@ -268,8 +302,54 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
         "get_manual_speaker_ips" => json!(DESK.lock().manual_ips.clone()),
         // Stub: there is no window to show.
         "show_main_window" => Value::Null,
-        // Stub: WASAPI capture is Windows-only.
-        "get_capture_capabilities" => json!({ "wasapiAvailable": false }),
+        // Stub: WASAPI capture is Windows-only; the fake computer's apps can
+        // be cast anywhere.
+        "get_capture_capabilities" => json!({ "wasapiAvailable": false, "canCastApps": true }),
+        "list_castable_apps" => json!(casts.list().await.map_err(refuse)?),
+        "get_app_casts" => json!(casts.watch().borrow().clone()),
+        "start_app_cast" => {
+            let request = AppCastRequest {
+                app_id: arg(&args, "appId")?,
+                rooms: arg(&args, "rooms")?,
+                start_volume: arg(&args, "startVolume")?,
+                artwork_url: sys.artwork_url(),
+            };
+            json!(casts.start(request).await.map_err(refuse)?)
+        }
+        "stop_app_cast" => {
+            casts.stop(&arg_str(&args, "castId")).await;
+            Value::Null
+        }
+        "add_app_cast_rooms" => {
+            let rooms: Vec<_> = arg(&args, "rooms")?;
+            let start_volume: Option<_> = arg(&args, "startVolume")?;
+            let (cast_id, artwork) = (arg_str(&args, "castId"), sys.artwork_url());
+            let added = casts.add_rooms(&cast_id, &rooms, start_volume.as_ref(), &artwork);
+            json!(added.await.map_err(refuse)?)
+        }
+        "remove_app_cast_room" => {
+            let (cast_id, ip) = (arg_str(&args, "castId"), arg_str(&args, "speakerIp"));
+            let removed = casts.remove_room(&cast_id, &ip).await;
+            json!(removed.map_err(refuse)?)
+        }
+        "set_app_cast_mute" => {
+            casts.set_mute(arg(&args, "muted")?).await;
+            Value::Null
+        }
+        "get_room_volume" => {
+            let volume = services.room_volume(&arg_str(&args, "speakerIp")).await;
+            json!(volume.map_err(|e| fail(e.code(), e.to_string()))?)
+        }
+        "set_room_volume" => {
+            let (ip, volume) = (arg_str(&args, "speakerIp"), arg(&args, "volume")?);
+            let set = services.set_room_volume(&ip, volume, arg(&args, "group")?);
+            json!(set.await.map_err(|e| fail(e.code(), e.to_string()))?)
+        }
+        "set_room_mute" => {
+            let (ip, muted) = (arg_str(&args, "speakerIp"), arg(&args, "muted")?);
+            let set = services.set_room_mute(&ip, muted, arg(&args, "group")?);
+            json!(set.await.map_err(|e| fail(e.code(), e.to_string()))?)
+        }
         _ => return Err(fail("unknown_command", format!("no arm for {command}"))),
     };
     Ok(Json(value))
@@ -277,11 +357,17 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
 
 /// The frontend's events, as server-sent events.
 async fn events(State(sys): Sys) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = BroadcastStream::new(sys.services.broadcast_tx.subscribe()).filter_map(|event| {
-        let (name, payload) = frontend_event(&event.ok()?)?;
+    let event = |name: &str, payload: Value| {
         let data = json!({ "event": name, "payload": payload }).to_string();
-        Some(Ok(Event::default().data(data)))
+        Ok(Event::default().data(data))
+    };
+    let core = BroadcastStream::new(sys.services.broadcast_tx.subscribe()).filter_map(move |e| {
+        let (name, payload) = frontend_event(&e.ok()?)?;
+        Some(event(name, payload))
     });
+    let casts = WatchStream::from_changes(computer().1.watch())
+        .map(move |state| event("app-casts-changed", json!(state)));
+    let stream = core.merge(casts);
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -353,5 +439,29 @@ async fn health(State(sys): Sys, Query(q): Params) -> Result<&'static str, (Stat
             notice: None,
             timestamp: now_millis(),
         });
+    Ok("ok\n")
+}
+
+/// Something an app of the fake computer does, or happens to its mute.
+async fn desk_does(Query(q): Params) -> Result<&'static str, (StatusCode, String)> {
+    let desk = &computer().0;
+    let app = || desk.app(param(&q, "app"));
+    let refuse_mute = |refused| desk.mute_refused.store(refused, Ordering::SeqCst);
+    let hold = |held| app().hold_open.store(held, Ordering::SeqCst);
+    match param(&q, "do") {
+        "exit" if app().is_capturing() => app().exit(),
+        "exit" => app().refuse_open(CaptureError::AppGone),
+        "run" => app().run_again(),
+        "fail" if app().is_capturing() => app().end_capture(None),
+        "loud" => app().play(Sound::Loud),
+        "silent" => app().play(Sound::Zeros),
+        "hold" => hold(true),
+        "release" => hold(false),
+        "mute" => desk.press_mute_key(true),
+        "unmute" => desk.press_mute_key(false),
+        "refuse" => refuse_mute(true),
+        "accept" => refuse_mute(false),
+        other => return Err((StatusCode::BAD_REQUEST, format!("cannot do '{other}' now"))),
+    }
     Ok("ok\n")
 }
