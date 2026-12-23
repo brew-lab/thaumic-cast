@@ -5014,7 +5014,12 @@ dependencies = [
 name = "thaumic-capture"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "env_logger",
  "log",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thaumic-core",
  "thiserror 2.0.21",
  "tokio",

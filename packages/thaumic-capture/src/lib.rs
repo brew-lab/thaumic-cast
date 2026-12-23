@@ -1,11 +1,24 @@
 //! Platform-specific audio capture for Thaumic Cast.
 //!
-//! Provides WASAPI process-specific loopback capture on Windows and
-//! browser PID discovery utilities. On non-Windows platforms, the crate
-//! compiles as a stub with `wasapi_available()` returning `false`.
+//! On Windows: the capture of one process with WASAPI loopback, the browser to
+//! capture for the extension, and for the desktop app's own casts the running
+//! apps and this computer's mute ([`this_computer`]). Elsewhere there is
+//! nothing of it yet: `wasapi_available()` returns `false`.
 
+use std::path::Path;
+use std::sync::Arc;
+
+use thaumic_core::capture::{AppAudio, OutputMute};
+
+// The rules of both are plain Rust, so that they are tested on any system.
+#[cfg(any(windows, test))]
+mod apps;
+#[cfg(any(windows, test))]
+mod mute;
 #[cfg(windows)]
 mod pid;
+#[cfg(windows)]
+mod process;
 #[cfg(windows)]
 mod wasapi;
 
@@ -13,6 +26,37 @@ mod wasapi;
 pub use pid::find_browser_pid;
 #[cfg(windows)]
 pub use wasapi::WasapiSource;
+
+/// What casting this computer's apps needs of it.
+pub struct ThisComputer {
+    /// The running apps.
+    pub apps: Arc<dyn AppAudio>,
+    /// The mute of its audio output.
+    pub output: Arc<dyn OutputMute>,
+}
+
+/// This computer, if its apps can be captured. Undoes a mute that an earlier
+/// run of the app left behind, which is recorded in `app_data_dir`.
+///
+/// Call it once, and keep it from anything that answers the network: it can
+/// name any app.
+pub fn this_computer(app_data_dir: &Path) -> Option<ThisComputer> {
+    if !wasapi_available() {
+        return None;
+    }
+    #[cfg(windows)]
+    match mute::start(app_data_dir) {
+        Ok(output) => {
+            return Some(ThisComputer {
+                apps: Arc::new(apps::RunningApps::default()),
+                output: Arc::new(output),
+            })
+        }
+        Err(e) => log::error!("This computer's apps cannot be cast: {e}"),
+    }
+    let _ = app_data_dir;
+    None
+}
 
 /// Runtime check for WASAPI process loopback availability.
 ///

@@ -14,13 +14,14 @@ use std::sync::Arc;
 use thaumic_core::capture::{AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle};
 use thaumic_core::stream::AudioFormat;
 use tokio_util::sync::CancellationToken;
-use windows::core::{implement, IUnknown, Interface, HRESULT, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::core::{implement, IUnknown, Interface, Owned, HRESULT, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
     IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_ALREADY_INITIALIZED, AUDCLNT_E_BUFFER_ERROR,
+    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
     AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
     AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
@@ -29,29 +30,25 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, BLOB, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{BLOB, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority,
-    CreateEventW, OpenProcess, SetEvent, WaitForSingleObject, AVRT_PRIORITY_HIGH,
-    PROCESS_SYNCHRONIZE,
+    CreateEventW, SetEvent, WaitForSingleObject, AVRT_PRIORITY_HIGH,
 };
 use windows::Win32::System::Variant::VT_BLOB;
 use windows_core::AsImpl;
 
 use std::sync::Mutex;
 
+use crate::process::{Com, Process};
+
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
 const WAVE_FORMAT_PCM: u16 = 0x0001;
-
-/// AUDCLNT_E_ALREADY_INITIALIZED
-const E_ALREADY_INITIALIZED: u32 = 0x88890002;
-/// AUDCLNT_E_DEVICE_INVALIDATED
-const E_DEVICE_INVALIDATED: u32 = 0x88890004;
 
 // ─── COM Completion Handler ─────────────────────────────────────────────────
 
 /// The event the completion handler signals when activation finishes.
-struct ActivationEvent(HANDLE);
+struct ActivationEvent(Owned<HANDLE>);
 
 // SAFETY: an event handle is a kernel object reference that any thread may
 // signal or wait on; the handler only passes it to SetEvent.
@@ -100,7 +97,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for CompletionHandler_Impl {
 
         // Recover from mutex poisoning rather than panicking across COM boundary
         self.result.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(client_result);
-        let _ = unsafe { SetEvent(self.event.0) };
+        let _ = unsafe { SetEvent(*self.event.0) };
         Ok(())
     }
 }
@@ -111,7 +108,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for CompletionHandler_Impl {
 ///
 /// Create a new instance for each capture session.
 pub struct WasapiSource {
-    pid: u32,
+    process: Arc<Process>,
     buffer_ms: u32,
     started: AtomicBool,
     /// Format negotiated with the audio engine, set by `start()` once the
@@ -131,10 +128,22 @@ pub struct WasapiSource {
 const DEFAULT_BUFFER_MS: u32 = 200;
 
 impl WasapiSource {
-    /// Create a new WASAPI source targeting the given process ID.
-    pub fn new(pid: u32) -> Self {
+    /// Creates a source that captures the process `pid` and its children. It
+    /// keeps that process open, so the id cannot become another's.
+    ///
+    /// # Errors
+    ///
+    /// [`CaptureError::AppGone`] when no process has that id, and
+    /// [`CaptureError::AccessDenied`] when Windows refuses it, as it does for
+    /// a program that runs as administrator.
+    pub fn open(pid: u32) -> Result<Self, CaptureError> {
+        Ok(Self::of(Arc::new(Process::pin(pid)?)))
+    }
+
+    /// Creates a source that captures `process`, which was pinned.
+    pub(crate) fn of(process: Arc<Process>) -> Self {
         Self {
-            pid,
+            process,
             buffer_ms: DEFAULT_BUFFER_MS,
             started: AtomicBool::new(false),
             negotiated: Mutex::new(None),
@@ -158,13 +167,17 @@ impl AudioSource for WasapiSource {
         let (format_tx, format_rx) = std::sync::mpsc::channel::<AudioFormat>();
         let cancel = CancellationToken::new();
         let cancel_clone = cancel.clone();
-        let pid = self.pid;
+        let process = Arc::clone(&self.process);
         let buffer_ms = self.buffer_ms;
 
         let join_handle = std::thread::Builder::new()
             .name("wasapi-capture".to_string())
             .spawn(move || {
-                capture_thread(pid, buffer_ms, sink, cancel_clone, error_tx, format_tx);
+                let captured = capture(&process, buffer_ms, sink, &cancel_clone, format_tx);
+                if let Err(e) = captured {
+                    log::error!("Capture thread error: {}", e);
+                    let _ = error_tx.try_send(e);
+                }
             })
             .map_err(|e| CaptureError::ThreadSpawn(e.to_string()))?;
 
@@ -211,40 +224,19 @@ impl AudioSource for WasapiSource {
 
 // ─── Capture Thread ─────────────────────────────────────────────────────────
 
-fn capture_thread(
-    pid: u32,
-    buffer_ms: u32,
-    sink: Arc<dyn AudioSink>,
-    cancel: CancellationToken,
-    error_tx: tokio::sync::mpsc::Sender<CaptureError>,
-    format_tx: std::sync::mpsc::Sender<AudioFormat>,
-) {
-    // 1. COM init
-    if let Err(e) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
-        log::error!("Failed to initialize COM: {}", e);
-        let _ = error_tx.try_send(CaptureError::Platform(format!("COM init failed: {}", e)));
-        return;
-    }
-
-    let result = capture_thread_inner(pid, buffer_ms, sink, &cancel, &error_tx, format_tx);
-
-    // COM cleanup (always runs)
-    unsafe { CoUninitialize() };
-
-    if let Err(e) = result {
-        log::error!("Capture thread error: {}", e);
-        let _ = error_tx.try_send(e);
-    }
-}
-
-fn capture_thread_inner(
-    pid: u32,
+fn capture(
+    process: &Process,
     buffer_ms: u32,
     sink: Arc<dyn AudioSink>,
     cancel: &CancellationToken,
-    _error_tx: &tokio::sync::mpsc::Sender<CaptureError>,
     format_tx: std::sync::mpsc::Sender<AudioFormat>,
 ) -> Result<(), CaptureError> {
+    let pid = process.pid;
+
+    // 1. COM init. Everything below is released before it ends.
+    let _com = Com::join(COINIT_MULTITHREADED)
+        .map_err(|e| CaptureError::Platform(format!("COM init failed: {}", e)))?;
+
     // 2. Activate process loopback
     let audio_client = activate_process_loopback(pid)
         .map_err(|e| CaptureError::Platform(format!("Loopback activation failed: {}", e)))?;
@@ -274,11 +266,12 @@ fn capture_thread_inner(
     let capture_event = if use_event {
         let evt = unsafe {
             CreateEventW(None, false, false, None)
+                .map(|event| Owned::new(event))
                 .map_err(|e| CaptureError::Platform(format!("CreateEvent failed: {}", e)))?
         };
         unsafe {
             audio_client
-                .SetEventHandle(evt)
+                .SetEventHandle(*evt)
                 .map_err(|e| CaptureError::Platform(format!("SetEventHandle failed: {}", e)))?;
         }
         Some(evt)
@@ -296,7 +289,7 @@ fn capture_thread_inner(
     // Note: MMCSS code is duplicated from streaming_runtime.rs because that module uses
     // windows-sys 0.61, while this crate uses windows 0.62. The types are incompatible
     // and cannot be shared. Both implementations are small (~30 lines) and stable.
-    let mmcss_handle = elevate_thread_mmcss();
+    let _mmcss = elevate_thread_mmcss();
 
     // 5. Start capture
     unsafe {
@@ -304,16 +297,11 @@ fn capture_thread_inner(
             .Start()
             .map_err(|e| CaptureError::Platform(format!("IAudioClient::Start failed: {}", e)))?;
     }
+    let _started = Started(audio_client);
 
     log::info!("WASAPI capture started for PID {}", pid);
 
-    // 6. Open process handle for exit detection
-    // WASAPI keeps returning empty buffers after the process exits, so we must
-    // actively monitor the process handle (becomes signaled on termination).
-    let process_handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }
-        .map_err(|e| CaptureError::Platform(format!("OpenProcess({}) failed: {}", pid, e)))?;
-
-    // 7. Capture loop
+    // 6. Capture loop
     let poll_interval = std::time::Duration::from_millis((buffer_ms / 2).max(1) as u64);
     let mut total_frames: u64 = 0;
     let mut silent_frames: u64 = 0;
@@ -338,23 +326,17 @@ fn capture_thread_inner(
     let mut disc_log_at = std::time::Instant::now();
 
     while !cancel.is_cancelled() {
-        // Check if target process has exited (non-blocking)
-        if unsafe { WaitForSingleObject(process_handle, 0) } == WAIT_OBJECT_0 {
+        // WASAPI keeps returning empty buffers after the process exits, so it
+        // is asked itself.
+        if process.has_exited() {
             log::info!("Target process {} exited, stopping capture", pid);
-            let _ = unsafe { CloseHandle(process_handle) };
-            let _ = unsafe { audio_client.Stop() };
-            revert_mmcss(mmcss_handle);
-            if let Some(evt) = capture_event {
-                let _ = unsafe { CloseHandle(evt) };
-            }
             return Err(CaptureError::ProcessExited);
         }
 
-        if let Some(evt) = capture_event {
-            let wait_result = unsafe { WaitForSingleObject(evt, 200) };
-            if wait_result != WAIT_OBJECT_0 {
-                continue;
-            }
+        if let Some(evt) = &capture_event {
+            // Looked at after a wait in vain too: a stopped audio service
+            // signals nothing more, and only GetBuffer tells of it.
+            unsafe { WaitForSingleObject(**evt, 200) };
         } else {
             std::thread::sleep(poll_interval);
         }
@@ -377,23 +359,12 @@ fn capture_thread_inner(
                 )
             };
 
-            match hr {
-                Ok(()) => {}
-                Err(e) => {
-                    let code = e.code().0 as u32;
-                    if code == E_DEVICE_INVALIDATED {
-                        log::warn!("Audio device invalidated during capture");
-                        let _ = unsafe { CloseHandle(process_handle) };
-                        let _ = unsafe { audio_client.Stop() };
-                        revert_mmcss(mmcss_handle);
-                        if let Some(evt) = capture_event {
-                            let _ = unsafe { CloseHandle(evt) };
-                        }
-                        return Err(CaptureError::DeviceDisconnected);
-                    }
-                    // No more data available, break inner loop
-                    break;
+            if let Err(e) = hr {
+                if let Some(ended) = read_error(&e) {
+                    log::warn!("The capture of PID {} ended: {}", pid, e);
+                    return Err(ended);
                 }
+                break;
             }
 
             if frames_available == 0 {
@@ -455,7 +426,7 @@ fn capture_thread_inner(
                     // Float32 path (most common)
                     // WASAPI shared-mode buffers should always be f32-aligned,
                     // but skip gracefully rather than panicking the capture thread.
-                    if buffer as usize % std::mem::align_of::<f32>() != 0 {
+                    if !buffer.cast::<f32>().is_aligned() {
                         log::error!("WASAPI buffer misaligned, skipping frame");
                         // Owed to the sink as loss on the next packet.
                         pending_lost += frames_available as u64 + lost_frames as u64;
@@ -520,16 +491,27 @@ fn capture_thread_inner(
         }
     }
 
-    // 8. Cleanup
-    let _ = unsafe { CloseHandle(process_handle) };
-    let _ = unsafe { audio_client.Stop() };
-    revert_mmcss(mmcss_handle);
-    if let Some(evt) = capture_event {
-        let _ = unsafe { CloseHandle(evt) };
-    }
-
     log::info!("WASAPI capture stopped for PID {}", pid);
     Ok(())
+}
+
+/// A running audio client, stopped when it is dropped.
+struct Started(IAudioClient);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = unsafe { self.0.Stop() };
+    }
+}
+
+/// What a failed `GetBuffer` means. `None` is to try again on the next pass.
+/// "No audio yet" is not an error but a success code.
+fn read_error(error: &windows::core::Error) -> Option<CaptureError> {
+    match error.code() {
+        AUDCLNT_E_BUFFER_ERROR => None,
+        AUDCLNT_E_DEVICE_INVALIDATED => Some(CaptureError::DeviceDisconnected),
+        _ => Some(CaptureError::Platform(format!("GetBuffer failed: {error}"))),
+    }
 }
 
 // ─── Audio Client Initialization ────────────────────────────────────────────
@@ -594,9 +576,8 @@ fn initialize_audio_client(
                     return Ok((current_client, use_event, channels, sample_rate, bits));
                 }
                 Err(e) => {
-                    let code = e.code().0 as u32;
-                    log::debug!("Initialize failed: flags={} → 0x{:08X}", flag_desc, code);
-                    if code == E_ALREADY_INITIALIZED {
+                    log::debug!("Initialize failed: flags={} → {}", flag_desc, e);
+                    if e.code() == AUDCLNT_E_ALREADY_INITIALIZED {
                         // Client is permanently dead, need fresh one
                         need_reactivate = true;
                     }
@@ -613,7 +594,7 @@ fn initialize_audio_client(
 fn activate_process_loopback(pid: u32) -> windows::core::Result<IAudioClient> {
     log::info!("Activating process loopback for PID {}", pid);
     unsafe {
-        let event = CreateEventW(None, false, false, None)?;
+        let event = Owned::new(CreateEventW(None, false, false, None)?);
 
         let handler: IActivateAudioInterfaceCompletionHandler = CompletionHandler {
             event: ActivationEvent(event),
@@ -659,21 +640,13 @@ fn activate_process_loopback(pid: u32) -> windows::core::Result<IAudioClient> {
             &handler,
         )?;
 
-        // Wait for completion (up to 5 seconds)
-        let wait_result = WaitForSingleObject(event, 5000);
-
-        // Close activation event handle. If the CompletionHandler fires after
-        // timeout, its SetEvent() on the closed handle simply returns an error
-        // (no crash/UB). The COM runtime releases the handler when its ref
-        // count reaches zero. We never access handler fields after the timeout
-        // return, so there is no data race.
-        let _ = CloseHandle(event);
-
-        if wait_result != WAIT_OBJECT_0 {
+        // Wait for completion (up to 5 seconds). The handler owns the event, so
+        // one that fires after that still signals its own.
+        let inner: &CompletionHandler = handler.as_impl();
+        if WaitForSingleObject(*inner.event.0, 5000) != WAIT_OBJECT_0 {
             return Err(windows::core::Error::from(HRESULT(-1)));
         }
 
-        let inner: &CompletionHandler = handler.as_impl();
         let guard = inner.result.lock().unwrap_or_else(|e| e.into_inner());
         match guard.0.as_ref() {
             Some(Ok(client)) => Ok(client.clone()),
@@ -685,7 +658,16 @@ fn activate_process_loopback(pid: u32) -> windows::core::Result<IAudioClient> {
 
 // ─── MMCSS ──────────────────────────────────────────────────────────────────
 
-fn elevate_thread_mmcss() -> Option<HANDLE> {
+/// This thread's MMCSS registration, reverted when it is dropped.
+struct Mmcss(HANDLE);
+
+impl Drop for Mmcss {
+    fn drop(&mut self) {
+        let _ = unsafe { AvRevertMmThreadCharacteristics(self.0) };
+    }
+}
+
+fn elevate_thread_mmcss() -> Option<Mmcss> {
     // Mirrors thaumic_core's priority switch (this crate cannot depend on it):
     // with THAUMIC_NO_PRIORITY_BOOST set, the capture thread keeps the
     // default scheduling so it cannot starve the browser it is capturing.
@@ -705,7 +687,7 @@ fn elevate_thread_mmcss() -> Option<HANDLE> {
             if !h.is_invalid() {
                 log::info!("MMCSS: registered 'Pro Audio' (task index: {})", task_index);
                 let _ = unsafe { AvSetMmThreadPriority(h, AVRT_PRIORITY_HIGH) };
-                Some(h)
+                Some(Mmcss(h))
             } else {
                 log::warn!("MMCSS: failed to register");
                 None
@@ -715,12 +697,6 @@ fn elevate_thread_mmcss() -> Option<HANDLE> {
             log::warn!("MMCSS: unavailable ({})", e);
             None
         }
-    }
-}
-
-fn revert_mmcss(handle: Option<HANDLE>) {
-    if let Some(h) = handle {
-        let _ = unsafe { AvRevertMmThreadCharacteristics(h) };
     }
 }
 
@@ -741,5 +717,34 @@ fn make_waveformat(tag: u16, channels: u16, sample_rate: u32, bits: u16) -> WAVE
         nBlockAlign: block_align,
         wBitsPerSample: bits,
         cbSize: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Media::Audio::AUDCLNT_E_SERVICE_NOT_RUNNING;
+
+    use super::*;
+
+    #[test]
+    fn only_a_busy_buffer_is_tried_again() {
+        let read = |code| read_error(&windows::core::Error::from(code));
+        assert!(read(AUDCLNT_E_BUFFER_ERROR).is_none());
+        assert!(matches!(
+            read(AUDCLNT_E_DEVICE_INVALIDATED),
+            Some(CaptureError::DeviceDisconnected)
+        ));
+        assert!(matches!(
+            read(AUDCLNT_E_SERVICE_NOT_RUNNING),
+            Some(CaptureError::Platform(_))
+        ));
+    }
+
+    #[test]
+    fn a_process_that_has_gone_is_refused_before_anything_starts() {
+        assert!(matches!(
+            WasapiSource::open(3_999_999_999),
+            Err(CaptureError::AppGone)
+        ));
     }
 }
