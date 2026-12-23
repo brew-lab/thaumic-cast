@@ -2454,7 +2454,7 @@ async fn handle_ws(
         session.handle.stop_and_wait();
     }
 
-    // Graceful cleanup: stop speakers before stream removal, then disarm the
+    // Graceful cleanup: close the stream, then stop its speakers, then disarm the
     // guard so its drop does not remove the stream (and emit `Ended`) again.
     if let Some(guard) = stream_guard.take() {
         // Stop latency monitoring for this stream

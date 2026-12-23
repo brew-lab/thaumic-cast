@@ -27,7 +27,7 @@ use crate::sonos::types::{
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::{Route, SonosPlayback};
 use crate::state::SonosState;
-use crate::stream::{same_stream, AudioCodec, CleanupOrder, StreamRegistry, StreamState};
+use crate::stream::{same_stream, AudioCodec, StreamRegistry, StreamState};
 use crate::utils::now_millis;
 
 use super::playback_session_store::{
@@ -1826,12 +1826,15 @@ impl SyncGroupManager {
         }
     }
 
-    /// Stops every speaker of `streams` (best effort), puts their rooms back,
-    /// and ends the streams: their sessions are removed and their HTTP
-    /// closed, before the speaker calls for a stream whose codec needs that
-    /// ([`CleanupOrder::HttpFirst`]) and after them otherwise. Over port 1443
-    /// it is closed before them for every codec: a leader that has run dry by
-    /// the time its followers have left does not answer a pause.
+    /// Stops every speaker of `stream_ids` (best effort), puts their rooms
+    /// back, and ends the streams: their HTTP is closed before the speaker
+    /// calls, and their sessions are removed after them.
+    ///
+    /// The HTTP goes first as the client has often stopped sending audio by
+    /// now, and a speaker waiting for more on an open connection leaves a stop
+    /// unanswered for about 10 s, on UPnP and port 1443 alike. With it closed,
+    /// a Play:1 answered within 0.1 s and read STOPPED about 0.1 s later, so
+    /// it was not playing out its buffer (AAC over UPnP, muted, 2026-12-23).
     ///
     /// All of it runs under the regroup lock, and the speakers are read from
     /// the sessions only once the lock is held: a cast start still joining
@@ -1844,27 +1847,23 @@ impl SyncGroupManager {
     /// wait for the lock is not counted: a cast start in flight is bounded by
     /// its own speaker timeouts, and counting it would leave rooms it joined
     /// playing and out of their groups.
-    pub async fn stop_streams(&self, streams: &[(String, CleanupOrder)], budget: Option<Duration>) {
+    pub async fn stop_streams(&self, stream_ids: &[String], budget: Option<Duration>) {
         let _regroup = self.lock_regroup().await;
         let by = budget.map(|budget| tokio::time::Instant::now() + budget);
         // The stop switches every room to its queue, out of the group or back
         // into an old one before the sessions are removed below: none of
         // their NOTIFYs is a source change meanwhile.
         let _releasing = self.sessions.release(
-            streams
+            stream_ids
                 .iter()
-                .flat_map(|(id, _)| self.sessions.get_ips_for_stream(id)),
+                .flat_map(|id| self.sessions.get_ips_for_stream(id)),
         );
-        let is_lan = self.is_lan();
-        for (stream_id, order) in streams {
-            if is_lan || *order == CleanupOrder::HttpFirst {
-                self.stream_registry.remove_stream(stream_id);
-            }
+        for stream_id in stream_ids {
+            self.stream_registry.remove_stream(stream_id);
         }
-        let ids: Vec<String> = streams.iter().map(|(id, _)| id.clone()).collect();
         match by {
             Some(deadline) => {
-                if tokio::time::timeout_at(deadline, self.stop_locked(&ids))
+                if tokio::time::timeout_at(deadline, self.stop_locked(stream_ids))
                     .await
                     .is_err()
                 {
@@ -1872,14 +1871,11 @@ impl SyncGroupManager {
                     self.schedule_topology_refresh();
                 }
             }
-            None => self.stop_locked(&ids).await,
+            None => self.stop_locked(stream_ids).await,
         }
-        for (stream_id, order) in streams {
+        for stream_id in stream_ids {
             for session in self.sessions.remove_all_for_stream(stream_id) {
                 self.end_promotion(stream_id, &session.speaker_ip);
-            }
-            if !is_lan && *order == CleanupOrder::SoapFirst {
-                self.stream_registry.remove_stream(stream_id);
             }
         }
     }

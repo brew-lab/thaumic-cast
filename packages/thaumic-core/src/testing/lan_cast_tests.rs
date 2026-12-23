@@ -582,17 +582,20 @@ async fn on_port_1443_an_aac_cast_plays_on_when_its_leader_is_taken_out() {
     .await;
 }
 
+both_routes! {
 /// Proves: a cast of two rooms ends at once when it is stopped, whatever the
-/// codec, though the leader has run dry by the time it is told to pause: an
-/// AAC cast took 10 s on hardware (2026-12-22).
-#[tokio::test]
-async fn on_port_1443_a_cast_run_dry_ends_at_once() {
-    for codec in [AudioCodec::Aac, AudioCodec::Mp3, AudioCodec::Pcm] {
+/// codec, though the leader has run dry by the time it is told to stop: an
+/// AAC cast took 10 s on hardware, on either route (2026-12-22 and 23).
+async fn a_cast_run_dry_ends_at_once(route) {
+    for codec in [AudioCodec::Aac, AudioCodec::Mp3, AudioCodec::Flac, AudioCodec::Pcm] {
+        if codec == AudioCodec::Flac && matches!(route, Route::Lan) {
+            continue; // refused there
+        }
         within("run dry at stop", async {
             let sys = TestSystem::builder()
                 .speakers(["Kitchen", "Office"])
                 .codec(codec)
-                .route(Route::Lan)
+                .route(route)
                 .build()
                 .await;
             let stream = sys.new_stream();
@@ -608,6 +611,7 @@ async fn on_port_1443_a_cast_run_dry_ends_at_once() {
         })
         .await;
     }
+}
 }
 
 /// Proves: a promoted room that plays on by itself is not told to load

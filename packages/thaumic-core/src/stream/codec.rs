@@ -19,25 +19,6 @@ pub enum AudioCodec {
     Flac,
 }
 
-/// Cleanup ordering for stream teardown.
-///
-/// Sonos devices behave differently depending on the codec, which affects the
-/// safe order for closing the HTTP stream vs sending SOAP stop commands.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum CleanupOrder {
-    /// Close the HTTP stream before sending SOAP stop commands.
-    ///
-    /// Required for PCM: Sonos blocks on HTTP reads for uncompressed audio,
-    /// so SOAP commands would timeout if the HTTP connection is still open.
-    HttpFirst,
-    /// Send SOAP stop commands before closing the HTTP stream.
-    ///
-    /// Required for compressed codecs: Sonos has an internal decoder buffer,
-    /// so stopping playback first prevents draining buffered audio after
-    /// the stream source is gone.
-    SoapFirst,
-}
-
 /// How a speaker is given the URL of a stream of some codec.
 ///
 /// Sonos picks its handling from the URL: the scheme and, for a plain HTTP
@@ -68,9 +49,6 @@ pub struct CodecFacts {
     /// The `Content-Type` a connection is served with; see
     /// [`AudioCodec::mime_type`].
     pub mime: &'static str,
-    /// Which of the HTTP stream and the SOAP stop goes first at teardown; see
-    /// [`CleanupOrder`].
-    pub cleanup_order: CleanupOrder,
     /// The scheme and extension of the URL a speaker is given.
     pub uri: CodecUri,
     /// Whether a connection can carry ICY metadata, when the client asks
@@ -105,7 +83,6 @@ impl AudioCodec {
                 name: "pcm",
                 // WAV container for Sonos compatibility
                 mime: "audio/wav",
-                cleanup_order: CleanupOrder::HttpFirst,
                 // Keep http://, add .wav extension for Sonos format detection
                 uri: CodecUri::Http { extension: ".wav" },
                 icy: false,
@@ -117,7 +94,6 @@ impl AudioCodec {
             Self::Aac => &CodecFacts {
                 name: "aac",
                 mime: "audio/aac",
-                cleanup_order: CleanupOrder::SoapFirst,
                 uri: CodecUri::Mp3Radio,
                 icy: true,
                 container_header_bytes: 0,
@@ -128,7 +104,6 @@ impl AudioCodec {
             Self::Mp3 => &CodecFacts {
                 name: "mp3",
                 mime: "audio/mpeg",
-                cleanup_order: CleanupOrder::SoapFirst,
                 uri: CodecUri::Mp3Radio,
                 icy: true,
                 container_header_bytes: 0,
@@ -139,7 +114,6 @@ impl AudioCodec {
             Self::Flac => &CodecFacts {
                 name: "flac",
                 mime: "audio/flac",
-                cleanup_order: CleanupOrder::SoapFirst,
                 // Keep http://, add .flac extension
                 uri: CodecUri::Http { extension: ".flac" },
                 icy: false,
@@ -158,12 +132,6 @@ impl AudioCodec {
     #[must_use]
     pub const fn is_radio(self) -> bool {
         matches!(self.facts().uri, CodecUri::Mp3Radio)
-    }
-
-    /// Returns the cleanup ordering required for this codec during stream teardown.
-    #[must_use]
-    pub const fn cleanup_order(&self) -> CleanupOrder {
-        self.facts().cleanup_order
     }
 
     /// Returns the codec as a short string identifier (e.g., "pcm", "aac").
@@ -193,7 +161,6 @@ mod tests {
             codec: AudioCodec,
             name: &'static str,
             mime: &'static str,
-            cleanup_order: CleanupOrder,
             uri: CodecUri,
             icy: bool,
             container_header_bytes: u32,
@@ -206,7 +173,6 @@ mod tests {
                 codec: AudioCodec::Pcm,
                 name: "pcm",
                 mime: "audio/wav",
-                cleanup_order: CleanupOrder::HttpFirst,
                 uri: CodecUri::Http { extension: ".wav" },
                 icy: false,
                 container_header_bytes: 44,
@@ -218,7 +184,6 @@ mod tests {
                 codec: AudioCodec::Aac,
                 name: "aac",
                 mime: "audio/aac",
-                cleanup_order: CleanupOrder::SoapFirst,
                 uri: CodecUri::Mp3Radio,
                 icy: true,
                 container_header_bytes: 0,
@@ -230,7 +195,6 @@ mod tests {
                 codec: AudioCodec::Mp3,
                 name: "mp3",
                 mime: "audio/mpeg",
-                cleanup_order: CleanupOrder::SoapFirst,
                 uri: CodecUri::Mp3Radio,
                 icy: true,
                 container_header_bytes: 0,
@@ -242,7 +206,6 @@ mod tests {
                 codec: AudioCodec::Flac,
                 name: "flac",
                 mime: "audio/flac",
-                cleanup_order: CleanupOrder::SoapFirst,
                 uri: CodecUri::Http { extension: ".flac" },
                 icy: false,
                 container_header_bytes: 0,
@@ -256,7 +219,6 @@ mod tests {
             let facts = codec.facts();
             assert_eq!(facts.name, want.name, "{codec:?} name");
             assert_eq!(facts.mime, want.mime, "{codec:?} mime");
-            assert_eq!(facts.cleanup_order, want.cleanup_order, "{codec:?} cleanup");
             assert_eq!(facts.uri, want.uri, "{codec:?} uri");
             assert_eq!(facts.icy, want.icy, "{codec:?} icy");
             assert_eq!(
@@ -269,7 +231,6 @@ mod tests {
             // The methods that predate the table return its values.
             assert_eq!(codec.as_str(), want.name, "{codec:?} as_str");
             assert_eq!(codec.mime_type(), want.mime, "{codec:?} mime_type");
-            assert_eq!(codec.cleanup_order(), want.cleanup_order, "{codec:?} order");
         }
     }
 }

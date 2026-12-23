@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::state::StreamingConfig;
 use crate::stream::{AudioFormat, ConnectionTap, LoggingStreamGuard};
 
-pub use super::codec::{AudioCodec, CleanupOrder};
+pub use super::codec::AudioCodec;
 
 /// Metadata for the current track.
 ///

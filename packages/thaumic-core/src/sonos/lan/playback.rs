@@ -32,7 +32,7 @@
 //!   speaker fetch once and end the item.
 //! - **Stop** ends the queue first, so a speaker that asks again gets nothing,
 //!   then pauses and leaves the session. The HTTP side is closed before
-//!   this, as for every PCM stop.
+//!   this, as on UPnP.
 //! - **Authentication switched on** mid-cast refuses every command, but
 //!   closing the HTTP side still silences the room (it plays out what it
 //!   holds and pauses). A stop then forgets the cast, and the session is left
