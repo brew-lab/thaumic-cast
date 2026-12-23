@@ -4,21 +4,24 @@
 //! HTTP handling to thaumic-core.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::RwLock;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+use thaumic_core::app_cast::{AppCasts, AppCastsState};
 use thaumic_core::{
     bootstrap_services, AppInfo, AppState as CoreAppState, AppType, ArtworkConfig, ArtworkSource,
-    BootstrappedServices, CompanionSettings, Config, SettingNames, SpeakerEnv,
+    BootstrappedServices, CompanionSettings, Config, SettingNames, SpeakerEnv, StopAllOutcome,
 };
 #[cfg(windows)]
 use thaumic_core::{AudioSource, CaptureError, CaptureSourceFactory};
+use tokio::sync::watch;
 
 use crate::settings::DesktopSettings;
 use crate::tauri_emitter::TauriEventEmitter;
 
+pub mod app_casts;
 pub mod commands;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -42,7 +45,7 @@ impl CaptureSourceFactory for WasapiCaptureFactory {
     fn create_source(&self, browser: &'static str) -> Result<Arc<dyn AudioSource>, CaptureError> {
         let pid = thaumic_capture::find_browser_pid(browser)?;
         log::info!("[Capture] Capturing {browser} (PID {pid})");
-        Ok(Arc::new(thaumic_capture::WasapiSource::new(pid)))
+        Ok(Arc::new(thaumic_capture::WasapiSource::open(pid)?))
     }
 }
 
@@ -79,6 +82,12 @@ pub struct AppState {
     /// while still computing the URL on-demand with current IP/port. This handles
     /// both auto-assigned ports and IP changes from network switches.
     cached_artwork_source: Arc<RwLock<Option<ArtworkSource>>>,
+    /// The casts of this computer's own apps. Not set where they cannot be cast.
+    ///
+    /// They are kept here and never given to core's `AppState`, which answers
+    /// the network: a client could then choose an app on this computer to
+    /// listen to.
+    app_casts: Arc<OnceLock<Arc<AppCasts>>>,
 }
 
 impl AppState {
@@ -120,6 +129,7 @@ impl AppState {
             services_started: Arc::new(AtomicBool::new(false)),
             started_minimized,
             cached_artwork_source: Arc::new(RwLock::new(None)),
+            app_casts: Arc::default(),
         }
     }
 
@@ -199,6 +209,7 @@ impl AppState {
     /// - Emitting frontend events
     /// - Loading manual speaker configuration
     /// - Resolving and caching artwork source
+    /// - Casting this computer's apps
     pub fn set_app_handle(&self, handle: AppHandle) {
         *self.app_handle.write() = Some(handle.clone());
 
@@ -213,6 +224,7 @@ impl AppState {
                 self.services
                     .discovery_service
                     .set_app_data_dir(path.clone());
+                self.offer_this_computer(&path, &handle);
             }
             Err(e) => {
                 log::warn!(
@@ -229,6 +241,46 @@ impl AppState {
         // with the current IP/port, handling both auto-assigned ports and IP changes.
         let artwork_source = self.artwork_config().resolve();
         *self.cached_artwork_source.write() = Some(artwork_source);
+    }
+
+    /// Makes the apps of this computer ready to be cast, where that is
+    /// possible, and tells the window of their casts from then on. First undoes
+    /// a mute that a crash left behind.
+    fn offer_this_computer(&self, app_data_dir: &std::path::Path, handle: &AppHandle) {
+        let Some(computer) = thaumic_capture::this_computer(app_data_dir) else {
+            return;
+        };
+        let config = Arc::clone(&self.config);
+        let casts = AppCasts::new(&self.services, config, computer.apps, computer.output);
+        let mut state = casts.watch();
+        if self.app_casts.set(casts).is_err() {
+            return;
+        }
+        let handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            while state.changed().await.is_ok() {
+                let casts = state.borrow_and_update().clone();
+                if let Err(e) = handle.emit("app-casts-changed", casts) {
+                    log::warn!("[AppState] Failed to emit app-casts-changed: {e}");
+                }
+            }
+        });
+    }
+
+    /// The casts of this computer's apps, where they can be cast.
+    fn app_casts(&self) -> Option<&Arc<AppCasts>> {
+        self.app_casts.get()
+    }
+
+    /// Whether the apps of this computer can be cast.
+    pub fn can_cast_apps(&self) -> bool {
+        self.app_casts().is_some()
+    }
+
+    /// The casts of this computer's apps and every change of them, where they
+    /// can be cast.
+    pub fn watch_app_casts(&self) -> Option<watch::Receiver<AppCastsState>> {
+        self.app_casts().map(|casts| casts.watch())
     }
 
     /// Starts all background services (GENA renewal, topology monitor, latency monitor).
@@ -306,8 +358,19 @@ impl AppState {
         core_state
     }
 
+    /// Ends the casts of this computer's apps for good, and returns once it has
+    /// its sound back: within a second, as no speaker is waited for. Harmless
+    /// to repeat.
+    pub fn end_app_casts(&self) {
+        if let Some(casts) = self.app_casts() {
+            casts.close();
+        }
+    }
+
     /// Graceful shutdown - cleans up all streams and subscriptions.
     pub async fn shutdown(&self) {
+        let this = self.clone();
+        let _ = tokio::task::spawn_blocking(move || this.end_app_casts()).await;
         self.services.shutdown().await;
     }
 
@@ -332,11 +395,14 @@ impl AppState {
         }
     }
 
-    /// Clears all active streams without restarting.
-    ///
-    /// Use this when you need to stop all streaming activity but keep the app running.
-    pub async fn clear_all_streams(&self) -> usize {
-        self.services.clear_all_streams().await
+    /// "Stop all casts", from the window and the tray: every client's, and this
+    /// computer's own with those that are still starting.
+    pub async fn stop_all(&self) -> StopAllOutcome {
+        let host_ip = self.services.network.get_local_ip().parse().ok();
+        match self.app_casts() {
+            Some(casts) => casts.stop_all(host_ip).await,
+            None => self.services.stop_all_casts(host_ip).await,
+        }
     }
 }
 

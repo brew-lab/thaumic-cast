@@ -4,7 +4,8 @@
 //! with conversions from thaumic-core error types.
 
 use serde::Serialize;
-use thaumic_core::ThaumicError;
+use thaumic_core::app_cast::AppCastError;
+use thaumic_core::{ErrorCode, ThaumicError};
 
 /// Structured error type for Tauri commands.
 ///
@@ -20,6 +21,15 @@ pub struct CommandError {
 
 impl From<ThaumicError> for CommandError {
     fn from(err: ThaumicError) -> Self {
+        Self {
+            code: err.code(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<AppCastError> for CommandError {
+    fn from(err: AppCastError) -> Self {
         Self {
             code: err.code(),
             message: err.to_string(),

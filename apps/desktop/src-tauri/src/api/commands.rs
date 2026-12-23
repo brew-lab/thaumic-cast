@@ -237,7 +237,8 @@ pub fn warn_if_server_wide(action: &str, state: &AppState) -> ClearAllImpact {
     impact
 }
 
-/// Clears all active streams and stops all playback.
+/// Clears all active streams and stops all playback, the casts of this
+/// computer's apps among them.
 ///
 /// Server-wide: every connected extension loses its cast, not just this
 /// machine. Logs a warning naming the blast radius when more than one client
@@ -250,8 +251,7 @@ pub async fn clear_all_streams(
     state: tauri::State<'_, AppState>,
 ) -> Result<StopAllOutcome, CommandError> {
     warn_if_server_wide("clear_all_streams", state.inner());
-    let host_ip = state.services.network.get_local_ip().parse().ok();
-    Ok(state.services.stop_all_casts(host_ip).await)
+    Ok(state.stop_all().await)
 }
 
 /// Force-closes all WebSocket connections.
@@ -554,13 +554,16 @@ pub fn get_network_health(state: tauri::State<'_, AppState>) -> NetworkHealthRes
 pub struct CaptureCapabilities {
     /// Whether WASAPI process loopback capture is available.
     pub wasapi_available: bool,
+    /// Whether the apps of this computer can be cast from the window.
+    pub can_cast_apps: bool,
 }
 
 /// Returns capture capabilities for this platform.
 #[tauri::command]
-pub fn get_capture_capabilities() -> CaptureCapabilities {
+pub fn get_capture_capabilities(state: tauri::State<'_, AppState>) -> CaptureCapabilities {
     CaptureCapabilities {
         wasapi_available: thaumic_capture::wasapi_available(),
+        can_cast_apps: state.can_cast_apps(),
     }
 }
 

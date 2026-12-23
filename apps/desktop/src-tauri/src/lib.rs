@@ -21,6 +21,10 @@ rust_i18n::i18n!("locales", fallback = "en");
 use tauri::{Manager, RunEvent};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
+use crate::api::app_casts::{
+    add_app_cast_rooms, get_app_casts, get_room_volume, list_castable_apps, remove_app_cast_room,
+    set_app_cast_mute, set_room_mute, set_room_volume, start_app_cast, stop_app_cast,
+};
 use crate::api::commands::{
     add_manual_speaker_ip, clear_all_connections, clear_all_streams, get_autostart_enabled,
     get_capture_capabilities, get_drift_compensation, get_groups, get_manual_speaker_ips,
@@ -92,7 +96,17 @@ pub fn run() {
             remove_manual_speaker_ip,
             get_manual_speaker_ips,
             show_main_window,
-            get_capture_capabilities
+            get_capture_capabilities,
+            list_castable_apps,
+            get_app_casts,
+            start_app_cast,
+            stop_app_cast,
+            add_app_cast_rooms,
+            remove_app_cast_room,
+            set_app_cast_mute,
+            get_room_volume,
+            set_room_volume,
+            set_room_mute
         ])
         .setup(|app| {
             // Detect and set system locale for i18n
@@ -165,8 +179,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { .. } = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { .. } => {
             log::info!("Application exit requested, cleaning up...");
             if let Some(state) = app_handle.try_state::<AppState>() {
                 tauri::async_runtime::block_on(async move {
@@ -175,5 +189,14 @@ pub fn run() {
                 });
             }
         }
+        // All that comes when Windows signs the user out or shuts down. There
+        // is no time for the speakers, which run dry, but this computer must
+        // not stay muted.
+        RunEvent::Exit => {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                state.end_app_casts();
+            }
+        }
+        _ => {}
     });
 }
