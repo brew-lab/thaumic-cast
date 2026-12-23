@@ -5,6 +5,8 @@
 //! - **Volume** events are handed on from the source the arbiter names for
 //!   each speaker, while the household is on port 1443: a socket still open
 //!   after it moved back to UPnP says nothing GENA does not.
+//! - **A group's level** is read as a room leaves a cast, since a speaker
+//!   sends none then.
 //! - **A cast's state** is polled every [`POLL_EVERY`], and reported when it
 //!   changes, as GENA reports a transport change. The speakers' own
 //!   `playbackStatus` pushes can arrive 26-40 s late, so a push only brings
@@ -64,6 +66,21 @@ pub fn start(
 ) {
     // Fails only when it is set already.
     let _ = lan.sync_rooms.set(Arc::clone(&arbiter));
+    if let Some(mut left) = arbiter.take_left() {
+        let (lan, sink, cancel) = (Arc::clone(&lan), Arc::clone(&sink), cancel.clone());
+        spawner.spawn(async move {
+            loop {
+                let ip = tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    ip = left.recv() => ip,
+                };
+                let Some(ip) = ip else { break };
+                for event in lan.group_level_after_cast(&ip).await {
+                    sink(event);
+                }
+            }
+        });
+    }
     let mut events = lan.hub().subscribe();
     let tasks = spawner.clone();
     {
