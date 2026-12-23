@@ -466,7 +466,7 @@ mod tests {
         async fn leave_group(&self, ip: &str) -> SoapResult<()> {
             self.call("leave_group", ip).await
         }
-        async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<()> {
+        async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<Option<String>> {
             unimplemented!()
         }
         async fn rejoin_group(&self, ip: &str, _: &str) -> SoapResult<()> {
@@ -672,17 +672,22 @@ mod tests {
         assert_eq!(cast.leads().as_deref(), Some(FOLLOWER));
         assert_eq!(
             cast.household.sent_to(LEADER),
-            ["stop", "switch_to_queue", "rejoin_group"]
+            [
+                "get_transport_info",
+                "stop",
+                "switch_to_queue",
+                "rejoin_group"
+            ]
         );
         assert!(cast.gena_sent_to_leader() > 0, "GENA left alone");
     }
 
     /// Proves: a removal that finds the leader never takes the connection
-    /// sends it nothing after that `Stop`: no queue switch, no GENA
+    /// sends it nothing after that first question: no `Stop`, no queue switch, no GENA
     /// unsubscribe or GroupRenderingControl subscribe, no rejoin. Its
     /// subscriptions are forgotten here, and the follower takes the cast.
     #[tokio::test]
-    async fn removing_a_leader_that_never_connects_sends_it_only_the_stop() {
+    async fn removing_a_leader_that_never_connects_asks_it_once() {
         let cast = Cast::start(true).await;
         cast.household.unplug(LEADER);
 
@@ -690,7 +695,7 @@ mod tests {
 
         assert_eq!(stopped, [LEADER]);
         assert_eq!(cast.leads().as_deref(), Some(FOLLOWER));
-        assert_eq!(cast.household.sent_to(LEADER), ["stop"]);
+        assert_eq!(cast.household.sent_to(LEADER), ["get_transport_info"]);
         assert_eq!(
             cast.gena_sent_to_leader(),
             0,
@@ -950,7 +955,7 @@ mod tests {
             started.elapsed()
         );
         removal.await.expect("removal");
-        assert_eq!(cast.household.sent_to(LEADER), ["stop"]);
+        assert_eq!(cast.household.sent_to(LEADER), ["get_transport_info"]);
         assert!(
             !cast.household.sent_to(FOLLOWER).contains(&"play_uri"),
             "the follower was given the ended cast: {:?}",

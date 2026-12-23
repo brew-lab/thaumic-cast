@@ -275,7 +275,7 @@ mod polling {
         async fn leave_group(&self, _: &str) -> SoapResult<()> {
             Ok(())
         }
-        async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<()> {
+        async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<Option<String>> {
             unimplemented!()
         }
 

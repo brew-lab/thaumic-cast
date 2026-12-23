@@ -106,6 +106,11 @@ mod xml;
 pub(crate) use lan::{LanCall, FAKE_HOUSEHOLD_ID};
 pub(crate) use lan_cast::QueueRead;
 
+/// How long a room handed a paused cast looks at the stream.
+const LOOK_AT_STREAM: Duration = Duration::from_millis(30);
+/// The end of a PCM stream's declared length, which it then asks for.
+const STREAM_END: &str = "bytes=4294901804-";
+
 /// How long [`FakeSonosSystem::wait_for_call`] waits before failing the test.
 const WAIT_FOR_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -649,6 +654,18 @@ impl FakeSpeaker {
                         url.filter(|_| member.transport_state() == TransportState::Playing)
                     {
                         Box::pin(member.start_fetch(system, url)).await;
+                    } else if let Some(url) = stream_fetch_url(&member.current_uri())
+                        .filter(|_| member.transport_state() == TransportState::Paused)
+                    {
+                        // It looks at the stream, then at its very end, and
+                        // stays paused (Play:1, 2026-12-23).
+                        let looked = member.fetch_once(system, url.clone()).await;
+                        if let Some(mut response) = looked {
+                            let first = response.chunk();
+                            let _ = tokio::time::timeout(LOOK_AT_STREAM, first).await;
+                        }
+                        let end = member.fetcher.get(&url).header("Range", STREAM_END);
+                        drop(end.send().await);
                     }
                 }
                 vec![]

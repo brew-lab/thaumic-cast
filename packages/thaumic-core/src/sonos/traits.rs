@@ -170,7 +170,15 @@ pub trait SonosPlayback: Send + Sync {
     /// # Arguments
     /// * `ip` - IP address of the group's coordinator
     /// * `new_coordinator_uuid` - UUID of the member that takes over
-    async fn hand_over_group(&self, ip: &str, new_coordinator_uuid: &str) -> SoapResult<()>;
+    ///
+    /// # Returns
+    /// The address of the member that took over, where Sonos picks it (port
+    /// 1443); `None` when it is the one named.
+    async fn hand_over_group(
+        &self,
+        ip: &str,
+        new_coordinator_uuid: &str,
+    ) -> SoapResult<Option<String>>;
 
     /// Puts a speaker back into a group, with no Play: it plays what the
     /// group plays on its own, and a group the household paused stays paused.

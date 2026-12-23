@@ -86,6 +86,38 @@ impl LanClient {
         self.confirm(&coordinator_ip, joined).await
     }
 
+    /// The addresses of the rooms in one group with the room at `ip`.
+    pub(super) async fn members_with(&self, ip: &str) -> SoapResult<Vec<String>> {
+        let groups = self.fresh_groups(ip).await?;
+        let player = self.player(ip)?;
+        let members = groups.group_of(&player).map(|group| &group.player_ids);
+        Ok(members
+            .into_iter()
+            .flatten()
+            .filter(|id| **id != player)
+            .filter_map(|id| groups.ip_of(id))
+            .map(str::to_string)
+            .collect())
+    }
+
+    /// The one of `members` that leads the others now that `left` is out of
+    /// their group, as the first of them to answer has it.
+    pub(super) async fn leader_of(&self, members: &[String], left: &str) -> Option<String> {
+        for ip in members {
+            let (Ok(groups), Ok(player)) = (self.fresh_groups(ip).await, self.player(ip)) else {
+                continue;
+            };
+            let leader = groups
+                .group_of(&player)
+                .and_then(|group| groups.ip_of(&group.coordinator_id))
+                .filter(|leader| *leader != left && members.iter().any(|m| m == leader));
+            if let Some(leader) = leader {
+                return Some(leader.to_string());
+            }
+        }
+        None
+    }
+
     /// Takes the room at `ip` out of its group, so it stands alone. A
     /// coordinator hands its group to the first room left in it.
     ///

@@ -2626,6 +2626,11 @@ impl StreamCoordinator {
     /// # Returns
     /// `true` if a Play command was sent, `false` otherwise.
     pub async fn on_http_resume(&self, speaker_ip: &str) -> bool {
+        // A room handed a paused cast requests the stream twice as it takes
+        // it over, and stays paused (Play:1, 2026-12-23).
+        if self.sync_group.is_taking_over_paused(speaker_ip) {
+            return false;
+        }
         match self.ensure_playing(speaker_ip).await {
             Ok(sent_play) => sent_play,
             Err(e) => {
@@ -2931,7 +2936,7 @@ mod tests {
                 Ok(())
             }
 
-            async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<()> {
+            async fn hand_over_group(&self, _: &str, _: &str) -> SoapResult<Option<String>> {
                 unimplemented!()
             }
 

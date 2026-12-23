@@ -192,6 +192,10 @@ const MOVE_GRACE: Duration = Duration::from_secs(3);
 /// only interrupt.
 pub(super) const PLAY_AFTER_MOVE: Duration = Duration::from_millis(1_500);
 
+/// How often a cast whose coordinator is leaving is looked for on the room
+/// that takes it.
+const MOVE_POLL: Duration = Duration::from_millis(100);
+
 /// A cast's move to the room the household promoted, until it has settled.
 #[derive(Debug, Clone, Copy)]
 struct Moved {
@@ -231,6 +235,9 @@ pub struct Cast {
     pub unjoined: bool,
     /// Its move to the coordinator it is on, while that settles.
     moved: Option<Moved>,
+    /// Set as its paused group is handed over: the next move leaves it
+    /// paused, however long that takes and whatever was last reported.
+    stays_paused: bool,
     /// Keeps the household on port 1443; none once its coordinator is lost.
     hold: Option<LanHold>,
 }
@@ -254,6 +261,7 @@ impl Cast {
             moved_to: None,
             unjoined: false,
             moved: None,
+            stays_paused: false,
             hold: None,
         }
     }
@@ -288,10 +296,11 @@ impl Cast {
     fn move_on(&mut self) {
         let at = Instant::now();
         // Moved again before the first move settled, it goes by that one.
-        let playing = self.moved.map_or_else(
-            || !matches!(self.reported, Some((TransportState::Paused, _))),
-            |moved| moved.playing,
-        );
+        let playing = !std::mem::take(&mut self.stays_paused)
+            && self.moved.map_or_else(
+                || !matches!(self.reported, Some((TransportState::Paused, _))),
+                |moved| moved.playing,
+            );
         self.moved = Some(Moved { at, playing });
         let stream_item = self.loaded.take().and_then(|load| load.stream_item);
         self.loaded = Some(Loaded {
@@ -1362,13 +1371,63 @@ impl SonosPlayback for LanClient {
         self.leave(ip).await
     }
 
-    async fn hand_over_group(&self, ip: &str, _new_coordinator_uuid: &str) -> SoapResult<()> {
+    async fn hand_over_group(
+        &self,
+        ip: &str,
+        _new_coordinator_uuid: &str,
+    ) -> SoapResult<Option<String>> {
         // A coordinator that leaves has its session moved, paused, to a member
-        // Sonos picks: the caller starts the stream afresh instead.
-        Err(transport_error(
-            code::UNSUPPORTED,
-            format!("{ip} cannot hand its group over"),
-        ))
+        // Sonos picks. That is a hand-over only for a cast that is paused: the
+        // caller starts one that plays afresh instead.
+        let paused = self.status(ip).await?.0 == TransportState::Paused;
+        let session_id = self
+            .casts
+            .lock()
+            .get_mut(ip)
+            .filter(|_| paused)
+            .map(|cast| {
+                // Left so if the leave fails: it may have happened all the
+                // same, and the caller ends the cast then.
+                cast.stays_paused = true;
+                cast.session_id.clone()
+            });
+        let Some(session_id) = session_id else {
+            return Err(transport_error(
+                code::UNSUPPORTED,
+                format!("{ip} cannot hand its group over"),
+            ));
+        };
+        let members = self.members_with(ip).await?;
+        self.leave(ip).await?;
+        // The cast has to be on the room that took it before anything else is
+        // sent. The news of the move brings it there, or else the grouping.
+        let taken_over = async {
+            loop {
+                let at = self
+                    .casts
+                    .lock()
+                    .iter()
+                    .find(|(_, cast)| cast.session_id == session_id)
+                    .map(|(at, _)| at.clone());
+                match at {
+                    Some(at) if at != ip => return Some(at),
+                    Some(_) => {}
+                    None => return None,
+                }
+                if let Some(to) = self.leader_of(&members, ip).await {
+                    self.coordinator_moved(ip, &to).await;
+                } else {
+                    tokio::time::sleep(MOVE_POLL).await;
+                }
+            }
+        };
+        match tokio::time::timeout(MOVE_GRACE, taken_over).await {
+            Ok(Some(to)) => Ok(Some(to)),
+            _ => Err(transport_error(
+                code::BAD_REPLY,
+                format!("{ip} left its group, and no room was seen to take its cast"),
+            )),
+        }
     }
 
     async fn rejoin_group(&self, ip: &str, coordinator_uuid: &str) -> SoapResult<()> {

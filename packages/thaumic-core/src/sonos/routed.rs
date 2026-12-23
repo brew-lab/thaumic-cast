@@ -458,7 +458,11 @@ impl SonosPlayback for RoutedClient {
         routed!(self.leave_group(ip))
     }
 
-    async fn hand_over_group(&self, ip: &str, new_coordinator_uuid: &str) -> SoapResult<()> {
+    async fn hand_over_group(
+        &self,
+        ip: &str,
+        new_coordinator_uuid: &str,
+    ) -> SoapResult<Option<String>> {
         routed!(self.hand_over_group(ip, new_coordinator_uuid))
     }
 
