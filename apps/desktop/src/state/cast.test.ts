@@ -1,0 +1,529 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { emit } from '@tauri-apps/api/event';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import type { AppCast, AppCastEnded, AppCastsState, CastableApp } from '../lib/app-casts';
+import type { CastView } from './cast';
+import type { ToastMessage } from './store';
+
+/** A command's answer that comes when the test says so. */
+interface Answer {
+  /** Answers. */
+  resolve: (value?: unknown) => void;
+  /** Refuses with a code. */
+  reject: (code: string) => void;
+}
+
+const ROOMS = ['Bedroom', 'Kitchen', 'Office'];
+const GROUPS = ROOMS.map((name, i) => ({
+  id: `${name}:1`,
+  name,
+  coordinatorUuid: name,
+  coordinatorIp: `ip-${name}`,
+  members: [{ uuid: name, ip: `ip-${name}`, zoneName: name, model: `One ${i}` }],
+}));
+const APPS: CastableApp[] = ['Spotify', 'VLC'].map((name) => ({
+  id: `${name}-now`,
+  rememberKey: name,
+  name,
+  icon: null,
+  sounding: true,
+  blocked: false,
+}));
+
+const store = new Map<string, string>();
+const storage = {
+  getItem: (key: string) => store.get(key) ?? null,
+  setItem: (key: string, value: string) => void store.set(key, value),
+};
+const globals: Record<string, unknown> = {
+  window: globalThis,
+  localStorage: storage,
+  sessionStorage: storage,
+  document: { activeElement: null, querySelector: () => null, getElementById: () => null },
+  requestAnimationFrame: () => 0,
+};
+const before = Object.fromEntries(
+  Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]),
+);
+
+/** Commands asked and not answered yet, by name. */
+const asked: Record<string, Answer & { args: Record<string, unknown> }> = {};
+const HELD = ['start_app_cast', 'add_app_cast_rooms', 'remove_app_cast_room', 'stop_app_cast'];
+
+/** The rooms whose level was read, and how the next reads come out. */
+const reads: string[] = [];
+const KNOWN = { volume: 20, muted: false, fixed: false };
+let readRoom = (): Promise<typeof KNOWN> => Promise.resolve(KNOWN);
+
+/** The Toast as the store started, before the rooms were known and once they were. */
+const toldFirst: (ToastMessage | null)[] = [];
+
+let cast: typeof import('./cast');
+let main: typeof import('./store');
+
+const NOTHING: AppCastsState = { casts: [], ended: [], mute: { on: false, failed: false } };
+const aCast = (name: string, rest: Partial<AppCast> = {}): AppCast => ({
+  castId: `${name}-cast`,
+  phase: 'casting',
+  appId: `${name}-now`,
+  rememberKey: name,
+  name,
+  icon: null,
+  rooms: ['ip-Kitchen'],
+  streamId: `${name}-stream`,
+  sounding: true,
+  heard: true,
+  ...rest,
+});
+const anEnd = (name: string, rest: Partial<AppCastEnded> = {}): AppCastEnded => ({
+  castId: `${name}-cast`,
+  rememberKey: name,
+  name,
+  reason: 'app_closed',
+  rooms: ['ip-Kitchen'],
+  ...rest,
+});
+const state = (rest: Partial<AppCastsState> = {}): Promise<void> =>
+  emit('app-casts-changed', { ...NOTHING, ...rest });
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+const view = (): CastView => cast.castView.value;
+const played = (ip: string) => ({ speakerIp: ip, success: true });
+
+beforeAll(async () => {
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
+  mockIPC(
+    (command, args) => {
+      if (HELD.includes(command)) {
+        return new Promise((resolve, reject) => {
+          asked[command] = {
+            args: args as Record<string, unknown>,
+            resolve,
+            reject: (code) => reject({ code, message: code }),
+          };
+        });
+      }
+      if (command === 'get_app_casts') return { ...NOTHING, ended: [anEnd('Winamp')] };
+      if (command === 'list_castable_apps') return APPS;
+      if (command === 'get_room_volume') {
+        reads.push((args as { speakerIp: string }).speakerIp);
+        return readRoom();
+      }
+      if (command === 'get_groups') return GROUPS;
+      if (command === 'get_playback_sessions') return [];
+      if (command === 'get_stats') return { maxStreams: 5, port: 1, streamCount: 0 };
+      if (command === 'get_network_health') return { health: 'ok', reason: null };
+      return {};
+    },
+    { shouldMockEvents: true },
+  );
+  cast = await import('./cast');
+  main = await import('./store');
+  // As after a reload: the core's casts are known before its rooms.
+  await cast.startCastListener();
+  toldFirst.push(main.toast.value);
+  main.groups.value = GROUPS;
+  toldFirst.push(main.toast.value);
+  await main.fetchStats();
+});
+
+afterAll(() => {
+  clearMocks();
+  for (const [name, descriptor] of Object.entries(before)) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+});
+
+beforeEach(async () => {
+  await state();
+  store.clear();
+  main.toast.value = null;
+  main.castingSpeakers.value = new Set();
+  main.groups.value = GROUPS;
+  await cast.refreshApps();
+  cast.patchCast({
+    app: { key: 'Spotify', name: 'Spotify' },
+    choice: ['Kitchen', 'Office'],
+    startLevels: {},
+    picking: false,
+    adding: null,
+    failure: null,
+    lastRooms: [],
+    tiles: {},
+  });
+});
+
+describe('a start', () => {
+  const starting = aCast('Spotify', {
+    phase: 'starting',
+    rooms: ['ip-Kitchen', 'ip-Office'],
+    heard: false,
+  });
+
+  it('should show its tile, open, and remember the app and rooms only once it plays', async () => {
+    cast.patchCast({ startLevels: { Kitchen: 45, Bedroom: 9 } });
+    const start = cast.startCast();
+    expect(asked.start_app_cast!.args).toEqual({
+      appId: 'Spotify-now',
+      rooms: [
+        { uuid: 'Kitchen', ip: 'ip-Kitchen' },
+        { uuid: 'Office', ip: 'ip-Office' },
+      ],
+      startVolume: { limit: 30, rooms: { Kitchen: 45 } },
+    });
+    await state({ casts: [starting] });
+    expect(view().newest).toBe('Spotify-cast');
+    expect(cast.barJob.value).toBeNull();
+    expect(view().lastRooms).toEqual([]);
+
+    await state({ casts: [{ ...starting, phase: 'casting' }] });
+    asked.start_app_cast!.resolve({
+      castId: 'Spotify-cast',
+      rooms: [played('ip-Kitchen'), played('ip-Office')],
+    });
+    await start;
+    expect(view().lastRooms.map((room) => room.name)).toEqual(['Kitchen', 'Office']);
+    expect(cast.barJob.value).toBe('another');
+    expect(cast.spoken.value).toEqual({
+      key: 'rooms_joined',
+      params: { count: 2, names: ['Kitchen', 'Office'] },
+    });
+  });
+
+  it('should keep a row for a room that did not join', async () => {
+    const start = cast.startCast();
+    await state({ casts: [starting] });
+    asked.start_app_cast!.resolve({
+      castId: 'Spotify-cast',
+      rooms: [played('ip-Kitchen'), { speakerIp: 'ip-Office', success: false, error: 'x' }],
+    });
+    await start;
+    expect(cast.tileOf('Spotify-cast').joinFailed).toEqual([{ ip: 'ip-Office', dismissed: false }]);
+    expect(cast.tileOf('Spotify-cast').fold).toBe(true);
+  });
+
+  for (const first of ['the answer', 'the state']) {
+    it(`should give back the picker and the reason, when ${first} comes first`, async () => {
+      cast.patchCast({ startLevels: { Kitchen: 45 } });
+      const start = cast.startCast();
+      await state({ casts: [aCast('VLC', { rooms: ['ip-Bedroom'] }), starting] });
+      expect(cast.pickerShown.value).toBe(false);
+      const answer = async (): Promise<void> => {
+        asked.start_app_cast!.reject('app_gone');
+        await start;
+      };
+      const gone = (): Promise<void> => state({ casts: [aCast('VLC', { rooms: ['ip-Bedroom'] })] });
+      if (first === 'the answer') {
+        await answer();
+        await gone();
+      } else {
+        await gone();
+        await answer();
+      }
+      expect(cast.pickerShown.value).toBe(true);
+      expect(view().app?.key).toBe('Spotify');
+      expect(cast.chosenRooms.value).toEqual(['Kitchen', 'Office']);
+      expect(view().startLevels).toEqual({ Kitchen: 45 });
+      expect(view().failure?.text?.key).toBe('auto_stop_process_exited');
+      expect(main.toast.value).toBeNull();
+    });
+  }
+
+  it('should say the limit without a tile, and keep the choice', async () => {
+    const start = cast.startCast();
+    asked.start_app_cast!.reject('too_many_casts');
+    await start;
+    expect(view().failure?.lead).toEqual({ key: 'castbar_lead_max_sessions', params: { max: 5 } });
+    expect(cast.chosenRooms.value).toEqual(['Kitchen', 'Office']);
+  });
+
+  it('should leave a room that never fetched to its Notice', async () => {
+    const start = cast.startCast();
+    asked.start_app_cast!.resolve({
+      castId: 'Spotify-cast',
+      rooms: [{ speakerIp: 'ip-Kitchen', success: false, error: 'never_fetched' }],
+    });
+    await start;
+    expect(view().failure).toBeNull();
+    expect(main.neverFetchedSpeakers.value).toEqual(['ip-Kitchen']);
+    main.clearNeverFetched('ip-Kitchen');
+  });
+
+  it('should give the picker back when it is stopped, and say nothing in the bar', async () => {
+    const start = cast.startCast();
+    await state({ casts: [starting] });
+    await state({ casts: [{ ...starting, phase: 'stopping' }] });
+    // Its rooms have still not played, so nothing can be added or started yet.
+    expect(cast.barJob.value).toBeNull();
+    await state();
+    asked.start_app_cast!.reject('stopped');
+    await start;
+    expect(cast.chosenRooms.value).toEqual(['Kitchen', 'Office']);
+    expect(view().failure).toBeNull();
+  });
+});
+
+describe('an ending', () => {
+  it('should wait for the rooms it names, when the window has just reloaded', () => {
+    expect(toldFirst[0]).toBeNull();
+    expect(toldFirst[1]?.words[0]).toEqual({ key: 'cast_ended', params: { name: 'Kitchen' } });
+  });
+
+  it('should be told once, also by a state that repeats it', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    await state({ ended: [anEnd('Spotify')] });
+    expect(main.toast.value?.words[1]).toEqual({
+      key: 'auto_stop_process_exited',
+      params: { app: 'Spotify', name: [] },
+    });
+    main.toast.value = null;
+    await state({ ended: [anEnd('Spotify')], mute: { on: true, failed: false } });
+    expect(main.toast.value).toBeNull();
+  });
+
+  it('should be told together with another for the same reason, and not after it was dismissed', async () => {
+    const slept = (name: string, room: string) => anEnd(name, { reason: 'slept', rooms: [room] });
+    const spotify = slept('Spotify', 'ip-Kitchen');
+    await state({ ended: [spotify] });
+    await state({ ended: [spotify, slept('VLC', 'ip-Office')] });
+    expect(main.toast.value?.words[0]?.params).toEqual({ name: 'Kitchen + Office' });
+    main.toast.value = null;
+    await state({
+      ended: [spotify, slept('VLC', 'ip-Office'), slept('Winamp', 'ip-Bedroom')],
+    });
+    expect(main.toast.value!.words[0]?.params).toEqual({ name: 'Bedroom' });
+  });
+
+  it('should give back its app and rooms', async () => {
+    cast.patchCast({ app: null, choice: ['Bedroom'] });
+    await state({ casts: [aCast('Spotify', { rooms: ['ip-Kitchen', 'ip-Office'] })] });
+    await state({ ended: [anEnd('Spotify')] });
+    expect(view().app).toEqual({ key: 'Spotify', name: 'Spotify', id: 'Spotify-now' });
+    expect(cast.chosenRooms.value).toEqual(['Kitchen', 'Office']);
+    expect(cast.pickerShown.value).toBe(true);
+  });
+
+  it('should not give back a room another cast took, though nothing says yet that it plays', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    await state({
+      ended: [
+        anEnd('Spotify', {
+          reason: 'rooms_lost',
+          lastRoom: { speakerIp: 'ip-Kitchen', reason: 'speaker_taken_over' },
+        }),
+      ],
+    });
+    expect(view().app?.key).toBe('Spotify');
+    expect(cast.chosenRooms.value).toEqual([]);
+  });
+
+  it('should not give back one that was taken from it before it ended', async () => {
+    const both = aCast('Spotify', { rooms: ['ip-Kitchen', 'ip-Office'] });
+    await state({ casts: [both] });
+    await emit('playback-stopped', {
+      streamId: 'Spotify-stream',
+      speakerIp: 'ip-Kitchen',
+      reason: 'speaker_taken_over',
+    });
+    // The state's own list of rooms may lag behind.
+    await state({ ended: [anEnd('Spotify')] });
+    expect(cast.chosenRooms.value).toEqual(['Office']);
+  });
+
+  it('should untick a room of it that was taken while the window was away', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    dispatchEvent(new Event('blur'));
+    await state({ ended: [anEnd('Spotify')] });
+    expect(cast.chosenRooms.value).toEqual(['Kitchen']);
+    main.castingSpeakers.value = new Set(['ip-Kitchen']);
+    dispatchEvent(new Event('focus'));
+    expect(cast.chosenRooms.value).toEqual([]);
+  });
+
+  it('should leave a picker that is open under it as it is', async () => {
+    await state({ casts: [aCast('Spotify'), aCast('VLC', { rooms: ['ip-Office'] })] });
+    cast.openPicker();
+    expect(view().app).toBeNull();
+    cast.patchCast({ choice: ['Bedroom'] });
+    await state({ casts: [aCast('VLC', { rooms: ['ip-Office'] })] });
+    await state();
+    expect(cast.pickerShown.value).toBe(true);
+    expect(cast.chosenRooms.value).toEqual(['Bedroom']);
+    expect(view().app).toBeNull();
+  });
+});
+
+describe('the rooms of a cast', () => {
+  const two = aCast('Spotify', { rooms: ['ip-Kitchen', 'ip-Office'] });
+  const stopped = (reason: string): Promise<void> =>
+    emit('playback-stopped', { streamId: 'Spotify-stream', speakerIp: 'ip-Kitchen', reason });
+
+  it('should have a note for one that left by itself', async () => {
+    await state({ casts: [two] });
+    await stopped('source_changed');
+    expect(cast.tileOf('Spotify-cast').left).toMatchObject([
+      { name: 'Kitchen', key: 'speaker_removed_source_changed' },
+    ]);
+  });
+
+  it('should have none for one the user took out, or gave to a newer cast', async () => {
+    await state({ casts: [two] });
+    await stopped('user_removed');
+    await state({ casts: [two, aCast('VLC', { phase: 'starting' })] });
+    await stopped('speaker_taken_over');
+    expect(cast.tileOf('Spotify-cast').left).toEqual([]);
+  });
+
+  it('should have none for the last one, whose loss is the end of the cast', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    await stopped('source_changed');
+    expect(cast.tileOf('Spotify-cast').left).toEqual([]);
+  });
+
+  it('should count as held while they are being added', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    const adding = cast.addRooms('Spotify-cast', ['Office'], {});
+    expect(cast.roomsNow.value.held.has('ip-Office')).toBe(true);
+    asked.add_app_cast_rooms!.resolve([{ speakerIp: 'ip-Office', success: false, error: 'x' }]);
+    await adding;
+    expect(cast.roomsNow.value.held.has('ip-Office')).toBe(false);
+    expect(cast.tileOf('Spotify-cast')).toMatchObject({
+      joining: [],
+      joinFailed: [{ ip: 'ip-Office', dismissed: false }],
+    });
+  });
+
+  it('should come back at the level they had, on Undo', async () => {
+    await state({ casts: [two] });
+    await settle();
+    await emit('room-volume-changed', { speakerIp: 'ip-Kitchen', volume: 61, own: true });
+    const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');
+    asked.remove_app_cast_room!.resolve();
+    await removing;
+    await state({ casts: [{ ...two, rooms: ['ip-Office'] }] });
+    const undo = main.toast.value!.onUndo!();
+    expect(asked.add_app_cast_rooms!.args.startVolume).toEqual({
+      limit: 30,
+      rooms: { Kitchen: 61 },
+    });
+    asked.add_app_cast_rooms!.resolve([played('ip-Kitchen')]);
+    await undo;
+  });
+
+  it('should have no Undo once their cast is going', async () => {
+    await state({ casts: [two] });
+    const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');
+    asked.remove_app_cast_room!.resolve();
+    await removing;
+    const undo = main.toast.value!.onUndo!;
+    await state({ casts: [{ ...two, rooms: ['ip-Office'], phase: 'stopping' }] });
+    expect(main.toast.value).toBeNull();
+    await state();
+    await undo();
+    expect(view().tiles).toEqual({});
+  });
+
+  it('should not be said to have left a cast that went before the answer', async () => {
+    await state({ casts: [two] });
+    const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');
+    await state();
+    asked.remove_app_cast_room!.resolve();
+    await removing;
+    expect(main.toast.value).toBeNull();
+    expect(view().tiles).toEqual({});
+  });
+
+  it('should title it once they play, not while they join', async () => {
+    await state({ casts: [aCast('Spotify')] });
+    const adding = cast.addRooms('Spotify-cast', ['Office'], {});
+    await state({ casts: [two] });
+    expect(cast.titleRooms(two)).toEqual(['ip-Kitchen']);
+    asked.add_app_cast_rooms!.resolve([played('ip-Office')]);
+    await adding;
+    expect(cast.titleRooms(two)).toEqual(['ip-Kitchen', 'ip-Office']);
+  });
+
+  it('should title a start with all it asked for', async () => {
+    const start = { ...two, phase: 'starting' as const };
+    await state({ casts: [start] });
+    expect(cast.titleRooms(start)).toEqual(['ip-Kitchen', 'ip-Office']);
+  });
+
+  it('should have a level that is read again after a read that failed', async () => {
+    readRoom = () => Promise.reject(new Error('no answer'));
+    await state({ casts: [two] });
+    await settle();
+    readRoom = () => Promise.resolve(KNOWN);
+    reads.length = 0;
+    // As the 30-second fetch does.
+    main.groups.value = [...GROUPS];
+    await settle();
+    expect(reads.sort()).toEqual(['ip-Kitchen', 'ip-Office']);
+    main.groups.value = [...GROUPS];
+    await settle();
+    expect(reads).toHaveLength(2);
+  });
+
+  it('should keep a level that was set while an older one was being read', async () => {
+    let answer: (level: typeof KNOWN) => void = () => undefined;
+    readRoom = () => new Promise((resolve) => (answer = resolve));
+    await state({ casts: [aCast('Spotify')] });
+    await emit('room-volume-changed', { speakerIp: 'ip-Kitchen', volume: 55, own: true });
+    answer({ ...KNOWN, muted: true });
+    readRoom = () => Promise.resolve(KNOWN);
+    await settle();
+    expect(cast.levelAt('ip-Kitchen')).toEqual({ volume: 55, muted: true, fixed: false });
+  });
+
+  it('should say which one would not stop', async () => {
+    await state({ casts: [two] });
+    const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');
+    asked.remove_app_cast_room!.reject('still_playing');
+    await removing;
+    expect(cast.tileOf('Spotify-cast').stopFailed).toEqual([
+      { ip: 'ip-Kitchen', dismissed: false },
+    ]);
+    expect(main.toast.value).toBeNull();
+  });
+
+  it("should not take a Sonos group's level for a room's own", async () => {
+    await state({ casts: [two] });
+    await settle();
+    await emit('room-volume-changed', { speakerIp: 'ip-Kitchen', volume: 70, own: false });
+    expect(cast.levelAt('ip-Kitchen').volume).toBe(20);
+  });
+});
+
+describe('"Add a room"', () => {
+  const vlc = aCast('VLC', { rooms: ['ip-Bedroom'] });
+  const starting = aCast('Spotify', { phase: 'starting', rooms: ['ip-Kitchen'] });
+
+  it('should keep its levels apart from those of a start that fails meanwhile', async () => {
+    await state({ casts: [vlc] });
+    cast.patchCast({ picking: true, choice: ['Kitchen'], startLevels: { Kitchen: 45 } });
+    const start = cast.startCast();
+    await state({ casts: [vlc, starting] });
+    cast.setAdding('VLC-cast');
+    cast.patchAdding(() => ({ choice: ['Office'], startLevels: { Office: 5 } }));
+    await state({ casts: [vlc] });
+    asked.start_app_cast!.reject('app_gone');
+    await start;
+
+    const adding = cast.addChosen();
+    expect(asked.add_app_cast_rooms!.args.startVolume).toEqual({ limit: 30, rooms: { Office: 5 } });
+    expect(cast.pickerShown.value).toBe(true);
+    expect(view().startLevels).toEqual({ Kitchen: 45 });
+    asked.add_app_cast_rooms!.resolve([played('ip-Office')]);
+    await adding;
+  });
+
+  it('should shut as soon as its cast stops', async () => {
+    await state({ casts: [vlc] });
+    cast.setAdding('VLC-cast');
+    expect(cast.barJob.value).toBe('add');
+    await state({ casts: [{ ...vlc, phase: 'stopping' }] });
+    expect(cast.barJob.value).toBe('another');
+  });
+});

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '@thaumic-cast/ui';
+import type { Words } from '../lib/words';
 import { stopAll, toast } from '../state/store';
 
 interface StopAllDialogProps {
@@ -22,9 +23,9 @@ export function StopAllDialog({ open, onClose }: StopAllDialogProps) {
   const { t } = useTranslation();
   const stop = async (): Promise<void> => {
     const { stopped, remote } = await stopAll();
-    const words = [t('server.stopped', { count: stopped })];
-    if (remote > 0) words.push(t('server.stopped_remote', { count: remote }));
-    toast.value = words.join(' ');
+    const words: Words[] = [{ key: 'server.stopped', params: { count: stopped } }];
+    if (remote > 0) words.push({ key: 'server.stopped_remote', params: { count: remote } });
+    toast.value = { words };
   };
   return (
     <Dialog

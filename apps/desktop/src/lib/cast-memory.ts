@@ -1,0 +1,116 @@
+/**
+ * What this window keeps about casting: the last app and rooms, "Start no louder than", and
+ * which endings it has told. The mute is never kept.
+ */
+import { parseRoomSets, type RoomRef } from '@thaumic-cast/protocol';
+import type { AppChoice } from './cast-apps';
+
+const LAST_APP_KEY = 'thaumic-cast-last-app';
+const ROOM_SETS_KEY = 'thaumic-cast-room-sets';
+const START_LIMIT_KEY = 'thaumic-cast-start-limit';
+const TOLD_KEY = 'thaumic-cast-told-endings';
+
+/** "Start no louder than". */
+export interface StartLimit {
+  /** On. */
+  on: boolean;
+  /** The level, 0 to 100, kept while it is off. */
+  level: number;
+}
+
+/** On at 30, as in the extension and on Android. */
+export const START_LIMIT_DEFAULT: StartLimit = { on: true, level: 30 };
+
+/**
+ * Reads a stored value.
+ * @param storage - Where
+ * @param key - Its key
+ * @returns The value, or null when it is missing or damaged
+ */
+function read(storage: () => Storage, key: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(storage().getItem(key) ?? 'null');
+    return typeof value === 'object' ? (value as Record<string, unknown> | null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keeps a value.
+ * @param storage - Where
+ * @param key - Its key
+ * @param value - The value
+ */
+function write(storage: () => Storage, key: string, value: unknown): void {
+  try {
+    storage().setItem(key, JSON.stringify(value));
+  } catch {
+    // Kept for this run only.
+  }
+}
+
+const kept = (): Storage => localStorage;
+const forThisRun = (): Storage => sessionStorage;
+
+/**
+ * Reads the app cast last.
+ * @returns The app, or null
+ */
+export function lastApp(): AppChoice | null {
+  const stored = read(kept, LAST_APP_KEY);
+  return typeof stored?.key === 'string' && typeof stored.name === 'string'
+    ? { key: stored.key, name: stored.name }
+    : null;
+}
+
+/**
+ * Reads the rooms of the last cast.
+ * @returns The rooms
+ */
+export const lastRooms = (): RoomRef[] => parseRoomSets(read(kept, ROOM_SETS_KEY))?.lastCast ?? [];
+
+/**
+ * Keeps what was cast, and where, once it plays.
+ * @param app - The app
+ * @param rooms - The rooms it was cast to
+ */
+export function rememberCast(app: AppChoice, rooms: RoomRef[]): void {
+  write(kept, LAST_APP_KEY, { key: app.key, name: app.name });
+  write(kept, ROOM_SETS_KEY, { version: 1, lastCast: rooms, saved: [] });
+}
+
+/**
+ * Reads "Start no louder than".
+ * @returns The limit
+ */
+export function loadStartLimit(): StartLimit {
+  const stored = read(kept, START_LIMIT_KEY);
+  const { on, level } = stored ?? {};
+  return typeof on === 'boolean' && typeof level === 'number' && level >= 0 && level <= 100
+    ? { on, level }
+    : START_LIMIT_DEFAULT;
+}
+
+/**
+ * Keeps "Start no louder than".
+ * @param limit - The limit
+ * @returns Nothing
+ */
+export const saveStartLimit = (limit: StartLimit): void => write(kept, START_LIMIT_KEY, limit);
+
+/**
+ * Reads which endings were told, so that a reloaded window does not tell them again.
+ * @returns The casts' ids
+ */
+export function toldEndings(): string[] {
+  const stored: unknown = read(forThisRun, TOLD_KEY);
+  return Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];
+}
+
+/**
+ * Keeps which endings were told.
+ * @param ids - The casts' ids
+ * @returns Nothing
+ */
+export const saveToldEndings = (ids: string[]): void => write(forThisRun, TOLD_KEY, ids);

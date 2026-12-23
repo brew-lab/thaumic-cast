@@ -4,6 +4,7 @@ import type {
   HeadStartSetting,
   SpeakerMonitorSetting,
 } from '../state/store';
+import { START_LIMIT_DEFAULT, type StartLimit } from './cast-memory';
 import type { ThemeMode } from './theme';
 
 /**
@@ -41,6 +42,8 @@ export interface ResettableSettings {
   theme: ThemeMode;
   /** Show diagnostics. */
   diagnostics: boolean;
+  /** "Start no louder than", for the apps cast from here. */
+  startLimit: StartLimit;
   /** Speaker monitoring, as the core holds it. */
   speakerMonitor: SpeakerMonitorSetting;
   /** The speaker head start, as the core holds it. */
@@ -61,6 +64,8 @@ export interface ResetActions {
   setTheme: (theme: ThemeMode) => void;
   /** Saves Show diagnostics. */
   setDiagnostics: (on: boolean) => void;
+  /** Saves "Start no louder than". */
+  setStartLimit: (limit: StartLimit) => void;
   /** Saves speaker monitoring. */
   setSpeakerMonitor: (enabled: boolean) => Promise<SpeakerMonitorSetting>;
   /** Saves the head start. */
@@ -68,6 +73,9 @@ export interface ResetActions {
   /** Saves drift correction. */
   setDrift: (mode: DriftMode) => Promise<DriftCompensationSetting>;
 }
+
+const isStartLimitDefault = ({ on, level }: StartLimit): boolean =>
+  on === START_LIMIT_DEFAULT.on && level === START_LIMIT_DEFAULT.level;
 
 /**
  * Whether a reset would change anything. A setting an environment variable fixes is left out:
@@ -85,6 +93,7 @@ export function isAtDefaults(
     current.autostart === AUTOSTART_DEFAULT &&
     current.theme === THEME_DEFAULT &&
     current.diagnostics === DIAGNOSTICS_DEFAULT &&
+    isStartLimitDefault(current.startLimit) &&
     (speakerMonitor.envOverride !== null || speakerMonitor.enabled === defaults.speakerMonitor) &&
     (headStart.envOverride !== null || headStart.ms === defaults.pcmConnectBurstMs) &&
     (drift.envOverride !== null || drift.mode === defaults.driftCompensation)
@@ -126,6 +135,12 @@ export async function resetSettings(
     await attempt(() => {
       actions.setDiagnostics(DIAGNOSTICS_DEFAULT);
       next.diagnostics = DIAGNOSTICS_DEFAULT;
+    });
+  }
+  if (!isStartLimitDefault(current.startLimit)) {
+    await attempt(() => {
+      actions.setStartLimit(START_LIMIT_DEFAULT);
+      next.startLimit = START_LIMIT_DEFAULT;
     });
   }
   if (current.autostart !== AUTOSTART_DEFAULT) {

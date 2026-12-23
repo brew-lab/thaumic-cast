@@ -1,9 +1,11 @@
-import { Route, Switch, useLocation } from 'wouter-preact';
+import { Redirect, Route, Switch, useLocation } from 'wouter-preact';
 import { useEffect } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { getVersion } from '@tauri-apps/api/app';
 import { useTranslation } from 'react-i18next';
-import { DesktopShell, Rail, Toast, type RailItem } from '@thaumic-cast/ui';
+import { DesktopShell, Rail, Toast, useAnnouncer, type RailItem } from '@thaumic-cast/ui';
+import { CastPageBar } from './components/cast/CastPageBar';
+import { Cast } from './views/Cast';
 import { Speakers } from './views/Speakers';
 import { Server } from './views/Server';
 import { Settings } from './views/Settings';
@@ -11,9 +13,14 @@ import { NotFound } from './views/NotFound';
 import { Onboarding } from './views/Onboarding';
 import { useOnboarding } from './hooks/useOnboarding';
 import { useHashScroll } from './hooks/useHashScroll';
+import { useCastWords } from './hooks/useCastWords';
+import { useCastFocus } from './lib/cast-focus';
+import { joinSentences } from './lib/words';
+import { barJob, canCastApps, loadCanCastApps, spoken, startCastListener } from './state/cast';
 import {
   castingSpeakers,
   startNetworkServices,
+  startRoomListener,
   startSpeakerNoticeListener,
   toast,
 } from './state/store';
@@ -27,9 +34,13 @@ import {
  */
 export function App() {
   const { t } = useTranslation();
+  const words = useCastWords();
+  const { say } = words;
+  const { say: announce } = useAnnouncer();
   const { isLoading, isComplete } = useOnboarding();
   const [location, navigate] = useLocation();
   const version = useSignal('');
+  const canCast = canCastApps.value;
 
   // Enable hash-based scrolling for client-side navigation
   useHashScroll();
@@ -39,8 +50,29 @@ export function App() {
     if (isComplete) {
       startNetworkServices();
       startSpeakerNoticeListener();
+      startRoomListener();
+      if (canCast) startCastListener();
     }
-  }, [isComplete]);
+  }, [isComplete, canCast]);
+
+  // The first page depends on it, so nothing is drawn before the answer.
+  useEffect(() => {
+    loadCanCastApps();
+  }, []);
+
+  // Before the shell is drawn: its own focus keeper comes second (lib/cast-focus.ts).
+  useCastFocus();
+
+  useEffect(
+    () =>
+      spoken.subscribe((next) => {
+        if (!next) return;
+        // Said once: subscribing again, as a change of language does, starts with the last value.
+        spoken.value = null;
+        announce(say(next));
+      }),
+    [announce, say],
+  );
 
   useEffect(() => {
     getVersion()
@@ -66,8 +98,8 @@ export function App() {
     return () => document.removeEventListener('click', onPress, true);
   }, []);
 
-  // Show nothing while loading onboarding state
-  if (isLoading) {
+  // Show nothing while loading onboarding state, and what can be captured
+  if (isLoading || canCast === null) {
     return null;
   }
 
@@ -77,14 +109,18 @@ export function App() {
   }
 
   const items: RailItem[] = [
-    { href: '/', icon: 'speaker', label: t('nav.speakers') },
+    ...(canCast ? [{ href: '/cast', icon: 'cast', label: t('start_casting') } as const] : []),
+    { href: '/rooms', icon: 'speaker', label: t('nav.speakers') },
     { href: '/server', icon: 'server', label: t('nav.server') },
     { href: '/settings', icon: 'settings', label: t('nav.settings') },
   ];
 
+  const shownToast = toast.value;
+  const job = barJob.value;
+
   return (
     <DesktopShell
-      wide={location === '/'}
+      wide={location === '/rooms'}
       rail={
         <Rail
           brand={{
@@ -101,9 +137,10 @@ export function App() {
         />
       }
       toast={
-        toast.value && (
+        shownToast && (
           <Toast
-            text={toast.value}
+            text={joinSentences(shownToast.words.map(say))}
+            action={shownToast.onUndo && { label: t('undo'), onAction: shownToast.onUndo }}
             onDismiss={() => {
               toast.value = null;
             }}
@@ -111,9 +148,14 @@ export function App() {
           />
         )
       }
+      bar={canCast && location === '/cast' && job && <CastPageBar job={job} words={words} />}
     >
       <Switch>
-        <Route path="/" component={Speakers} />
+        <Route path="/">
+          <Redirect to={canCast ? '/cast' : '/rooms'} replace />
+        </Route>
+        {canCast && <Route path="/cast" component={Cast} />}
+        <Route path="/rooms" component={Speakers} />
         <Route path="/server" component={Server} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />

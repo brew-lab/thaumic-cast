@@ -17,6 +17,7 @@ const atDefaults: ResettableSettings = {
   autostart: false,
   theme: 'auto',
   diagnostics: false,
+  startLimit: { on: true, level: 30 },
   speakerMonitor: { enabled: true, envOverride: null, origin: 'file' },
   headStart: { ms: 500, envOverride: null },
   drift: { mode: 'on', envOverride: null },
@@ -26,6 +27,7 @@ const changed: ResettableSettings = {
   autostart: true,
   theme: 'dark',
   diagnostics: true,
+  startLimit: { on: false, level: 55 },
   speakerMonitor: { enabled: false, envOverride: null, origin: 'file' },
   headStart: { ms: 1500, envOverride: null },
   drift: { mode: 'observe', envOverride: null },
@@ -47,6 +49,7 @@ function recorder(fail?: keyof ResetActions): { actions: ResetActions; calls: st
     setAutostart: async (on) => step('setAutostart', on, undefined),
     setTheme: (theme) => step('setTheme', theme, undefined),
     setDiagnostics: (on) => step('setDiagnostics', on, undefined),
+    setStartLimit: ({ on, level }) => step('setStartLimit', `${on} at ${level}`, undefined),
     setSpeakerMonitor: async (on) =>
       step('setSpeakerMonitor', on, { enabled: on, envOverride: null, origin: 'file' as const }),
     setHeadStart: async (ms) => step('setHeadStart', ms, { ms, envOverride: null }),
@@ -87,6 +90,7 @@ describe('resetSettings', () => {
         'setAutostart:false',
         'setTheme:auto',
         'setDiagnostics:false',
+        'setStartLimit:true at 30',
         'setSpeakerMonitor:true',
         'setHeadStart:500',
         'setDrift:on',
@@ -116,6 +120,6 @@ describe('resetSettings', () => {
   it('should try every setting when one fails, then throw', async () => {
     const { actions, calls } = recorder('setAutostart');
     await expect(resetSettings(changed, defaults, actions)).rejects.toThrow('setAutostart failed');
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(7);
   });
 });

@@ -1,4 +1,4 @@
-import { computed, signal } from '@preact/signals';
+import { batch, computed, signal } from '@preact/signals';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -16,9 +16,15 @@ import {
   type SpeakerNoticeReading,
   type SpeakerStreams,
 } from '../lib/speaker-notices';
-import type { PlaybackStoppedPayload } from '../lib/events';
+import type { AppCastsState } from '../lib/app-casts';
+import type {
+  NetworkHealthPayload,
+  PlaybackStoppedPayload,
+  TransportStatePayload,
+} from '../lib/events';
 import { castsBySpeaker, type CastCodec, type SpeakerCast } from '../lib/listen-url';
 import type { SpeakerSettingDefaults } from '../lib/settings-reset';
+import type { Words } from '../lib/words';
 
 const log = createLogger('Store');
 
@@ -89,6 +95,14 @@ export const serverPort = signal<number>(0);
 export const isLoading = signal<boolean>(false);
 export const stats = signal<AppStats | null>(null);
 export const networkHealth = signal<NetworkHealth>({ health: 'ok', reason: null });
+/** Whether a search for speakers has come to an end, so that no rooms means none answered. */
+export const roomsSearched = signal<boolean>(false);
+/** This window's casts of apps (state/cast.ts keeps it). */
+export const appCasts = signal<AppCastsState>({
+  casts: [],
+  ended: [],
+  mute: { on: false, failed: false },
+});
 
 export interface AppStats {
   connectionCount: number;
@@ -165,6 +179,31 @@ export const updateNetworkHealth = (health: NetworkHealthStatus, reason: string 
   networkHealth.value = { health, reason };
 };
 
+/** A search for speakers has ended; the next fetch shows what it found. */
+let searchEnded = false;
+
+/** The sessions last shown. */
+let playbackSessions: readonly PlaybackSession[] = [];
+
+// Which speaker plays which cast, by the sessions there are.
+const showSessions = (sessions: readonly PlaybackSession[]): void => {
+  playbackSessions = sessions;
+  castingSpeakers.value = new Set(sessions.map((s) => s.speakerIp));
+  castingStreams.value = Object.fromEntries(sessions.map((s) => [s.speakerIp, s.streamId]));
+  castingCasts.value = castsBySpeaker(sessions);
+  // A notice belongs to one cast; forget those whose cast has ended.
+  speakerNoticeReadings.value = currentReadings(speakerNoticeReadings.value, castingStreams.value);
+};
+
+/**
+ * Forgets the sessions of casts that are known to have ended, so their rooms read as free
+ * before the sessions are fetched again.
+ * @param streamIds - The casts' streams
+ * @returns Nothing
+ */
+export const forgetStreams = (streamIds: readonly (string | null)[]): void =>
+  batch(() => showSessions(playbackSessions.filter((s) => !streamIds.includes(s.streamId))));
+
 /**
  * Fetches zone groups, transport states, playback sessions, stats, and network health.
  * Updates the groups, transportStates, castingSpeakers, and networkHealth signals.
@@ -180,17 +219,14 @@ export const fetchGroups = async (): Promise<void> => {
       invoke<PlaybackSession[]>('get_playback_sessions'),
       invoke<NetworkHealth>('get_network_health'),
     ]);
-    // Sort groups alphabetically by name for consistent UI ordering
-    groups.value = [...fetchedGroups].sort((a, b) => a.name.localeCompare(b.name));
-    transportStates.value = states;
-    castingSpeakers.value = new Set(sessions.map((s) => s.speakerIp));
-    castingStreams.value = Object.fromEntries(sessions.map((s) => [s.speakerIp, s.streamId]));
-    castingCasts.value = castsBySpeaker(sessions);
-    // A notice belongs to one cast; forget those whose cast has ended.
-    speakerNoticeReadings.value = currentReadings(
-      speakerNoticeReadings.value,
-      castingStreams.value,
-    );
+    // At once, so nothing is worked out from new rooms and old casts.
+    batch(() => {
+      // Sort groups alphabetically by name for consistent UI ordering
+      groups.value = [...fetchedGroups].sort((a, b) => a.name.localeCompare(b.name));
+      transportStates.value = states;
+      showSessions(sessions);
+      roomsSearched.value = searchEnded;
+    });
 
     // Debug: log if health changed
     if (networkHealth.value.health !== health.health) {
@@ -220,6 +256,43 @@ export const debouncedFetchGroups = (() => {
       timer = null;
       fetchGroups();
     }, FETCH_GROUPS_DEBOUNCE_MS);
+  };
+})();
+
+/** How often the rooms and casts are fetched without an event, in case one was missed. */
+const FETCH_GROUPS_INTERVAL_MS = 30_000;
+
+/**
+ * Keeps the rooms, the casts and the network's health up to date from the core's events, for
+ * every view. Registered once for the app's life, before the first fetch. Idempotent.
+ */
+export const startRoomListener = (() => {
+  let started = false;
+  return async (): Promise<void> => {
+    if (started) return;
+    started = true;
+    try {
+      await Promise.all([
+        listen('discovery-complete', () => {
+          searchEnded = true;
+          debouncedFetchGroups();
+        }),
+        listen<NetworkHealthPayload>('network-health-changed', ({ payload }) =>
+          updateNetworkHealth(payload.health, payload.reason),
+        ),
+        listen<TransportStatePayload>('transport-state-changed', ({ payload }) =>
+          updateTransportState(payload.speakerIp, payload.state),
+        ),
+        // Casts coming and going; one start or stop sends several.
+        ...['stream-created', 'stream-ended', 'playback-started', 'playback-stopped'].map((name) =>
+          listen(name, debouncedFetchGroups),
+        ),
+      ]);
+    } catch (error) {
+      log.error('Failed to listen for the rooms:', error);
+    }
+    setInterval(fetchGroups, FETCH_GROUPS_INTERVAL_MS);
+    await fetchGroups();
   };
 })();
 
@@ -266,16 +339,30 @@ export const noRoomsExplained = computed(
     networkHealth.value.reason === SERVER_NO_PORT,
 );
 
-/** Whether anything casts: a stream is open or a speaker plays one of ours. */
+/**
+ * Whether anything casts: a stream is open, a speaker plays one of ours, or an app's cast is
+ * starting and has no stream yet.
+ */
 export const anythingCasting = computed(
-  () => (stats.value?.streamCount ?? 0) > 0 || castingSpeakers.value.size > 0,
+  () =>
+    (stats.value?.streamCount ?? 0) > 0 ||
+    castingSpeakers.value.size > 0 ||
+    appCasts.value.casts.length > 0,
 );
 
+/** What the Toast says, and its Undo. */
+export interface ToastMessage {
+  /** Its sentences, without their closing full stop where another follows. */
+  words: Words[];
+  /** Puts back what was just removed. */
+  onUndo?: () => Promise<void>;
+}
+
 /**
- * The one Toast the window shows (what Stop all casts stopped), or null. It goes on the
- * next route change, X or Esc.
+ * The one Toast the window shows (what Stop all casts stopped, a cast that ended, a room that
+ * was removed), or null. It goes on the next action, a route change, X or Esc.
  */
-export const toast = signal<string | null>(null);
+export const toast = signal<ToastMessage | null>(null);
 
 /** Where Show diagnostics is kept: a view preference of this window, nothing reads it. */
 const DIAGNOSTICS_KEY = 'thaumic-cast-diagnostics';
@@ -474,6 +561,15 @@ export const clearNeverFetched = (speakerIp: string): void => {
 };
 
 /**
+ * Notes a speaker that never requested its cast's stream, for its notice.
+ * @param speakerIp - The speaker's IP
+ */
+export const noteNeverFetched = (speakerIp: string): void => {
+  clearNeverFetched(speakerIp);
+  neverFetchedSpeakers.value = [...neverFetchedSpeakers.value, speakerIp];
+};
+
+/**
  * Forgets every speaker notice, for when the speaker monitor is turned off and
  * no report will come to replace them.
  */
@@ -528,9 +624,7 @@ export const startSpeakerNoticeListener = (() => {
       };
     });
     const onStopped = listen<PlaybackStoppedPayload>('playback-stopped', ({ payload }) => {
-      if (payload.reason !== SPEAKER_NEVER_FETCHED) return;
-      clearNeverFetched(payload.speakerIp);
-      neverFetchedSpeakers.value = [...neverFetchedSpeakers.value, payload.speakerIp];
+      if (payload.reason === SPEAKER_NEVER_FETCHED) noteNeverFetched(payload.speakerIp);
     });
     const onStarted = listen<{ speakerIp: string }>('playback-started', ({ payload }) =>
       clearNeverFetched(payload.speakerIp),

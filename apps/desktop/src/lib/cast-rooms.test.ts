@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'bun:test';
+import { roomsOf, type SonosStateSnapshot, type ZoneGroup } from '@thaumic-cast/protocol';
+import {
+  availabilityOf,
+  openChoice,
+  returnedChoice,
+  roomsLine,
+  startVolumeOf,
+  toggled,
+  withoutTaken,
+  type RoomsNow,
+} from './cast-rooms';
+import { listFormat } from './words';
+
+const NAMES = ['Bedroom', 'Kitchen', 'Office', 'Patio'];
+const ip = (name: string): string => `10.0.0.${NAMES.indexOf(name) + 1}`;
+const list = listFormat('en');
+
+/**
+ * Rooms by themselves, but for those listed as one Sonos group.
+ * @param now - The group, the rooms playing something, casting, and on their way into a cast
+ * @param now.together - The rooms of one group, its coordinator first
+ * @param now.playing - The rooms playing
+ * @param now.casting - The rooms a cast plays in
+ * @param now.held - The rooms held by a cast of this window
+ * @returns What the rules read
+ */
+function house({
+  together = [],
+  playing = [],
+  casting = [],
+  held = [],
+}: {
+  together?: string[];
+  playing?: string[];
+  casting?: string[];
+  held?: string[];
+} = {}): RoomsNow {
+  const alone = NAMES.filter((name) => !together.includes(name)).map((name) => [name]);
+  const groups: ZoneGroup[] = [...(together.length > 0 ? [together] : []), ...alone].map(
+    (names) => ({
+      id: names.join(),
+      name: names.join(' + '),
+      coordinatorUuid: names[0]!,
+      coordinatorIp: ip(names[0]!),
+      members: names.map((name) => ({ uuid: name, ip: ip(name), zoneName: name, model: 'One' })),
+    }),
+  );
+  const sonos: SonosStateSnapshot = {
+    groups,
+    transportStates: Object.fromEntries(playing.map((name) => [ip(name), 'Playing'])),
+    groupVolumes: {},
+    groupMutes: {},
+    groupVolumeFixed: {},
+    sessions: [],
+  };
+  return {
+    rooms: roomsOf(groups),
+    sonos,
+    casting: casting.map(ip),
+    held: new Set(held.map(ip)),
+  };
+}
+
+const refs = (...names: string[]) => names.map((name) => ({ id: name, name }));
+const roomIn = (now: RoomsNow, name: string) => now.rooms.find((room) => room.name === name)!;
+
+describe('availabilityOf', () => {
+  it('should count a room on its way into a cast as casting, though it plays nothing yet', () => {
+    const now = house({ held: ['Kitchen'] });
+    expect(availabilityOf(roomIn(now, 'Kitchen'), now)).toBe('casting');
+  });
+
+  it('should count it by its own address, not for the group it is still in', () => {
+    const now = house({ together: ['Kitchen', 'Office'], held: ['Kitchen'] });
+    expect(availabilityOf(roomIn(now, 'Office'), now)).toBe('available');
+  });
+
+  it('should count a room of a browser cast as casting', () => {
+    const now = house({ casting: ['Patio'], playing: ['Patio'] });
+    expect(availabilityOf(roomIn(now, 'Patio'), now)).toBe('casting');
+  });
+
+  it('should say in use for a room that plays something else', () => {
+    const now = house({ playing: ['Patio'] });
+    expect(availabilityOf(roomIn(now, 'Patio'), now)).toBe('in_use');
+  });
+});
+
+describe('openChoice', () => {
+  it('should choose the rooms of the last cast', () => {
+    expect(openChoice(refs('Kitchen', 'Office'), house())).toEqual(['Kitchen', 'Office']);
+  });
+
+  it('should leave out a room another cast holds, or is about to', () => {
+    const last = refs('Kitchen', 'Office');
+    expect(openChoice(last, house({ held: ['Kitchen'] }))).toEqual(['Office']);
+    expect(openChoice(last, house({ casting: ['Office'] }))).toEqual(['Kitchen']);
+  });
+
+  it('should choose the first free room when none of the last ones is', () => {
+    expect(openChoice(refs('Kitchen'), house({ held: ['Kitchen', 'Bedroom'] }))).toEqual([
+      'Office',
+    ]);
+  });
+
+  it('should choose none when every room is held', () => {
+    expect(openChoice(refs('Kitchen'), house({ held: NAMES }))).toEqual([]);
+  });
+});
+
+describe('returnedChoice', () => {
+  it('should give back the rooms the cast had, but not one another cast holds', () => {
+    const had = [ip('Kitchen'), ip('Office'), 'unplugged'];
+    expect(returnedChoice(had, house())).toEqual(['Kitchen', 'Office']);
+    expect(returnedChoice(had, house({ held: ['Office'] }))).toEqual(['Kitchen']);
+  });
+
+  it('should tick nothing in their place', () => {
+    expect(returnedChoice([ip('Kitchen')], house({ held: ['Kitchen'] }))).toEqual([]);
+  });
+});
+
+describe('withoutTaken', () => {
+  it('should untick a room taken since, and keep one the user ticked while it was held', () => {
+    const now = house({ held: ['Kitchen', 'Office'] });
+    expect(withoutTaken(['Kitchen', 'Office', 'Patio'], new Set([ip('Office')]), now)).toEqual([
+      'Office',
+      'Patio',
+    ]);
+  });
+});
+
+describe('toggled', () => {
+  it('should keep the order chosen', () => {
+    expect(toggled(['Office'], 'Kitchen', true)).toEqual(['Office', 'Kitchen']);
+    expect(toggled(['Office', 'Kitchen'], 'Office', false)).toEqual(['Kitchen']);
+  });
+});
+
+describe('roomsLine', () => {
+  it('should name the rooms when a cast to them does nothing else', () => {
+    expect(roomsLine(['Kitchen', 'Office'], house(), list)).toEqual({
+      rooms: ['Kitchen', 'Office'],
+      effects: [],
+    });
+  });
+
+  it('should say everywhere when every room is chosen', () => {
+    expect(roomsLine(NAMES, house(), list).rooms).toBe('everywhere');
+  });
+
+  it('should name a lone room once, in what happens to it', () => {
+    expect(roomsLine(['Patio'], house({ playing: ['Patio'] }), list)).toEqual({
+      rooms: [],
+      effects: [{ key: 'hint_replace_source', params: { count: 1, names: ['Patio'] } }],
+    });
+  });
+
+  it('should say both that a room leaves its cast and that another stops', () => {
+    const now = house({ held: ['Kitchen'], playing: ['Patio'] });
+    expect(roomsLine(['Kitchen', 'Patio'], now, list).effects).toEqual([
+      { key: 'hint_replace_cast', params: { count: 1, names: ['Kitchen'] } },
+      { key: 'hint_replace_source', params: { count: 1, names: ['Patio'] } },
+    ]);
+  });
+
+  it("should say only that a room leaves its cast, not the cast's own Sonos group", () => {
+    const cast = ['Kitchen', 'Office'];
+    const now = house({ together: cast, casting: cast, held: cast, playing: ['Kitchen'] });
+    expect(roomsLine(['Kitchen'], now, list)).toEqual({
+      rooms: [],
+      effects: [{ key: 'hint_replace_cast', params: { count: 1, names: ['Kitchen'] } }],
+    });
+  });
+
+  it('should not say a room stops beside music that starts again elsewhere', () => {
+    // Taking the coordinator of a playing group restarts what the others hear.
+    const now = house({ together: ['Kitchen', 'Office'], playing: ['Kitchen'] });
+    const keys = roomsLine(['Kitchen'], now, list).effects.map((words) => words.key);
+    expect(keys).toContain('cast_music_restarts');
+    expect(keys).not.toContain('hint_replace_source');
+  });
+});
+
+describe('startVolumeOf', () => {
+  it('should send the limit, and the levels of the rooms being cast to', () => {
+    expect(startVolumeOf(['Kitchen'], 30, { Kitchen: 45, Office: 10 })).toEqual({
+      limit: 30,
+      rooms: { Kitchen: 45 },
+    });
+  });
+
+  it('should send nothing when nothing was set', () => {
+    expect(startVolumeOf(['Kitchen'], null, { Office: 10 })).toBeUndefined();
+  });
+});
