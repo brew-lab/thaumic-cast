@@ -122,6 +122,8 @@ export function serve() {
         { method: req.method, headers: { 'content-type': 'application/json' } },
         (reply) => {
           res.writeHead(reply.statusCode ?? 502, reply.headers);
+          // Else the event stream does not open in the page before its first event.
+          res.flushHeaders();
           reply.pipe(res);
         },
       );

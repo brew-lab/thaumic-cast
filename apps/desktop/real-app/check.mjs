@@ -155,6 +155,12 @@ async function checkShell(app, view, size, { rail = true } = {}) {
  * @param {string} what - What is on screen, for the check name
  */
 async function checkAxe(app, what) {
+  // Text that still fades in has less contrast than it comes to have.
+  await app.page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
+  );
   const results = await new AxeBuilder({ page: app.page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
@@ -1195,9 +1201,16 @@ try {
     const mute = a.page.getByRole('switch', { name: lib.t('cast.mute') });
     const casts = async () => (await lib.ipc('get_app_casts')).casts;
     const stops = (title) => button(lib.t('stop_cast_named', { title }));
+    // The rooms an app plays in, by the account of the core.
+    const playsIn = async (app) => {
+      const all = (await lib.ipc('get_groups')).flatMap((group) => group.members);
+      const cast = (await casts()).find((c) => c.name === app);
+      return cast?.rooms.map((ip) => all.find((room) => room.ip === ip)?.zoneName).join();
+    };
     const start = async (app, rooms) => {
       await a.page.locator('#cast-app').selectOption({ label: app });
       const boxes = a.page.locator('main input[type="checkbox"]:not([role="switch"])');
+      await until(async () => (await boxes.count()) > 0);
       for (const box of await boxes.all()) {
         const name = await box.evaluate((el) =>
           el.closest('label')?.innerText.split('\n')[0].trim(),
@@ -1205,18 +1218,21 @@ try {
         if ((await box.isChecked()) !== rooms.includes(name)) await box.click({ force: true });
       }
       await button(lib.t('cast_to_n_rooms', { count: rooms.length })).click();
-      return until(async () =>
+      await until(async () =>
         (await casts()).some((c) => c.name === app && c.phase === 'casting' && c.heard),
       );
+      return playsIn(app);
     };
 
     await a.goto('/cast');
     await until(async () => (await a.page.locator('#cast-app option').count()) > 1);
     await checkShell(a, 'Cast', 'default');
     await checkAxe(a, 'Cast');
-    check('an app casts to the room chosen', Boolean(await start('Spotify', ['Kitchen'])));
+    const first = await start('Spotify', ['Kitchen']);
+    check('an app casts to the room chosen', first === 'Kitchen', first);
     await button(lib.t('cast.another')).click();
-    check('a second app casts beside it', Boolean(await start('VLC', ['Office'])));
+    const second = await start('VLC', ['Office']);
+    check('a second app casts beside it, to its own', second === 'Office', second);
     check(
       'each has its own tile',
       Boolean(
