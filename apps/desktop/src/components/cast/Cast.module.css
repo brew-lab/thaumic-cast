@@ -1,0 +1,15 @@
+@layer app {
+  /* What the page scrolls to keeps the page's own gap above and below it. */
+  .anchor {
+    scroll-margin-block: var(--space-5);
+  }
+
+  /*
+   * The rooms in their Card. The rows have padding of their own, taken from the Card's, so
+   * the rooms and the App card share one text edge.
+   */
+  .picker {
+    padding-block: var(--space-4) var(--space-3);
+    padding-inline: calc(var(--space-5) - var(--space-3));
+  }
+}

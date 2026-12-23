@@ -1,0 +1,978 @@
+/**
+ * What the Cast page shows and does. It lives here and not in the page, so that a start's
+ * failure, a cast's end and the choice made so far outlive a change of page. The core's word is
+ * in `appCasts` (state/store.ts); what this window keeps beside it is in {@link castView}.
+ */
+import { batch, computed, effect, signal } from '@preact/signals';
+import { listen } from '@tauri-apps/api/event';
+import {
+  roomsOf,
+  refOf,
+  type PlaybackResult,
+  type Room,
+  type RoomId,
+  type RoomRef,
+  type SonosStateSnapshot,
+  type TransportState,
+} from '@thaumic-cast/protocol';
+import { createLogger } from '@thaumic-cast/shared';
+import {
+  addAppCastRooms,
+  getAppCasts,
+  getCanCastApps,
+  getRoomVolume,
+  listCastableApps,
+  removeAppCastRoom,
+  setAppCastMute,
+  setRoomMute,
+  setRoomVolume,
+  startAppCast,
+  stopAppCast,
+  type AppCast,
+  type AppCastEnded,
+  type AppCastsState,
+  type CastRoom,
+  type CastableApp,
+  type RoomMutePayload,
+  type RoomVolume,
+  type RoomVolumePayload,
+} from '../lib/app-casts';
+import { appTrouble, choiceInList, chosenApp, listedApps, type AppChoice } from '../lib/cast-apps';
+import {
+  endingOf,
+  endingWords,
+  failedRooms,
+  isTold,
+  refusedStart,
+  withEnding,
+  type Ending,
+  type FailureNames,
+  type StartFailure,
+} from '../lib/cast-endings';
+import { askFocus, holdPlace, showPlaying, showTop } from '../lib/cast-focus';
+import {
+  lastApp,
+  lastRooms,
+  loadStartLimit,
+  rememberCast,
+  saveStartLimit,
+  saveToldEndings,
+  toldEndings,
+  type StartLimit,
+} from '../lib/cast-memory';
+import {
+  openChoice,
+  returnedChoice,
+  startVolumeOf,
+  withoutTaken,
+  type RoomsNow,
+} from '../lib/cast-rooms';
+import type { PlaybackStoppedPayload } from '../lib/events';
+import type { Words } from '../lib/words';
+import {
+  appCasts,
+  castingSpeakers,
+  debouncedFetchGroups,
+  forgetStreams,
+  groups,
+  noteNeverFetched,
+  stats,
+  toast,
+  transportStates,
+  type ToastMessage,
+} from './store';
+
+const log = createLogger('Cast');
+
+/** A room that did not join, or would not stop. */
+export interface RowFailure {
+  /** The room. */
+  ip: string;
+  /** Its line was dismissed (the Badge stays). */
+  dismissed: boolean;
+}
+
+/** What the window keeps for one cast's tile. Rooms are named by IP, as in {@link AppCast}. */
+export interface TileView {
+  /** A room of it has played. */
+  played: boolean;
+  /** Opened or shut by hand; undefined leaves it to the rule. */
+  open?: boolean;
+  /** Its rooms fold is open. */
+  fold: boolean;
+  /** The levels its start was given by hand, for the picker that comes back. */
+  levels: Record<RoomId, number>;
+  /** Rooms being added, with the level each was given by hand. */
+  joining: { ip: string; level?: number }[];
+  /** Rooms that did not join. */
+  joinFailed: RowFailure[];
+  /** Rooms that would not stop. */
+  stopFailed: RowFailure[];
+  /** Rooms that left by themselves, each with why. */
+  left: { id: number; name: string; key: string }[];
+  /** Rooms another cast took from it. */
+  taken: string[];
+}
+
+const NEW_TILE: TileView = {
+  played: false,
+  fold: false,
+  levels: {},
+  joining: [],
+  joinFailed: [],
+  stopFailed: [],
+  left: [],
+  taken: [],
+};
+
+/** The start levels of one list of rooms: the picker's, or a tile's "Add a room". */
+export interface StartLevels {
+  /** Start levels set by hand. */
+  startLevels: Record<RoomId, number>;
+  /** The rooms whose start level is open. */
+  startOpen: RoomId[];
+}
+
+/** A tile's open "Add a room". */
+export interface Adding extends StartLevels {
+  /** The cast. */
+  castId: string;
+  /** The rooms ticked. */
+  choice: RoomId[];
+}
+
+/** What the Cast page keeps beside the core's state. */
+export interface CastView extends StartLevels {
+  /** The open apps, or null before the first list. */
+  apps: CastableApp[] | null;
+  /** The system gave no list when last asked. */
+  appsFailed: boolean;
+  /** The app chosen. */
+  app: AppChoice | null;
+  /** The rooms chosen, in order; null until there are rooms to choose from. */
+  choice: RoomId[] | null;
+  /** The rooms of the last cast. */
+  lastRooms: RoomRef[];
+  /** The rooms fold. */
+  pickerFold: boolean;
+  /** The search in it. */
+  query: string;
+  /** The picker is open under running casts. */
+  picking: boolean;
+  /** The "Add a room" that is open. The picker may wait under it, with its own levels. */
+  adding: Adding | null;
+  /** What is kept per tile, by cast. */
+  tiles: Record<string, TileView>;
+  /** The cast this window started last: open, where the others are compact. */
+  newest: string | null;
+  /** Why the last start failed. */
+  failure: StartFailure | null;
+}
+
+/** A picker with nothing done in it. */
+const FRESH_PICKER = {
+  startLevels: {},
+  startOpen: [],
+  pickerFold: false,
+  query: '',
+} satisfies Partial<CastView>;
+
+const firstView = (): CastView => ({
+  ...FRESH_PICKER,
+  apps: null,
+  appsFailed: false,
+  app: lastApp(),
+  choice: null,
+  lastRooms: lastRooms(),
+  picking: false,
+  adding: null,
+  tiles: {},
+  newest: null,
+  failure: null,
+});
+
+/** Whether this computer's apps can be cast; null until the core has said. */
+export const canCastApps = signal<boolean | null>(null);
+
+/** What the Cast page keeps. */
+export const castView = signal<CastView>(firstView());
+
+/** What to say to a screen reader next, for a change that no component says by itself. */
+export const spoken = signal<Words | null>(null);
+
+/** "Start no louder than". */
+export const startLimit = signal<StartLimit>(loadStartLimit());
+
+/** The levels known, by speaker IP. */
+const levels = signal<Record<string, Partial<RoomVolume>>>({});
+
+/**
+ * Changes what the page keeps.
+ * @param change - The new values, or how to work them out
+ */
+export function patchCast(
+  change: Partial<CastView> | ((now: CastView) => Partial<CastView>),
+): void {
+  const now = castView.peek();
+  castView.value = { ...now, ...(typeof change === 'function' ? change(now) : change) };
+}
+
+/**
+ * Reads what is kept for a tile.
+ * @param castId - The cast
+ * @returns Its view
+ */
+export const tileOf = (castId: string): TileView => castView.value.tiles[castId] ?? NEW_TILE;
+
+/**
+ * Changes what is kept for a tile.
+ * @param castId - The cast
+ * @param change - The new values, or how to work them out
+ */
+export function patchTile(
+  castId: string,
+  change: Partial<TileView> | ((tile: TileView) => Partial<TileView>),
+): void {
+  patchCast(({ tiles }) => {
+    const tile = tiles[castId] ?? NEW_TILE;
+    const next = typeof change === 'function' ? change(tile) : change;
+    return { tiles: { ...tiles, [castId]: { ...tile, ...next } } };
+  });
+}
+
+/**
+ * Changes what the open "Add a room" holds.
+ * @param change - Works out the new values
+ */
+export function patchAdding(change: (adding: Adding) => Partial<Adding>): void {
+  patchCast(({ adding }) => ({ adding: adding && { ...adding, ...change(adding) } }));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// What is worked out
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The rooms here now, by name. */
+export const rooms = computed<Room[]>(() => roomsOf(groups.value));
+
+/** The rooms as the page's rules read them. */
+export const roomsNow = computed<RoomsNow>(() => {
+  const known = <K extends keyof RoomVolume>(key: K): Record<string, RoomVolume[K]> =>
+    Object.fromEntries(
+      Object.entries(levels.value).flatMap(([ip, level]) => {
+        const value = level[key];
+        return value === undefined ? [] : [[ip, value]];
+      }),
+    );
+  const sonos: SonosStateSnapshot = {
+    groups: groups.value,
+    // The core sends the same words the protocol names.
+    transportStates: transportStates.value as Record<string, TransportState>,
+    groupVolumes: known('volume'),
+    groupMutes: known('muted'),
+    groupVolumeFixed: known('fixed'),
+    sessions: [],
+  };
+  const { tiles } = castView.value;
+  const held = appCasts.value.casts.flatMap(({ castId, rooms: ips }) => [
+    ...ips,
+    ...(tiles[castId]?.joining.map((room) => room.ip) ?? []),
+  ]);
+  return { rooms: rooms.value, sonos, casting: [...castingSpeakers.value], held: new Set(held) };
+});
+
+/** The apps the list offers. */
+export const offeredApps = computed<CastableApp[]>(() =>
+  listedApps(castView.value.apps ?? [], appCasts.value.casts),
+);
+
+/** The app Cast would cast, or null. */
+export const appToCast = computed(() => chosenApp(castView.value.app, offeredApps.value));
+
+/** Why the chosen app cannot be cast, or null. */
+export const appProblem = computed(() => {
+  const { app, apps, appsFailed } = castView.value;
+  return appTrouble(app, apps, appsFailed, offeredApps.value);
+});
+
+/** The rooms chosen that are here. */
+export const chosenRooms = computed<RoomId[]>(() =>
+  (castView.value.choice ?? []).filter((id) => rooms.value.some((room) => room.id === id)),
+);
+
+/** The App and rooms cards show; a tile's open "Add a room" makes them wait. */
+export const pickerShown = computed<boolean>(() => {
+  const { adding, picking } = castView.value;
+  return adding === null && (appCasts.value.casts.length === 0 || picking);
+});
+
+/** The bar's one job now, or null for no bar. */
+export const barJob = computed<'cast' | 'add' | 'another' | null>(() => {
+  if (castView.value.adding !== null) return 'add';
+  if (pickerShown.value) return 'cast';
+  return appCasts.value.casts.every((cast) => tileOf(cast.castId).played) ? 'another' : null;
+});
+
+/** The level no room starts above, or null when that is off. */
+export const limitNow = computed<number | null>(() =>
+  startLimit.value.on ? startLimit.value.level : null,
+);
+
+/**
+ * A room's own level.
+ * @param ip - The room
+ * @returns What is known of it
+ */
+export const levelAt = (ip: string): Partial<RoomVolume> => levels.value[ip] ?? {};
+
+/**
+ * The rooms a cast plays in, without those still joining and those that did not join.
+ * @param cast - The cast
+ * @returns Their IPs; none until it plays
+ */
+export function playingRooms(cast: AppCast): string[] {
+  const { played, joining, joinFailed } = tileOf(cast.castId);
+  const outside = [...joining, ...joinFailed].map((room) => room.ip);
+  return played ? cast.rooms.filter((ip) => !outside.includes(ip)) : [];
+}
+
+/**
+ * The rooms a cast's tile is titled with: those that play, or all it asked for while none does.
+ * @param cast - The cast
+ * @returns Their IPs
+ */
+export function titleRooms(cast: AppCast): string[] {
+  const playing = playingRooms(cast);
+  return playing.length > 0 ? playing : cast.rooms;
+}
+
+/** Names of rooms that were here: one that is lost is still named in what is said of it. */
+const roomNames = new Map<string, string>();
+
+/**
+ * Names a room.
+ * @param ip - The room
+ * @returns Its name, or its IP while it was never seen
+ */
+export const roomName = (ip: string): string =>
+  rooms.value.find((room) => room.ip === ip)?.name ?? roomNames.get(ip) ?? ip;
+
+// The rooms to cast to, as the commands take them.
+const castRooms = (ids: readonly RoomId[]): CastRoom[] =>
+  rooms
+    .peek()
+    .filter((room) => ids.includes(room.id))
+    .map(({ id, ip }) => ({ uuid: id, ip }));
+
+const failureNames = (app: string): FailureNames => ({
+  app,
+  max: stats.peek()?.maxStreams ?? 0,
+  room: roomName,
+});
+
+// A command rejects with `{ code, message }`.
+const codeOf = (error: unknown): string =>
+  typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The core's state
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A start this window asked for. */
+interface PendingStart {
+  /** The app. */
+  appId: string;
+  /** The levels set by hand. */
+  levels: Record<RoomId, number>;
+  /** The cast, once the core has it. */
+  castId: string | null;
+}
+
+/** The start waited for, from the press of Cast to the command's answer. */
+let pending: PendingStart | null = null;
+
+/** The ending the Toast shows, to join another one to. */
+let shownEnding: { ending: Ending; message: ToastMessage } | null = null;
+
+/** The removal the Toast can undo, and its cast. */
+let undoable: { castId: string; message: ToastMessage } | null = null;
+
+/** The rooms casts held when the window was left. */
+let heldBefore = new Set<string>();
+
+const isCasting = (castId: string): boolean =>
+  appCasts.peek().casts.some((cast) => cast.castId === castId && cast.phase === 'casting');
+
+/**
+ * The picker as it comes back after a cast: what that cast was, without rooms held by another.
+ * A room another cast took is left out by the reason the core gives: the older cast ends before
+ * anything says that the newer one plays.
+ * @param cast - The cast
+ * @param tile - What was kept for its tile
+ * @param ended - How it ended, if it had played
+ * @returns The picker
+ */
+function returned(
+  cast: AppCast,
+  tile: TileView = NEW_TILE,
+  ended?: AppCastEnded,
+): Partial<CastView> {
+  const last = ended?.lastRoom;
+  const taken = [...tile.taken, ...(last?.reason === 'speaker_taken_over' ? [last.speakerIp] : [])];
+  const ips = cast.rooms.filter((ip) => !taken.includes(ip));
+  return {
+    ...FRESH_PICKER,
+    app: { key: cast.rememberKey, name: cast.name, id: cast.appId },
+    choice: returnedChoice(ips, roomsNow.peek()),
+    startLevels: tile.levels,
+  };
+}
+
+/**
+ * Tells the casts that ended, each once and those for one reason together.
+ * @param ended - The core's list
+ */
+function tellEndings(ended: readonly AppCastEnded[]): void {
+  const told = toldEndings();
+  const fresh = ended.filter((cast) => !told.includes(cast.castId));
+  if (fresh.length === 0) return;
+  // No longer than the core's own list: what it has dropped does not come back.
+  saveToldEndings(ended.map((cast) => cast.castId));
+  let shown = shownEnding && toast.peek() === shownEnding.message ? shownEnding.ending : null;
+  const before = shown;
+  for (const cast of fresh) {
+    const ending = endingOf(cast);
+    if (ending) shown = withEnding(shown, ending);
+  }
+  if (!shown || shown === before) return;
+  const message: ToastMessage = { words: endingWords(shown, roomName) };
+  shownEnding = { ending: shown, message };
+  toast.value = message;
+}
+
+/**
+ * Takes a new state from the core: a start of ours has its tile, and casts that went give back
+ * their rooms and the picker.
+ * @param next - The state
+ */
+export function takeCasts(next: AppCastsState): void {
+  const before = appCasts.peek().casts;
+  const gone = before.filter((cast) => !next.casts.some((c) => c.castId === cast.castId));
+  const { picking, tiles } = castView.peek();
+  // An open picker stays where it is on the screen while the tiles above it go.
+  const keepsPicker = picking && pickerShown.peek();
+  if (gone.length > 0 && keepsPicker) holdPlace();
+
+  batch(() => {
+    appCasts.value = next;
+    for (const { castId, phase, appId } of next.casts) {
+      const known = before.find((cast) => cast.castId === castId);
+      if (!known && pending?.appId === appId && !pending.castId) {
+        pending.castId = castId;
+        askFocus({ to: 'tile', castId });
+        patchCast({ newest: castId, picking: false });
+        patchTile(castId, { levels: pending.levels });
+      }
+      // Seen first while it stops, nothing tells whether it had played: nearly every cast had.
+      const played = phase === 'casting' || (phase === 'stopping' && !known);
+      if (played && !tiles[castId]?.played) {
+        patchTile(castId, { played: true });
+        showPlaying(castId);
+      }
+    }
+    // Neither can be answered once their cast stops, which can take seconds.
+    const { adding } = castView.peek();
+    if (adding && !isCasting(adding.castId)) setAdding(null);
+    if (undoable && toast.peek() === undoable.message && !isCasting(undoable.castId)) {
+      toast.value = null;
+    }
+    if (gone.length > 0) dropCasts(gone, next, picking);
+  });
+  if (gone.length > 0 && next.casts.length === 0 && !keepsPicker) showTop();
+}
+
+/**
+ * Forgets the casts that went. With none left the picker returns with the newest one's choice,
+ * unless a picker is open; beside others only a start that never played gives its own back.
+ * @param gone - The casts that went
+ * @param next - The new state
+ * @param picking - A picker was open under the casts
+ */
+function dropCasts(gone: readonly AppCast[], next: AppCastsState, picking: boolean): void {
+  const { tiles } = castView.peek();
+  forgetStreams(gone.map((cast) => cast.streamId));
+  debouncedFetchGroups();
+  const ids = gone.map((cast) => cast.castId);
+  patchCast({
+    tiles: Object.fromEntries(Object.entries(tiles).filter(([id]) => !ids.includes(id))),
+  });
+  // Free now, so one that is held when the window comes back was taken meanwhile.
+  for (const ip of gone.flatMap((cast) => cast.rooms)) heldBefore.delete(ip);
+  const alone = next.casts.length === 0;
+  const last = gone.findLast((cast) => alone || !tiles[cast.castId]?.played);
+  if (last && !picking) {
+    if (!tiles[last.castId]?.played) askFocus({ to: 'app' });
+    const ended = next.ended.find((cast) => cast.castId === last.castId);
+    patchCast({ ...returned(last, tiles[last.castId], ended), picking: !alone });
+  }
+  if (alone) patchCast({ picking: false });
+}
+
+// Whether another of this window's casts is taking the room, or this one is getting it.
+const isBeingTaken = (ip: string, castId: string): boolean =>
+  appCasts.peek().casts.some((cast) => {
+    const tile = castView.peek().tiles[cast.castId];
+    return (
+      (cast.castId !== castId && cast.phase === 'starting' && cast.rooms.includes(ip)) ||
+      tile?.joining.some((room) => room.ip === ip)
+    );
+  });
+
+/** Numbers the notes, so that two for one room are two. */
+let notes = 0;
+
+/**
+ * A room left a cast by itself: a note in its tile. The cast's last room is told by its end.
+ * @param stopped - What the core says of it
+ */
+function noteLeft(stopped: PlaybackStoppedPayload): void {
+  const { streamId, speakerIp, reason } = stopped;
+  const cast = appCasts.peek().casts.find((c) => c.streamId === streamId);
+  if (cast && reason === 'speaker_taken_over') {
+    patchTile(cast.castId, ({ taken }) => ({ taken: [...taken, speakerIp] }));
+  }
+  if (cast?.phase !== 'casting' || !cast.rooms.some((ip) => ip !== speakerIp)) return;
+  if (!isTold(reason) || isBeingTaken(speakerIp, cast.castId)) return;
+  notes += 1;
+  const note = { id: notes, name: roomName(speakerIp), key: `speaker_removed_${reason}` };
+  patchTile(cast.castId, ({ left }) => ({ left: [...left, note] }));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Levels
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** What was set of a room's level since a read of it was asked for, by IP. */
+const setSince = new Map<string, Partial<RoomVolume>>();
+
+const setLevel = (ip: string, change: Partial<RoomVolume>): void => {
+  Object.assign(setSince.get(ip) ?? {}, change);
+  levels.value = { ...levels.peek(), [ip]: { ...levels.peek()[ip], ...change } };
+};
+
+/** What each room's level was last read as: its own in a cast, or that of a room by itself. */
+let readAs = new Map<string, string>();
+
+const readLevel = async (ip: string): Promise<void> => {
+  const since: Partial<RoomVolume> = {};
+  setSince.set(ip, since);
+  try {
+    const level = await getRoomVolume(ip);
+    // What was set meanwhile is newer than the answer, and so is a later read.
+    if (setSince.get(ip) === since) setLevel(ip, { ...level, ...since });
+  } catch (error) {
+    log.debug(`No level from ${ip}:`, error);
+    // Read again when the rooms or the casts are next heard of.
+    readAs.delete(ip);
+  } finally {
+    if (setSince.get(ip) === since) setSince.delete(ip);
+  }
+};
+
+/** The casts that play, which is all of {@link castView} that the levels depend on. */
+const playedCasts = computed(() =>
+  appCasts.value.casts
+    .map((cast) => cast.castId)
+    .filter((castId) => tileOf(castId).played)
+    .join(),
+);
+
+/**
+ * Reads the level of every room whose level is its own to show, once and again when it goes into
+ * a cast or out of one. The events carry on from there.
+ */
+function readNewLevels(): void {
+  const as = new Map<string, string>();
+  const played = playedCasts.value.split(',');
+  for (const { castId, rooms: ips } of appCasts.value.casts) {
+    if (played.includes(castId)) for (const ip of ips) as.set(ip, castId);
+  }
+  for (const { ip, groupedWith } of rooms.value) {
+    if (!as.has(ip) && groupedWith.length === 0) as.set(ip, 'alone');
+  }
+  const changed = [...as].filter(([ip, how]) => readAs.get(ip) !== how);
+  readAs = as;
+  for (const [ip] of changed) void readLevel(ip);
+}
+
+// A Sonos group's level is not that of a room which plays in a cast with others.
+const isGroupLevel = (ip: string, own: boolean): boolean =>
+  !own && appCasts.peek().casts.some((cast) => cast.rooms.length > 1 && cast.rooms.includes(ip));
+
+/**
+ * Sets a room's level.
+ * @param ip - The room
+ * @param volume - 0 to 100
+ */
+export async function setVolume(ip: string, volume: number): Promise<void> {
+  setLevel(ip, { volume });
+  await setRoomVolume(ip, volume, false).catch(() => readLevel(ip));
+}
+
+/**
+ * Mutes or unmutes a room.
+ * @param ip - The room
+ * @param muted - Mute it
+ */
+export async function setMuted(ip: string, muted: boolean): Promise<void> {
+  setLevel(ip, { muted });
+  await setRoomMute(ip, muted, false).catch(() => readLevel(ip));
+}
+
+/**
+ * Sets a whole cast's level; the rooms keep their balance, and each says where it went.
+ * @param ips - The rooms that play in it
+ * @param volume - 0 to 100
+ */
+export async function setCastVolume(ips: readonly string[], volume: number): Promise<void> {
+  if (ips[0] === undefined) return;
+  await setRoomVolume(ips[0], volume, true).catch(() => Promise.all(ips.map(readLevel)));
+}
+
+/**
+ * Mutes or unmutes a whole cast.
+ * @param ips - The rooms that play in it
+ * @param muted - Mute them
+ */
+export async function setCastMuted(ips: readonly string[], muted: boolean): Promise<void> {
+  if (ips[0] === undefined) return;
+  batch(() => ips.forEach((ip) => setLevel(ip, { muted })));
+  await setRoomMute(ips[0], muted, true).catch(() => Promise.all(ips.map(readLevel)));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The picker
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Asks which apps are open. If that fails, the last list stays. */
+export async function refreshApps(): Promise<void> {
+  try {
+    const apps = await listCastableApps();
+    patchCast(({ app }) => ({ apps, appsFailed: false, app: choiceInList(app, apps) }));
+  } catch (error) {
+    log.warn('No list of open apps:', error);
+    patchCast({ appsFailed: true });
+  }
+}
+
+/** "Cast another app": the picker opens under the casts, with rooms chosen and no app. */
+export function openPicker(): void {
+  askFocus({ to: 'app', take: true, top: true });
+  patchCast({
+    ...FRESH_PICKER,
+    picking: true,
+    app: null,
+    choice: openChoice(castView.peek().lastRooms, roomsNow.peek()),
+    failure: null,
+  });
+}
+
+/** Cancel in the picker: it goes, and the choice with it. */
+export function cancelPicker(): void {
+  askFocus({ to: 'another', take: true });
+  patchCast({ picking: false, failure: null });
+}
+
+/**
+ * Opens "Add a room" on a tile, or shuts it. Opening it shuts the picker.
+ * @param castId - The cast, or null to shut it
+ */
+export function setAdding(castId: string | null): void {
+  patchCast(
+    castId === null
+      ? { adding: null }
+      : {
+          adding: { castId, choice: [], startLevels: {}, startOpen: [] },
+          picking: false,
+          failure: null,
+        },
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Casting
+// ─────────────────────────────────────────────────────────────────────────────
+
+const refusedIps = (results: readonly PlaybackResult[]): string[] =>
+  results.filter((result) => !result.success).map((result) => result.speakerIp);
+
+const sayJoined = (ips: readonly string[]): void => {
+  if (ips.length === 0) return;
+  spoken.value = { key: 'rooms_joined', params: { count: ips.length, names: ips.map(roomName) } };
+};
+
+const didNotJoin = (ips: readonly string[]): RowFailure[] =>
+  ips.map((ip) => ({ ip, dismissed: false }));
+
+/**
+ * Casts the chosen app to the chosen rooms. Its tile shows as soon as the core has the cast;
+ * the promise settles when every room was tried.
+ */
+export async function startCast(): Promise<void> {
+  const app = appToCast.peek();
+  const ids = chosenRooms.peek();
+  if (!app || ids.length === 0 || pending) return;
+  const start: PendingStart = {
+    appId: app.id,
+    levels: castView.peek().startLevels,
+    castId: null,
+  };
+  const refs = rooms
+    .peek()
+    .filter((room) => ids.includes(room.id))
+    .map(refOf);
+  pending = start;
+  patchCast({ failure: null });
+  toast.value = null;
+  try {
+    const volume = startVolumeOf(ids, limitNow.peek(), start.levels);
+    const { castId, rooms: results } = await startAppCast(app.id, castRooms(ids), volume);
+    const refused = refusedIps(results);
+    if (refused.length === results.length) {
+      noneBegan(results, app.name);
+      return;
+    }
+    rememberCast({ key: app.rememberKey, name: app.name }, refs);
+    patchCast({ lastRooms: refs });
+    if (refused.length > 0) {
+      patchTile(castId, { fold: true, joinFailed: didNotJoin(refused) });
+    }
+    sayJoined(results.filter((result) => result.success).map((result) => result.speakerIp));
+  } catch (error) {
+    log.warn('The start was refused:', error);
+    // Refused before it had a tile: Cast has been pressed, and the reason is beside it.
+    if (start.castId === null) askFocus({ to: 'app', take: true });
+    patchCast({ failure: refusedStart(codeOf(error), failureNames(app.name)) });
+    void refreshApps();
+  } finally {
+    pending = null;
+  }
+}
+
+/**
+ * No room of a start played: the bar says why, or the Notice at the page's top does.
+ * @param results - What each room did
+ * @param app - The app
+ */
+function noneBegan(results: readonly PlaybackResult[], app: string): void {
+  const why = failedRooms(results, failureNames(app));
+  if ('neverFetched' in why) {
+    noteNeverFetched(why.neverFetched);
+    showTop();
+  } else {
+    patchCast({ failure: why });
+  }
+}
+
+/**
+ * Stops a cast, or a start under way.
+ * @param castId - The cast
+ */
+export async function stopCast(castId: string): Promise<void> {
+  const cast = appCasts.peek().casts.find((c) => c.castId === castId);
+  const name = cast && titleRooms(cast).map(roomName).join(' + ');
+  await stopAppCast(castId);
+  if (name) spoken.value = { key: 'cast_stopped', params: { name } };
+}
+
+/**
+ * Adds rooms to a cast.
+ * @param castId - The cast
+ * @param ids - The rooms
+ * @param set - The levels set by hand
+ */
+export async function addRooms(
+  castId: string,
+  ids: readonly RoomId[],
+  set: Readonly<Record<RoomId, number>>,
+): Promise<void> {
+  const adding = castRooms(ids);
+  if (adding.length === 0 || !isCasting(castId)) return;
+  const ips = adding.map((room) => room.ip);
+  const without = <T extends { ip: string }>(list: readonly T[]): T[] =>
+    list.filter((room) => !ips.includes(room.ip));
+  patchTile(castId, ({ joining, joinFailed, taken }) => ({
+    joining: [...without(joining), ...adding.map(({ uuid, ip }) => ({ ip, level: set[uuid] }))],
+    joinFailed: without(joinFailed),
+    taken: taken.filter((ip) => !ips.includes(ip)),
+  }));
+  let refused = ips;
+  try {
+    refused = refusedIps(
+      await addAppCastRooms(castId, adding, startVolumeOf(ids, limitNow.peek(), set)),
+    );
+  } catch (error) {
+    log.warn('The rooms were not added:', error);
+  }
+  // The cast has gone or is going, and its tile with it.
+  if (!isCasting(castId)) return;
+  patchTile(castId, ({ joining, joinFailed }) => ({
+    joining: without(joining),
+    joinFailed: [...joinFailed, ...didNotJoin(refused)],
+  }));
+  sayJoined(ips.filter((ip) => !refused.includes(ip)));
+}
+
+/** Adds the rooms ticked in "Add a room". */
+export async function addChosen(): Promise<void> {
+  const { adding } = castView.peek();
+  if (adding === null) return;
+  const { castId, choice, startLevels } = adding;
+  // "Add a room" takes focus back; with no room left to add, the title does.
+  askFocus({ to: 'tile', castId });
+  patchTile(castId, { fold: true });
+  setAdding(null);
+  await addRooms(castId, choice, startLevels);
+}
+
+/** The rooms being removed, so that a second press does nothing. */
+const removing = new Set<string>();
+
+/**
+ * Takes a room out of a cast, with Undo in the Toast.
+ * @param castId - The cast
+ * @param ip - The room
+ */
+export async function removeRoom(castId: string, ip: string): Promise<void> {
+  if (removing.has(ip)) return;
+  removing.add(ip);
+  const others = (list: readonly RowFailure[]): RowFailure[] => list.filter((f) => f.ip !== ip);
+  try {
+    await removeAppCastRoom(castId, ip);
+    if (!isCasting(castId)) return;
+    const id = rooms.peek().find((room) => room.ip === ip)?.id;
+    const level = levels.peek()[ip]?.volume;
+    patchTile(castId, ({ stopFailed }) => ({ stopFailed: others(stopFailed) }));
+    const message: ToastMessage = {
+      words: [{ key: 'room_left_cast', params: { name: roomName(ip) } }],
+      onUndo: id
+        ? async () => {
+            askFocus({ to: 'tile', castId });
+            toast.value = null;
+            await addRooms(castId, [id], level === undefined ? {} : { [id]: level });
+          }
+        : undefined,
+    };
+    undoable = { castId, message };
+    toast.value = message;
+  } catch (error) {
+    if (codeOf(error) === 'no_cast') return;
+    log.warn(`${ip} did not stop:`, error);
+    patchTile(castId, ({ stopFailed }) => ({
+      stopFailed: [...others(stopFailed), { ip, dismissed: false }],
+    }));
+  } finally {
+    removing.delete(ip);
+  }
+}
+
+/**
+ * The Switch "Mute this computer while casting".
+ * @param on - On
+ */
+export async function setMute(on: boolean): Promise<void> {
+  appCasts.value = { ...appCasts.peek(), mute: { on, failed: false } };
+  try {
+    await setAppCastMute(on);
+  } catch (error) {
+    log.warn('The mute was not set:', error);
+    // The Switch goes back to what the core has; failing that, to what it was.
+    const mute = await getAppCasts().then(
+      (now) => now.mute,
+      () => ({ on: !on, failed: true }),
+    );
+    appCasts.value = { ...appCasts.peek(), mute };
+  }
+}
+
+/**
+ * Sets and keeps "Start no louder than".
+ * @param limit - The limit
+ */
+export function setStartLimit(limit: StartLimit): void {
+  startLimit.value = limit;
+  saveStartLimit(limit);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Starting up
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Asks whether apps can be cast here. An app that cannot say cannot. */
+export async function loadCanCastApps(): Promise<void> {
+  canCastApps.value = await getCanCastApps().catch((error) => {
+    log.error('Failed to read what can be captured:', error);
+    return false;
+  });
+}
+
+/**
+ * Keeps the casts, the levels and the choice up to date for as long as the window lives.
+ * Listens before it asks, so nothing is missed. Idempotent.
+ */
+export const startCastListener = (() => {
+  let started = false;
+  return async (): Promise<void> => {
+    if (started) return;
+    started = true;
+    let told = false;
+    await Promise.all([
+      listen<AppCastsState>('app-casts-changed', ({ payload }) => {
+        told = true;
+        takeCasts(payload);
+      }),
+      listen<PlaybackStoppedPayload>('playback-stopped', ({ payload }) => noteLeft(payload)),
+      listen<RoomVolumePayload>('room-volume-changed', ({ payload }) => {
+        const { speakerIp, volume, fixed, own } = payload;
+        if (isGroupLevel(speakerIp, own)) return;
+        setLevel(speakerIp, { volume, ...(fixed !== undefined && { fixed }) });
+      }),
+      listen<RoomMutePayload>('room-mute-changed', ({ payload }) => {
+        const { speakerIp, muted, own } = payload;
+        if (!isGroupLevel(speakerIp, own)) setLevel(speakerIp, { muted });
+      }),
+    ]);
+    try {
+      const now = await getAppCasts();
+      // An event since is newer than this answer.
+      if (!told) takeCasts(now);
+    } catch (error) {
+      log.error('Failed to read the casts:', error);
+    }
+
+    effect(readNewLevels);
+    effect(() => {
+      for (const { ip, name } of rooms.value) roomNames.set(ip, name);
+      const { ended } = appCasts.value;
+      // After a reload the casts can be known before the rooms, which an ending names.
+      if (roomNames.size > 0) tellEndings(ended);
+    });
+    // Rooms are chosen for the user once, when the first ones are known.
+    effect(() => {
+      if (rooms.value.length === 0 || castView.value.choice !== null) return;
+      patchCast(({ lastRooms: last }) => ({ choice: openChoice(last, roomsNow.peek()) }));
+    });
+
+    // While the window is away, another cast may take a room chosen here.
+    const heldNow = (): Set<string> =>
+      new Set([...roomsNow.peek().held, ...castingSpeakers.peek()]);
+    window.addEventListener('blur', () => {
+      heldBefore = heldNow();
+    });
+    window.addEventListener('focus', () => {
+      patchCast(({ choice }) => ({
+        choice: choice && withoutTaken(choice, heldBefore, { ...roomsNow.peek(), held: heldNow() }),
+      }));
+    });
+  };
+})();

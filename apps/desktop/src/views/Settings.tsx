@@ -19,6 +19,7 @@ import {
   type HeadStartSetting,
   type SpeakerMonitorSetting,
 } from '../state/store';
+import { canCastApps, setStartLimit, startLimit } from '../state/cast';
 import { headStartOptions } from '../lib/speaker-notices';
 import { driftModeForToggle, driftToggleState } from '../lib/drift-setting';
 import { speakerMonitorOverrideKey } from '../lib/speaker-monitor-setting';
@@ -36,6 +37,7 @@ import {
   Select,
   SettingsRow,
   SettingsSection,
+  Slider,
   Switch,
   type AddressResult,
 } from '@thaumic-cast/ui';
@@ -67,6 +69,7 @@ const LANGUAGE_NAMES: Record<SupportedLocale, string> = {
  * - Autostart on login
  * - Language selection, once there is more than one language
  * - Theme (auto/light/dark)
+ * - Start no louder than, where apps can be cast from here
  * - Speaker monitoring, the speaker head start, clock drift correction, Show
  *   diagnostics and speakers added by IP address
  * - Reset all settings, which asks first in a Dialog, as Disconnect does, and puts
@@ -142,7 +145,7 @@ export function Settings() {
     open(DOWNLOAD_URL);
   }, []);
 
-  // The onboarding replaces the window at once; it ends on Rooms, as on a first run.
+  // The onboarding replaces the window at once; it ends on the first page, as on a first run.
   const handleShowIntroduction = useCallback(() => {
     navigate('/');
     restartOnboarding();
@@ -230,6 +233,7 @@ export function Settings() {
           autostart,
           theme: currentTheme,
           diagnostics: showDiagnostics.value,
+          startLimit: startLimit.value,
           speakerMonitor,
           headStart,
           drift,
@@ -247,6 +251,7 @@ export function Settings() {
           saveTheme(theme);
         },
         setDiagnostics: setShowDiagnostics,
+        setStartLimit,
         setSpeakerMonitor,
         setHeadStart,
         setDrift: setDriftCompensation,
@@ -276,6 +281,7 @@ export function Settings() {
     }
   };
 
+  const limit = startLimit.value;
   const availableLanguages = Object.keys(resources) as SupportedLocale[];
   const headStartMs = headStart?.envOverride ?? headStart?.ms ?? null;
   const monitorOn = speakerMonitor ? (speakerMonitor.envOverride ?? speakerMonitor.enabled) : null;
@@ -338,6 +344,31 @@ export function Settings() {
           )}
         />
       </SettingsSection>
+
+      {canCastApps.value && (
+        <SettingsSection id="casting" title={t('device.streaming')}>
+          <SettingsRow
+            control={
+              <Switch
+                label={t('start_ceiling_enable')}
+                description={t('start_ceiling_description')}
+                checked={limit.on}
+                onChange={(on) => setStartLimit({ ...limit, on })}
+              />
+            }
+            detail={
+              limit.on && (
+                <Slider
+                  label={t('start_ceiling_enable')}
+                  value={limit.level}
+                  onChange={(level) => setStartLimit({ ...limit, level })}
+                  readout={3}
+                />
+              )
+            }
+          />
+        </SettingsSection>
+      )}
 
       <SettingsSection id="speakers" title={t('settings.speakers')}>
         <Switch

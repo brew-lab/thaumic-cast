@@ -321,7 +321,7 @@ async function checkReset(a) {
   const reset = a.page.getByRole('button', { name: lib.t('settings.reset_all') });
   const defaults = await lib.ipc('get_speaker_setting_defaults');
   await lib.ipc('add_manual_speaker_ip', { ip: '192.168.1.250' });
-  await a.goto('/');
+  await a.goto('/rooms');
   await a.goto('/settings');
   await a.page.waitForTimeout(300);
   // Change one of each kind: the theme, launch at login, a speaker setting the core reads.
@@ -476,6 +476,10 @@ const problems = [];
 /** @type {import('./lib.mjs').App | null} */
 let app = null;
 
+// Cast where this computer's apps can be cast, else Rooms.
+const { canCastApps } = await lib.ipc('get_capture_capabilities');
+const firstPage = lib.t(canCastApps ? 'start_casting' : 'nav.speakers');
+
 /**
  * Opens the app afresh, closing the last one and keeping its problems.
  * @param {string} size - The window's name
@@ -496,7 +500,7 @@ try {
   await section('Onboarding', async () => {
     for (const size of ['default', 'narrow', 'tall']) {
       const a = await openApp(size, { onboarded: false });
-      await a.goto('/');
+      await a.goto('/rooms');
       const rooms = lib.ROOMS.length;
       // Where Carry on ends on each step: the footer is pinned to the window's end (§11 call 106).
       const ends = [];
@@ -626,11 +630,11 @@ try {
       );
       const landed = await until(() =>
         a.page.evaluate(
-          (rooms) => document.querySelector('h1')?.innerText.trim() === rooms,
-          lib.t('nav.speakers'),
+          (first) => document.querySelector('h1')?.innerText.trim() === first,
+          firstPage,
         ),
       );
-      check(`onboarding (${size}): That'll do lands on Rooms`, Boolean(landed));
+      check(`onboarding (${size}): That'll do lands on the first page`, Boolean(landed));
     }
   });
   // ── Rooms, with nothing cast and then with casts, at every window ──────
@@ -638,7 +642,7 @@ try {
     await stopEverything();
     for (const size of ['default', 'narrow', 'wide']) {
       const a = await openApp(size);
-      await a.goto('/');
+      await a.goto('/rooms');
       await until(async () => (await roomCards(a)).length > 0);
       await a.shot(`02-speakers-idle-${size}-${tag}`);
       let cards = await roomCards(a);
@@ -811,7 +815,7 @@ try {
   // ── Rooms, after a cast its speaker never fetched ─────────────────────────
   await section('A speaker that never fetches', async () => {
     const a = await openApp('default');
-    await a.goto();
+    await a.goto('/rooms');
     const said = lib.t('dashboard.never_fetched', { name: 'Kitchen' });
     // Two at first: the card, and its copy for screen readers.
     const notice = () => a.page.getByText(said).count();
@@ -1075,7 +1079,7 @@ try {
           if (!(await diag.isChecked())) await diag.click();
         }
         await a.shot(`10-settings-diagnostics-${tag}`);
-        await a.goto('/');
+        await a.goto('/rooms');
         await cast(a, 'Kitchen');
         await lib.control('/health?room=Kitchen&reserve=380&floor=150&target=1000');
         const meter = await until(
@@ -1164,16 +1168,16 @@ try {
     await button(a, lib.t('onboarding.skip')).click();
     const home = await until(() =>
       a.page.evaluate(
-        (rooms) =>
+        (first) =>
           Boolean(document.querySelector('nav')) &&
-          document.querySelector('h1')?.innerText.trim() === rooms,
-        lib.t('nav.speakers'),
+          document.querySelector('h1')?.innerText.trim() === first,
+        firstPage,
       ),
     );
     await a.shot(`13-introduction-skipped-${tag}`);
     const after = await onboarding();
     check(
-      'skipping it goes back to the window, on Rooms, and marks it skipped as the first time',
+      'skipping it goes back to the window, on its first page, and marks it skipped as the first time',
       Boolean(home) && after?.completed === true && after?.skipped === true,
       after,
     );

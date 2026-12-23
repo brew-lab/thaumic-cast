@@ -16,6 +16,8 @@ import en from './en.json';
 const strings = en as Record<string, string>;
 const SRC = join(import.meta.dir, '..');
 const REPO = join(SRC, '../../..');
+// The shared room rules name keys too (cast-plan.ts).
+const scan = scanSourceKeys(SRC, join(REPO, 'packages/protocol/src'));
 
 /**
  * Reads the transport states the core sends from `TransportState` in the core's
@@ -59,11 +61,11 @@ describe('desktop en.json', () => {
   });
 
   it('should have an entry for every key the code looks up by name', () => {
-    expect(lookupsWithoutEntry(strings, scanSourceKeys(SRC))).toEqual([]);
+    expect(lookupsWithoutEntry(strings, scan)).toEqual([]);
   });
 
   it('should have no entry that nothing looks up', () => {
-    expect(entriesWithoutReference(strings, scanSourceKeys(SRC))).toEqual([]);
+    expect(entriesWithoutReference(strings, scan)).toEqual([]);
   });
 
   it('should have both forms of every plural', () => {

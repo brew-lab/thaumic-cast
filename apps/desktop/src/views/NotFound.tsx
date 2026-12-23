@@ -17,10 +17,10 @@ export function NotFound() {
       action={
         <Button
           size="md"
-          href="/"
+          href="/rooms"
           onClick={(event) => {
             event.preventDefault();
-            navigate('/');
+            navigate('/rooms');
           }}
         >
           {t('error.go_home')}

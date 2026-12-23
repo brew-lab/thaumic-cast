@@ -16,8 +16,8 @@ review.
   `GET /ipc/events` stream (the events mapped by core's `frontend_event`, as the Tauri emitter
   maps them), the app version comes from `package.json`, `shell.open` is recorded in
   `window.__REALAPP_OPENED__`, and any other plugin call throws.
-- `lib.mjs` serves `dist/` (with a history fallback for `/server`, `/settings` and any other
-  route) under `tauri.conf.json`'s policy, with the inline script's hash added as Tauri adds it,
+- `lib.mjs` serves `dist/` (with a history fallback for `/cast`, `/rooms`, `/server`, `/settings` and any
+  other route) under `tauri.conf.json`'s policy, with the inline script's hash added as Tauri adds it,
   and passes `/ipc/*` through to the companion so the page stays same-origin.
 - `real_desktop.rs` (thaumic-core, test-only) answers each command in the app's
   `generate_handler!` by calling the services the Tauri command calls. What only the operating
@@ -68,7 +68,7 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
   changes nothing and gives focus back, Reset puts every setting back to its default (read back
   through the commands) and keeps the port and the speakers added by IP address;
 - About's Show again: the onboarding at once, over the window, at step 1; Skip goes back to the
-  window on Rooms with the onboarding marked skipped, and no setting changed;
+  window on its first page (Cast where apps can be cast, else Rooms) with the onboarding marked skipped, and no setting changed;
 - Not found: its title the page heading, Back to Rooms a link that goes there;
 - at every view: exactly one scroller, nothing wider than the window, the rail narrow under 45rem
   and wide from it, axe in this run's scheme, and no console errors, failed requests or
@@ -97,6 +97,39 @@ curl -X POST 127.0.0.1:49509/ipc/get_playback_sessions -d '{}'
 
 The real-extension companion's control API (`/volume`, `/regroup`, `/vanish`, ...) works on the
 same port; see `apps/extension/real-ext/README.md`.
+
+## The Cast page against a pretend core
+
+The Cast page has states that the rig above cannot reach on demand: an app that closes, a start
+that fails, a PC that slept. `fake/` serves the same production build with every Tauri command
+answered by a small pretend core inside the page (`fake/core.js`), so no Rust, speaker or sound is
+involved. Build the frontend first (`bun run build` in `apps/desktop`), and again after a change.
+
+```sh
+node apps/desktop/real-app/fake/serve.mjs             # by hand: prints an address for every state
+node apps/desktop/real-app/fake/shots.mjs             # every state, screenshotted and checked
+node apps/desktop/real-app/fake/shots.mjs casting-two # only the states named
+node apps/desktop/real-app/fake/use.mjs               # what happens: focus, Undo, endings, scrolling
+```
+
+- `serve.mjs` listens on 49521 (`FAKE_PORT` moves it; give each script its own to run two at
+  once). Open `/?state=casting-two`; the page is live, and starts, stops, adds and removes work.
+  A reload keeps the pretend core's casts and endings, as the real core outlives the window;
+  opening the address with `?state=` again starts afresh.
+- `states.js` lists the states by name: each sets the world up, then may use the page as a person
+  would. Add one there when the page gains a state; `serve.mjs` and `shots.mjs` pick it up.
+- In the browser's console `fake` is the core's side: `fake.closeApp('Spotify')`,
+  `fake.end('slept', 'Spotify')`, `fake.lose('Kitchen', 'source_changed')`,
+  `fake.sound('Spotify', false)`, `fake.next({ start: ... })` for how the next command goes (see
+  `world.next` in `core.js`), `fake.delay(ms)` to slow every command, and `fake.calls`, the
+  commands the page sent.
+- `shots.mjs` draws each state at 840 x 640 and 480 x 360, in light and dark, into `shots/fake/`, and
+  fails on a state it cannot reach, an axe violation, sideways scrolling, a second scrollbar or a
+  console error. `ENGINE=webkit` for WebKit. All the states take several minutes.
+- `use.mjs` runs its checks in Chromium and WebKit at both sizes and exits 1 on a failure.
+
+The pretend core holds a reading of the commands, not the commands: when they change,
+change `fake/core.js` with them. It proves nothing about capture, the mute or real speakers.
 
 ## What it does not cover
 

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'preact/hooks';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { Link } from 'wouter-preact';
 import { Trans, useTranslation } from 'react-i18next';
 import {
@@ -8,24 +7,20 @@ import {
   castingSpeakers,
   castingCasts,
   castingStreams,
-  networkHealth,
   noRoomsExplained,
   fetchGroups,
-  debouncedFetchGroups,
   refreshTopology,
   anythingCasting,
   showDiagnostics,
   speakerNoticeReadings,
-  updateTransportState,
-  updateNetworkHealth,
 } from '../state/store';
-import { type NetworkHealthPayload, type TransportStatePayload } from '../lib/events';
 import { reserveMeter, roomCards } from '../lib/rooms';
 import { currentReadings } from '../lib/speaker-notices';
 import { ListenUrl } from '../components/ListenUrl';
+import { NetworkNotice } from '../components/NetworkNotice';
 import { SpeakerNotices } from '../components/SpeakerNotices';
 import { StopAllDialog } from '../components/StopAllDialog';
-import { Button, Card, EmptyState, Notice, PageHeader, RoomCard } from '@thaumic-cast/ui';
+import { Button, Card, EmptyState, PageHeader, RoomCard } from '@thaumic-cast/ui';
 import styles from './Speakers.module.css';
 
 /**
@@ -38,42 +33,9 @@ export function Speakers() {
   const { t } = useTranslation();
   const [confirming, setConfirming] = useState(false);
 
+  // The store follows the events (startRoomListener); opening the page asks once more.
   useEffect(() => {
-    const unlisteners: UnlistenFn[] = [];
-
-    // Initial fetch (immediate, no debounce)
     fetchGroups();
-
-    // Listen for discovery-complete event (topology changes)
-    // Uses debounced fetch since discovery may trigger multiple events
-    listen('discovery-complete', () => {
-      debouncedFetchGroups();
-    }).then((fn) => unlisteners.push(fn));
-
-    // Listen for network health changes (direct state update, no fetch needed)
-    listen<NetworkHealthPayload>('network-health-changed', (event) => {
-      updateNetworkHealth(event.payload.health, event.payload.reason);
-    }).then((fn) => unlisteners.push(fn));
-
-    // Listen for stream/playback events (casting status changes)
-    // Uses debounced fetch to coalesce rapid bursts (e.g., multi-speaker start/stop)
-    listen('stream-created', debouncedFetchGroups).then((fn) => unlisteners.push(fn));
-    listen('stream-ended', debouncedFetchGroups).then((fn) => unlisteners.push(fn));
-    listen('playback-started', debouncedFetchGroups).then((fn) => unlisteners.push(fn));
-    listen('playback-stopped', debouncedFetchGroups).then((fn) => unlisteners.push(fn));
-
-    // Listen for transport state changes (direct state update, no fetch needed)
-    listen<TransportStatePayload>('transport-state-changed', (event) => {
-      updateTransportState(event.payload.speakerIp, event.payload.state);
-    }).then((fn) => unlisteners.push(fn));
-
-    // Fallback polling at longer interval (30s) for any missed events
-    const interval = setInterval(fetchGroups, 30000);
-
-    return () => {
-      unlisteners.forEach((unlisten) => unlisten());
-      clearInterval(interval);
-    };
   }, []);
 
   const cards = roomCards(groups.value, castingSpeakers.value, transportStates.value);
@@ -114,15 +76,7 @@ export function Speakers() {
         }
       />
 
-      {networkHealth.value.health === 'degraded' && (
-        <Notice
-          tone="warning"
-          text={t(`network.${networkHealth.value.reason}`, {
-            defaultValue: t('network.speakers_not_responding'),
-          })}
-        />
-      )}
-
+      <NetworkNotice />
       <SpeakerNotices />
 
       {cards.length === 0 ? (

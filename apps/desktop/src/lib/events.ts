@@ -80,6 +80,8 @@ export async function listenOnce<T>(
 
 /** Payload of the `playback-stopped` event. */
 export interface PlaybackStoppedPayload {
+  /** The cast it left. */
+  streamId: string;
   /** The speaker that stopped. */
   speakerIp: string;
   /** Why it left the cast, when the core has a reason. */

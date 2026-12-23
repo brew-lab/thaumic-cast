@@ -108,14 +108,24 @@ function csp(html) {
 /**
  * Serves the built frontend, with a history fallback for the app's routes, and passes
  * /ipc/* through to the core.
- * @returns {http.Server} The server, listening on PORT
+ * @param {object} [o] - What the pretend core adds (fake/serve.mjs)
+ * @param {number} [o.port] - The port, instead of PORT
+ * @param {string} [o.head] - Markup put at the start of the page's head
+ * @param {Record<string, string>} [o.scripts] - More scripts, by path
+ * @param {string} [o.policy] - More of the policy
+ * @returns {http.Server} The server, listening
  */
-export function serve() {
+export function serve({ port = PORT, head = '', scripts = {}, policy: more = '' } = {}) {
   if (!existsSync(join(DIST, 'index.html'))) throw new Error(`no build in ${DIST}`);
-  const index = readFileSync(join(DIST, 'index.html'), 'utf8');
-  const policy = csp(index);
+  const index = readFileSync(join(DIST, 'index.html'), 'utf8').replace('<head>', `<head>${head}`);
+  const policy = csp(index) + more;
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
+    const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    if (url.pathname in scripts) {
+      res.writeHead(200, { 'content-type': TYPES['.js'] });
+      res.end(scripts[url.pathname]);
+      return;
+    }
     if (url.pathname.startsWith('/ipc/')) {
       const upstream = http.request(
         `${CONTROL}${url.pathname}${url.search}`,
@@ -142,7 +152,7 @@ export function serve() {
     });
     res.end(asset ? readFileSync(file) : index);
   });
-  server.listen(PORT, '127.0.0.1');
+  server.listen(port, '127.0.0.1');
   return server;
 }
 
