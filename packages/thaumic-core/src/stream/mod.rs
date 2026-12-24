@@ -325,7 +325,7 @@ pub fn create_fade_out_frame(
 
 /// Calculates the number of samples for the crossfade duration at the given sample rate.
 #[inline]
-pub fn crossfade_samples(sample_rate: u32) -> usize {
+pub const fn crossfade_samples(sample_rate: u32) -> usize {
     ((sample_rate as u64 * CROSSFADE_MS as u64) / 1000) as usize
 }
 
