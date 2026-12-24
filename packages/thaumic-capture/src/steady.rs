@@ -18,7 +18,7 @@ pub(crate) const SAMPLE_RATE: u32 = 48_000;
 pub(crate) const CHANNELS: u16 = 2;
 
 /// The frames of one packet: 10 ms, as core plays them.
-const PACKET_FRAMES: usize = (SAMPLE_RATE * CAPTURE_PACKET_DURATION_MS / 1000) as usize;
+pub(crate) const PACKET_FRAMES: usize = (SAMPLE_RATE * CAPTURE_PACKET_DURATION_MS / 1000) as usize;
 const PACKET_SAMPLES: usize = PACKET_FRAMES * CHANNELS as usize;
 
 /// The most silence pushed for one gap. Core holds this much and has played

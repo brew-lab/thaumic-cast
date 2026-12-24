@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      capture: ${{ steps.filter.outputs.capture }}
       ts: ${{ steps.filter.outputs.ts }}
       ui: ${{ steps.filter.outputs.ui }}
       android: ${{ steps.filter.outputs.android }}
@@ -48,6 +49,13 @@ jobs:
               - 'apps/desktop/src-tauri/**'
               - 'apps/wasapi-capture/**'
               - 'apps/android/native/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
+            # The capture of this computer's apps, and core, whose traits it fills.
+            capture:
+              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-capture/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
@@ -459,6 +467,58 @@ jobs:
 
       - name: Check the capture crate
         run: cargo check -p thaumic-capture --locked --all-targets
+
+  # The macOS capture only compiles on macOS. Its rules are tested here too, and
+  # that the app still starts on macOS 12: that has no process taps, and refuses
+  # a program that imports their functions. The capture itself is tried on real
+  # apps in macos-capture.yml.
+  rust-check-macos:
+    name: Rust Check (macOS capture)
+    needs: changes
+    if: needs.changes.outputs.capture == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-capture-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-capture-
+
+      # The app is built for both kinds of Mac.
+      - name: Check the capture crate
+        run: |
+          cargo clippy -p thaumic-capture --locked --all-targets -- -D warnings
+          cargo clippy -p thaumic-capture --locked --all-targets --target x86_64-apple-darwin -- -D warnings
+
+      - name: Run its tests
+        run: cargo test -p thaumic-capture --locked
+
+      - name: Check that no tap function is imported
+        shell: bash
+        run: |
+          tests="$(cargo test -p thaumic-capture --lib --locked --no-run --message-format=json |
+            jq -r 'select(.executable != null) | .executable')"
+          # On its own, so that a failing nm is not taken for a clean program.
+          imports="$(nm -u "$tests")"
+          # The tests hold all of the capture, so its other calls must be there.
+          grep AudioHardwareCreateAggregateDevice <<< "$imports"
+          if grep -E 'ProcessTap|CATapDescription' <<< "$imports"; then
+            echo '::error::The app would not start on macOS 12'
+            exit 1
+          fi
 
   build-extension:
     name: Build Extension

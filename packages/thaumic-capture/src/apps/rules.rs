@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use thaumic_core::capture::CastableApp;
+use super::lineage;
 
 /// A running process.
 #[derive(Debug, Clone, Default)]
@@ -108,15 +108,12 @@ impl Running {
         topmost
     }
 
-    /// `pid` and its ancestors. One counts only if it was created before its
-    /// child: the id of a parent that has exited can be another's by now. That
-    /// also ends it, whatever the ids say.
     fn lineage(&self, pid: u32) -> impl Iterator<Item = u32> + '_ {
-        std::iter::successors(Some(pid), |pid| {
-            let child = self.processes.get(pid)?;
-            let parent = self.processes.get(&child.parent)?;
-            (parent.created? < child.created?).then_some(child.parent)
-        })
+        let known = |pid| {
+            let info = self.processes.get(&pid)?;
+            Some((info.parent, info.created?))
+        };
+        lineage(known, pid)
     }
 
     fn has_window(&self, pid: u32) -> bool {
@@ -145,20 +142,6 @@ impl Running {
             apps.remove(&pid);
         }
     }
-}
-
-/// Gives the apps that share a name the titles of their windows.
-pub(crate) fn tell_apart(apps: Vec<(CastableApp, Option<String>)>) -> Vec<CastableApp> {
-    let mut named: HashMap<String, usize> = HashMap::new();
-    for (app, _) in &apps {
-        *named.entry(app.name.clone()).or_default() += 1;
-    }
-    apps.into_iter()
-        .map(|(app, title)| CastableApp {
-            window_title: title.filter(|_| named[&app.name] > 1),
-            ..app
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -411,24 +394,5 @@ mod tests {
         assert_eq!(computer.listed(), [app(101, "Back")]);
         computer.processes.remove(&101);
         assert!(!computer.listed().iter().any(|(pid, _)| *pid == 101));
-    }
-
-    #[test]
-    fn only_apps_that_share_a_name_get_a_title() {
-        let app = |id: &str, name: &str| CastableApp {
-            id: id.into(),
-            remember_key: String::new(),
-            name: name.into(),
-            window_title: None,
-            icon: None,
-            blocked: false,
-        };
-        let apps = tell_apart(vec![
-            (app("1", "Browser"), Some("News".into())),
-            (app("2", "Player"), Some("Song".into())),
-            (app("3", "Browser"), None),
-        ]);
-        let titles: Vec<_> = apps.iter().map(|app| app.window_title.as_deref()).collect();
-        assert_eq!(titles, [Some("News"), None, None]);
     }
 }
