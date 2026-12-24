@@ -19,6 +19,8 @@ import { joinSentences } from './lib/words';
 import { barJob, canCastApps, spoken, startCastListener, watchCanCastApps } from './state/cast';
 import {
   castingSpeakers,
+  loadPlatform,
+  platform,
   startNetworkServices,
   startRoomListener,
   startSpeakerNoticeListener,
@@ -58,6 +60,7 @@ export function App() {
   // The first page depends on it, so nothing is drawn before the first answer. A later "yes"
   // adds the Cast page and moves nobody.
   useEffect(() => {
+    void loadPlatform();
     void watchCanCastApps();
   }, []);
 
@@ -99,8 +102,8 @@ export function App() {
     return () => document.removeEventListener('click', onPress, true);
   }, []);
 
-  // Show nothing while loading onboarding state, and what can be captured
-  if (isLoading || canCast === null) {
+  // Show nothing while loading onboarding state, what can be captured and the platform
+  if (isLoading || canCast === null || platform.value === null) {
     return null;
   }
 

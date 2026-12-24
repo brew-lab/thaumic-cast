@@ -15,7 +15,7 @@ import styles from './Cast.module.css';
 export function MuteCard({ words: { t } }: { words: CastWords }): JSX.Element {
   const { say } = useAnnouncer();
   const { on, failed } = appCasts.value.mute;
-  // The switch shows how it still is: on, if Windows would not unmute.
+  // The switch shows how it still is: on, if the unmute failed.
   const failure = failed ? t(on ? 'cast.unmute_failed' : 'cast.mute_failed') : undefined;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

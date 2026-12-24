@@ -14,6 +14,8 @@ import { speakerBadge } from '../lib/speaker-badge';
 import en from './en.json';
 
 const strings = en as Record<string, string>;
+/** The end of a string's name in the form a Mac has of it (`useCastWords`). */
+const MAC_FORM = /_macos$/;
 const SRC = join(import.meta.dir, '..');
 const REPO = join(SRC, '../../..');
 // The shared room rules name keys too (cast-plan.ts).
@@ -65,7 +67,23 @@ describe('desktop en.json', () => {
   });
 
   it('should have no entry that nothing looks up', () => {
-    expect(entriesWithoutReference(strings, scan)).toEqual([]);
+    // A Mac's form of a string goes by the string itself, which the code names.
+    const shared = Object.fromEntries(
+      Object.entries(strings).filter(
+        ([key]) => !(key.replace(MAC_FORM, '') in strings) || !MAC_FORM.test(key),
+      ),
+    );
+    expect(entriesWithoutReference(shared, scan)).toEqual([]);
+  });
+
+  it("should say a Mac's own words there, and the shared ones where it has none", async () => {
+    const i18n = i18next.createInstance();
+    await i18n.init({ resources: { en: { translation: en } }, lng: 'en' });
+    const onMac = { context: 'macos' };
+    expect(i18n.t('cast.mute', onMac)).toBe(en['cast.mute_macos']);
+    expect(i18n.t('cast.choose_app', onMac)).toBe(en['cast.choose_app']);
+    expect(i18n.t('rooms_count', { ...onMac, count: 2 })).toBe('2 rooms');
+    expect(i18n.t('cast.mute', { context: undefined })).toBe(en['cast.mute']);
   });
 
   it('should have both forms of every plural', () => {

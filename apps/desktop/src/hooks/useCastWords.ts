@@ -1,6 +1,7 @@
 import { useMemo } from 'preact/hooks';
 import { useTranslation } from 'react-i18next';
 import type { GroupVolumeStrings, RoomPickerStrings, StartLevelStrings } from '@thaumic-cast/ui';
+import { platform } from '../state/store';
 import { listFormat, sayWords, type Translate, type Words } from '../lib/words';
 
 /** The words the Cast page's components take. */
@@ -18,13 +19,15 @@ export interface CastWords {
 }
 
 /**
- * Gathers the Cast page's words, as the extension's popup does (`useWords`).
+ * Gathers the Cast page's words, as the extension's popup does (`useWords`). On a Mac, a string
+ * that has a `_macos` form is said in that.
  * @returns The words
  */
 export function useCastWords(): CastWords {
   const { t: translate, i18n } = useTranslation();
+  const context = platform.value === 'macos' ? 'macos' : undefined;
   return useMemo(() => {
-    const t: Translate = (key, params) => translate(key, { ...params });
+    const t: Translate = (key, params) => translate(key, { ...params, context });
     const list = listFormat(i18n.language);
     const start: StartLevelStrings = {
       label: (name) => t('start_level_speaker', { name }),
@@ -78,5 +81,5 @@ export function useCastWords(): CastWords {
         start,
       },
     };
-  }, [translate, i18n.language]);
+  }, [translate, i18n.language, context]);
 }
