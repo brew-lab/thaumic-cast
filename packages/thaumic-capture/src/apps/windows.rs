@@ -1,7 +1,7 @@
 //! The apps that run on Windows.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use thaumic_core::capture::{AppAudio, AudioSource, CaptureError, CastableApp};
@@ -32,7 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
 };
 
-use super::rules::{process_of, tell_apart, ProcessInfo, Running};
+use super::rules::{process_of, ProcessInfo, Running};
+use super::{id, pid_of, tell_apart, Captured};
 use crate::process::{
     from_wide, running_processes, take_string, Com, Listed, Process, LONGEST_NAME,
 };
@@ -50,7 +51,7 @@ const ICON_SIZE: i32 = 64;
 #[derive(Default)]
 pub(crate) struct RunningApps {
     /// Those being captured: a capture keeps its process open.
-    captured: Mutex<Vec<Weak<Process>>>,
+    captured: Captured<Process>,
     /// The program of each process in the last list, by its id and when it was
     /// created.
     programs: Mutex<HashMap<(u32, u64), Program>>,
@@ -86,7 +87,7 @@ impl AppAudio for RunningApps {
                 .map_err(|e| CaptureError::Platform(format!("Session enumeration failed: {e}")))?,
             shell: owner(unsafe { GetShellWindow() }),
             me: std::process::id(),
-            captured: self.captured(),
+            captured: self.captured.all().iter().map(|p| p.pid).collect(),
             processes,
         };
         let apps = running.apps().into_iter().filter_map(|(pid, title)| {
@@ -118,27 +119,17 @@ impl AppAudio for RunningApps {
     }
 
     fn open(&self, id: &str) -> std::result::Result<Arc<dyn AudioSource>, CaptureError> {
-        let pid = id.split(':').next().and_then(|pid| pid.parse().ok());
-        let process = Arc::new(Process::pin(pid.ok_or(CaptureError::AppGone)?)?);
-        if self::id(process.pid, process.created()) != id {
+        let pid = pid_of(id).ok_or(CaptureError::AppGone)?;
+        let process = Arc::new(Process::pin(pid)?);
+        if super::id(process.pid, process.created()) != id {
             return Err(CaptureError::AppGone);
         }
-        let mut captured = lock(&self.captured);
-        captured.retain(|process| process.strong_count() > 0);
-        captured.push(Arc::downgrade(&process));
+        self.captured.add(&process);
         Ok(Arc::new(WasapiSource::of(process)))
     }
 }
 
 impl RunningApps {
-    fn captured(&self) -> HashSet<u32> {
-        let captured = lock(&self.captured);
-        captured
-            .iter()
-            .filter_map(|p| Some(p.upgrade()?.pid))
-            .collect()
-    }
-
     /// What is known of the processes in `listed`. The program of each is asked
     /// for once: the list is read every 2 s, and few are new.
     fn processes(&self, listed: &HashMap<u32, Listed>) -> HashMap<u32, ProcessInfo> {
@@ -202,12 +193,6 @@ impl RunningApps {
         lock(&self.looks).insert(program.to_owned(), look.clone());
         look
     }
-}
-
-/// Names one running copy of an app. A process whose age may not be known
-/// cannot be opened either.
-fn id(pid: u32, created: Option<u64>) -> String {
-    format!("{pid}:{}", created.unwrap_or_default())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -437,9 +422,9 @@ mod tests {
         let me = std::process::id();
         let listed = id(me, Process::look(me).unwrap().created());
         let source = apps.open(&listed).unwrap();
-        assert_eq!(apps.captured(), HashSet::from([me]));
+        assert_eq!(apps.captured.all()[0].pid, me);
         drop(source);
-        assert!(apps.captured().is_empty());
+        assert!(apps.captured.all().is_empty());
 
         for gone in [id(me, None), format!("{me}:1"), "x".into(), String::new()] {
             assert!(

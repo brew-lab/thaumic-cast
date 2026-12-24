@@ -2,8 +2,9 @@
 //!
 //! On Windows: the capture of one process with WASAPI loopback, the browser to
 //! capture for the extension, and for the desktop app's own casts the running
-//! apps and this computer's mute ([`this_computer`]). Elsewhere there is
-//! nothing of it yet: `wasapi_available()` returns `false`.
+//! apps and this computer's mute ([`this_computer`]). On macOS the same for the
+//! desktop app alone, which nothing offers yet. On Linux there is nothing of it
+//! yet. `wasapi_available()` returns `false` everywhere but on Windows.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +12,11 @@ use std::sync::Arc;
 use thaumic_core::capture::{AppAudio, OutputMute};
 
 // The rules of both are plain Rust, so that they are tested on any system.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
+#[cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(dead_code, reason = "not offered yet, see `this_computer`")
+)]
 mod apps;
 #[cfg(any(windows, test))]
 mod mute;
@@ -19,17 +24,23 @@ mod mute;
 mod pid;
 #[cfg(windows)]
 mod process;
-// Built everywhere, so that it stays right for the systems it is for. The first
-// of them to use it makes the compiler ask for this line to go.
+// Built everywhere, so that it stays right for the systems it is for.
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "for the captures of Linux and macOS, not there yet"
-    )
+    not(any(target_os = "macos", test)),
+    expect(dead_code, reason = "for the capture of Linux, not there yet")
 )]
 mod steady;
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(dead_code, reason = "not offered yet, see `this_computer`")
+)]
+mod tap;
+#[cfg(any(windows, target_os = "macos", test))]
+#[cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(dead_code, reason = "not offered yet, see `this_computer`")
+)]
 mod thread;
 #[cfg(windows)]
 mod wasapi;
@@ -65,8 +76,26 @@ pub fn this_computer(app_data_dir: &Path, offer: impl FnOnce(ThisComputer) + Sen
         }),
         Err(e) => log::error!("This computer's apps cannot be cast: {e}"),
     }
+    // On macOS this is to offer `this_mac()`, but only from an app that is
+    // signed with a certificate, or each update would lose the permission to
+    // hear other apps, and after a check by hand on a Mac.
     #[cfg(not(windows))]
     let _ = (app_data_dir, offer);
+}
+
+/// This Mac, if it can tap apps. Asks the user for nothing: the first cast
+/// does.
+#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "not offered yet, see `this_computer`")
+)]
+fn this_mac() -> Option<ThisComputer> {
+    let wish = tap::Wish::default();
+    tap::is_available().then(|| ThisComputer {
+        apps: Arc::new(apps::RunningApps::new(wish.clone())),
+        output: Arc::new(wish),
+    })
 }
 
 /// Runtime check for WASAPI process loopback availability.
