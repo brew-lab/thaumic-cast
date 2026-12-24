@@ -587,7 +587,7 @@ pub struct AppCasts {
 
 impl AppCasts {
     /// Creates the holder of this app's casts, with nothing cast yet. Call it
-    /// within a Tokio runtime.
+    /// from any thread.
     pub fn new(
         services: &BootstrappedServices,
         config: Arc<RwLock<Config>>,

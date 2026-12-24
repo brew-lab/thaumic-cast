@@ -53,6 +53,9 @@ const reads: string[] = [];
 const KNOWN = { volume: 20, muted: false, fixed: false };
 let readRoom = (): Promise<typeof KNOWN> => Promise.resolve(KNOWN);
 
+/** What happens before the core says that apps cannot be cast. */
+let beforeCanCast = (): Promise<void> => Promise.resolve();
+
 /** The Toast as the store started, before the rooms were known and once they were. */
 const toldFirst: (ToastMessage | null)[] = [];
 
@@ -106,6 +109,9 @@ beforeAll(async () => {
           };
         });
       }
+      if (command === 'get_capture_capabilities') {
+        return beforeCanCast().then(() => ({ canCastApps: false }));
+      }
       if (command === 'get_app_casts') return { ...NOTHING, ended: [anEnd('Winamp')] };
       if (command === 'list_castable_apps') return APPS;
       if (command === 'get_room_volume') {
@@ -154,6 +160,27 @@ beforeEach(async () => {
     failure: null,
     lastRooms: [],
     tiles: {},
+  });
+});
+
+describe('whether apps can be cast', () => {
+  let atFirst: boolean | null = null;
+
+  beforeAll(async () => {
+    // The computer gets ready while the window asks, which is told "no".
+    beforeCanCast = () => state();
+    await cast.watchCanCastApps();
+    atFirst = cast.canCastApps.value;
+  });
+
+  it('should keep the yes of the casts when a no arrives after it', () => {
+    expect(atFirst).toBe(true);
+  });
+
+  it('should be a yes when the casts are told of only after the window opened', async () => {
+    cast.canCastApps.value = false;
+    await state();
+    expect(cast.canCastApps.value).toBe(true);
   });
 });
 
