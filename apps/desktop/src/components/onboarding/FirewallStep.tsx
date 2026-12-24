@@ -36,7 +36,6 @@ export function FirewallStep(): preact.JSX.Element {
       {platformKey && <Notice tone="info" text={t(`onboarding.firewall.prompt_${platformKey}`)} />}
 
       <ul className={styles.reasonList}>
-        <li>{t('onboarding.firewall.reason_1')}</li>
         <li>{t('onboarding.firewall.reason_2')}</li>
         <li>{t('onboarding.firewall.reason_3')}</li>
       </ul>

@@ -1,9 +1,4 @@
 @layer app {
-  .intro-text {
-    margin: 0;
-    text-wrap: pretty;
-  }
-
   .section-body {
     margin: 0;
     color: var(--on-surface-variant);

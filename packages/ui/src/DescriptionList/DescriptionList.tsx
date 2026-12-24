@@ -40,7 +40,7 @@ export type DescriptionListProps =
       'aria-label'?: string;
     }
   | {
-      /** checklist: a StatusDot and one sentence per line (the desktop Ready step). */
+      /** checklist: a StatusDot and one sentence per line (the onboardings' status lines). */
       kind: 'checklist';
       /** The lines. */
       rows: readonly ChecklistRow[];

@@ -621,11 +621,6 @@ try {
             Boolean(sw) && sw.b <= sw.rule,
             sw,
           );
-          check(
-            `onboarding (${size}): the ready step counts rooms`,
-            foot.text.includes(`Rooms: ${rooms} answered`),
-            foot.text.match(/\w+: \d+ answered/)?.[0],
-          );
         }
         await next.click();
       }

@@ -596,7 +596,7 @@ Each entry gives the API, then kinds and states, sizes, tokens and a11y. The ful
   - readout: "For the next tab cast" and About (options and desktop Settings). Ruled rows at every width (§11 call 96): each pair is a row with `--space-3` above and below and a `--line-hair` `--divider` rule between pairs, the rule midway; the first and last rows add nothing outside it, so the list keeps the section's rhythm. The term is `--weight-body` in `--on-surface` at the start; the value is `--weight-body` in `--on-surface-variant` on the end edge, where a row's control ends, so a readout among SettingsRows ends where their controls end: the card's end edge, or in a SettingsSection's three-track grid (from 45rem) the control track's end, the help track left empty (C-section). The value moves onto a line of its own, still on the end edge, only when term and value do not fit side by side; there is no stacking breakpoint. Nothing in it is bold, so the subheading over it reads as its heading.
   - stat: Server, with tabular counts that start where the words in their column start (§11 call 35) and the Address as a CopyField.
 - **Values:** a value cell may hold one trailing sm action (CopyField's Copy).
-  - checklist: StatusDot plus one sentence, for the desktop Ready step and the popup onboarding's status lines. The StatusDot's own `--icon-sm` square sits on the content's edge, as the PopupHeader's status line has it (§11 call 90).
+  - checklist: StatusDot plus one sentence, for the status lines of the desktop's and the popup's onboarding. The StatusDot's own `--icon-sm` square sits on the content's edge, as the PopupHeader's status line has it (§11 call 90).
 - **Build:** a real `<dl>` for readout and stat; a `<ul>` for the checklist.
 - **Readout order** ("For the next tab cast"): the format first (Codec, Bitrate, Channels, then Sample rate and Bit depth), then for PCM the timing (Smoothing, Speaker head start, Added delay), and Falling behind last, since it says how that delay may grow.
 
@@ -734,7 +734,7 @@ One row per room. It absorbs SpeakerRow, SpeakerVolumeRow, SpeakerMultiSelect's 
 - **Gap:** the `h2` is trimmed (F-textbox), so the subtitle sits `--space-3` under it, as BrandBlock and PageHeader give their trimmed titles room.
 - **Disc:** it starts with the title, not centred on the header, so a title that wraps (the welcome's, in the popup's Card) keeps its first line beside the disc (§11 call 91).
 - **Header:** at least the PopupHeader's height (`--size-art-lg` + `--space-3`, 56 px): the disc with `--space-2` above and below it.
-- **Focus:** moves to the `h2` on a step change.
+- **Focus:** moves to the `h2` on a step change, and the page goes back to its top: a step never opens at the last one's scroll.
 - **Popup:** the parts sit `--space-4` apart (the Card's gap; `--space-5` on the desktop), and the body is set in the popup's `--text-3` (`--text-4` on the desktop): its paragraphs are plain `<p>`s with no type of their own. `note` is a quieter last line (`--text-2`, `--on-surface-variant`), for "\* Over your own network…" (§11 call 90).
 
 ### M-pageheader · PageHeader: FINAL
@@ -1166,7 +1166,7 @@ Where the packets disagreed with canon or with each other, these are the calls m
     - **Show diagnostics is a view preference** kept in the desktop's local storage, off by default and disabled with its note while speaker monitoring is off; nothing in the core reads it. The Meter's scale: the reserve, the floor as the low mark, and twice the settled reserve as the top. The fake speakers have no playout clock, so the rig injects one reading.
     - **The window is 840 × 640** by default (L-desktop; the config said 560).
     - **The full Wizard is not a modal** (it is the window); the WizardShell's main is its scroller, and its footer is a Divider then Skip, Back and Carry on on one line. The compact Wizard keeps its dialog role.
-    - **The desktop onboarding counts rooms** ("6 rooms answered." over read-only RoomRows that say "Grouped with …" and "In use"; "Rooms: 6 answered"), the strings call 12 named (NEW).
+    - **The desktop onboarding counts rooms** ("6 rooms answered." over read-only RoomRows that say "Grouped with …" and "In use"), the strings call 12 named (NEW).
     - **The interim Card settings grid is retired**: every settings row sits in a SettingsSection.
     - **A room grouped under a casting room says Casting.** A cast plays on its group's coordinator, so a room the Sonos app groups under a casting room counts as casting (its Copy URL stays on the coordinator's card).
     - **The Dialog's scrim reaches the floor.** Before Safari 17.4 `::backdrop` inherits nothing, so `webkit-fallbacks.css` sets `--scrim` on `::backdrop` per theme. Esc, Close and Cancel wait while the confirm runs, so a failure is never hidden.
@@ -1270,7 +1270,7 @@ Where the packets disagreed with canon or with each other, these are the calls m
 
 
     - **Where.** One SettingsRow, "Introduction", in each app's About, after Check for updates: help "Goes through the first-run steps again, from the start.", a tonal Button "Show again" (`controlWidth="action"`). About holds what is not a setting, and the onboarding is not one, so a reset (call 101) leaves it alone. The optional second way in, from the popup's not-found notice, was dropped ("skip the optional").
-    - **Desktop.** Show again starts the onboarding at once, over the window, on its first step: the stored onboarding goes back to a first run's (`restartOnboarding`). Finishing or skipping it ends on Rooms, as a first run does; closing the app part-way brings it back next time, as on a first run. Nothing else changes: settings, the address and the speakers added by IP address stay.
+    - **Desktop.** Show again starts the onboarding at once, over the window, on its first step: the stored onboarding goes back to a first run's (`restartOnboarding`). Finishing or skipping it ends on the first page (Cast where apps can be cast, else Rooms), as a first run does; closing the app part-way brings it back next time, as on a first run. Nothing else changes: settings, the address and the speakers added by IP address stay.
     - **Extension.** The onboarding lives in the toolbar popup, so Show again puts its stored state back to a first run's and opens the popup with `chrome.action.openPopup()` (feature-detected; it can be missing or refuse, for example with no focused window). Opened, the popup shows the onboarding's first step and the options page adds nothing. Not opened, the row's note says "Open Thaumic Cast from the toolbar to start." (through the Announcer), and the note goes once the onboarding is finished or skipped. Finishing or skipping sets the state as the first time did. Settings, the address and saved sets stay.
     - **Strings (new, the same in both apps):** "Introduction", "Goes through the first-run steps again, from the start.", "Show again"; and in the extension "Open Thaumic Cast from the toolbar to start."
 

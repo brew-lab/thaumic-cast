@@ -152,10 +152,10 @@
   "onboarding.step_of_named": "Step {{current}} of {{total}}: {{label}}",
 
   "onboarding.welcome.title": "Welcome to Thaumic Cast",
-  "onboarding.welcome.subtitle": "The half that talks to the speakers",
-  "onboarding.welcome.body_windows": "This app finds your Sonos speakers and serves them the audio your browser sends.* It lives in the system tray and does not need looking at.",
-  "onboarding.welcome.body_macos": "This app finds your Sonos speakers and serves them the audio your browser sends.* It lives in the menu bar and does not need looking at.",
-  "onboarding.welcome.body_linux": "This app finds your Sonos speakers and serves them the audio your browser sends.* It lives in the system tray and does not need looking at.",
+  "onboarding.welcome.subtitle": "The part that talks to the speakers",
+  "onboarding.welcome.body_windows": "This app finds your Sonos speakers and serves them the audio you cast.* Close the window and it carries on in the system tray.",
+  "onboarding.welcome.body_macos": "This app finds your Sonos speakers and serves them the audio you cast.* Close the window and it carries on in the menu bar.",
+  "onboarding.welcome.body_linux": "This app finds your Sonos speakers and serves them the audio you cast.* Close the window and it carries on in the system tray.",
   "onboarding.welcome.footnote": "* Think of it as a very dedicated postal service for sound.",
 
   "onboarding.firewall.title": "A brief interruption",
@@ -165,8 +165,7 @@
   "onboarding.firewall.prompt_windows": "Windows is about to ask whether this app may use the network. Say yes: the speakers come to this computer to fetch the audio, and a firewall that turns them away gets you silence.",
   "onboarding.firewall.prompt_macos": "macOS, or a firewall such as Little Snitch, may ask about addresses beginning 224. That is multicast, which is how one asks a whole network a question without knowing anybody's name. Allow it.",
   "onboarding.firewall.prompt_linux": "If this computer runs a firewall, it needs to allow incoming connections on ports 49400-49410. Nobody will ask; a Linux firewall expects you to know.",
-  "onboarding.firewall.reason_1": "The extension sends the audio to this app.",
-  "onboarding.firewall.reason_2": "This app tells the speakers where to fetch it, and they do.",
+  "onboarding.firewall.reason_2": "This app tells the speakers where to fetch the audio, and they do.",
   "onboarding.firewall.reason_3": "All of it stays on your own network. None of it has business elsewhere.",
 
   "onboarding.speakers.title": "Finding the speakers",
@@ -190,7 +189,9 @@
 
   "onboarding.extension.title": "The extension",
   "onboarding.extension.subtitle": "The half that lives in your browser",
+  "onboarding.extension.subtitle_apps": "Optional, for casting one browser tab",
   "onboarding.extension.body": "Install the Thaumic Cast extension in your browser (Chrome, Edge, Brave and others built on Chrome). It is where you choose a tab and press Cast; without it this app has speakers and nothing to tell them.",
+  "onboarding.extension.body_apps": "This app casts whole apps: a browser goes out with all its tabs. To cast just one, open the extension in that tab and press Cast. It is for Chrome, Edge, Brave and others built on Chrome.",
   "onboarding.extension.chrome_link": "Install from the Chrome Web Store",
   "onboarding.extension.manual_link": "Load it by hand instead",
   "onboarding.extension.checking": "Waiting to hear from the extension…",
@@ -199,15 +200,9 @@
 
   "onboarding.ready.title": "Ready to cast",
   "onboarding.ready.subtitle": "The rest happens in the browser",
-  "onboarding.ready.intro": "Up to {{maxStreams}} browser tabs can be cast at once. The number was chosen, not discovered.",
-  "onboarding.ready.summary_app": "Desktop app: running",
-  "onboarding.ready.summary_rooms_one": "Rooms: {{count}} answered",
-  "onboarding.ready.summary_rooms_other": "Rooms: {{count}} answered",
-  "onboarding.ready.summary_extension_connected": "Extension: connected",
-  "onboarding.ready.summary_extension_pending": "Extension: not heard from yet",
+  "onboarding.ready.subtitle_apps": "That was all of it",
   "onboarding.ready.performance_title": "What to expect",
-  "onboarding.ready.performance_body": "This is best for music. The speakers play a little behind the browser, which does a song no harm and makes a film look badly dubbed. Video sync, in the extension, puts that right.",
-  "onboarding.ready.battery_warning": "A laptop on battery will economise, and the browser is among the first things it economises on. If the audio cuts out, plug it in.",
+  "onboarding.ready.performance_body": "This is best for music, and no use for games. The speakers play a little behind this computer, which does a song no harm and makes a film look badly dubbed. For a film in a browser tab, video sync in the extension can put that right.",
   "onboarding.ready.autostart_label": "Launch at login",
   "onboarding.ready.autostart_description": "Starts Thaumic Cast when you log in, so it is running before you remember you wanted it.",
 

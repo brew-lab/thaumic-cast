@@ -90,7 +90,6 @@ describe('desktop en.json', () => {
     expect(summary(4, 2)).toBe('4 rooms, 2 casting');
     expect(i18n.t('onboarding.speakers.found', { count: 1 })).toBe('1 room answered.');
     expect(i18n.t('onboarding.speakers.found', { count: 5 })).toBe('5 rooms answered.');
-    expect(i18n.t('onboarding.ready.summary_rooms', { count: 1 })).toBe('Rooms: 1 answered');
     expect(i18n.t('server.stopped', { count: 1 })).toBe('Stopped 1 cast.');
     expect(i18n.t('server.stopped', { count: 3 })).toBe('Stopped 3 casts.');
     expect(i18n.t('server.stopped_remote', { count: 2 })).toBe(
