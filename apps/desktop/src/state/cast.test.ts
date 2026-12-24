@@ -136,7 +136,9 @@ beforeAll(async () => {
   await main.fetchStats();
 });
 
-afterAll(() => {
+afterAll(async () => {
+  // The rooms are fetched 150 ms after a cast ends, which needs the mocks too.
+  await new Promise((resolve) => setTimeout(resolve, 200));
   clearMocks();
   for (const [name, descriptor] of Object.entries(before)) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
