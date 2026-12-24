@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { Cluster } from '../Cluster';
@@ -53,7 +54,9 @@ interface WizardProps {
  * (icon only) and the StepIndicator in its header row, the step in a Card, and Skip and
  * Carry on in a StickyActionBar. Full, on the desktop: inside the WizardShell, the
  * StepIndicator centred, the step, a rule, then Skip at the start and Back (an outline
- * Button, from step 2) and Carry on at the end.
+ * Button, from step 2) and Carry on at the end. On a step change the page goes back to its top
+ * and focus moves to the step's title, so a screen reader hears the new step; when the wizard
+ * first opens, focus is left where it is.
  *
  * @param props - Wizard configuration
  * @param props.currentStep
@@ -92,6 +95,18 @@ export function Wizard({
   const nextLabel = isFinal ? finish : next;
   const showBackInHeader = compact && !isFirstStep && onBack;
 
+  // A step change is told by the step's number, not by a button having focus: a click gives it
+  // none in WebKit on macOS. Before the paint, so no step is seen at the last one's scroll.
+  const wizard = useRef<HTMLDivElement>(null);
+  const shownStep = useRef(currentStep);
+  useLayoutEffect(() => {
+    if (shownStep.current === currentStep) return;
+    shownStep.current = currentStep;
+    const title = wizard.current?.querySelector<HTMLElement>('#wizard-title');
+    title?.closest('[data-scroller]')?.scrollTo({ top: 0, behavior: 'instant' });
+    title?.focus();
+  }, [currentStep]);
+
   if (compact) {
     // The popup's onboarding (L-wizard compact) is the main popup's frame: a PopupShell as
     // tall as the popup can be, so it never changes size from one step to the next. Its
@@ -99,7 +114,13 @@ export function Wizard({
     // sits in a Card on the cards' edges, and Skip and Carry on sit in the StickyActionBar,
     // as the main popup's Cast does.
     return (
-      <div className={styles.frame} role="dialog" aria-modal="true" aria-labelledby="wizard-title">
+      <div
+        ref={wizard}
+        className={styles.frame}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wizard-title"
+      >
         <PopupShell
           fill
           header={
@@ -145,7 +166,7 @@ export function Wizard({
   // start; Back from step 2 and Carry on at the end), all md. It is the whole window, not a
   // modal, so it carries no dialog role.
   return (
-    <div className={styles.wizard}>
+    <div ref={wizard} className={styles.wizard}>
       <div class={styles.indicator}>
         <StepIndicator
           current={currentStep}
