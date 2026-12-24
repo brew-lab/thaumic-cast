@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Thaumic Cast sends the sound of the apps you cast to your Sonos speakers. It hears no others, and keeps nothing.</string>
+  <string>Thaumic Cast sends the sound of the apps you cast to your Sonos speakers, and keeps nothing.</string>
 </dict>
 </plist>
