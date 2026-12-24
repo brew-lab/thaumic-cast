@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { CopyField } from '@thaumic-cast/ui';
 import { createLogger } from '@thaumic-cast/shared';
-import { fetchStats, platform, stats } from '../state/store';
+import { fetchStats, stats } from '../state/store';
 import { listenUrl, type SpeakerCast } from '../lib/listen-url';
 
 const log = createLogger('ListenUrl');
@@ -44,8 +44,6 @@ async function freshListenUrl(cast: SpeakerCast): Promise<string> {
  */
 export function ListenUrl({ cast }: ListenUrlProps) {
   const { t } = useTranslation();
-  // An unknown platform counts, so the echo note is never wrongly left out.
-  const mayCaptureBrowserWide = platform.value === 'windows' || platform.value === 'unknown';
   return (
     <CopyField
       getValue={() => freshListenUrl(cast)}
@@ -58,8 +56,8 @@ export function ListenUrl({ cast }: ListenUrlProps) {
       help={
         <>
           <p>{t('device.listen_url_hint')}</p>
-          {/* Browser-wide capture is Windows-only and always casts PCM. */}
-          {cast.codec === 'pcm' && mayCaptureBrowserWide && <p>{t('device.listen_url_echo')}</p>}
+          {/* A whole browser is always cast as PCM. */}
+          {cast.codec === 'pcm' && <p>{t('device.listen_url_echo')}</p>}
         </>
       }
     />
