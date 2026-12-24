@@ -442,7 +442,8 @@ impl Mute {
     fn open(&mut self) {
         if self.period.is_none() {
             self.period = Some(CancellationToken::new());
-            self.pending = self.wanted;
+            // An unmute that is still due stays so.
+            self.pending |= self.wanted;
         }
     }
 
@@ -494,7 +495,8 @@ impl Mute {
         }
     }
 
-    /// Whether the output is muted by us though it is not to be.
+    /// Whether the output is muted by us though it is not to be: with the
+    /// switch off, or with no cast.
     fn could_not_undo(&self) -> bool {
         let left = match self.standing {
             MuteStanding::StillMuted => true,
@@ -502,7 +504,7 @@ impl Mute {
             MuteStanding::Kept => self.failed == Some(false),
             _ => false,
         };
-        left && !self.wanted && !self.pending
+        left && !self.pending && (!self.wanted || self.period.is_none())
     }
 
     /// The mute as the window is told of it. One that could not be undone is
@@ -1323,6 +1325,30 @@ mod tests {
             mute.heed(standing);
             assert_eq!(mute.state(), shown, "{standing:?}");
         }
+    }
+
+    #[test]
+    fn a_mute_left_when_the_casts_end_shows_with_the_switch_on_too() {
+        let mut mute = muted();
+        mute.close();
+        assert!(!mute.state().failed, "being put back");
+        mute.heed(MuteStanding::StillMuted);
+        assert_eq!(mute.state(), NOT_UNDONE);
+        // The next cast is to be muted, and is.
+        mute.open();
+        mute.carried_out(true, true);
+        mute.heed(MuteStanding::Kept);
+        assert!(mute.state().on && !mute.state().failed);
+    }
+
+    #[test]
+    fn a_cast_that_starts_does_not_drop_an_unmute_that_is_due() {
+        let mut mute = muted();
+        mute.close();
+        mute.heed(MuteStanding::StillMuted);
+        mute.press(false);
+        mute.open();
+        assert!(mute.due().is_some_and(|(muted, _)| !muted));
     }
 
     #[test]
