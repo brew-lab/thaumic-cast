@@ -21,7 +21,7 @@ export interface ChecklistRow {
   key: string;
   /** connected: done; checking: still waiting (the Clacks); failed: none. */
   state: Exclude<StatusDotState, 'live'>;
-  /** The sentence, which says the state in words: "Desktop app: running". */
+  /** The sentence, which says the state in words: "The extension has connected." */
   text: string;
 }
 

@@ -7,7 +7,7 @@ import { Divider } from '../Divider';
 import { IconButton } from '../IconButton';
 import { PopupShell } from '../PopupShell';
 import { StepIndicator, type StepOfLabel } from '../StepIndicator';
-import { StickyActionBar } from '../StickyActionBar';
+import { scrollerOf, StickyActionBar } from '../StickyActionBar';
 import styles from './Wizard.module.css';
 
 interface WizardLabels {
@@ -103,8 +103,9 @@ export function Wizard({
     if (shownStep.current === currentStep) return;
     shownStep.current = currentStep;
     const title = wizard.current?.querySelector<HTMLElement>('#wizard-title');
-    title?.closest('[data-scroller]')?.scrollTo({ top: 0, behavior: 'instant' });
-    title?.focus();
+    if (!title) return;
+    scrollerOf(title).scrollTo({ top: 0, behavior: 'instant' });
+    title.focus();
   }, [currentStep]);
 
   if (compact) {
