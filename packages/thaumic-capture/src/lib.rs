@@ -29,6 +29,8 @@ mod process;
     )
 )]
 mod steady;
+#[cfg(any(windows, test))]
+mod thread;
 #[cfg(windows)]
 mod wasapi;
 

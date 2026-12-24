@@ -41,6 +41,7 @@ use windows_core::AsImpl;
 use std::sync::Mutex;
 
 use crate::process::{Com, Process};
+use crate::thread;
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
 const WAVE_FORMAT_PCM: u16 = 0x0001;
@@ -163,45 +164,16 @@ impl AudioSource for WasapiSource {
             return Err(CaptureError::AlreadyStarted);
         }
 
-        let (error_tx, mut error_rx) = tokio::sync::mpsc::channel(8);
-        let (format_tx, format_rx) = std::sync::mpsc::channel::<AudioFormat>();
-        let cancel = CancellationToken::new();
-        let cancel_clone = cancel.clone();
         let process = Arc::clone(&self.process);
         let buffer_ms = self.buffer_ms;
-
-        let join_handle = std::thread::Builder::new()
-            .name("wasapi-capture".to_string())
-            .spawn(move || {
-                let captured = capture(&process, buffer_ms, sink, &cancel_clone, format_tx);
-                if let Err(e) = captured {
-                    log::error!("Capture thread error: {}", e);
-                    let _ = error_tx.try_send(e);
-                }
-            })
-            .map_err(|e| CaptureError::ThreadSpawn(e.to_string()))?;
-
-        // Wait for the capture thread to negotiate a format with the audio
-        // engine so `format()` reports what will actually be delivered. Every
-        // exit path of the thread drops the sender, and activation waits are
-        // bounded, so this cannot block indefinitely.
-        match format_rx.recv() {
-            Ok(format) => {
-                *self.negotiated.lock().unwrap_or_else(|e| e.into_inner()) = Some(format);
-            }
-            Err(_) => {
-                // The thread exited before initializing; surface its error.
-                cancel.cancel();
-                let _ = join_handle.join();
-                return Err(error_rx.try_recv().unwrap_or_else(|_| {
-                    CaptureError::Platform(
-                        "Capture thread exited before negotiating a format".into(),
-                    )
-                }));
-            }
-        }
-
-        Ok(CaptureHandle::new(error_rx, cancel, join_handle))
+        // It begins with the format it has negotiated with the audio engine, so
+        // that `format()` reports what will actually be delivered. Activation
+        // waits are bounded, so this cannot block indefinitely.
+        let (format, handle) = thread::start("wasapi-capture", move |cancel, format_tx| {
+            capture(&process, buffer_ms, sink, cancel, format_tx)
+        })?;
+        *self.negotiated.lock().unwrap_or_else(|e| e.into_inner()) = Some(format);
+        Ok(handle)
     }
 
     fn name(&self) -> &str {
