@@ -149,6 +149,9 @@ pub fn run() {
             // Initialize system tray
             ui::setup_tray(app)?;
 
+            #[cfg(target_os = "linux")]
+            exit_when_told(app.handle().clone());
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -198,5 +201,28 @@ pub fn run() {
             }
         }
         _ => {}
+    });
+}
+
+/// Exits the app in the usual way when the session ends, or at Ctrl+C. Nothing
+/// else on Linux sees these signals, and without its own end the app would
+/// leave this computer muted.
+#[cfg(target_os = "linux")]
+fn exit_when_told(app: tauri::AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+
+    tauri::async_runtime::spawn(async move {
+        let signals =
+            signal(SignalKind::terminate()).and_then(|t| Ok((t, signal(SignalKind::interrupt())?)));
+        let (mut terminate, mut interrupt) = match signals {
+            Ok(signals) => signals,
+            Err(e) => return log::error!("The end of the session will not be seen: {e}"),
+        };
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        log::info!("Told to end");
+        app.exit(0);
     });
 }
