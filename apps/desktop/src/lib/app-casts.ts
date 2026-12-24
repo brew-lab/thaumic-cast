@@ -86,8 +86,8 @@ export interface RoomVolume {
   volume: number;
   /** Muted. */
   muted: boolean;
-  /** Its output is fixed, so its level cannot be set. */
-  fixed: boolean;
+  /** Its output is fixed, so its level cannot be set; absent when it did not say. */
+  fixed?: boolean;
 }
 
 /** The payload of `room-volume-changed`. */

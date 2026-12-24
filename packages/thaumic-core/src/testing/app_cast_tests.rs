@@ -1432,13 +1432,13 @@ async fn a_level_reaches_one_room_or_one_cast() {
         services.set_room_volume(&kitchen, 40, false).await.unwrap();
         assert_eq!((level("Kitchen"), level("Office")), (40, 20));
         let now = services.room_volume(&kitchen).await.unwrap();
-        assert_eq!((now.volume, now.muted, now.fixed), (40, false, false));
+        assert_eq!((now.volume, now.muted, now.fixed), (40, false, Some(false)));
 
         // Whether the output is fixed can be left out of the answer.
         let refuses = Failure::Fault(501);
         rig.sys.fake.fail(&kitchen, "GetOutputFixed", refuses);
         let now = services.room_volume(&kitchen).await.unwrap();
-        assert_eq!((now.volume, now.muted, now.fixed), (40, false, false));
+        assert_eq!((now.volume, now.muted, now.fixed), (40, false, None));
 
         services.set_room_volume(&kitchen, 60, true).await.unwrap();
         assert_eq!(rig.sys.fake.speaker_named(&leader).group_volume(), 60);

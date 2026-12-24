@@ -452,7 +452,8 @@ impl Mute {
         };
         period.cancel();
         *self = Self {
-            wanted: self.wanted,
+            // On after a refused unmute, the switch was last pressed to be off.
+            wanted: self.wanted && !self.failed,
             ..Self::default()
         };
         true
@@ -476,29 +477,27 @@ impl Mute {
     fn carried_out(&mut self, muted: bool, succeeded: bool) {
         if succeeded {
             self.applied = muted;
+        } else if muted {
+            self.applied = false;
         }
         if self.wanted == muted {
             self.pending = false;
-            self.failed = !succeeded;
+            // With no mute of ours, an unmute has nothing to fail at.
+            self.failed = !succeeded && (muted || self.applied);
             // The switch goes back to how it is, so that a press tries again.
-            self.wanted = muted == succeeded;
+            self.wanted = self.applied;
         }
     }
 
-    /// Whatever ended the mute ends the wish too. After someone unmuted the
+    /// Whatever ended the mute ends the wish too, and so does an unmute that
+    /// came after it was given up as failed. After someone unmuted the
     /// output by hand, we do not mute it again behind their back.
     fn heed(&mut self, standing: MuteStanding) {
-        let ended = matches!(standing, MuteStanding::Unmuted | MuteStanding::Refused);
-        if self.applied && !self.pending && ended {
+        let holds = matches!(standing, MuteStanding::Kept | MuteStanding::StillMuted);
+        if self.applied && !self.pending && !holds {
             self.applied = false;
             self.wanted = false;
             self.failed = standing == MuteStanding::Refused;
-        }
-        // An unmute that was given up as failed, and came all the same.
-        if self.applied && !self.pending && standing == MuteStanding::Off {
-            self.applied = false;
-            self.failed &= !self.wanted;
-            self.wanted = false;
         }
     }
 
@@ -1272,6 +1271,29 @@ mod tests {
         assert!(mute.state().on);
         mute.carried_out(false, true);
         assert_eq!(mute.due().map(|(muted, _)| muted), Some(true));
+    }
+
+    #[test]
+    fn a_refused_unmute_can_be_asked_for_again_and_is_not_a_wish_to_mute() {
+        let mut mute = muted();
+        mute.press(false);
+        mute.carried_out(false, false);
+        mute.heed(MuteStanding::StillMuted);
+        assert!(mute.state().on && mute.state().failed);
+        mute.close();
+        mute.open();
+        assert!(!mute.state().on && mute.due().is_none());
+    }
+
+    #[test]
+    fn two_changes_that_took_too_long_leave_the_switch_off() {
+        let mut mute = Mute::default();
+        mute.open();
+        mute.press(true);
+        mute.press(false);
+        mute.carried_out(true, false);
+        mute.carried_out(false, false);
+        assert_eq!(mute.state(), ComputerMute::default());
     }
 
     #[test]

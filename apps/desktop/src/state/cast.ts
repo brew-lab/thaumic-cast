@@ -276,7 +276,7 @@ const held = computed<ReadonlySet<string>>(() => {
 
 /** The rooms as the page's rules read them. */
 export const roomsNow = computed<RoomsNow>(() => {
-  const known = <K extends keyof RoomVolume>(key: K): Record<string, RoomVolume[K]> =>
+  const known = <K extends keyof RoomVolume>(key: K): Record<string, NonNullable<RoomVolume[K]>> =>
     Object.fromEntries(
       Object.entries(levels.value).flatMap(([ip, level]) => {
         const value = level[key];
@@ -845,11 +845,12 @@ export async function removeRoom(castId: string, ip: string): Promise<void> {
   if (removing.has(ip)) return;
   removing.add(ip);
   const others = (list: readonly RowFailure[]): RowFailure[] => list.filter((f) => f.ip !== ip);
+  // For Undo. Once the room has left, its level is no longer known.
+  const id = roomByIp(rooms.peek(), ip)?.id;
+  const level = levels.peek()[ip]?.volume;
   try {
     await removeAppCastRoom(castId, ip);
     if (!isCasting(castId)) return;
-    const id = roomByIp(rooms.peek(), ip)?.id;
-    const level = levels.peek()[ip]?.volume;
     patchTile(castId, ({ stopFailed }) => ({ stopFailed: others(stopFailed) }));
     toast.value = {
       castId,

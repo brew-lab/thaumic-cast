@@ -252,6 +252,8 @@ pub enum MuteStanding {
     Unmuted,
     /// The system would not mute a new output, which ended it.
     Refused,
+    /// It was to be undone, and the output in use is still muted by us.
+    StillMuted,
 }
 
 /// This computer's own sound.
