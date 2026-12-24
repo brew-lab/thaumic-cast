@@ -17,7 +17,7 @@ use crate::app_cast::{
     AppCast, AppCastEnded, AppCastError, AppCastPhase, AppCastRequest, AppCastStarted, AppCasts,
     AppCastsState, CastRoom, ComputerMute, EndReason, LastRoom,
 };
-use crate::capture::{CaptureError, OutputMute};
+use crate::capture::CaptureError;
 use crate::error::ErrorCode;
 use crate::events::{SpeakerRemovalReason, StreamEvent};
 use crate::services::{GroupRole, PlaybackResult};
@@ -918,7 +918,7 @@ async fn a_refused_mute_is_shown() {
 }
 
 /// Proves: a refused unmute leaves the switch on, so that the next press asks
-/// for it again, and an unmute that only came late is heeded.
+/// for it again, also once the casts have ended.
 #[tokio::test]
 async fn a_refused_unmute_leaves_the_switch_on() {
     let refused = ComputerMute {
@@ -927,7 +927,7 @@ async fn a_refused_unmute_leaves_the_switch_on() {
     };
     within("a refused unmute", async {
         let rig = Rig::new().await;
-        rig.start(SPOTIFY, &["Kitchen"]).await;
+        let cast = rig.start(SPOTIFY, &["Kitchen"]).await;
         rig.casts.set_mute(true).await;
         rig.desk.mute_refused.store(true, Ordering::SeqCst);
         rig.casts.set_mute(false).await;
@@ -943,11 +943,16 @@ async fn a_refused_unmute_leaves_the_switch_on() {
         rig.desk.mute_refused.store(true, Ordering::SeqCst);
         rig.casts.set_mute(false).await;
         assert_eq!(rig.mute(), refused);
-        rig.desk.put_back();
-        rig.wait_for("the late unmute", |state| {
-            state.mute == ComputerMute::default()
-        })
-        .await;
+
+        // The casts end, and it is refused once more: still shown, still to be
+        // had by a press.
+        rig.casts.stop(&cast).await;
+        assert!(rig.desk.is_muted());
+        assert_eq!(rig.mute(), refused);
+        rig.desk.mute_refused.store(false, Ordering::SeqCst);
+        rig.casts.set_mute(false).await;
+        assert!(!rig.desk.is_muted());
+        assert_eq!(rig.mute(), ComputerMute::default());
     })
     .await;
 }

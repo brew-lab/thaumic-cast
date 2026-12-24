@@ -176,6 +176,10 @@ impl FakeDesk {
     }
 
     fn undo_mute(&self) {
+        if self.mute_refused.load(Ordering::SeqCst) && self.ours.load(Ordering::SeqCst) {
+            self.standing.send_replace(MuteStanding::StillMuted);
+            return;
+        }
         if self.ours.swap(false, Ordering::SeqCst) {
             self.muted.store(false, Ordering::SeqCst);
         }
@@ -233,9 +237,8 @@ impl OutputMute for FakeDesk {
             return Ok(());
         }
         if self.mute_refused.load(Ordering::SeqCst) {
-            // As the real one, which stops keeping the mute before it undoes it.
-            if !muted && self.ours.load(Ordering::SeqCst) {
-                self.standing.send_replace(MuteStanding::StillMuted);
+            if !muted {
+                self.undo_mute();
             }
             return Err(CaptureError::Platform("refused".into()));
         }

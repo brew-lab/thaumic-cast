@@ -421,19 +421,20 @@ impl Cast {
     }
 }
 
-/// What this computer's mute is to be, and how far that has been carried out.
+/// What this computer's mute is to be. How it is, only the output knows.
 #[derive(Default)]
 struct Mute {
     /// Whether to mute while casts play, as last asked.
     wanted: bool,
     /// Open from the first cast that plays until no live cast is left, and
-    /// cancelled then. Only within it is the output touched.
+    /// cancelled then. Only within it is the output muted.
     period: Option<CancellationToken>,
-    /// `wanted` has yet to be carried out in this period.
+    /// `wanted` has yet to be carried out.
     pending: bool,
-    /// The wish to mute has been carried out in this period, and not undone.
-    applied: bool,
-    failed: bool,
+    /// The change that failed last: whether it was to mute.
+    failed: Option<bool>,
+    /// How our mute stands, as the output last told.
+    standing: MuteStanding,
 }
 
 impl Mute {
@@ -451,61 +452,66 @@ impl Mute {
             return false;
         };
         period.cancel();
-        *self = Self {
-            // On after a refused unmute, the switch was last pressed to be off.
-            wanted: self.wanted && !self.failed,
-            ..Self::default()
-        };
+        self.pending = false;
+        self.failed = None;
         true
     }
 
     /// Notes a press of the switch.
     fn press(&mut self, wanted: bool) {
         self.wanted = wanted;
-        self.failed = false;
-        self.pending = self.period.is_some();
+        self.failed = None;
+        // What could not be undone as the casts ended can still be.
+        let left = !wanted && self.standing == MuteStanding::StillMuted;
+        self.pending = self.period.is_some() || left;
     }
 
     /// What is to be carried out now, if anything.
     fn due(&self) -> Option<(bool, CancellationToken)> {
-        let period = self.period.clone().filter(|_| self.pending)?;
-        Some((self.wanted, period))
+        self.pending
+            .then(|| (self.wanted, self.period.clone().unwrap_or_default()))
     }
 
     /// Notes what came of carrying out `muted`. One pressed meanwhile stays
     /// due.
     fn carried_out(&mut self, muted: bool, succeeded: bool) {
-        if succeeded {
-            self.applied = muted;
-        } else if muted {
-            self.applied = false;
-        }
         if self.wanted == muted {
             self.pending = false;
-            // With no mute of ours, an unmute has nothing to fail at.
-            self.failed = !succeeded && (muted || self.applied);
-            // The switch goes back to how it is, so that a press tries again.
-            self.wanted = self.applied;
+            self.failed = (!succeeded).then_some(muted);
+            self.wanted &= succeeded;
         }
     }
 
-    /// Whatever ended the mute ends the wish too, and so does an unmute that
-    /// came after it was given up as failed. After someone unmuted the
-    /// output by hand, we do not mute it again behind their back.
+    /// Notes how our mute stands. Whatever ended it ends the wish too: after
+    /// someone unmuted the output by hand, we do not mute it again behind
+    /// their back.
     fn heed(&mut self, standing: MuteStanding) {
+        self.standing = standing;
         let holds = matches!(standing, MuteStanding::Kept | MuteStanding::StillMuted);
-        if self.applied && !self.pending && !holds {
-            self.applied = false;
+        if self.wanted && self.period.is_some() && !self.pending && !holds {
             self.wanted = false;
-            self.failed = standing == MuteStanding::Refused;
+            self.failed = (standing == MuteStanding::Refused).then_some(true);
         }
     }
 
-    /// The mute as the window is told of it.
+    /// Whether the output is muted by us though it is not to be.
+    fn could_not_undo(&self) -> bool {
+        let left = match self.standing {
+            MuteStanding::StillMuted => true,
+            // Being undone, unless that has failed.
+            MuteStanding::Kept => self.failed == Some(false),
+            _ => false,
+        };
+        left && !self.wanted && !self.pending
+    }
+
+    /// The mute as the window is told of it. One that could not be undone is
+    /// on, so that a press tries again.
     fn state(&self) -> ComputerMute {
+        let left = self.could_not_undo();
         ComputerMute {
-            on: self.wanted,
-            failed: self.failed,
+            on: self.wanted || left,
+            failed: left || self.failed == Some(true),
         }
     }
 }
@@ -1257,9 +1263,15 @@ mod tests {
         mute.press(true);
         mute.open();
         mute.carried_out(true, true);
-        assert!(mute.applied && mute.due().is_none());
+        mute.heed(MuteStanding::Kept);
+        assert!(mute.state().on && mute.due().is_none());
         mute
     }
+
+    const NOT_UNDONE: ComputerMute = ComputerMute {
+        on: true,
+        failed: true,
+    };
 
     #[test]
     fn our_own_unmute_is_not_read_as_someone_elses() {
@@ -1274,25 +1286,51 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_unmute_can_be_asked_for_again_and_is_not_a_wish_to_mute() {
+    fn a_mute_that_cannot_be_undone_shows_until_it_is_and_is_no_wish() {
         let mut mute = muted();
         mute.press(false);
         mute.carried_out(false, false);
         mute.heed(MuteStanding::StillMuted);
-        assert!(mute.state().on && mute.state().failed);
+        assert_eq!(mute.state(), NOT_UNDONE);
+
+        // The casts end, and it is refused once more.
         mute.close();
+        mute.heed(MuteStanding::StillMuted);
+        assert_eq!(mute.state(), NOT_UNDONE);
+        mute.press(false);
+        assert!(mute.due().is_some_and(|(muted, _)| !muted), "tried again");
+        mute.carried_out(false, false);
         mute.open();
-        assert!(!mute.state().on && mute.due().is_none());
+        assert!(mute.due().is_none(), "the next cast does not mute");
+        assert_eq!(mute.state(), NOT_UNDONE);
+        mute.heed(MuteStanding::Off);
+        assert_eq!(mute.state(), ComputerMute::default());
     }
 
     #[test]
-    fn two_changes_that_took_too_long_leave_the_switch_off() {
-        let mut mute = Mute::default();
-        mute.open();
-        mute.press(true);
+    fn after_changes_that_took_too_long_the_output_tells_how_it_is() {
+        for (standing, shown) in [
+            (MuteStanding::Off, ComputerMute::default()),
+            (MuteStanding::Kept, NOT_UNDONE),
+            (MuteStanding::StillMuted, NOT_UNDONE),
+        ] {
+            let mut mute = Mute::default();
+            mute.open();
+            mute.press(true);
+            mute.press(false);
+            mute.carried_out(true, false);
+            mute.carried_out(false, false);
+            mute.heed(standing);
+            assert_eq!(mute.state(), shown, "{standing:?}");
+        }
+    }
+
+    #[test]
+    fn a_mute_being_put_back_as_the_casts_end_is_no_failure() {
+        let mut mute = muted();
         mute.press(false);
-        mute.carried_out(true, false);
-        mute.carried_out(false, false);
+        mute.close();
+        mute.heed(MuteStanding::Kept);
         assert_eq!(mute.state(), ComputerMute::default());
     }
 
@@ -1302,6 +1340,6 @@ mod tests {
         mute.press(false);
         mute.press(true);
         mute.carried_out(false, false);
-        assert!(!mute.failed && mute.wanted && mute.due().is_some());
+        assert!(!mute.state().failed && mute.wanted && mute.due().is_some());
     }
 }
