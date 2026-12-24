@@ -175,8 +175,13 @@ impl<T: Taps> Cast<T> {
         };
         let hearing = &mut self.hearing;
         let had_sounded = hearing.has_sounded;
+        let late = Instant::now().saturating_duration_since(now);
+        if late > Duration::from_millis(50) { log::info!("SPIKE read begins {late:?} late"); }
+        let before = hearing.came;
         self.taps
             .read(tap, |data, at, came| hearing.block(data, at, came));
+        let gap = hearing.came.saturating_duration_since(before);
+        if gap > Duration::from_millis(60) { log::info!("SPIKE {gap:?} between reads of {:?}", self.processes); }
         if hearing.has_sounded && !had_sounded {
             self.mute.has_sounded();
         }
@@ -230,7 +235,10 @@ impl<T: Taps> Cast<T> {
         let cut = health.cut.len();
         log::info!("[Tap] The app plays, but silence or {cut} cut blocks came: reviving the tap");
         health.is_revived(now);
-        match self.taps.revive(tap) {
+        let t0 = Instant::now();
+        let did = self.taps.revive(tap);
+        log::info!("SPIKE revive took {:?} for {:?}", t0.elapsed(), self.processes);
+        match did {
             Ok(()) => Ok(self),
             Err(e) => {
                 log::warn!("[Tap] Opening the tap anew, it is not revived: {e}");

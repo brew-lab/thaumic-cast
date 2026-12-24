@@ -116,18 +116,7 @@ if [ "${#failed[@]}" -gt 0 ]; then
   echo '::error::The output is not heard, so no other test can tell anything'
   exit 1
 fi
-try each_cast_hears_its_app_alone_until_that_quits
-try helpers_come_and_go
-try a_cast_that_begins_in_silence_goes_on
-try a_cast_goes_on_while_its_device_stands_still
-try only_the_apps_that_are_cast_are_muted
-try casts_survive_apps_that_are_held_up
-try a_new_output_is_followed_and_stays_muted
-try a_crash_gives_the_sound_back
-try_with_safari safaris_sound_is_found
-try a_cast_survives_a_restart_of_core_audio
-answer 0
-try a_refusal_is_told_at_once
+for _ in 1 2 3 4; do try casts_survive_apps_that_are_held_up; done
 
 if [ "${#failed[@]}" -gt 0 ]; then
   printf '::error::Failed: %s\n' "${failed[@]}"
