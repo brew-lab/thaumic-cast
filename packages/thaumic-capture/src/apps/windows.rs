@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use thaumic_core::capture::{AppAudio, AudioSource, CaptureError, CastableApp};
-use windows::core::{w, Interface, Owned, Result, BOOL, GUID, HSTRING, PCWSTR};
+use windows::core::{w, Interface, Owned, Result, BOOL, GUID, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, S_OK};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWM_CLOAKED_SHELL};
 use windows::Win32::Graphics::Gdi::HPALETTE;
@@ -46,6 +46,10 @@ const STORE_APP: PCWSTR = w!("Windows.UI.Core.CoreWindow");
 
 /// The width and height of an icon, in pixels.
 const ICON_SIZE: i32 = 64;
+
+/// `E_PENDING`: the shell is still loading what was asked for. The crate keeps it
+/// with URL monikers, a whole feature for one number.
+const STILL_LOADING: HRESULT = HRESULT(0x8000_000A_u32 as i32);
 
 /// The apps that run now. Each is a process, pinned as it is opened.
 #[derive(Default)]
@@ -162,7 +166,7 @@ impl RunningApps {
         processes
     }
 
-    /// The name and icon of a program, asked for once.
+    /// The name and icon of a program, asked for until the shell has them.
     fn look(&self, package: Option<&str>, path: Option<&str>) -> Look {
         let Some(program) = package.or(path) else {
             return Look {
@@ -181,16 +185,23 @@ impl RunningApps {
             (None, None) => None,
         };
         let name = name.map(|name| unsafe { take_string(name) });
+        let mut is_loading = false;
         let icon = item.and_then(|item| {
             icon(&item)
-                .inspect_err(|e| log::debug!("[Apps] No icon for {program}: {e}"))
+                .inspect_err(|e| {
+                    is_loading = e.code() == STILL_LOADING;
+                    log::debug!("[Apps] No icon for {program}: {e}");
+                })
                 .ok()
         });
         let look = Look {
             name: name.filter(|name| !name.trim().is_empty()),
             icon,
         };
-        lock(&self.looks).insert(program.to_owned(), look.clone());
+        // The next list asks again for what the shell is still loading.
+        if !is_loading {
+            lock(&self.looks).insert(program.to_owned(), look.clone());
+        }
         look
     }
 }
@@ -396,7 +407,17 @@ mod tests {
         let _com = Com::join(COINIT_APARTMENTTHREADED).unwrap();
         let apps = RunningApps::default();
         let windows = std::env::var("SystemRoot").unwrap();
-        let look = apps.look(None, Some(&format!("{windows}\\explorer.exe")));
+        let path = format!("{windows}\\explorer.exe");
+        let mut look = apps.look(None, Some(&path));
+        // The shell may still be loading it, which is not to be remembered.
+        for _ in 0..100 {
+            if look.icon.is_some() {
+                break;
+            }
+            assert!(apps.looks.lock().unwrap().is_empty());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            look = apps.look(None, Some(&path));
+        }
         assert!(look.name.is_some_and(|name| name != "explorer.exe"));
         let icon = look.icon.expect("an icon");
         let png = BASE64_STANDARD.decode(icon.strip_prefix("data:image/png;base64,").unwrap());
