@@ -2,6 +2,7 @@
 //! how each starts, what ends it, that nothing of it is left behind, and that
 //! none of them disturbs another.
 
+use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -312,6 +313,13 @@ async fn skip(gap: Duration) {
     tokio::time::resume();
 }
 
+/// Runs `work`, which must not wait for an app that is held: the fake holds
+/// one for longer than this allows.
+async fn promptly<T>(work: impl Future<Output = T>) -> T {
+    let done = tokio::time::timeout(Duration::from_secs(5), work).await;
+    done.expect("an answer without waiting for the app")
+}
+
 /// Long enough for every cast to have been looked at.
 async fn a_look() {
     tokio::time::sleep(Duration::from_millis(1300)).await;
@@ -604,10 +612,10 @@ async fn stop_all_stops_every_cast_and_counts_each_once() {
 
         let casts = Arc::clone(&rig.casts);
         let stop = tokio::spawn(async move { casts.stop_all(None).await });
-        rig.stopping(&starting).await;
+        rig.gone(&starting).await;
         assert!(!rig.desk.is_muted(), "the sound is back at once");
-        rig.let_open(VLC);
         assert_eq!(stop.await.unwrap().stopped, 2);
+        rig.let_open(VLC);
         assert_eq!(start.await.unwrap().unwrap_err(), AppCastError::Stopped);
         assert!(rig.state().casts.is_empty());
         assert_eq!(rig.ended(&playing).await.reason, EndReason::Stopped);
@@ -986,10 +994,11 @@ both_routes! {
     }
 }
 
-/// Proves: a stop while the app is being opened calls no speaker, and the
-/// start says it was stopped.
+/// Proves: a stop does not wait for an app that is still being opened. It calls
+/// no speaker, the start says it was stopped, and the app can be cast again
+/// before the first open returns, which then starts nothing.
 #[tokio::test]
-async fn a_stop_while_the_app_opens_calls_no_speaker() {
+async fn a_stop_does_not_wait_for_the_app_to_open() {
     within("stop during open", async {
         let rig = Rig::new().await;
         rig.casts.set_mute(true).await;
@@ -997,17 +1006,75 @@ async fn a_stop_while_the_app_opens_calls_no_speaker() {
         let (cast, start) = rig.start_held(SPOTIFY, &["Kitchen"]).await;
         assert_eq!(rig.cast(&cast).unwrap().phase, AppCastPhase::Starting);
 
-        let stop = rig.stop_soon(&cast);
-        rig.stopping(&cast).await;
-        assert_eq!(rig.cast(&cast).unwrap().stream_id, None);
-        rig.let_open(SPOTIFY);
-        stop.await.unwrap();
-
+        promptly(rig.casts.stop(&cast)).await;
         assert_eq!(start.await.unwrap().unwrap_err(), AppCastError::Stopped);
         assert!(rig.state().casts.is_empty() && rig.state().ended.is_empty());
+        assert!(rig.desk.mute_calls().is_empty());
+        assert_eq!(rig.sys.fake.calls_since(before).len(), 0);
+
+        let (again, start) = rig.start_held(SPOTIFY, &["Kitchen"]).await;
+        rig.let_open(SPOTIFY);
+        assert_eq!(start.await.unwrap().unwrap().cast_id, again);
+        a_look().await;
+        assert!(rig.is_casting(&again));
+        assert_eq!(rig.streams().len(), 1);
+        assert_eq!(rig.desk.app(SPOTIFY).started.load(Ordering::SeqCst), 1);
+        rig.casts.stop(&again).await;
+        rig.assert_nothing_left();
+    })
+    .await;
+}
+
+/// Proves: a capture that begins only after its cast was stopped is stopped
+/// too and its stream removed, with no speaker called.
+#[tokio::test]
+async fn a_capture_that_begins_after_the_stop_is_undone() {
+    within("a late capture", async {
+        let rig = Rig::new().await;
+        let app = rig.desk.app(SPOTIFY);
+        app.hold_start.store(true, Ordering::SeqCst);
+        let before = rig.sys.fake.next_seq();
+        let start = rig.start_soon(SPOTIFY, &["Kitchen"]);
+        eventually(Duration::from_secs(5), "the capture's start", || {
+            app.started.load(Ordering::SeqCst) == 1
+        })
+        .await;
+
+        promptly(rig.casts.stop(&rig.cast_of(SPOTIFY).cast_id)).await;
+        assert_eq!(start.await.unwrap().unwrap_err(), AppCastError::Stopped);
+        assert!(rig.state().casts.is_empty() && rig.state().ended.is_empty());
+        assert!(rig.streams().is_empty());
+
+        app.hold_start.store(false, Ordering::SeqCst);
+        eventually(Duration::from_secs(5), "the late stream's end", || {
+            rig.streams().len() == 1 && rig.sys.coordinator().stream_count() == 0
+        })
+        .await;
         assert_eq!(rig.sys.fake.calls_since(before).len(), 0);
         rig.assert_nothing_left();
-        assert!(rig.desk.mute_calls().is_empty());
+    })
+    .await;
+}
+
+/// Proves: a system that does not let this app hear others is told apart from
+/// an app that cannot be captured. No speaker is called, and the next press
+/// asks again.
+#[tokio::test]
+async fn a_cast_that_is_not_permitted_calls_no_speaker() {
+    within("not permitted", async {
+        let rig = Rig::new().await;
+        let app = rig.desk.app(SPOTIFY);
+        app.refuse_open(CaptureError::NotPermitted);
+        let before = rig.sys.fake.next_seq();
+        let refused = rig.try_start(SPOTIFY, &["Kitchen"]).await.unwrap_err();
+        assert_eq!(refused, AppCastError::NotPermitted);
+        assert_eq!(refused.code(), "not_permitted");
+        assert_eq!(rig.state(), AppCastsState::default());
+        assert_eq!(rig.sys.fake.calls_since(before).len(), 0);
+        rig.assert_nothing_left();
+
+        app.run_again();
+        rig.start(SPOTIFY, &["Kitchen"]).await;
     })
     .await;
 }

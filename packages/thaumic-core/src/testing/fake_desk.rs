@@ -112,6 +112,8 @@ impl FakeDesk {
                 refusal: Mutex::default(),
                 hold_open: AtomicBool::new(false),
                 opened: AtomicUsize::new(0),
+                hold_start: AtomicBool::new(false),
+                started: AtomicUsize::new(0),
                 sound: AtomicU8::new(Sound::Loud as u8),
                 errors: Mutex::default(),
                 capturing: AtomicBool::new(false),
@@ -280,6 +282,10 @@ pub(crate) struct FakeApp {
     pub hold_open: AtomicBool,
     /// How many times it was opened.
     pub opened: AtomicUsize,
+    /// While set, starting its capture does not return.
+    pub hold_start: AtomicBool,
+    /// How many times its capture was started.
+    pub started: AtomicUsize,
     sound: AtomicU8,
     errors: Mutex<Option<mpsc::Sender<CaptureError>>>,
     capturing: AtomicBool,
@@ -324,6 +330,8 @@ impl FakeApp {
 
 impl AudioSource for FakeApp {
     fn start(&self, sink: Arc<dyn AudioSink>) -> Result<CaptureHandle, CaptureError> {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        wait_while(&self.hold_start);
         let (errors, error_rx) = mpsc::channel(1);
         *self.errors.lock() = Some(errors);
         self.capturing.store(true, Ordering::SeqCst);

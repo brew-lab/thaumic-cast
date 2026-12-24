@@ -4,7 +4,8 @@
 //! [`AppCasts`] holds the casts there are. Each cast is one task, and only
 //! that task opens the capture, starts the first rooms and tears everything
 //! down. Whatever ends a cast goes through one place: the first reason wins,
-//! and the task does the rest.
+//! and the task does the rest. Only an app that is still being opened then is
+//! left to a task of its own, as the system may be asking the user about it.
 //!
 //! A task looks at the sessions once a second instead of keeping its own
 //! account of the rooms from events: events can be dropped, and another cast
@@ -235,6 +236,10 @@ pub enum AppCastError {
     /// The system refuses to have the app captured.
     #[error("The app cannot be captured. It may be running as administrator.")]
     AppBlocked,
+    /// The system has not let us capture any app: the user refused it, or has
+    /// not answered.
+    #[error("Capturing the sound of other apps is not permitted")]
+    NotPermitted,
     /// The server has as many casts as it takes.
     #[error("Too many casts are running")]
     TooManyCasts,
@@ -262,6 +267,7 @@ impl ErrorCode for AppCastError {
             Self::AlreadyCasting => "already_casting",
             Self::AppGone => "app_gone",
             Self::AppBlocked => "app_blocked",
+            Self::NotPermitted => "not_permitted",
             Self::TooManyCasts => "too_many_casts",
             Self::StartFailed(_) => "start_failed",
             Self::Stopped => "stopped",
@@ -276,6 +282,7 @@ impl From<CaptureError> for AppCastError {
         match error {
             CaptureError::AppGone | CaptureError::ProcessExited => Self::AppGone,
             CaptureError::AccessDenied => Self::AppBlocked,
+            CaptureError::NotPermitted => Self::NotPermitted,
             other => Self::StartFailed(other.to_string()),
         }
     }
@@ -784,7 +791,8 @@ impl AppCasts {
     }
 
     /// Stops the cast `cast_id`, one that is starting too, and returns once all
-    /// is put back. Harmless when it has gone.
+    /// is put back. An app still being opened is not waited for. Harmless when
+    /// the cast has gone.
     pub async fn stop(&self, cast_id: &str) {
         let cast = self.change(|casts| {
             let cast = casts
@@ -935,8 +943,6 @@ impl AppCasts {
             sounded,
             ..
         } = session;
-        // Before any speaker is told of the stream, and with it any client.
-        self.services.ws_manager.claim_for_this_app(&stream_id);
         self.change(|_| cast.stream_id.set(stream_id.clone())).ok();
         if let Some(errors) = handle.errors.take() {
             self.end_with_capture(&cast, errors);
@@ -998,26 +1004,43 @@ impl AppCasts {
         }
     }
 
-    /// Opens the app and starts its capture into a new stream.
+    /// Opens the app and starts its capture into a new stream. The system can
+    /// hold either up until the user answers it, so the end of the cast does
+    /// not wait for them: a capture that comes later is undone.
     async fn open(
         self: &Arc<Self>,
         cast: &Arc<Cast>,
     ) -> Result<CaptureStreamSession, AppCastError> {
-        let (this, cast) = (Arc::clone(self), Arc::clone(cast));
-        blocking(move || {
-            let source = this.apps.open(&cast.app.id)?;
-            if cast.ending.is_cancelled() {
+        let (this, asked) = (Arc::clone(self), Arc::clone(cast));
+        let mut opening = Box::pin(blocking(move || {
+            let source = this.apps.open(&asked.app.id)?;
+            if asked.ending.is_cancelled() {
                 return Err(AppCastError::Stopped);
             }
             let session = this.services.stream_coordinator.start_capture_stream(
                 source,
                 DEFAULT_JITTER_BUFFER_MS,
                 CAPTURE_PACKET_DURATION_MS,
-                Some(metadata(&cast)),
+                Some(metadata(&asked)),
             )?;
+            // Before any speaker is told of the stream, and with it any client.
+            let ws_manager = &this.services.ws_manager;
+            ws_manager.claim_for_this_app(&session.stream_id);
             Ok(session)
-        })
-        .await
+        }));
+        tokio::select! {
+            biased;
+            () = cast.ending.cancelled() => {}
+            opened = &mut opening => return opened,
+        }
+        let this = Arc::clone(self);
+        self.services.spawner.spawn(async move {
+            if let Ok(late) = opening.await {
+                log::info!("[AppCast] Undoing a capture that began after its cast ended");
+                this.tear_down(&late.stream_id, late.handle).await;
+            }
+        });
+        Err(AppCastError::Stopped)
     }
 
     /// Ends `cast` when its capture does. A capture that goes without a word
