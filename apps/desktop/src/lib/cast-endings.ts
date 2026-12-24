@@ -45,6 +45,8 @@ export function refusedStart(code: string, names: FailureNames): StartFailure | 
     case 'app_blocked':
       // The line under the app says why.
       return { lead: DID_NOT_START };
+    case 'not_permitted':
+      return { lead: DID_NOT_START, text: { key: 'cast.not_permitted' } };
     case 'too_many_casts':
       return {
         lead: { key: 'castbar_lead_max_sessions', params: { max } },

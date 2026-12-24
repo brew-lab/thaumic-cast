@@ -38,6 +38,10 @@ describe('refusedStart', () => {
     expect(refusedStart('app_blocked', names)?.text).toBeUndefined();
   });
 
+  it('should say where a Mac allows it to hear other apps', () => {
+    expect(refusedStart('not_permitted', names)?.text?.key).toBe('cast.not_permitted');
+  });
+
   it('should have words for a code it does not know', () => {
     expect(refusedStart('anything', names)?.text?.key).toBe('cast.try_again_text');
   });
