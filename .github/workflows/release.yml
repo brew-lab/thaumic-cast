@@ -86,7 +86,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         id: apt
         env:
-          PACKAGES: libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          PACKAGES: libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libpulse-dev patchelf
         run: |
           mkdir -p ~/apt-archives/partial
           echo "Dir::Cache::Archives \"$HOME/apt-archives\";" |

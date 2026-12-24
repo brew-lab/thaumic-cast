@@ -8,28 +8,39 @@ use thaumic_core::capture::CastableApp;
 // The rules of each system are plain Rust, so that they are tested on any.
 #[cfg(any(target_os = "macos", test))]
 mod audio_processes;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(all(target_os = "linux", test))]
+mod live;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(windows, test))]
 mod rules;
+#[cfg(any(target_os = "linux", test))]
+mod streams;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "macos")]
 pub(crate) use audio_processes::AudioProcess;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{read_process, RunningApps};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{App, RunningApps};
 #[cfg(windows)]
 pub(crate) use windows::RunningApps;
 
 /// `pid` and its ancestors. `known` tells the parent of a process and when it
-/// was created. An ancestor counts only if it was created before its child: the
-/// id of a parent that has exited can be another's by now. That also ends it,
-/// whatever the ids say.
+/// was created. An ancestor counts only if it is not younger than its child: the
+/// id of a parent that has exited can be another's by now. The same age is let
+/// through, as Linux counts in steps of 10 ms. Then the ids could go round in a
+/// ring, so it also ends at a process it has seen.
 fn lineage(known: impl Fn(u32) -> Option<(u32, u64)>, pid: u32) -> impl Iterator<Item = u32> {
+    let mut seen = Vec::new();
     std::iter::successors(Some(pid), move |pid| {
+        seen.push(*pid);
         let (parent, created) = known(*pid)?;
-        (known(parent)?.1 < created).then_some(parent)
+        (known(parent)?.1 <= created && !seen.contains(&parent)).then_some(parent)
     })
 }
 
@@ -87,6 +98,7 @@ fn id(pid: u32, created: Option<u64>) -> String {
 
 /// The process that an [`id`] names. Whether it is still the same copy shows
 /// only its age.
+#[cfg(any(windows, target_os = "macos", test))]
 fn pid_of(id: &str) -> Option<u32> {
     id.split(':').next()?.parse().ok()
 }
@@ -94,6 +106,27 @@ fn pid_of(id: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parent_of_the_same_age_counts_and_a_younger_one_does_not() {
+        // Process 3 was started by 2 in the same step, and that by 1.
+        let known = |ones_age| {
+            move |pid| match pid {
+                1 => Some((0, ones_age)),
+                2 => Some((1, 5)),
+                3 => Some((2, 5)),
+                _ => None,
+            }
+        };
+        assert_eq!(lineage(known(4), 3).collect::<Vec<_>>(), [3, 2, 1]);
+        assert_eq!(lineage(known(6), 3).collect::<Vec<_>>(), [3, 2]);
+    }
+
+    #[test]
+    fn a_ring_of_processes_of_the_same_age_ends() {
+        let known = |pid| Some((pid % 3 + 1, 5));
+        assert_eq!(lineage(known, 1).collect::<Vec<_>>(), [1, 2, 3]);
+    }
 
     #[test]
     fn only_apps_that_share_a_name_get_a_title() {

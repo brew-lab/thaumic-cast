@@ -42,6 +42,14 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "linux": {
+      "deb": {
+        "depends": ["libpulse0"]
+      },
+      "rpm": {
+        "depends": ["libpulse.so.0()(64bit)"]
+      }
+    },
     "macOS": {
       "signingIdentity": "-",
       "minimumSystemVersion": "12.0"

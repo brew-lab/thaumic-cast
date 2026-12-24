@@ -272,7 +272,7 @@ pub enum MuteStanding {
 pub trait OutputMute: Send + Sync {
     /// Mutes, and goes on doing so on a new output, or undoes what is still ours
     /// of that: what someone else muted stays muted. Does
-    /// nothing once `period` is cancelled. Blocking, for a second at most;
+    /// nothing once `period` is cancelled. Blocking, for two seconds at most;
     /// [`Self::standing`] shows the result before it returns.
     ///
     /// # Errors
@@ -285,8 +285,8 @@ pub trait OutputMute: Send + Sync {
     /// request, and is harmless to repeat.
     fn put_back(&self);
 
-    /// Waits until all that was asked for before is done. Blocking, for a
-    /// second at most.
+    /// Waits until all that was asked for before is done, and would outlast the
+    /// computer's end. Blocking, for three seconds at most.
     ///
     /// # Errors
     ///

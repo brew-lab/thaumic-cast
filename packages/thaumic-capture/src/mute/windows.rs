@@ -15,12 +15,9 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, COINIT_MULTITHREADED};
 
-use super::rules::{Copy, Muter, Outputs, Record};
-use super::{Ask, ComputerMute};
+use super::rules::{Copy, Created, Muter, Outputs, Record};
+use super::{Ask, ComputerMute, FILE};
 use crate::process::{take_string, Com, Process};
-
-/// The debts of the mute, in the app's data folder.
-const FILE: &str = "pc-mute.json";
 
 /// Windows' error for "there is no such device".
 const NOT_FOUND: windows::core::HRESULT = windows::core::HRESULT(0x8007_0490_u32 as i32);
@@ -31,9 +28,10 @@ pub(crate) fn start(app_data_dir: &Path) -> std::result::Result<ComputerMute, Ca
     ComputerMute::start(move |look, shown| {
         let me = Copy {
             pid: std::process::id(),
-            created: created(std::process::id()).unwrap_or_default(),
+            created: Created::At(created(std::process::id()).unwrap_or_default()),
         };
-        let is_running = |copy: &Copy| created(copy.pid) == Some(copy.created);
+        let is_running =
+            |copy: &Copy| created(copy.pid).map(Created::At).as_ref() == Some(&copy.created);
         Ok(Muter::new(
             WindowsOutputs::open(look).map_err(failed)?,
             Record::new(path, me),

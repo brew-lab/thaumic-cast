@@ -1,12 +1,16 @@
 //! Mutes this computer while its apps are cast.
 //!
 //! It is the output device that is muted, never an app in the volume mixer:
-//! that would silence the capture too, and Windows remembers it for the app's
-//! next run.
+//! on Windows that would silence the capture too, and Windows remembers it for
+//! the app's next run.
 //!
-//! One thread does all of it and works through a queue, to which Windows'
+//! One thread does all of it and works through a queue, to which the system's
 //! notices are posted as well. It knows nothing of casts.
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(all(target_os = "linux", test))]
+mod live;
 mod rules;
 #[cfg(windows)]
 mod windows;
@@ -18,12 +22,23 @@ use thaumic_core::capture::{CaptureError, MuteStanding, OutputMute};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(target_os = "linux")]
+pub(crate) use linux::start;
 use rules::{Muter, Outputs};
 #[cfg(windows)]
 pub(crate) use windows::start;
 
-/// How long a change of the mute is waited for.
-const ANSWER_WITHIN: Duration = Duration::from_secs(1);
+/// The debts of the mute, in the app's data folder.
+#[cfg(any(windows, target_os = "linux"))]
+const FILE: &str = "pc-mute.json";
+
+/// How long a change of the mute is waited for. With PipeWire 1.4 the mute of an
+/// output that sleeps takes half a second, and the disk has its part in it too.
+const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long all that was asked for is waited for, and until the system has saved
+/// it, which it can take two seconds to do. For quitting.
+const SETTLES_WITHIN: Duration = Duration::from_secs(3);
 
 /// What the thread is asked to do.
 enum Ask {
@@ -35,10 +50,13 @@ enum Ask {
         done: mpsc::SyncSender<Result<(), CaptureError>>,
     },
     PutBack,
-    /// Say that everything before it is done.
+    /// Say that everything before it is done, and saved by the system.
     Settle(mpsc::SyncSender<Result<(), CaptureError>>),
     /// Something about the outputs has changed.
     Look,
+    /// End the thread, which keeps a sender itself for its notices. What is still
+    /// owed stays on the disk.
+    End,
 }
 
 /// This computer's mute.
@@ -73,18 +91,39 @@ impl ComputerMute {
     fn ask(
         &self,
         ask: impl FnOnce(mpsc::SyncSender<Result<(), CaptureError>>) -> Ask,
+        within: Duration,
     ) -> Result<(), CaptureError> {
         let (done, answer) = mpsc::sync_channel(1);
         let _ = self.asks.send(ask(done));
         answer
-            .recv_timeout(ANSWER_WITHIN)
+            .recv_timeout(within)
             .unwrap_or_else(|e| Err(CaptureError::Platform(format!("the mute thread: {e}"))))
+    }
+}
+
+impl Drop for ComputerMute {
+    fn drop(&mut self) {
+        let _ = self.asks.send(Ask::End);
     }
 }
 
 fn serve<O: Outputs>(mut muter: Muter<O>, asked: &mpsc::Receiver<Ask>) {
     let mut next = None;
-    while let Some(ask) = next.take().or_else(|| asked.recv().ok()) {
+    loop {
+        let ask = match (next.take(), muter.unsaved_for()) {
+            (Some(ask), _) => ask,
+            (None, Some(left)) => match asked.recv_timeout(left) {
+                Ok(ask) => ask,
+                Err(_) => {
+                    muter.forget_saved();
+                    continue;
+                }
+            },
+            (None, None) => match asked.recv() {
+                Ok(ask) => ask,
+                Err(_) => return,
+            },
+        };
         if matches!(ask, Ask::Look) {
             // One look sees what all the notices in a row tell of.
             next = asked.try_iter().find(|ask| !matches!(ask, Ask::Look));
@@ -107,9 +146,14 @@ fn serve<O: Outputs>(mut muter: Muter<O>, asked: &mpsc::Receiver<Ask>) {
                 }
             }
             Ask::Settle(done) => {
+                while let Some(left) = muter.unsaved_for() {
+                    std::thread::sleep(left);
+                    muter.forget_saved();
+                }
                 let _ = done.send(Ok(()));
             }
             Ask::Look => muter.look(),
+            Ask::End => return,
         }
     }
 }
@@ -117,11 +161,12 @@ fn serve<O: Outputs>(mut muter: Muter<O>, asked: &mpsc::Receiver<Ask>) {
 impl OutputMute for ComputerMute {
     fn set(&self, muted: bool, period: &CancellationToken) -> Result<(), CaptureError> {
         let over = period.child_token();
-        let result = self.ask(|done| Ask::Set {
+        let set = |done| Ask::Set {
             muted,
             over: over.clone(),
             done,
-        });
+        };
+        let result = self.ask(set, ANSWER_WITHIN);
         if muted && result.is_err() {
             // It may be that it only takes longer: it is not to come after the
             // user was told that it failed. If it is under way, it is undone.
@@ -136,7 +181,7 @@ impl OutputMute for ComputerMute {
     }
 
     fn settle(&self) -> Result<(), CaptureError> {
-        self.ask(Ask::Settle)
+        self.ask(Ask::Settle, SETTLES_WITHIN)
     }
 
     fn standing(&self) -> watch::Receiver<MuteStanding> {
@@ -157,6 +202,29 @@ mod tests {
         );
         ComputerMute::start(move |_, shown| Ok(Muter::new(outputs, record, |_| false, shown)))
             .unwrap()
+    }
+
+    #[test]
+    fn it_settles_once_the_unmute_is_saved() {
+        let (outputs, dir) = (
+            FakeOutputs::with(&["speakers"]),
+            tempfile::tempdir().unwrap(),
+        );
+        outputs.desk().saves_within = Duration::from_millis(100);
+        let file = dir.path().join("pc-mute.json");
+        let on_disk = || std::fs::read_to_string(&file).unwrap();
+        let mute = start(&outputs, &dir);
+        let period = CancellationToken::new();
+        mute.set(true, &period).unwrap();
+        mute.set(false, &period).unwrap();
+        assert!(on_disk().contains("speakers"));
+        mute.settle().unwrap();
+        assert_eq!(on_disk(), "[]");
+        // Without that too, a little later.
+        mute.set(true, &period).unwrap();
+        mute.set(false, &period).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(on_disk(), "[]");
     }
 
     #[test]
