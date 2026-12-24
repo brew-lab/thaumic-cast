@@ -17,7 +17,7 @@ to the repository root unless they start with a module name, in which case they 
 | `packages/thaumic-core`    | Rust library. The whole companion: HTTP and WebSocket API, stream serving, Sonos control, speaker monitor.                 |
 | `apps/desktop`             | Desktop shell: a Tauri app (Rust in `src-tauri`, Preact window in `src`) around `thaumic-core`.                            |
 | `apps/server`              | Headless shell: a single binary around `thaumic-core`, configured by file, flags and environment.                          |
-| `packages/thaumic-capture` | For the desktop shell on Windows: process-loopback capture, the running apps, the computer's mute. A stub elsewhere.       |
+| `packages/thaumic-capture` | For the desktop shell: the running apps, their capture and mute, on Windows, and on macOS where nothing offers it yet.     |
 | `apps/wasapi-capture`      | A diagnostic CLI over `thaumic-capture`. Not part of the product.                                                          |
 | `packages/protocol`        | TypeScript types and Zod schemas for the WebSocket messages and events. Its `fixtures/` are also read by core's tests.     |
 | `packages/shared`          | TypeScript utilities (the logger).                                                                                         |
@@ -105,6 +105,12 @@ window the user sees, captured with its children (`apps/rules.rs`). The mute is 
 never an app's in the volume mixer, which would silence the capture too. What was muted is written to
 `pc-mute.json` in the app's data folder first, so that the next start undoes it after a crash
 (`mute/rules.rs`).
+
+The macOS side is built and not offered yet: it waits for a signed app, without which each update
+would lose the permission to hear other apps. There a cast is a Core Audio process tap (`tap/`) on
+exactly the processes that belong to the app (`apps/audio_processes.rs`), and only the apps being cast
+are muted, by their own taps (`tap/wish.rs`). Nothing of that outlives our process, so nothing is
+written down.
 
 ## Core's modules
 

@@ -257,20 +257,21 @@ pub enum MuteStanding {
     /// None is asked for.
     #[default]
     Off,
-    /// The output in use is kept muted, whichever it is.
+    /// What it mutes is kept muted, also on another output.
     Kept,
     /// Someone else unmuted the output, which ended it.
     Unmuted,
-    /// The system would not mute a new output, which ended it.
+    /// The system would not mute it any longer, which ended it.
     Refused,
     /// It was to be undone, and the output in use is still muted by us.
     StillMuted,
 }
 
-/// This computer's own sound.
+/// The mute of this computer while its apps are cast: of its whole output, or,
+/// where the system can, of just those apps.
 pub trait OutputMute: Send + Sync {
-    /// Mutes the output in use and follows it to a new one, or undoes what is
-    /// still ours of that: an output someone else muted stays muted. Does
+    /// Mutes, and goes on doing so on a new output, or undoes what is still ours
+    /// of that: what someone else muted stays muted. Does
     /// nothing once `period` is cancelled. Blocking, for a second at most;
     /// [`Self::standing`] shows the result before it returns.
     ///
