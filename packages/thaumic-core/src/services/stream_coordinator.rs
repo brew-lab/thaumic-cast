@@ -327,7 +327,7 @@ impl AudioSink for LateBoundSink {
 /// WASAPI shared-mode loopback delivers one engine period (10 ms) per packet
 /// regardless of the client's preset, so a capture stream's cadence must run
 /// at this rate or the jitter buffer fills faster than it drains.
-pub(crate) const CAPTURE_PACKET_DURATION_MS: u32 = 10;
+pub const CAPTURE_PACKET_DURATION_MS: u32 = 10;
 
 /// How long after a room is first seen to have joined or left a cast's group
 /// it is looked for again before that counts. Sonos lists a room in the group it

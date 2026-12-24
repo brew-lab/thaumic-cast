@@ -19,6 +19,16 @@ mod mute;
 mod pid;
 #[cfg(windows)]
 mod process;
+// Built everywhere, so that it stays right for the systems it is for. The first
+// of them to use it makes the compiler ask for this line to go.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "for the captures of Linux and macOS, not there yet"
+    )
+)]
+mod steady;
 #[cfg(windows)]
 mod wasapi;
 
