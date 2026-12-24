@@ -23,9 +23,7 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt;
 use thiserror::Error;
 
-use thaumic_core::app_cast::AppCastsState;
 use thaumic_core::{BroadcastEvent, StreamEvent};
-use tokio::sync::watch;
 
 use crate::api::commands::{warn_if_server_wide, ClearAllImpact};
 use crate::api::AppState;
@@ -492,15 +490,11 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), TrayError> {
 
 /// Waits until this computer casts an app where it did not, or no longer does
 /// where it did, and returns which. Never where apps cannot be cast.
-async fn app_cast_change(
-    casts: &mut Option<watch::Receiver<AppCastsState>>,
-    casts_app: bool,
-) -> bool {
-    if let Some(casts) = casts {
-        let changed = casts.wait_for(|state| state.casts.is_empty() == casts_app);
-        if let Ok(state) = changed.await {
-            return !state.casts.is_empty();
-        }
+async fn app_cast_change(app_state: &AppState, casts_app: bool) -> bool {
+    let mut casts = app_state.app_casts_offered().await.watch();
+    let changed = casts.wait_for(|state| state.casts.is_empty() == casts_app);
+    if changed.await.is_ok() {
+        return !casts_app;
     }
     std::future::pending().await
 }
@@ -513,7 +507,6 @@ fn start_status_listener(app: AppHandle) {
     };
 
     let mut rx = app_state.services.event_bridge.subscribe();
-    let mut app_casts = app_state.app_casts().map(|casts| casts.watch());
     let app_state = app_state.inner().clone();
 
     tauri::async_runtime::spawn(async move {
@@ -522,7 +515,7 @@ fn start_status_listener(app: AppHandle) {
         loop {
             let event = tokio::select! {
                 event = rx.recv() => event,
-                now = app_cast_change(&mut app_casts, casts_app) => {
+                now = app_cast_change(&app_state, casts_app) => {
                     casts_app = now;
                     let stream_count = app_state.services.stream_coordinator.stream_count();
                     if let Some(tray_state) = app.try_state::<TrayState>() {

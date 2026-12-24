@@ -33,7 +33,12 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The app's own record of what it muted is left alone.
     let data = std::env::temp_dir().join("thaumic-this-computer");
-    let Some(computer) = thaumic_capture::this_computer(&data) else {
+    let (offer, offered) = std::sync::mpsc::channel();
+    thaumic_capture::this_computer(&data, move |computer| {
+        let _ = offer.send(computer);
+    });
+    // Fails at once where nothing will be offered: `offer` is dropped then.
+    let Ok(computer) = offered.recv() else {
         eprintln!("The apps of this computer cannot be captured.");
         std::process::exit(1);
     };

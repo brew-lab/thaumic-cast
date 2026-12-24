@@ -98,7 +98,9 @@ are claimed for the app itself (`WsConnectionManager::claim_for_this_app`), so e
 as another's. `AppCasts` is not among the bootstrapped services on purpose: only the shell's own
 window may choose an app to capture, so nothing in `api` can reach it.
 
-Both traits come from `thaumic_capture::this_computer`, on Windows only. An app is the process whose
+Both traits come from `thaumic_capture::this_computer`, on Windows only. It offers them when the
+system can do it, which may be after the window opened: by the first `app-casts-changed` the window
+knows, and the Cast page appears. An app is the process whose
 window the user sees, captured with its children (`apps/rules.rs`). The mute is the output device's,
 never an app's in the volume mixer, which would silence the capture too. What was muted is written to
 `pc-mute.json` in the app's data folder first, so that the next start undoes it after a crash

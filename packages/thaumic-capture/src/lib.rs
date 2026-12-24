@@ -35,27 +35,26 @@ pub struct ThisComputer {
     pub output: Arc<dyn OutputMute>,
 }
 
-/// This computer, if its apps can be captured. Undoes a mute that an earlier
+/// Calls `offer` once this computer's apps can be cast: before it returns,
+/// later and on another thread, or never. First undoes a mute that an earlier
 /// run of the app left behind, which is recorded in `app_data_dir`.
 ///
-/// Call it once, and keep it from anything that answers the network: it can
-/// name any app.
-pub fn this_computer(app_data_dir: &Path) -> Option<ThisComputer> {
+/// Call it once, and keep what is offered from anything that answers the
+/// network: it can name any app.
+pub fn this_computer(app_data_dir: &Path, offer: impl FnOnce(ThisComputer) + Send + 'static) {
     if !wasapi_available() {
-        return None;
+        return;
     }
     #[cfg(windows)]
     match mute::start(app_data_dir) {
-        Ok(output) => {
-            return Some(ThisComputer {
-                apps: Arc::new(apps::RunningApps::default()),
-                output: Arc::new(output),
-            })
-        }
+        Ok(output) => offer(ThisComputer {
+            apps: Arc::new(apps::RunningApps::default()),
+            output: Arc::new(output),
+        }),
         Err(e) => log::error!("This computer's apps cannot be cast: {e}"),
     }
-    let _ = app_data_dir;
-    None
+    #[cfg(not(windows))]
+    let _ = (app_data_dir, offer);
 }
 
 /// Runtime check for WASAPI process loopback availability.

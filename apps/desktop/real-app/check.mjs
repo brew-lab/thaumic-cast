@@ -1277,6 +1277,53 @@ try {
     await a.shot(`15-cast-app-closed-${tag}`);
     await lib.control('/desk?app=VLC:1&do=run');
   });
+  // ── The Cast page, when the computer gets ready for it after the window opened ──
+  await section('late Cast page', async () => {
+    try {
+      await lib.control('/desk?do=withhold');
+      const a = await openApp('default');
+      const link = a.page.getByRole('link', { name: lib.t('start_casting') });
+      const here = () =>
+        a.page.evaluate(() => ({
+          path: location.pathname,
+          title: document.querySelector('h1')?.innerText.trim(),
+          focus: document.activeElement?.innerText?.trim(),
+          same: Boolean(document.querySelector('main h1')?.dataset.before),
+        }));
+      await a.goto('/');
+      // Its first frame may be the redirect's, with no page yet.
+      await a.page.locator('main h1').waitFor();
+      await a.page.getByRole('link', { name: lib.t('nav.speakers') }).focus();
+      await a.page.evaluate(() => {
+        document.querySelector('main h1').dataset.before = 'yes';
+      });
+      const before = await here();
+      check(
+        'where apps cannot be cast yet, the window opens on Rooms without a Cast page',
+        before.path === '/rooms' && (await link.count()) === 0,
+        before,
+      );
+      await lib.control('/desk?do=offer');
+      check(
+        'the Cast page is offered once they can',
+        Boolean(await until(async () => (await link.count()) === 1)),
+      );
+      await a.shot(`16-cast-late-${tag}`);
+      const after = await here();
+      check(
+        'and moves neither the page nor the focus',
+        JSON.stringify(after) === JSON.stringify(before),
+        { before, after },
+      );
+      await link.click();
+      check(
+        'it lists the apps',
+        Boolean(await until(async () => (await a.page.locator('#cast-app option').count()) > 1)),
+      );
+    } finally {
+      await lib.control('/desk?do=offer');
+    }
+  });
   // ── Not found ─────────────────────────────────────────────────────────────
   await section('Not found', async () => {
     for (const size of ['default', 'narrow']) {
