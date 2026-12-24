@@ -17,7 +17,7 @@ to the repository root unless they start with a module name, in which case they 
 | `packages/thaumic-core`    | Rust library. The whole companion: HTTP and WebSocket API, stream serving, Sonos control, speaker monitor.                 |
 | `apps/desktop`             | Desktop shell: a Tauri app (Rust in `src-tauri`, Preact window in `src`) around `thaumic-core`.                            |
 | `apps/server`              | Headless shell: a single binary around `thaumic-core`, configured by file, flags and environment.                          |
-| `packages/thaumic-capture` | For the desktop shell: the running apps, their capture and mute, on Windows, and on macOS where nothing offers it yet.     |
+| `packages/thaumic-capture` | For the desktop shell: the running apps, their capture and mute, on Windows, macOS and Linux.                              |
 | `apps/wasapi-capture`      | A diagnostic CLI over `thaumic-capture`. Not part of the product.                                                          |
 | `packages/protocol`        | TypeScript types and Zod schemas for the WebSocket messages and events. Its `fixtures/` are also read by core's tests.     |
 | `packages/shared`          | TypeScript utilities (the logger).                                                                                         |
@@ -98,19 +98,24 @@ are claimed for the app itself (`WsConnectionManager::claim_for_this_app`), so e
 as another's. `AppCasts` is not among the bootstrapped services on purpose: only the shell's own
 window may choose an app to capture, so nothing in `api` can reach it.
 
-Both traits come from `thaumic_capture::this_computer`, on Windows only. It offers them when the
-system can do it, which may be after the window opened: by the first `app-casts-changed` the window
-knows, and the Cast page appears. An app is the process whose
-window the user sees, captured with its children (`apps/rules.rs`). The mute is the output device's,
-never an app's in the volume mixer, which would silence the capture too. What was muted is written to
-`pc-mute.json` in the app's data folder first, so that the next start undoes it after a crash
-(`mute/rules.rs`).
+Both traits come from `thaumic_capture::this_computer`. It offers them when the system can do it, which
+may be after the window opened: by the first `app-casts-changed` the window knows, and the Cast page
+appears.
 
-The macOS side is built and not offered yet: it waits for a signed app, without which each update
-would lose the permission to hear other apps. There a cast is a Core Audio process tap (`tap/`) on
-exactly the processes that belong to the app (`apps/audio_processes.rs`), and only the apps being cast
-are muted, by their own taps (`tap/wish.rs`). Nothing of that outlives our process, so nothing is
-written down.
+On Windows an app is the process whose window the user sees, captured with its children
+(`apps/rules.rs`). The mute is the output device's, never an app's in the volume mixer, which would
+silence the capture too. What was muted is written to `pc-mute.json` in the app's data folder first, so
+that the next start undoes it after a crash (`mute/rules.rs`).
+
+On macOS 15 or later a cast is a Core Audio process tap (`tap/`) on exactly the processes that belong to
+the app (`apps/audio_processes.rs`), and only the apps being cast are muted, by their own taps
+(`tap/wish.rs`). Nothing of that outlives our process, so nothing is written down. The app has to be
+signed with a certificate, or each update would lose the permission to hear other apps.
+
+On Linux everything goes through the PulseAudio protocol, which PipeWire speaks too (`pulse/`). An app
+is what has a stream on the sound server (`apps/linux.rs`). Its streams are recorded and mixed, and
+nothing is used before the server confirms that a recording is linked to that stream and not to the
+microphone. The mute is the output's, as on Windows, with the same record in `pc-mute.json`.
 
 ## Core's modules
 
