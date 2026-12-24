@@ -301,3 +301,26 @@ test("a step taller than the window scrolls above the full Wizard's footer, neve
   );
   expect(last).toBeLessThanOrEqual(end.foot + 0.5);
 });
+
+test('a step opens at its top with its title focused, also when a click focuses nothing', async ({
+  page,
+}) => {
+  await open(page, 'wizard&step=0&long=1', 600, 300);
+  const title = page.getByRole('heading', { level: 2 });
+  // The wizard has only just opened: focus is left where it is.
+  await expect(title).not.toBeFocused();
+  const top = (await title.boundingBox())!.y;
+  for (const name of ['Carry on', 'Carry on', 'Back', 'Back']) {
+    const before = await title.innerText();
+    await page.evaluate((label) => {
+      const main = document.querySelector('main')!;
+      main.scrollTop = main.scrollHeight;
+      // As WebKit on macOS does it: the click leaves focus on the page's body.
+      (document.activeElement as HTMLElement).blur();
+      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === label)!.click();
+    }, name);
+    await expect(title).not.toHaveText(before);
+    await expect(title).toBeFocused();
+    expect((await title.boundingBox())!.y).toBeCloseTo(top, 0);
+  }
+});
