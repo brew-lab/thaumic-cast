@@ -125,7 +125,9 @@ pub(crate) struct Muter<O> {
     in_use: Option<String>,
     /// The outputs we have muted and not unmuted.
     owed: Vec<String>,
-    /// How the mute stands. While it is kept, the output in use is followed.
+    /// While the mute is kept, the output in use is followed.
+    kept: bool,
+    /// How the mute stands, as it is after each look.
     standing: watch::Sender<MuteStanding>,
 }
 
@@ -143,6 +145,7 @@ impl<O: Outputs> Muter<O> {
             record,
             in_use: None,
             owed,
+            kept: false,
             standing,
         };
         this.look();
@@ -162,6 +165,7 @@ impl<O: Outputs> Muter<O> {
             Ok(()) => MuteStanding::Kept,
             Err(_) => MuteStanding::Off,
         });
+        self.kept = muted.is_ok();
         self.look();
         muted
     }
@@ -169,11 +173,12 @@ impl<O: Outputs> Muter<O> {
     /// Undoes what is ours. An output someone else muted stays muted, and one
     /// that is not present is unmuted once it is back.
     pub fn undo(&mut self) -> Result<(), CaptureError> {
-        self.stand(MuteStanding::StillMuted);
+        self.kept = false;
         self.look();
-        if self.stands_as(MuteStanding::StillMuted) {
+        if self.still_muted().is_some() {
             return Err(CaptureError::Platform("the output stays muted".into()));
         }
+        self.stand(MuteStanding::Off);
         Ok(())
     }
 
@@ -182,13 +187,13 @@ impl<O: Outputs> Muter<O> {
     pub fn look(&mut self) {
         match self.outputs.in_use() {
             Ok(in_use) => {
-                if self.is_kept() {
+                if self.kept {
                     // First, so that no change after the look is missed.
                     self.outputs.watch(in_use.as_deref());
                 }
                 let moved = in_use != self.in_use;
                 self.in_use = in_use;
-                if self.is_kept() && !self.follow(moved) {
+                if self.kept && !self.follow(moved) {
                     // It moved on once more, and that is told of too.
                     self.in_use = None;
                     return;
@@ -197,22 +202,24 @@ impl<O: Outputs> Muter<O> {
             Err(e) => {
                 log::warn!("[Mute] Could not find the output in use: {e}");
                 // With nothing to keep, what is owed can be paid all the same.
-                if self.is_kept() {
+                if self.kept {
                     return;
                 }
             }
         }
         for output in self.owed.clone() {
-            if !self.is_kept() || self.in_use.as_ref() != Some(&output) {
+            if !self.kept || self.in_use.as_ref() != Some(&output) {
                 self.pay(&output);
             }
         }
-        if self.is_kept() {
+        if self.kept {
             return;
         }
-        let still_muted = |output: &&String| self.owed.contains(output);
-        let left = self.in_use.as_ref().filter(still_muted).cloned();
-        if left.is_none() && self.stands_as(MuteStanding::StillMuted) {
+        let left = self.still_muted().cloned();
+        let was = *self.standing.borrow();
+        if left.is_some() {
+            self.stand(MuteStanding::StillMuted);
+        } else if was == MuteStanding::StillMuted {
             self.stand(MuteStanding::Off);
         }
         // Someone else may unmute the output that we could not. What is owed
@@ -220,12 +227,11 @@ impl<O: Outputs> Muter<O> {
         self.outputs.watch(left.as_deref());
     }
 
-    fn is_kept(&self) -> bool {
-        self.stands_as(MuteStanding::Kept)
-    }
-
-    fn stands_as(&self, standing: MuteStanding) -> bool {
-        *self.standing.borrow() == standing
+    /// The output in use, if we owe it its sound.
+    fn still_muted(&self) -> Option<&String> {
+        self.in_use
+            .as_ref()
+            .filter(|output| self.owed.contains(output))
     }
 
     fn stand(&self, standing: MuteStanding) {
@@ -242,6 +248,7 @@ impl<O: Outputs> Muter<O> {
         if !moved {
             if matches!(self.outputs.is_muted(&output), Ok(false)) {
                 log::info!("[Mute] Someone else unmuted the output");
+                self.kept = false;
                 self.stand(MuteStanding::Unmuted);
             }
             return true;
@@ -257,6 +264,7 @@ impl<O: Outputs> Muter<O> {
             return false;
         }
         log::warn!("[Mute] Could not mute the new output: {e}");
+        self.kept = false;
         self.stand(MuteStanding::Refused);
         true
     }
