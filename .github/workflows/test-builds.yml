@@ -1,0 +1,58 @@
+name: Test builds
+
+# Only on this throwaway branch: the desktop app for the checks by hand, under a name and an
+# identifier of its own, so that its settings and permissions are not the real app's.
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, name: test-mac-apple-silicon, bundles: 'app,dmg' }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: test-mac-intel, bundles: 'app,dmg' }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: test-linux-x64, bundles: 'deb,appimage' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libpulse-dev patchelf
+      - run: bun install --frozen-lockfile
+      - name: Build
+        working-directory: apps/desktop
+        env:
+          TAURI_LINUX_AYATANA_APPINDICATOR: 'true'
+        run: |
+          echo '{"productName":"Thaumic Cast Test","identifier":"com.thaumic-cast.desktop.test"}' > "$RUNNER_TEMP/test.json"
+          bun run tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config "$RUNNER_TEMP/test.json"
+      - name: The Mac app says why it asks, and is signed
+        if: runner.os == 'macOS'
+        run: |
+          app=$(find . -name 'Thaumic Cast Test.app' -path '*bundle*' | head -1)
+          plutil -extract NSAudioCaptureUsageDescription raw "$app/Contents/Info.plist"
+          plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | head -20
+      - name: Collect
+        run: |
+          mkdir out
+          find . -path '*release/bundle*' \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          ls -la out; test -n "$(ls out)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          retention-days: 30
