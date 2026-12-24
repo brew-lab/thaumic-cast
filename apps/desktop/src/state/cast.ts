@@ -900,12 +900,25 @@ export function setStartLimit(limit: StartLimit): void {
 // Starting up
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Asks whether apps can be cast here. An app that cannot say cannot. */
-export async function loadCanCastApps(): Promise<void> {
-  canCastApps.value = await getCanCastApps().catch((error) => {
+/**
+ * Finds out whether apps can be cast here. The system may be ready for it only after the window
+ * opened: the core tells of casts only where there can be any, so hearing of them is a yes too.
+ * Listens before it asks, so nothing is missed.
+ */
+export async function watchCanCastApps(): Promise<void> {
+  try {
+    await listen('app-casts-changed', () => {
+      canCastApps.value = true;
+    });
+  } catch (error) {
+    log.error('Failed to listen for the casts:', error);
+  }
+  const can = await getCanCastApps().catch((error) => {
     log.error('Failed to read what can be captured:', error);
     return false;
   });
+  // A "no" may have been on its way while the casts were told of.
+  canCastApps.value ||= can;
 }
 
 /**

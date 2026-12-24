@@ -31,6 +31,8 @@
 //!   runs again, its capture fails, it makes a sound or none, or opening it
 //!   takes until it is released. `do=mute|unmute|refuse|accept` with no app is
 //!   the computer's mute: its key, and whether the system lets us change it.
+//!   `do=withhold|offer` is whether its apps can be cast at all, as where the
+//!   system is ready for it only after the app started. They can at first.
 //! - `GET /ipc/calls` lists the stubs called so far, one per line.
 //!
 //! Ignored, so it never runs with the suite. `apps/desktop/real-app/run.sh`
@@ -53,6 +55,7 @@ use futures::Stream;
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use tokio::sync::watch;
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::StreamExt;
 
@@ -86,6 +89,9 @@ static DESK: LazyLock<Mutex<Desk>> = LazyLock::new(|| {
         calls: Vec::new(),
     })
 });
+
+/// Whether the computer's apps can be cast.
+static OFFERED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(true));
 
 /// The computer whose apps are cast, and its casts.
 static COMPUTER: OnceLock<(Arc<FakeDesk>, Arc<AppCasts>)> = OnceLock::new();
@@ -304,7 +310,9 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
         "show_main_window" => Value::Null,
         // Stub: WASAPI capture is Windows-only; the fake computer's apps can
         // be cast anywhere.
-        "get_capture_capabilities" => json!({ "wasapiAvailable": false, "canCastApps": true }),
+        "get_capture_capabilities" => {
+            json!({ "wasapiAvailable": false, "canCastApps": *OFFERED.borrow() })
+        }
         "list_castable_apps" => json!(casts.list().await.map_err(refuse)?),
         "get_app_casts" => json!(casts.watch().borrow().clone()),
         "start_app_cast" => {
@@ -367,7 +375,10 @@ async fn events(State(sys): Sys) -> Sse<impl Stream<Item = Result<Event, Infalli
     });
     let casts = WatchStream::from_changes(computer().1.watch())
         .map(move |state| event("app-casts-changed", json!(state)));
-    let stream = core.merge(casts);
+    let offered = WatchStream::from_changes(OFFERED.subscribe())
+        .filter(|offered| *offered)
+        .map(move |_| event("app-casts-changed", json!(*computer().1.watch().borrow())));
+    let stream = core.merge(casts).merge(offered);
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -461,6 +472,8 @@ async fn desk_does(Query(q): Params) -> Result<&'static str, (StatusCode, String
         "unmute" => desk.press_mute_key(false),
         "refuse" => refuse_mute(true),
         "accept" => refuse_mute(false),
+        "withhold" => drop(OFFERED.send_replace(false)),
+        "offer" => drop(OFFERED.send_replace(true)),
         other => return Err((StatusCode::BAD_REQUEST, format!("cannot do '{other}' now"))),
     }
     Ok("ok\n")

@@ -16,7 +16,7 @@ import { useHashScroll } from './hooks/useHashScroll';
 import { useCastWords } from './hooks/useCastWords';
 import { useCastFocus } from './lib/cast-focus';
 import { joinSentences } from './lib/words';
-import { barJob, canCastApps, loadCanCastApps, spoken, startCastListener } from './state/cast';
+import { barJob, canCastApps, spoken, startCastListener, watchCanCastApps } from './state/cast';
 import {
   castingSpeakers,
   startNetworkServices,
@@ -55,9 +55,10 @@ export function App() {
     }
   }, [isComplete, canCast]);
 
-  // The first page depends on it, so nothing is drawn before the answer.
+  // The first page depends on it, so nothing is drawn before the first answer. A later "yes"
+  // adds the Cast page and moves nobody.
   useEffect(() => {
-    loadCanCastApps();
+    void watchCanCastApps();
   }, []);
 
   // Before the shell is drawn: its own focus keeper comes second (lib/cast-focus.ts).

@@ -4,11 +4,12 @@
 //! HTTP handling to thaumic-core.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::RwLock;
 use tauri::{AppHandle, Emitter, Manager};
+use thaumic_capture::ThisComputer;
 use thaumic_core::app_cast::AppCasts;
 use thaumic_core::{
     bootstrap_services, AppInfo, AppState as CoreAppState, AppType, ArtworkConfig, ArtworkSource,
@@ -17,11 +18,14 @@ use thaumic_core::{
 #[cfg(windows)]
 use thaumic_core::{AudioSource, CaptureError, CaptureSourceFactory};
 
+use offered_casts::OfferedCasts;
+
 use crate::settings::DesktopSettings;
 use crate::tauri_emitter::TauriEventEmitter;
 
 pub mod app_casts;
 pub mod commands;
+mod offered_casts;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CaptureSourceFactory implementation (Windows only)
@@ -81,12 +85,13 @@ pub struct AppState {
     /// while still computing the URL on-demand with current IP/port. This handles
     /// both auto-assigned ports and IP changes from network switches.
     cached_artwork_source: Arc<RwLock<Option<ArtworkSource>>>,
-    /// The casts of this computer's own apps. Not set where they cannot be cast.
+    /// The casts of this computer's own apps. Not set where they cannot be
+    /// cast, and set late where the system is not ready when the app starts.
     ///
     /// They are kept here and never given to core's `AppState`, which answers
     /// the network: a client could then choose an app on this computer to
     /// listen to.
-    app_casts: Arc<OnceLock<Arc<AppCasts>>>,
+    app_casts: Arc<OfferedCasts>,
 }
 
 impl AppState {
@@ -242,20 +247,26 @@ impl AppState {
         *self.cached_artwork_source.write() = Some(artwork_source);
     }
 
-    /// Makes the apps of this computer ready to be cast, where that is
-    /// possible, and tells the window of their casts from then on. First undoes
-    /// a mute that a crash left behind.
+    /// Makes the apps of this computer ready to be cast, once that is possible.
+    /// First undoes a mute that a crash left behind.
     fn offer_this_computer(&self, app_data_dir: &std::path::Path, handle: &AppHandle) {
-        let Some(computer) = thaumic_capture::this_computer(app_data_dir) else {
-            return;
-        };
+        let (this, handle) = (self.clone(), handle.clone());
+        thaumic_capture::this_computer(app_data_dir, move |computer| {
+            this.cast_this_computer(computer, handle);
+        });
+    }
+
+    /// Holds the casts of `computer`'s apps, and tells the window: of them now,
+    /// by which it knows that apps can be cast, and of every change.
+    /// Called from any thread.
+    fn cast_this_computer(&self, computer: ThisComputer, handle: AppHandle) {
         let config = Arc::clone(&self.config);
         let casts = AppCasts::new(&self.services, config, computer.apps, computer.output);
         let mut state = casts.watch();
-        if self.app_casts.set(casts).is_err() {
+        if !self.app_casts.offer(casts) {
             return;
         }
-        let handle = handle.clone();
+        state.mark_changed();
         tauri::async_runtime::spawn(async move {
             while state.changed().await.is_ok() {
                 let casts = state.borrow_and_update().clone();
@@ -269,6 +280,11 @@ impl AppState {
     /// The casts of this computer's apps, where they can be cast.
     pub(crate) fn app_casts(&self) -> Option<&Arc<AppCasts>> {
         self.app_casts.get()
+    }
+
+    /// Waits for [`Self::app_casts`]: for ever where apps cannot be cast.
+    pub(crate) async fn app_casts_offered(&self) -> &Arc<AppCasts> {
+        self.app_casts.wait().await
     }
 
     /// Starts all background services (GENA renewal, topology monitor, latency monitor).
@@ -347,12 +363,10 @@ impl AppState {
     }
 
     /// Ends the casts of this computer's apps for good, and returns once it has
-    /// its sound back: within a second, as no speaker is waited for. Harmless
-    /// to repeat.
+    /// its sound back: within a second, as no speaker is waited for. If apps
+    /// can be cast only later, that is refused too. Harmless to repeat.
     pub fn end_app_casts(&self) {
-        if let Some(casts) = self.app_casts() {
-            casts.close();
-        }
+        self.app_casts.end();
     }
 
     /// Graceful shutdown - cleans up all streams and subscriptions.
