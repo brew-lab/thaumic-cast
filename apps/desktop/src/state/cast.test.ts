@@ -423,6 +423,28 @@ describe('the rooms of a cast', () => {
     await undo;
   });
 
+  it('should keep that level when they are seen to leave before the answer', async () => {
+    const [bedroom, kitchen, office] = GROUPS;
+    main.groups.value = [
+      bedroom!,
+      { ...office!, members: [...office!.members, ...kitchen!.members] },
+    ];
+    await state({ casts: [two] });
+    await settle();
+    await emit('room-volume-changed', { speakerIp: 'ip-Kitchen', volume: 61, own: true });
+    const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');
+    await state({ casts: [{ ...two, rooms: ['ip-Office'] }] });
+    asked.remove_app_cast_room!.resolve();
+    await removing;
+    const undo = main.toast.value!.onUndo!();
+    expect(asked.add_app_cast_rooms!.args.startVolume).toEqual({
+      limit: 30,
+      rooms: { Kitchen: 61 },
+    });
+    asked.add_app_cast_rooms!.resolve([played('ip-Kitchen')]);
+    await undo;
+  });
+
   it('should have no Undo once their cast is going', async () => {
     await state({ casts: [two] });
     const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');

@@ -172,8 +172,13 @@ impl BootstrappedServices {
         Ok(RoomVolume {
             volume: volume?,
             muted: muted?,
-            // Unread, it counts as not fixed, as where a cast starts.
-            fixed: fixed.unwrap_or(false),
+            fixed: fixed
+                .inspect_err(|e| {
+                    log::warn!(
+                        "[Volume] {speaker_ip} does not say whether its output is fixed: {e}"
+                    );
+                })
+                .ok(),
         })
     }
 
@@ -223,7 +228,9 @@ pub struct RoomVolume {
     /// Whether it is muted.
     pub muted: bool,
     /// Its output is fixed (line level), so its volume cannot be set.
-    pub fixed: bool,
+    /// Absent when the speaker did not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<bool>,
 }
 
 /// What "Stop all casts" ended, for the feedback after it.

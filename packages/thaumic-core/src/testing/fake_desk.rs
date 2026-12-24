@@ -233,6 +233,10 @@ impl OutputMute for FakeDesk {
             return Ok(());
         }
         if self.mute_refused.load(Ordering::SeqCst) {
+            // As the real one, which stops keeping the mute before it undoes it.
+            if !muted && self.ours.load(Ordering::SeqCst) {
+                self.standing.send_replace(MuteStanding::StillMuted);
+            }
             return Err(CaptureError::Platform("refused".into()));
         }
         self.log.note(if muted { "muted" } else { "unmuted" });

@@ -169,14 +169,12 @@ impl<O: Outputs> Muter<O> {
     /// Undoes what is ours. An output someone else muted stays muted, and one
     /// that is not present is unmuted once it is back.
     pub fn undo(&mut self) -> Result<(), CaptureError> {
-        self.stand(MuteStanding::Off);
+        self.stand(MuteStanding::StillMuted);
         self.look();
-        match &self.in_use {
-            Some(output) if self.owed.contains(output) => {
-                Err(CaptureError::Platform("the output stays muted".into()))
-            }
-            _ => Ok(()),
+        if self.stands_as(MuteStanding::StillMuted) {
+            return Err(CaptureError::Platform("the output stays muted".into()));
         }
+        Ok(())
     }
 
     /// Looks at the outputs and does what is missing: follows to a new output,
@@ -204,20 +202,30 @@ impl<O: Outputs> Muter<O> {
                 }
             }
         }
-        if !self.is_kept() {
-            // Only a mute that is kept can be ended by hand. What is owed waits
-            // for a change of the outputs, which is always told of.
-            self.outputs.watch(None);
-        }
         for output in self.owed.clone() {
             if !self.is_kept() || self.in_use.as_ref() != Some(&output) {
                 self.pay(&output);
             }
         }
+        if self.is_kept() {
+            return;
+        }
+        let still_muted = |output: &&String| self.owed.contains(output);
+        let left = self.in_use.as_ref().filter(still_muted).cloned();
+        if left.is_none() && self.stands_as(MuteStanding::StillMuted) {
+            self.stand(MuteStanding::Off);
+        }
+        // Someone else may unmute the output that we could not. What is owed
+        // elsewhere waits for a change of the outputs, which is always told of.
+        self.outputs.watch(left.as_deref());
     }
 
     fn is_kept(&self) -> bool {
-        *self.standing.borrow() == MuteStanding::Kept
+        self.stands_as(MuteStanding::Kept)
+    }
+
+    fn stands_as(&self, standing: MuteStanding) -> bool {
+        *self.standing.borrow() == standing
     }
 
     fn stand(&self, standing: MuteStanding) {
@@ -306,7 +314,7 @@ pub(super) mod tests {
     use std::time::Duration;
 
     use tempfile::TempDir;
-    use MuteStanding::{Kept, Off, Refused, Unmuted};
+    use MuteStanding::{Kept, Off, Refused, StillMuted, Unmuted};
 
     use super::*;
 
@@ -581,10 +589,23 @@ pub(super) mod tests {
         rig.outputs.desk().refuses = true;
         assert!(muter.undo().is_err());
         assert_eq!(rig.owed_on_disk(), ["speakers"], "still to be done");
+        assert_eq!(standing(&muter), StillMuted);
         // Asked again, and it works.
         rig.outputs.desk().refuses = false;
         muter.undo().unwrap();
         assert!(!rig.outputs.is("speakers"));
+        assert_eq!(standing(&muter), Off);
+
+        // Refused again, and someone else does it, which is told of.
+        muter.mute().unwrap();
+        rig.outputs.desk().refuses = true;
+        assert!(muter.undo().is_err());
+        assert_eq!(rig.outputs.desk().watched.as_deref(), Some("speakers"));
+        rig.outputs.press("speakers", false);
+        muter.look();
+        assert_eq!(standing(&muter), Off);
+        assert_eq!(rig.outputs.desk().watched, None);
+        rig.outputs.desk().refuses = false;
 
         muter.mute().unwrap();
         rig.outputs.use_output("headphones");
