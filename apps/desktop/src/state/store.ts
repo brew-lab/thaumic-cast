@@ -652,6 +652,14 @@ export const getPlatform = async (): Promise<Platform> => {
   return invoke<Platform>('get_platform');
 };
 
+/** The platform, or null until it is known. The window draws nothing before (App.tsx). */
+export const platform = signal<Platform | null>(null);
+
+/** Asks for {@link platform}, which is 'unknown' if there is no answer. */
+export async function loadPlatform(): Promise<void> {
+  platform.value = await getPlatform().catch((): Platform => 'unknown');
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Manual Speaker IP Management
 // ─────────────────────────────────────────────────────────────────────────────

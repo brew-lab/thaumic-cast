@@ -1,24 +1,10 @@
-import { useEffect, useState } from 'preact/hooks';
 import { useTranslation } from 'react-i18next';
 import { CopyField } from '@thaumic-cast/ui';
 import { createLogger } from '@thaumic-cast/shared';
-import { fetchStats, getPlatform, stats, type Platform } from '../state/store';
+import { fetchStats, platform, stats } from '../state/store';
 import { listenUrl, type SpeakerCast } from '../lib/listen-url';
 
 const log = createLogger('ListenUrl');
-
-/** The platform, asked for once and shared by every card. */
-let platformRequest: Promise<Platform> | null = null;
-
-/**
- * Whether browser-wide capture can be in use here: it exists only on Windows.
- * An unknown platform counts, so the echo note is never wrongly left out.
- * @param platform - The platform, or null while it is not known yet
- * @returns True if the note on echoes applies
- */
-function mayCaptureBrowserWide(platform: Platform | null): boolean {
-  return platform === 'windows' || platform === 'unknown';
-}
 
 interface ListenUrlProps {
   /** The cast the card's speaker is playing. */
@@ -58,19 +44,8 @@ async function freshListenUrl(cast: SpeakerCast): Promise<string> {
  */
 export function ListenUrl({ cast }: ListenUrlProps) {
   const { t } = useTranslation();
-  const [platform, setPlatform] = useState<Platform | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    platformRequest ??= getPlatform().catch((): Platform => 'unknown');
-    platformRequest.then((value) => {
-      if (live) setPlatform(value);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-
+  // An unknown platform counts, so the echo note is never wrongly left out.
+  const mayCaptureBrowserWide = platform.value === 'windows' || platform.value === 'unknown';
   return (
     <CopyField
       getValue={() => freshListenUrl(cast)}
@@ -84,9 +59,7 @@ export function ListenUrl({ cast }: ListenUrlProps) {
         <>
           <p>{t('device.listen_url_hint')}</p>
           {/* Browser-wide capture is Windows-only and always casts PCM. */}
-          {cast.codec === 'pcm' && mayCaptureBrowserWide(platform) && (
-            <p>{t('device.listen_url_echo')}</p>
-          )}
+          {cast.codec === 'pcm' && mayCaptureBrowserWide && <p>{t('device.listen_url_echo')}</p>}
         </>
       }
     />
