@@ -827,8 +827,8 @@ impl AppCasts {
 
     /// For quitting: refuses new casts and ends those there are, whose rooms
     /// are left to [`BootstrappedServices::shutdown`]. Returns once this
-    /// computer has its sound back. Blocking, for a second at most, and
-    /// harmless to repeat.
+    /// computer has its sound back. Blocking, for three seconds at most,
+    /// and harmless to repeat.
     pub fn close(&self) {
         self.change(|casts| {
             casts.closed = true;

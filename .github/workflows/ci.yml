@@ -333,7 +333,7 @@ jobs:
       - name: Keep apt's packages in the cache's folder
         id: apt
         env:
-          PACKAGES: libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          PACKAGES: libglib2.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libpulse-dev patchelf
         run: |
           mkdir -p ~/apt-archives/partial
           echo "Dir::Cache::Archives \"$HOME/apt-archives\";" |
@@ -519,6 +519,130 @@ jobs:
             echo '::error::The app would not start on macOS 12'
             exit 1
           fi
+
+  # Runs the capture of one app and the mute against real sound servers, which need no sound
+  # card. Each has its own way to link a recording, and the older ones can link it to the
+  # microphone. Each has its own way to mute too, and to bring that back at a restart. The tests
+  # are built once, on the oldest system, so that they run on each of the others.
+  linux-capture-build:
+    name: Linux capture (build)
+    needs: changes
+    if: needs.changes.outputs.capture == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-linux-capture-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-linux-capture-
+
+      - name: Build the tests
+        run: |
+          cargo test -p thaumic-capture --lib --locked --no-run --message-format=json |
+            jq -r 'select(.executable != null) | .executable' > built
+          cp "$(cat built)" capture-tests
+
+      - name: Upload the tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-capture-tests
+          path: capture-tests
+          retention-days: 1
+
+  linux-capture:
+    name: Linux capture (${{ matrix.name }})
+    needs: linux-capture-build
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04, PulseAudio
+            image: ubuntu:22.04
+            manager: pulseaudio
+            packages: pulseaudio
+          # The three that link a recording to the microphone when its stream has gone, so
+          # there the tests must also hear it with the guard switched off.
+          - name: Ubuntu 22.04, WirePlumber
+            image: ubuntu:22.04
+            manager: wireplumber
+            packages: pipewire pipewire-pulse wireplumber
+            falls-back: '1'
+          - name: Ubuntu 22.04, pipewire-media-session
+            image: ubuntu:22.04
+            manager: pipewire-media-session
+            packages: pipewire pipewire-pulse pipewire-media-session
+            falls-back: '1'
+          # This one also mutes an output that has not played yet only when it does.
+          - name: Debian 13, WirePlumber
+            image: debian:13
+            manager: wireplumber
+            packages: pipewire pipewire-pulse wireplumber
+            falls-back: '1'
+            mutes-late: '1'
+          - name: Ubuntu 24.04, WirePlumber
+            image: ubuntu:24.04
+            manager: wireplumber
+            packages: pipewire pipewire-pulse wireplumber
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the sound server
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends dbus pulseaudio-utils ${{ matrix.packages }}
+
+      # Only a sound card has them, and PulseAudio takes a mute along from one to the other. The
+      # module that adds them needs headers that are only in the source.
+      - name: Build an output with two ports
+        if: matrix.manager == 'pulseaudio'
+        run: |
+          sed -i 's/^deb \(.*\)/&\ndeb-src \1/' /etc/apt/sources.list
+          apt-get update
+          apt-get install -y --no-install-recommends dpkg-dev gcc libc6-dev libltdl-dev libpulse-dev
+          apt-get source pulseaudio
+          version=$(pulseaudio --version | cut -d' ' -f2)
+          gcc -shared -fPIC -DPACKAGE -DHAVE_ATOMIC_BUILTINS "-DPACKAGE_VERSION=\"$version\"" \
+            -I"$(echo pulseaudio-*/src)" \
+            packages/thaumic-capture/live/module-two-ports.c -o two-ports.so
+          echo "THAUMIC_TEST_PORTS_MODULE=$PWD/two-ports.so" >>"$GITHUB_ENV"
+
+      - name: Download the tests
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-capture-tests
+
+      - name: Run the tests
+        env:
+          FALLS_BACK: ${{ matrix.falls-back }}
+          MUTES_LATE: ${{ matrix.mutes-late }}
+        run: |
+          chmod +x capture-tests
+          if [ -n "$FALLS_BACK" ]; then export THAUMIC_TEST_FALLS_BACK=1; fi
+          if [ -n "$MUTES_LATE" ]; then export THAUMIC_TEST_MUTES_LATE=1; fi
+          packages/thaumic-capture/live/linux.sh ${{ matrix.manager }} sound-server \
+            ./capture-tests --ignored --test-threads=1 --nocapture ::live::
+
+      - name: Show the server's logs
+        if: failure()
+        run: tail -n 100 sound-server/*.log
 
   build-extension:
     name: Build Extension
