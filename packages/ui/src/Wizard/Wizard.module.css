@@ -35,12 +35,16 @@
     background: var(--ground);
   }
 
+  /*
+   * No column gap: Skip's own end padding parts it from Back. A gap on top of that broke the
+   * row in two at 480 px in a wide system face, on the last step only ("That'll do").
+   */
   .footer {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: var(--space-3);
+    row-gap: var(--space-3);
   }
 
   .footer-start {

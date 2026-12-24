@@ -434,12 +434,12 @@ export function WizardFrame(): JSX.Element {
     <WizardStep
       key="welcome"
       title="Welcome to Thaumic Cast"
-      subtitle="The half that talks to the speakers"
+      subtitle="The part that talks to the speakers"
       glyph="cast"
     >
       <p>
-        This app finds your Sonos speakers and serves them the audio your browser sends. It lives in
-        the system tray and does not need looking at.
+        This app finds your Sonos speakers and serves them the audio you cast. Close the window and
+        it carries on in the system tray.
       </p>
       {long &&
         [1, 2, 3, 4, 5, 6].map((n) => (

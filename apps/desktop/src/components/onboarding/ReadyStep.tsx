@@ -1,21 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
-import { WizardStep, Card, DescriptionList, Notice, Switch } from '@thaumic-cast/ui';
-import { DEFAULT_MAX_CONCURRENT_STREAMS } from '@thaumic-cast/protocol';
+import { WizardStep, Card, Switch } from '@thaumic-cast/ui';
 import { useTranslation } from 'react-i18next';
-import { roomsOf } from '@thaumic-cast/protocol';
-import { groups, stats, getAutostartEnabled, setAutostartEnabled } from '../../state/store';
+import { canCastApps } from '../../state/cast';
+import { getAutostartEnabled, setAutostartEnabled } from '../../state/store';
 import styles from './ReadyStep.module.css';
 
 /**
- * Final onboarding step confirming setup is complete.
- * Shows summary, performance expectations, and autostart toggle.
+ * Final onboarding step: the autostart toggle and what to expect.
  *
  * @returns The rendered ReadyStep component
  */
 export function ReadyStep(): preact.JSX.Element {
   const { t } = useTranslation();
-  const roomCount = roomsOf(groups.value).length;
-  const connectionCount = stats.value?.connectionCount ?? 0;
   const [autostartEnabled, setAutostartState] = useState(true);
 
   useEffect(() => {
@@ -30,37 +26,11 @@ export function ReadyStep(): preact.JSX.Element {
   return (
     <WizardStep
       title={t('onboarding.ready.title')}
-      subtitle={t('onboarding.ready.subtitle')}
+      subtitle={
+        canCastApps.value ? t('onboarding.ready.subtitle_apps') : t('onboarding.ready.subtitle')
+      }
       glyph="check"
     >
-      <p className={styles.introText}>
-        {t('onboarding.ready.intro', {
-          maxStreams: stats.value?.maxStreams ?? DEFAULT_MAX_CONCURRENT_STREAMS,
-        })}
-      </p>
-
-      <Card>
-        <DescriptionList
-          kind="checklist"
-          rows={[
-            { key: 'app', state: 'connected', text: t('onboarding.ready.summary_app') },
-            {
-              key: 'rooms',
-              state: 'connected',
-              text: t('onboarding.ready.summary_rooms', { count: roomCount }),
-            },
-            {
-              key: 'extension',
-              state: connectionCount > 0 ? 'connected' : 'checking',
-              text:
-                connectionCount > 0
-                  ? t('onboarding.ready.summary_extension_connected')
-                  : t('onboarding.ready.summary_extension_pending'),
-            },
-          ]}
-        />
-      </Card>
-
       <Card>
         <Switch
           label={t('onboarding.ready.autostart_label')}
@@ -73,8 +43,6 @@ export function ReadyStep(): preact.JSX.Element {
       <Card title={t('onboarding.ready.performance_title')} level={3}>
         <p className={styles.sectionBody}>{t('onboarding.ready.performance_body')}</p>
       </Card>
-
-      <Notice tone="warning" text={t('onboarding.ready.battery_warning')} />
     </WizardStep>
   );
 }

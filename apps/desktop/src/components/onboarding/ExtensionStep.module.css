@@ -10,4 +10,8 @@
     color: var(--on-surface-variant);
     font-style: italic;
   }
+
+  .unsaid {
+    visibility: hidden;
+  }
 }

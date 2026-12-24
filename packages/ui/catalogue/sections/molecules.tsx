@@ -659,12 +659,11 @@ export function DescriptionListSpecimen(): JSX.Element {
       </div>
       <DescriptionList
         kind="checklist"
-        aria-label="Ready"
+        aria-label="Status"
         rows={[
-          { key: 'app', state: 'connected', text: 'Desktop app: running' },
-          { key: 'rooms', state: 'connected', text: 'Rooms: 4 answered' },
-          { key: 'ext', state: 'checking', text: 'Extension: not heard from yet' },
-          { key: 'none', state: 'failed', text: 'Rooms: none answered' },
+          { key: 'connected', state: 'connected', text: 'The extension has connected.' },
+          { key: 'checking', state: 'checking', text: 'Waiting to hear from the extension…' },
+          { key: 'none', state: 'failed', text: 'No speaker answered' },
         ]}
       />
     </div>

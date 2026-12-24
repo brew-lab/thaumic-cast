@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { Artwork } from '../Artwork';
 import type { GlyphName } from '../Icon/glyphs';
 import styles from './WizardStep.module.css';
@@ -24,8 +24,8 @@ export interface WizardStepProps {
 
 /**
  * One step of a Wizard (DESIGN.md M-wizardstep): a disc Artwork beside the step's `h2` and
- * subtitle, then the body. On a step change focus moves to the `h2`, so a screen reader
- * hears the new step; when the wizard first opens, focus is left where it is.
+ * subtitle, then the body. On a step change the page goes back to its top and focus moves
+ * to the `h2`, so a screen reader hears the new step; when the wizard first opens, focus is left where it is.
  * @param props - Component props
  * @param props.title - The step's title
  * @param props.subtitle - A line under the title
@@ -48,10 +48,15 @@ export function WizardStep({
   const heading = useRef<HTMLHeadingElement>(null);
 
   // A step that mounts while something in the page has focus is a step change (Next, Back,
-  // Skip): move focus to its heading. On first open nothing has focus yet.
-  useEffect(() => {
+  // Skip): move focus to its heading. On first open nothing has focus yet. It is asked before
+  // the browser paints: a step that disables Carry on would by then have taken focus from it.
+  useLayoutEffect(() => {
     const active = document.activeElement;
-    if (active && active !== document.body) heading.current?.focus();
+    if (!active || active === document.body) return;
+    // The page keeps the last step's scroll, and focus alone scrolls no further than the
+    // heading's own edge, which hides the step indicator above it.
+    heading.current?.closest('[data-scroller]')?.scrollTo({ top: 0, behavior: 'instant' });
+    heading.current?.focus();
   }, []);
 
   return (
