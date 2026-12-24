@@ -25,6 +25,8 @@ pub trait AudioSource: Send + Sync {
     /// The source spawns a dedicated capture thread and pushes audio to the sink.
     /// Returns `CaptureError::AlreadyStarted` if called while a previous capture
     /// session is still active.
+    ///
+    /// Blocking, for as long as the system asks the user for permission.
     fn start(&self, sink: Arc<dyn AudioSink>) -> Result<CaptureHandle, CaptureError>;
 
     /// Human-readable name for logging/UI.
@@ -139,8 +141,15 @@ pub enum CaptureError {
     BrowserNotRunning(&'static str),
 
     /// The system refuses to let this app at the one to capture.
-    #[error("Windows does not allow this app to be captured. It may be running as administrator.")]
+    #[error(
+        "The system does not allow this app to be captured. It may be running as administrator."
+    )]
     AccessDenied,
+
+    /// The system has not let us capture any app: the user refused it, or has
+    /// not answered.
+    #[error("The system has not allowed the sound of other apps to be captured")]
+    NotPermitted,
 
     /// The running copy of the app to capture is no longer there.
     #[error("The app has closed")]
@@ -230,13 +239,15 @@ pub trait AppAudio: Send + Sync {
     /// When the system cannot be asked. No app at all is an empty list.
     fn list(&self) -> Result<Vec<CastableApp>, CaptureError>;
 
-    /// Pins exactly the process `id` named when it was listed. Blocking.
+    /// Pins exactly the process `id` named when it was listed. Blocking, for as
+    /// long as the system asks the user for permission.
     ///
     /// # Errors
     ///
-    /// [`CaptureError::AppGone`] when that copy is no longer running, and
-    /// [`CaptureError::AccessDenied`] when the system refuses it. Never
-    /// opens another instead.
+    /// [`CaptureError::AppGone`] when that copy is no longer running,
+    /// [`CaptureError::AccessDenied`] when the system refuses it, and
+    /// [`CaptureError::NotPermitted`] when it refuses every app, which
+    /// [`AudioSource::start`] may find out instead. Never opens another.
     fn open(&self, id: &str) -> Result<Arc<dyn AudioSource>, CaptureError>;
 }
 
