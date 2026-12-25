@@ -399,6 +399,7 @@ class CaptureService : Service() {
                     cast.phase == CastPhase.PLAYING && settings.mutePhone
                 }.distinctUntilChanged().collect { if (it) mute.mute() else mute.putBack() }
             }
+            launch { PhoneMute.follow(this@CaptureService, mute) }
             Rooms.list.collect { list ->
                 CastState.renamed(list)
                 if (CastState.flow.value.phase == CastPhase.PLAYING) trackLevels()
