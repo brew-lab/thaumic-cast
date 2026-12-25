@@ -202,16 +202,16 @@ impl RoutedClient {
         &self.route
     }
 
-    /// The groups by the speaker that last answered over UPnP, when the one at
-    /// `ip` has just refused because it is off: that household's UPnP is on
-    /// then, and it is not moved. `None` if that speaker refuses too, does not
-    /// answer in time, or there is none.
-    async fn still_on_upnp(&self, ip: &str) -> Option<ZoneGroupSnapshot> {
+    /// The groups by the speaker that last answered over UPnP, when those at
+    /// `refused` have just refused because it is off: that household's UPnP is
+    /// on then, and it is not moved. `None` if that speaker refuses too, does
+    /// not answer in time, or there is none.
+    async fn still_on_upnp(&self, refused: &[String]) -> Option<ZoneGroupSnapshot> {
         if self.route.get() != Route::Upnp {
             return None;
         }
         let answered = self.answered.lock().clone()?;
-        if answered == ip {
+        if refused.contains(&answered) {
             tokio::time::sleep(REFUSED_AGAIN_AFTER).await;
         }
         let read = self.upnp.get_zone_group_state(&answered);
@@ -219,7 +219,10 @@ impl RoutedClient {
             .await
             .ok()?
             .ok()?;
-        log::info!("[Route] {ip} refused UPnP, but {answered} answers over it; staying on it");
+        log::info!(
+            "[Route] {} refused UPnP, but {answered} answers over it; staying on it",
+            refused.join(", ")
+        );
         Some(snapshot)
     }
 
@@ -356,7 +359,7 @@ impl SonosTopology for RoutedClient {
                 self.move_to(Route::Upnp, "");
                 Ok(snapshot)
             }
-            Err(SoapError::UpnpDisabled) => match self.still_on_upnp(ip).await {
+            Err(SoapError::UpnpDisabled) => match self.still_on_upnp(&[ip.to_string()]).await {
                 Some(snapshot) => Ok(snapshot),
                 None => self.refresh_over_lan(ip, uuid).await,
             },
@@ -365,6 +368,9 @@ impl SonosTopology for RoutedClient {
     }
 
     async fn refresh_refused(&self, ips: &[String]) -> SoapResult<ZoneGroupSnapshot> {
+        if let Some(snapshot) = self.still_on_upnp(ips).await {
+            return Ok(snapshot);
+        }
         let mut asked: FuturesUnordered<_> = ips.iter().map(|ip| self.room_on_lan(ip)).collect();
         while let Some(room) = asked.next().await {
             if let Some(room) = room {
