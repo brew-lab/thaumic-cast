@@ -233,6 +233,13 @@ pub trait SonosTopology: Send + Sync {
 pub trait SonosDiscovery: Send + Sync {
     /// Discovers Sonos speakers on the local network using SSDP.
     async fn discover_speakers(&self) -> DiscoveryResult<Vec<Speaker>>;
+
+    /// Asks the device at `ip` which speaker it is. One answers this with
+    /// UPnP switched off too.
+    ///
+    /// # Arguments
+    /// * `ip` - IP address of the speaker
+    async fn identify_speaker(&self, ip: &str) -> DiscoveryResult<Speaker>;
 }
 
 /// Trait for Sonos volume and mute control operations.

@@ -570,7 +570,7 @@ pub async fn probe_speaker_by_ip(client: &Client, ip: &str) -> Result<Speaker, D
 }
 
 /// [`probe_speaker_by_ip`] on the given `ports`.
-async fn probe_ports(
+pub(crate) async fn probe_ports(
     client: &Client,
     ip: &str,
     ports: [u16; 2],

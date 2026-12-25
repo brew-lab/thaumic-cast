@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use reqwest::Client;
 
 use crate::error::{DiscoveryResult, SoapResult};
-use crate::sonos::discovery::{DiscoveryConfig, DiscoveryCoordinator, Speaker};
+use crate::sonos::discovery::{probe_ports, DiscoveryConfig, DiscoveryCoordinator, Speaker};
 use crate::sonos::grouping;
 use crate::sonos::playback;
 use crate::sonos::traits::{
@@ -304,5 +304,9 @@ impl SonosVolumeControl for SonosClientImpl {
 impl SonosDiscovery for SonosClientImpl {
     async fn discover_speakers(&self) -> DiscoveryResult<Vec<Speaker>> {
         self.get_discovery_coordinator().discover_speakers().await
+    }
+
+    async fn identify_speaker(&self, ip: &str) -> DiscoveryResult<Speaker> {
+        probe_ports(&self.client, ip, [self.speaker_port, 1410]).await
     }
 }

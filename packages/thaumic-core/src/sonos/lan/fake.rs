@@ -243,6 +243,8 @@ pub(crate) struct PlainConnector {
     household_id: Arc<Mutex<String>>,
     /// The identity each connection or info request expected, in order.
     pub expected: Mutex<Vec<(String, SpeakerIdentity)>>,
+    /// The speaker whose port cannot be reached, by its address.
+    pub unreachable: Mutex<Option<String>>,
 }
 
 impl PlainConnector {
@@ -256,6 +258,7 @@ impl PlainConnector {
                 .build()
                 .expect("plain info client"),
             expected: Mutex::new(Vec::new()),
+            unreachable: Mutex::new(None),
         }
     }
 }
@@ -264,6 +267,9 @@ impl PlainConnector {
 impl LanConnector for PlainConnector {
     async fn connect(&self, ip: &str, expect: &SpeakerIdentity) -> io::Result<Box<dyn LanIo>> {
         self.expected.lock().push((ip.to_string(), expect.clone()));
+        if self.unreachable.lock().as_deref() == Some(ip) {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
         if expect
             .household_id
             .as_ref()

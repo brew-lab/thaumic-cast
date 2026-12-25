@@ -18,7 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::future::{join_all, select_ok};
+use futures::future::join_all;
+use futures::stream::{FuturesUnordered, StreamExt};
 use parking_lot::{Mutex, RwLock};
 use reqwest::Client;
 use tokio::sync::Notify;
@@ -54,6 +55,10 @@ const TRANSPORT_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// found them. Speakers that are switched off never do, and neither the room
 /// list nor a refresh should wait out a whole SOAP timeout for them.
 const KNOWN_SPEAKERS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long the other known speakers have to answer over UPnP once one has
+/// refused because it is off: the one refusal can be another household's.
+const OTHERS_ANSWER_WITHIN: Duration = Duration::from_secs(1);
 
 /// How long after each answer that settles nothing the groups are read again,
 /// until one does. Speakers can disagree for about 15 s after a regroup.
@@ -226,14 +231,18 @@ fn speaker_ips_from_groups(groups: &[ZoneGroup]) -> HashSet<String> {
         .collect()
 }
 
-/// The addresses [`speaker_ips_from_groups`] finds, parsed and in order.
-fn speaker_addrs(groups: &[ZoneGroup]) -> Vec<Ipv4Addr> {
-    let mut addrs: Vec<Ipv4Addr> = speaker_ips_from_groups(groups)
-        .iter()
-        .filter_map(|ip| ip.parse().ok())
-        .collect();
-    addrs.sort_unstable();
-    addrs
+/// The addresses of the rooms in `groups`, in order. Not of a speaker that is
+/// part of another's room (a Sub, a surround, the second of a stereo pair): it
+/// is no use for asking about the household.
+fn room_addrs(groups: &[ZoneGroup]) -> Vec<Ipv4Addr> {
+    let rooms = groups.iter().flat_map(|group| {
+        let members = group.members.iter().filter(|member| !member.invisible);
+        members
+            .map(|member| &member.ip)
+            .chain(std::iter::once(&group.coordinator_ip))
+    });
+    let addrs: BTreeSet<Ipv4Addr> = rooms.filter_map(|ip| ip.parse().ok()).collect();
+    addrs.into_iter().collect()
 }
 
 /// The device a change is placed by: the primary for a satellite change
@@ -719,7 +728,7 @@ impl TopologyMonitor {
                         "[TopologyMonitor] Quick refresh: fetching zone groups from {} (SOAP only)",
                         ip
                     );
-                    self.read_groups(&ip, Some(&uuid)).await
+                    self.read_groups(&ip, &uuid).await
                 }
                 None => self.ask_known_speakers(&[]).await.ok_or_else(|| {
                     ThaumicError::SpeakerNotFound("no known speaker has the groups".to_string())
@@ -765,17 +774,18 @@ impl TopologyMonitor {
     /// [`Self::take_groups`] would wipe every speaker's cached state on the
     /// strength of it. The caller decides what no answer means.
     ///
-    /// With the speaker's `uuid`, the read also decides how the household is
-    /// controlled ([`SonosTopology::refresh_zone_groups`]). Without one it
-    /// follows the route the household is on: many speakers may be asked at
-    /// once, and they must not each move it.
-    async fn read_groups(&self, ip: &str, uuid: Option<&str>) -> ThaumicResult<ZoneGroupSnapshot> {
-        let read = match uuid {
-            Some(uuid) => self.refresh_all_rooms(ip, uuid).await,
-            None => self.read_all_rooms(ip).await,
-        };
-        let snapshot =
-            read.map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?;
+    /// The read also decides how the household is controlled
+    /// ([`SonosTopology::refresh_zone_groups`]).
+    async fn read_groups(&self, ip: &str, uuid: &str) -> ThaumicResult<ZoneGroupSnapshot> {
+        let read = self.refresh_all_rooms(ip, uuid).await;
+        self.answered(
+            read.map_err(|e| ThaumicError::Soap(format!("reading the groups failed: {}", e)))?,
+        )
+    }
+
+    /// Takes a speaker's answer to [`Self::read_groups`]: one without groups is
+    /// an error, and any other clears the problem it shows to be over.
+    fn answered(&self, snapshot: ZoneGroupSnapshot) -> ThaumicResult<ZoneGroupSnapshot> {
         log::info!("[TopologyMonitor] {} groups found", snapshot.groups.len());
         if snapshot.groups.is_empty() {
             return Err(ThaumicError::SpeakerNotFound(
@@ -849,6 +859,12 @@ impl TopologyMonitor {
     /// Asks every speaker we know of (see [`Self::known_speaker_ips`]), and any
     /// in `found`, for the groups, all at once. Returns the first answer, or
     /// `None` if there is none.
+    ///
+    /// They are asked on the route the household is on, and do not move it, as
+    /// they are many. When they refuse because UPnP is off, the household is
+    /// looked for on port 1443 through one of them ([`Self::ask_refused`]):
+    /// a cast begun as the run starts would otherwise have to wait for the
+    /// search to end.
     async fn ask_known_speakers(&self, found: &[Ipv4Addr]) -> Option<ZoneGroupSnapshot> {
         let ips: BTreeSet<String> = self
             .known_speaker_ips()
@@ -860,14 +876,68 @@ impl TopologyMonitor {
             return None;
         }
         log::info!("[TopologyMonitor] Asking the known speakers for the groups: {ips:?}");
-        let first = select_ok(ips.iter().map(|ip| Box::pin(self.read_groups(ip, None)))).await;
-        match first {
-            Ok((snapshot, _)) => Some(snapshot),
-            Err(e) => {
-                log::info!("[TopologyMonitor] No known speaker has the groups: {e}");
-                None
+        let mut answers: FuturesUnordered<_> = ips
+            .iter()
+            .map(|ip| async move { (ip, self.read_all_rooms(ip).await) })
+            .collect();
+        let mut refused = Vec::new();
+        let mut others = None;
+        loop {
+            let next = match others {
+                Some(until) => tokio::time::timeout_at(until, answers.next())
+                    .await
+                    .unwrap_or(None),
+                None => answers.next().await,
+            };
+            match next {
+                Some((_, Ok(snapshot))) => {
+                    if let Ok(snapshot) = self.answered(snapshot) {
+                        return Some(snapshot);
+                    }
+                }
+                Some((ip, Err(SoapError::UpnpDisabled))) => {
+                    refused.push(ip);
+                    others
+                        .get_or_insert_with(|| tokio::time::Instant::now() + OTHERS_ANSWER_WITHIN);
+                }
+                Some((ip, Err(e))) => {
+                    log::info!("[TopologyMonitor] {ip} could not report the groups: {e}");
+                }
+                None => break,
             }
         }
+        let snapshot = self.ask_refused(&refused).await;
+        if snapshot.is_none() {
+            log::info!("[TopologyMonitor] No known speaker has the groups");
+        }
+        snapshot
+    }
+
+    /// Reads the groups through the speakers at `refused`, which all refused
+    /// because UPnP is off, one room after another until one has them. That
+    /// finds the household on port 1443, if it can be controlled there. The
+    /// port needs a speaker's identity as well as its address, so all are asked
+    /// for that at once, and the first to say it is the first tried.
+    async fn ask_refused(&self, refused: &[&String]) -> Option<ZoneGroupSnapshot> {
+        let mut speakers: FuturesUnordered<_> = refused
+            .iter()
+            .map(|ip| self.sonos.identify_speaker(ip))
+            .collect();
+        while let Some(speaker) = speakers.next().await {
+            let read = match speaker {
+                Ok(speaker) if speaker.is_infrastructure_device() => continue,
+                Ok(speaker) => self.read_groups(&speaker.ip, &speaker.uuid).await,
+                Err(e) => {
+                    log::info!("[TopologyMonitor] A speaker did not say what it is: {e}");
+                    continue;
+                }
+            };
+            match read {
+                Ok(snapshot) => return Some(snapshot),
+                Err(e) => log::info!("[TopologyMonitor] Not found on port 1443 either: {e}"),
+            }
+        }
+        None
     }
 
     /// Finds the speakers (see [`Self::find_speakers`]), and answers each
@@ -1315,7 +1385,7 @@ impl TopologyMonitor {
     /// evidence than none; when the machine really has moved networks they
     /// simply match no candidate and the ranking decides as before.
     fn known_speaker_ips(&self) -> Vec<Ipv4Addr> {
-        let mut ips = speaker_addrs(&self.sonos_state.groups.read());
+        let mut ips = room_addrs(&self.sonos_state.groups.read());
         if ips.is_empty() {
             ips = self.remembered_speaker_ips.read().clone();
         } else {
@@ -1649,7 +1719,7 @@ impl TopologyMonitor {
         let Some(dir) = self.get_app_data_dir() else {
             return;
         };
-        let ips = speaker_addrs(groups);
+        let ips = room_addrs(groups);
         if ips.is_empty() || ips == load_remembered_speakers(&dir) {
             return;
         }
@@ -1970,6 +2040,10 @@ mod tests {
                 end.notified().await;
             }
             Ok(self.speakers.clone())
+        }
+
+        async fn identify_speaker(&self, ip: &str) -> DiscoveryResult<Speaker> {
+            Ok(speaker(ip, "RINCON_A"))
         }
     }
 
@@ -2373,7 +2447,10 @@ mod tests {
                 Some(SPEAKERS_NOT_RESPONDING.to_string()),
             );
 
-            monitor.read_groups("192.168.1.10", None).await.unwrap();
+            monitor
+                .read_groups("192.168.1.10", "RINCON_A")
+                .await
+                .unwrap();
 
             let reason = monitor.get_network_health().reason;
             assert_eq!(reason.is_some(), events_missing);
@@ -2392,7 +2469,7 @@ mod tests {
             Some(SPEAKERS_UNREACHABLE.to_string()),
         );
 
-        assert!(monitor.read_groups(BOOST_IP, None).await.is_err());
+        assert!(monitor.read_groups(BOOST_IP, "RINCON_BOOST").await.is_err());
 
         assert_eq!(
             monitor.network_health.read().reason.as_deref(),
@@ -2491,6 +2568,18 @@ mod tests {
 
             refreshed.unwrap();
         }
+    }
+
+    /// Proves: a speaker that is part of another's room is not remembered.
+    #[test]
+    fn only_rooms_are_remembered() {
+        let mut room = group("192.168.1.10", "RINCON_A");
+        let mut surround = room.members[0].clone();
+        surround.ip = "192.168.1.11".to_string();
+        surround.invisible = true;
+        room.members.push(surround);
+
+        assert_eq!(room_addrs(&[room]), [Ipv4Addr::new(192, 168, 1, 10)]);
     }
 
     /// Proves: a remembered speaker that never answers does not hold up the

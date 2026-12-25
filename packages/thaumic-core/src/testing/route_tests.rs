@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
 use crate::services::PlaybackResult;
 use crate::sonos::Route;
+use crate::state::save_remembered_speakers;
 use crate::stream::AudioCodec;
 
 use super::fake_sonos::{Failure, FAKE_HOUSEHOLD_ID};
@@ -423,6 +424,79 @@ async fn a_start_just_after_upnp_went_off_waits_for_port_1443() {
         assert!(result.success, "{result:?}");
         assert_eq!(sys.route(), Route::Lan);
         assert!(sys.fake.lan_session("Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Has `sys` know Kitchen and Office by their addresses alone, as at the start
+/// of a run, from the directory returned.
+fn begin_a_fresh_run(sys: &TestSystem) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let kept = ["Kitchen", "Office"].map(|room| sys.ip(room).parse().expect("an address"));
+    save_remembered_speakers(dir.path(), &kept).expect("remember the speakers");
+    sys.services.discovery_service.set_app_data_dir(dir.path());
+    sys.services.sonos_state.groups.write().clear();
+    dir
+}
+
+/// Proves: so does one started while the companion has only just started
+/// itself and knows the speakers by their addresses alone: it need not wait
+/// for a search to name them.
+#[tokio::test]
+async fn a_start_on_a_fresh_run_finds_port_1443_by_a_remembered_speaker() {
+    within("start on a fresh run", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let _dir = begin_a_fresh_run(&sys);
+        let result = start_with_upnp_just_off(&sys).await;
+        assert!(result.success, "{result:?}");
+        assert_eq!(sys.route(), Route::Lan);
+        assert!(sys.fake.lan_session("Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Proves: on a fresh run, the household is found on port 1443 through the
+/// next remembered speaker when the port of one cannot be reached.
+#[tokio::test]
+async fn a_fresh_run_finds_port_1443_past_a_speaker_without_it() {
+    within("past one speaker", async {
+        for unreachable in ["Kitchen", "Office"] {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office"])
+                .build()
+                .await;
+            let _dir = begin_a_fresh_run(&sys);
+            sys.fake.set_upnp_enabled(false);
+            *sys.lan.unreachable.lock() = Some(sys.ip(unreachable));
+            sys.refresh_topology().await;
+            assert_eq!(sys.route(), Route::Lan, "{unreachable}");
+            assert_eq!(sys.services.sonos_state.groups.read().len(), 2);
+        }
+    })
+    .await;
+}
+
+/// Proves: on a fresh run, one remembered speaker that refuses UPnP does not
+/// move a household whose other speaker answers over it.
+#[tokio::test]
+async fn a_fresh_run_stays_on_upnp_when_one_remembered_speaker_refuses() {
+    within("one refusal on a fresh run", async {
+        for refusing in ["Kitchen", "Office"] {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Office"])
+                .build()
+                .await;
+            let _dir = begin_a_fresh_run(&sys);
+            sys.fake
+                .fail(&sys.ip(refusing), "GetZoneGroupState", Failure::UpnpOff);
+            sys.refresh_topology().await;
+            assert_eq!(sys.route(), Route::Upnp, "{refusing}");
+            assert_eq!(sys.services.sonos_state.groups.read().len(), 2);
+            assert!(sys.fake.lan_calls().is_empty(), "{refusing}");
+        }
     })
     .await;
 }
