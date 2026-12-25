@@ -123,6 +123,8 @@ sealed interface CastNote {
  * @property joinLevels the level each joining room was asked to start at, by player UUID, when
  *   one was given (Undo); a room not in it starts at its own level, no louder than the limit.
  * @property problem why the last cast ended early, until the next one starts or it is dismissed.
+ * @property heard whether any sound has been captured since the cast began, as the desktop app's
+ *   casts have it: until then the screen says there is none.
  * @property note the latest line about the live cast's rooms, or null.
  */
 data class CastState(
@@ -131,6 +133,7 @@ data class CastState(
     val joining: List<ChosenRoom> = emptyList(),
     val joinLevels: Map<String, Int> = emptyMap(),
     val problem: CastProblem? = null,
+    val heard: Boolean = false,
     val note: CastNote? = null,
 ) {
     /** A cast is running, starting or playing. */
@@ -193,6 +196,11 @@ data class CastState(
          */
         internal fun renamed(found: List<Room>) {
             current.update { if (it.live) it.copy(rooms = named(it.rooms, found), joining = named(it.joining, found)) else it }
+        }
+
+        /** The live cast has captured its first sound. Ignored once the cast has ended. */
+        internal fun heard() {
+            current.update { if (it.live) it.copy(heard = true) else it }
         }
 
         /** Shows [note] about the live cast or its rooms, or none. Ignored once the cast has ended. */

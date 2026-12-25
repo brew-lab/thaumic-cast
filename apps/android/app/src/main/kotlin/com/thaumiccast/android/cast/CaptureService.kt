@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -75,6 +76,7 @@ import org.json.JSONObject
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mute by lazy { PhoneMute.of(this) }
     private val steps = CastSteps({ main.post(it) }, CONTROL)
     private var roomWatch: Job? = null
     private var live = false
@@ -346,6 +348,7 @@ class CaptureService : Service() {
         // read() can return less than asked; core expects whole frames.
         val frame = ShortArray(buffer.size)
         var filled = 0
+        var heard = false
         while (capturing) {
             val n = rec.read(buffer, 0, buffer.size)
             if (n < 0) {
@@ -356,6 +359,10 @@ class CaptureService : Service() {
                 return
             }
             val out = sender ?: continue
+            if (!heard && (0 until n).any { buffer[it] != 0.toShort() }) {
+                heard = true
+                main.post { if (gen == steps.generation) CastState.heard() }
+            }
             var i = 0
             while (i < n) {
                 val take = minOf(n - i, frame.size - filled)
@@ -375,7 +382,8 @@ class CaptureService : Service() {
      * (the media card and the routing session follow [CastState] themselves); takes each new room
      * list's names for them ([CastState.renamed]); and takes its word on whether the playing rooms'
      * outputs are fixed ([trackLevels]): for a room that led a Sonos group, the list knows only
-     * once the room has left the group for the cast, after it began playing.
+     * once the room has left the group for the cast, after it began playing. From the first room
+     * that plays, the phone is muted if the setting says so, and follows the setting.
      */
     private fun watchRooms() {
         roomWatch?.cancel()
@@ -385,6 +393,11 @@ class CaptureService : Service() {
                     updateNotification()
                     requestTileUpdate()
                 }
+            }
+            launch {
+                combine(CastState.flow, Settings.flow(this@CaptureService)) { cast, settings ->
+                    cast.phase == CastPhase.PLAYING && settings.mutePhone
+                }.distinctUntilChanged().collect { if (it) mute.mute() else mute.putBack() }
             }
             Rooms.list.collect { list ->
                 CastState.renamed(list)
@@ -434,6 +447,8 @@ class CaptureService : Service() {
         screenWatch = null
         roomWatch?.cancel()
         roomWatch = null
+        // While the service is still in the foreground: Android 17 ignores an unmute after that.
+        mute.putBack()
         CastVolume.ended()
         val out = sender
         sender = null

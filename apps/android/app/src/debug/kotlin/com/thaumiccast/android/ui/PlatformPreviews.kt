@@ -50,7 +50,7 @@ private val many = rooms + listOf("Bathroom", "Bedroom", "Dining Room", "Garage"
 private val k = ChosenRoom("K", "Kitchen", "10.0.0.2")
 private val o = ChosenRoom("O", "Office", "10.0.0.3")
 private val l = ChosenRoom("L", "Living Room", "10.0.0.4")
-private val live = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l))
+private val live = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l), heard = true)
 private val levels = CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.0.0.3", 44)), CastLevel(volume = 28))
 
 @Composable

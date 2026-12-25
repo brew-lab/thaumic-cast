@@ -93,6 +93,7 @@ fun SettingsScreen(
             settings,
             onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },
             onLimit = { level -> onChange { it.copy(startLimit = level) } },
+            onMute = { on -> onChange { it.copy(mutePhone = on) } },
         )
         DsCard(words.onboardingStepSpeakers) {
             HeadStart(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
@@ -128,9 +129,12 @@ private fun UriHandler.openOrLog(url: String) {
     }
 }
 
-/** The level a cast starts no louder than: a Switch, and its Slider while it is on. */
+/**
+ * The level a cast starts no louder than, a Switch and its Slider while it is on; and whether the
+ * phone is muted while it casts.
+ */
 @Composable
-private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onLimit: (Int) -> Unit) {
+private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onLimit: (Int) -> Unit, onMute: (Boolean) -> Unit) {
     val words = words()
     DsCard(words.settingsCasting) {
         PresentColumn(DsSpace.s2) {
@@ -138,6 +142,8 @@ private fun CastingCard(settings: AppSettings, onLimitOn: (Boolean) -> Unit, onL
             // The Slider opens its room as the Switch turns on, and closes it as it turns off.
             Present(settings.startLimit.takeIf { settings.startLimitOn }) { DsSlider(words.startCeilingEnable, it, onLimit, readout = DsCh.CH_VOLUME) }
         }
+        DsDivider()
+        DsSwitch(words.mutePhone, words.mutePhoneDescription, settings.mutePhone, onMute)
     }
 }
 

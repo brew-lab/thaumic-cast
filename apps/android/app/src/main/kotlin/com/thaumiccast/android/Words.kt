@@ -249,6 +249,14 @@ class Words(private val res: Resources) {
     val roomLeftMoveFailed: String get() = res.getString(R.string.room_left_move_failed)
     /** `settings_casting`: "Casting". */
     val settingsCasting: String get() = res.getString(R.string.settings_casting)
+    /** `mute_phone`: "Mute this phone while casting". */
+    val mutePhone: String get() = res.getString(R.string.mute_phone)
+    /** `mute_phone_description`: "Otherwise it plays along, a little ahead of the rooms. Its sound comes back when the cast ends.". */
+    val mutePhoneDescription: String get() = res.getString(R.string.mute_phone_description)
+    /** `no_sound_lead`: "No sound yet". */
+    val noSoundLead: String get() = res.getString(R.string.no_sound_lead)
+    /** `no_sound_text`: "Press play in an app. If one is already playing, it may not let its sound be taken; those cannot be cast.". */
+    val noSoundText: String get() = res.getString(R.string.no_sound_text)
     /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */
     val headStartDescription: String get() = res.getString(R.string.head_start_description)
     /** `notice_lead_local_network`: "No rooms can be found". */

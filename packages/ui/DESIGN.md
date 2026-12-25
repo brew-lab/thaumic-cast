@@ -407,6 +407,7 @@ Each entry gives the API, then kinds and states, sizes, tokens and a11y. The ful
 - **v1 rows:**
   - Options: Video sync, Keep the tab awake, Browser-wide capture, Start no louder than.
   - Desktop: Launch at login, Speaker monitoring, Clock drift correction, Show diagnostics; and, where this computer can capture an app, Start no louder than (Settings) and Mute this computer while casting (the Cast page, a Card of its own).
+  - Android: Start no louder than and Mute this phone while casting, both in the Casting Card. The mute starts on and is kept between casts; the desktop's starts off and is not.
   - "Play speakers as one group" is retired (§11 call 84).
 
 ### A-check · Checkbox: FINAL
