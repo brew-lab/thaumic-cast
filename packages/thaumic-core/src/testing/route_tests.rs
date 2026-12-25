@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::protocol_constants::SPEAKERS_UPNP_DISABLED;
 use crate::services::PlaybackResult;
+use crate::sonos::lan::fake::BrokenPort;
 use crate::sonos::Route;
 use crate::state::save_remembered_speakers;
 use crate::stream::AudioCodec;
@@ -458,23 +459,44 @@ async fn a_start_on_a_fresh_run_finds_port_1443_by_a_remembered_speaker() {
     .await;
 }
 
-/// Proves: on a fresh run, the household is found on port 1443 through the
-/// next remembered speaker when the port of one cannot be reached.
+/// Proves: such a start plays when the port of another remembered speaker is
+/// closed or does not answer.
 #[tokio::test]
-async fn a_fresh_run_finds_port_1443_past_a_speaker_without_it() {
+async fn a_start_on_a_fresh_run_gets_past_a_speaker_without_port_1443() {
     within("past one speaker", async {
-        for unreachable in ["Kitchen", "Office"] {
+        for how in [BrokenPort::Closed, BrokenPort::Silent] {
             let sys = TestSystem::builder()
                 .speakers(["Kitchen", "Office"])
                 .build()
                 .await;
             let _dir = begin_a_fresh_run(&sys);
-            sys.fake.set_upnp_enabled(false);
-            *sys.lan.unreachable.lock() = Some(sys.ip(unreachable));
-            sys.refresh_topology().await;
-            assert_eq!(sys.route(), Route::Lan, "{unreachable}");
-            assert_eq!(sys.services.sonos_state.groups.read().len(), 2);
+            *sys.lan.broken.lock() = Some((sys.ip("Office"), how));
+            let result = start_with_upnp_just_off(&sys).await;
+            assert!(result.success, "{how:?}: {result:?}");
+            assert_eq!(sys.route(), Route::Lan, "{how:?}");
         }
+    })
+    .await;
+}
+
+/// Proves: on a fresh run, a speaker that is slow to answer over UPnP is still
+/// heard after another has refused and has no way to port 1443 either.
+#[tokio::test]
+async fn a_fresh_run_hears_a_slow_speaker_after_another_refused() {
+    within("a slow speaker", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let _dir = begin_a_fresh_run(&sys);
+        let read = "GetZoneGroupState";
+        sys.fake.fail(&sys.ip("Kitchen"), read, Failure::UpnpOff);
+        *sys.lan.broken.lock() = Some((sys.ip("Kitchen"), BrokenPort::Closed));
+        let slow = Failure::Delay(Duration::from_millis(1500));
+        sys.fake.fail(&sys.ip("Office"), read, slow);
+        sys.refresh_topology().await;
+        assert_eq!(sys.route(), Route::Upnp);
+        assert_eq!(sys.services.sonos_state.groups.read().len(), 2);
     })
     .await;
 }

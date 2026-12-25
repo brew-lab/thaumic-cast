@@ -232,6 +232,15 @@ impl LanConnector for FakeConnector {
     }
 }
 
+/// What a speaker's port does when it cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BrokenPort {
+    /// It refuses every connection.
+    Closed,
+    /// It never answers one.
+    Silent,
+}
+
 /// Plain TCP and HTTP to speakers that serve the Control API on `port` of
 /// their own address, as the fake household in `testing::fake_sonos` does
 /// (on its UPnP port). It records the identity each connection expected, and
@@ -243,8 +252,8 @@ pub(crate) struct PlainConnector {
     household_id: Arc<Mutex<String>>,
     /// The identity each connection or info request expected, in order.
     pub expected: Mutex<Vec<(String, SpeakerIdentity)>>,
-    /// The speaker whose port cannot be reached, by its address.
-    pub unreachable: Mutex<Option<String>>,
+    /// The speaker whose port cannot be used, by its address, and how.
+    pub broken: Mutex<Option<(String, BrokenPort)>>,
 }
 
 impl PlainConnector {
@@ -258,7 +267,17 @@ impl PlainConnector {
                 .build()
                 .expect("plain info client"),
             expected: Mutex::new(Vec::new()),
-            unreachable: Mutex::new(None),
+            broken: Mutex::new(None),
+        }
+    }
+
+    /// Fails as the port at `ip` does, if it is broken.
+    async fn reach(&self, ip: &str) -> io::Result<()> {
+        let broken = self.broken.lock().clone();
+        match broken.filter(|(at, _)| at == ip) {
+            Some((_, BrokenPort::Closed)) => Err(io::ErrorKind::ConnectionRefused.into()),
+            Some((_, BrokenPort::Silent)) => std::future::pending().await,
+            None => Ok(()),
         }
     }
 }
@@ -267,9 +286,7 @@ impl PlainConnector {
 impl LanConnector for PlainConnector {
     async fn connect(&self, ip: &str, expect: &SpeakerIdentity) -> io::Result<Box<dyn LanIo>> {
         self.expected.lock().push((ip.to_string(), expect.clone()));
-        if self.unreachable.lock().as_deref() == Some(ip) {
-            return Err(io::ErrorKind::ConnectionRefused.into());
-        }
+        self.reach(ip).await?;
         if expect
             .household_id
             .as_ref()
@@ -286,6 +303,7 @@ impl LanConnector for PlainConnector {
 
     async fn local_info(&self, ip: &str, expect: &SpeakerIdentity) -> io::Result<String> {
         self.expected.lock().push((ip.to_string(), expect.clone()));
+        self.reach(ip).await?;
         get_info(&self.http, &format!("http://{ip}:{}{INFO_PATH}", self.port)).await
     }
 }
