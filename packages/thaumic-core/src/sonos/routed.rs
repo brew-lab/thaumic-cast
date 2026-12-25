@@ -361,6 +361,10 @@ impl SonosDiscovery for RoutedClient {
     async fn discover_speakers(&self) -> DiscoveryResult<Vec<Speaker>> {
         self.upnp.discover_speakers().await
     }
+
+    async fn identify_speaker(&self, ip: &str) -> DiscoveryResult<Speaker> {
+        self.upnp.identify_speaker(ip).await
+    }
 }
 
 /// Sends a call about the speaker at its first argument to port 1443 when
