@@ -1,10 +1,15 @@
 package com.thaumiccast.android.cast
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.thaumiccast.android.core.TAG
+import kotlinx.coroutines.awaitCancellation
 
 /** The phone's media sound, as [PhoneMute] uses it. */
 internal interface MediaSound {
@@ -35,6 +40,14 @@ internal class PhoneMute(private val sound: MediaSound) {
         if (!sound.muted) sound.owed = false
     }
 
+    /**
+     * The phone's sound may have changed. Once it is not muted, our mute is undone, so a mute that
+     * comes later is the user's own, and stays when the cast ends.
+     */
+    fun changed() {
+        if (sound.owed && !sound.muted) sound.owed = false
+    }
+
     /** Undoes our own mute, if there is one. A refused unmute stays owed, for the next call. */
     fun putBack() {
         if (!sound.owed) return
@@ -45,6 +58,21 @@ internal class PhoneMute(private val sound: MediaSound) {
     companion object {
         /** The mute of this phone. */
         fun of(context: Context) = PhoneMute(PhoneSound(context))
+
+        /** Tells [mute] of every change of the phone's volume, until it is cancelled. */
+        suspend fun follow(context: Context, mute: PhoneMute) {
+            val watch = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = mute.changed()
+            }
+            // Android sends these, but its SDK does not name them.
+            val changes = IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction("android.media.STREAM_MUTE_CHANGED_ACTION") }
+            ContextCompat.registerReceiver(context, watch, changes, ContextCompat.RECEIVER_NOT_EXPORTED)
+            try {
+                awaitCancellation()
+            } finally {
+                context.unregisterReceiver(watch)
+            }
+        }
     }
 }
 

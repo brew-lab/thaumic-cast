@@ -50,6 +50,21 @@ class PhoneMuteTest {
     }
 
     @Test
+    fun `a mute of the user's own during the cast outlives it`() {
+        val sound = FakeSound()
+        val mute = PhoneMute(sound)
+        mute.mute()
+        mute.changed()
+        assertTrue("our own mute is still ours", sound.owed)
+        sound.muted = false
+        mute.changed()
+        sound.muted = true
+        mute.changed()
+        mute.putBack()
+        assertTrue(sound.muted)
+    }
+
+    @Test
     fun `a mute left by a run that ended early is undone by the next`() {
         val sound = FakeSound(muted = true, owed = true)
         PhoneMute(sound).putBack()
