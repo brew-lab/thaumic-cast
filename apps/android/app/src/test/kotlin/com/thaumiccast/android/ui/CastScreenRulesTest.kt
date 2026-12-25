@@ -201,4 +201,12 @@ class CastScreenRulesTest {
         val now = LiveInputs(CastState(CastPhase.PLAYING, listOf(kitchen), note = CastNote.StillPlaying(kitchen)), CastLevels(), false, list.copy(open = false))
         assertEquals(CastNote.StillPlaying(kitchen), liveWhileAddShuts(open, now, shutting = true).cast.note)
     }
+
+    @Test
+    fun `a playing cast says it has no sound until it has heard some`() {
+        assertFalse(showsNoSound(CastState(CastPhase.STARTING)))
+        assertTrue(showsNoSound(CastState(CastPhase.PLAYING)))
+        assertFalse(showsNoSound(CastState(CastPhase.PLAYING, heard = true)))
+        assertFalse(showsNoSound(CastState()))
+    }
 }

@@ -278,3 +278,10 @@ internal fun liveWhileAddShuts(was: LiveInputs, now: LiveInputs, shutting: Boole
         val cast = now.cast.copy(rooms = was.cast.rooms, joining = was.cast.joining, joinLevels = was.cast.joinLevels)
         LiveInputs(cast, now.levels, now.expanded, was.add?.copy(open = false))
     }
+
+/**
+ * Whether the live cast says that it has no sound yet: a room plays it, and nothing has been
+ * captured since it began, as the desktop app's cast tile says it. Once anything was heard, a pause
+ * is no news.
+ */
+internal fun showsNoSound(cast: CastState): Boolean = cast.phase == CastPhase.PLAYING && !cast.heard

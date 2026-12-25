@@ -111,6 +111,7 @@ private fun TourSwap(p: Float, rtl: Boolean = false) =
 private val playing = CastState(
     CastPhase.PLAYING,
     listOf(ChosenRoom("K", "Kitchen", "10.0.0.2"), ChosenRoom("O", "Office", "10.0.0.3")),
+    heard = true,
 )
 
 /** The main screen [p] of the way through the cast change, [starting] or stopping (one light phone). */
@@ -149,7 +150,7 @@ private val office = ChosenRoom("O", "Office", "10.0.0.3")
 private fun AddFold(p: Float, open: Boolean = true) = DsTheme {
     CompositionLocalProvider(LocalFoldStill provides FoldStill(ADD_FOLD, p)) {
         CastScreen(
-            more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen)),
+            more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen), heard = true),
             CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
             Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, AddRooms(open, more.drop(1), if (open) listOf("O") else emptyList(), null), None,
         )
@@ -169,7 +170,7 @@ private fun AddFold(p: Float, open: Boolean = true) = DsTheme {
 private fun RoomsFold(p: Float, open: Boolean = true) = DsTheme {
     CompositionLocalProvider(LocalFoldStill provides FoldStill(ROOMS_FOLD, p)) {
         CastScreen(
-            more, listOf("K", "O"), CastState(CastPhase.PLAYING, listOf(kitchen, office)),
+            more, listOf("K", "O"), CastState(CastPhase.PLAYING, listOf(kitchen, office), heard = true),
             CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.0.0.3", 44)), CastLevel(volume = 28)),
             Permit.ALLOWED, Permit.ALLOWED, null, false, 30, open, AddRooms(false, more.drop(2), emptyList(), null), None,
         )
@@ -256,7 +257,7 @@ private fun RoomOut(ms: Int) = Arriving(
 private fun ToastIn(ms: Int) = DsTheme {
     CompositionLocalProvider(LocalPresenceStill provides PresenceStill(TOAST, arrivalAt(ms), emptyList())) {
         CastScreen(
-            more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen), note = CastNote.Removed(office, 44)),
+            more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen), heard = true, note = CastNote.Removed(office, 44)),
             CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
             Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, AddRooms(false, more.drop(1), emptyList(), null), None,
         )

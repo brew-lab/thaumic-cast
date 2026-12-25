@@ -138,6 +138,10 @@
     <string name="room_left_speaker_lost">It stopped answering, and another room of the cast took the lead.</string>
     <string name="room_left_move_failed">Sonos UPnP was switched off, and it could not move to the speakers\' own connection.</string>
     <string name="settings_casting">Casting</string>
+    <string name="mute_phone">Mute this phone while casting</string>
+    <string name="mute_phone_description">Otherwise it plays along, a little ahead of the rooms. Its sound comes back when the cast ends.</string>
+    <string name="no_sound_lead">No sound yet</string>
+    <string name="no_sound_text">Press play in an app. If one is already playing, it may not let its sound be taken; those cannot be cast.</string>
     <string name="head_start_description">Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.</string>
     <string name="notice_lead_local_network">No rooms can be found</string>
     <string name="rooms_none_found">No speaker answered. One that is switched off, or on another Wi-Fi, never hears the question. Check both.</string>

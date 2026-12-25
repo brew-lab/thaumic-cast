@@ -85,7 +85,7 @@ private val o = ChosenRoom("O", "Office", "10.0.0.3")
 private val l = ChosenRoom("L", "Living Room", "10.0.0.4")
 private val one = CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12))
 private val two = CastLevels(listOf(CastLevel("10.0.0.2", 12), CastLevel("10.0.0.3", 44)), CastLevel(volume = 28))
-private val live2 = CastState(CastPhase.PLAYING, listOf(k, o))
+private val live2 = CastState(CastPhase.PLAYING, listOf(k, o), heard = true)
 
 @Composable
 private fun Show(
@@ -105,15 +105,16 @@ private fun Show(
 @Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
 @ShortScreen @Composable fun Idle10() = Show(ten)
 @Screen @Composable fun Starting() = Show(cast = CastState(CastPhase.STARTING, joining = listOf(k, o)))
-@Screen @Composable fun Live1() = Show(cast = CastState(CastPhase.PLAYING, listOf(k)), levels = one, add = AddRooms(false, three.drop(1), emptyList(), null))
+@Screen @Composable fun Live1() = Show(cast = CastState(CastPhase.PLAYING, listOf(k), heard = true), levels = one, add = AddRooms(false, three.drop(1), emptyList(), null))
+@Screen @Composable fun NoSound() = Show(cast = CastState(CastPhase.PLAYING, listOf(k)), levels = one, add = AddRooms(false, three.drop(1), emptyList(), null))
 @Screen @Narrow @Composable fun LiveMany() = Show(
-    cast = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l)),
+    cast = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l), heard = true),
     levels = two,
     expanded = true,
     add = AddRooms(true, ten.drop(3).take(3), listOf("R0"), null),
 )
 // A room added to a one-room cast: while it joins, then once it has joined, shut and open.
-private val joinOne = CastState(CastPhase.PLAYING, listOf(k), joining = listOf(o))
+private val joinOne = CastState(CastPhase.PLAYING, listOf(k), joining = listOf(o), heard = true)
 private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
 @Screen @Composable fun JoinOne() = Show(cast = joinOne, levels = one, add = addLiving)
 @Screen @Composable fun JoinOneOpen() = Show(cast = joinOne, levels = one, expanded = true, add = addLiving)

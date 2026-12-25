@@ -22,6 +22,10 @@ itself, over JNI, and the speakers fetch the stream from the phone.
   leaves the cast, which carries on until its last room stops. With the app out of sight, a quiet
   notification says a room left (`cast/RoomLeftNotice.kt`), if notifications are allowed: the
   app never asks for them.
+- **The phone while it casts:** muted from the first room that plays until the cast ends, with a
+  switch in Settings (`cast/PhoneMute.kt`). Only our own mute is undone, and a phone turned up
+  during the cast stays so. Until a cast has captured any sound, the screen says there is none:
+  nothing is playing, or its app does not allow capture.
 - **System controls:** the cast's own notification is its media card (`cast/CastMediaSession.kt`),
   naming the rooms, with Stop. The volume keys and the volume panel move the cast's level, 2 a
   press, once core has reported it: the room's own Sonos level, or with several rooms the mean of

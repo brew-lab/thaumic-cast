@@ -465,6 +465,7 @@ private fun LiveCast(
             filledGlyph = true,
         )
         Present(cast.note?.takeIf { it !is CastNote.Removed }) { RoomLine(it, words, actions) }
+        Present(Unit.takeIf { showsNoSound(cast) }) { DsNoticeLine(Tone.INFO, words.noSoundLead, text = words.noSoundText) }
         GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, addFold, settled, actions)
     }
 }

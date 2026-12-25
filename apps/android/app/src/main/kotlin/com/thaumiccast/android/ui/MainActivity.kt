@@ -40,6 +40,7 @@ import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastTileService
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
+import com.thaumiccast.android.cast.PhoneMute
 import com.thaumiccast.android.cast.RoomLeftNotice
 import com.thaumiccast.android.core.AddedSpeakers
 import com.thaumiccast.android.core.Connection
@@ -521,6 +522,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         InSight.started()
         RoomLeftNotice.clear(this)
+        // What a cast that ended with the process, as in a crash, could not undo.
+        if (!CastState.flow.value.live) PhoneMute.of(this).putBack()
     }
 
     override fun onResume() {
