@@ -479,6 +479,27 @@ async fn a_start_on_a_fresh_run_gets_past_a_speaker_without_port_1443() {
     .await;
 }
 
+/// Proves: with no rooms shown, as after an outage, one refusal by every
+/// speaker known does not move a household that was last on UPnP.
+#[tokio::test]
+async fn one_refusal_after_an_outage_does_not_move_the_household() {
+    within("one refusal after an outage", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let _dir = begin_a_fresh_run(&sys);
+        for room in ["Kitchen", "Office"] {
+            sys.fake
+                .fail(&sys.ip(room), "GetZoneGroupState", Failure::UpnpOffOnce);
+        }
+        sys.refresh_topology().await;
+        assert_eq!(sys.route(), Route::Upnp);
+        assert!(sys.fake.lan_calls().is_empty());
+    })
+    .await;
+}
+
 /// Proves: on a fresh run, a speaker that is slow to answer over UPnP is still
 /// heard after another has refused and has no way to port 1443 either.
 #[tokio::test]
