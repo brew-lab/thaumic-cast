@@ -1288,7 +1288,7 @@ mod tests {
         let audio = test_audio_frame();
         let guard = test_guard();
 
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             guard,
             test_config(),
@@ -1416,7 +1416,7 @@ mod tests {
         let guard = test_guard();
         let guard_for_check = Arc::clone(&guard);
 
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             guard,
             test_config(),
@@ -1569,7 +1569,7 @@ mod tests {
         let weak = Arc::downgrade(&state);
         let (_, rx) = state.subscribe();
 
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             test_config(),
@@ -1686,7 +1686,7 @@ mod tests {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
         let guard = test_guard();
         let guard_for_check = Arc::clone(&guard);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             guard,
             buffered_config(vec![big_frame(1), big_frame(2), big_frame(3)]),
@@ -1770,7 +1770,7 @@ mod tests {
             30,
             SILENCE_FRAME_DURATION_MS,
         ));
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             guard,
             buffered_config(vec![big_frame(1), big_frame(2), big_frame(3)]),
@@ -1831,7 +1831,7 @@ mod tests {
     async fn smoothing_off_plays_late_frames_without_a_hold() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
         let stats = test_guard();
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             Arc::clone(&stats),
             smoothing_off_config(vec![], 0),
@@ -1869,7 +1869,7 @@ mod tests {
     async fn smoothing_off_starts_ticking_a_frame_after_the_burst() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
         let stats = test_guard();
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             Arc::clone(&stats),
             smoothing_off_config(tagged_prefill(5), 30),
@@ -1904,7 +1904,7 @@ mod tests {
             0,
             SILENCE_FRAME_DURATION_MS,
         ));
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             guard,
             smoothing_off_config(vec![], 0),
@@ -1946,7 +1946,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn startup_starvation_resumes_on_first_frame() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             buffered_config(vec![]),
@@ -1969,7 +1969,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn rebuffer_gate_times_out() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             buffered_config(vec![big_frame(1)]),
@@ -2007,7 +2007,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn rebuffer_timeout_counts_from_frame_resume() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             buffered_config(vec![big_frame(1)]),
@@ -2047,7 +2047,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn channel_close_releases_rebuffer_gate() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             buffered_config(vec![big_frame(1)]),
@@ -2324,7 +2324,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn connect_burst_is_sent_at_once_then_paced() {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             burst_config(tagged_prefill(10), 50),
@@ -2463,7 +2463,7 @@ mod tests {
         assert_eq!(cfg.prefill_frames, expected);
 
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             cfg,
@@ -2627,7 +2627,7 @@ mod tests {
     /// live frame (10) sent: everything the stream emits for frames 2..=10.
     async fn burst_then_ticks(config: CadenceConfig) -> Vec<Bytes> {
         let (tx, rx) = broadcast::channel::<Bytes>(16);
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             config,
@@ -2689,7 +2689,7 @@ mod tests {
             epoch_candidate: None,
             rate_control: control,
         };
-        let mut stream = Box::pin(create_wav_stream_with_cadence(
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
             rx,
             test_guard(),
             config,
