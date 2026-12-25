@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::stream::{FuturesUnordered, StreamExt};
 use parking_lot::Mutex;
 use tokio::sync::{watch, Notify};
 
@@ -246,6 +247,27 @@ impl RoutedClient {
         }
     }
 
+    /// The speaker at `ip`, if it is one that can be in a group and that
+    /// answers on port 1443. Asking changes nothing.
+    async fn room_on_lan(&self, ip: &str) -> Option<Speaker> {
+        let asked = async {
+            let speaker = self
+                .upnp
+                .identify_speaker(ip)
+                .await
+                .map_err(|e| e.to_string())?;
+            if speaker.is_infrastructure_device() {
+                return Err("it is never in a group".to_string());
+            }
+            let household = self.lan.ask_household(ip, &speaker.uuid).await;
+            household.map(|_| speaker).map_err(|e| e.to_string())
+        };
+        asked
+            .await
+            .inspect_err(|e| log::info!("[Route] {ip} is no way to port 1443: {e}"))
+            .ok()
+    }
+
     /// Subscribes to what the last groups read over port 1443 call for, in a
     /// task of its own.
     fn subscribe_over_lan(&self) {
@@ -340,6 +362,16 @@ impl SonosTopology for RoutedClient {
             },
             Err(e) => Err(e),
         }
+    }
+
+    async fn refresh_refused(&self, ips: &[String]) -> SoapResult<ZoneGroupSnapshot> {
+        let mut asked: FuturesUnordered<_> = ips.iter().map(|ip| self.room_on_lan(ip)).collect();
+        while let Some(room) = asked.next().await {
+            if let Some(room) = room {
+                return self.refresh_over_lan(&room.ip, &room.uuid).await;
+            }
+        }
+        Err(SoapError::UpnpDisabled)
     }
 
     async fn read_transport_state(&self, ip: &str) -> Option<TransportState> {

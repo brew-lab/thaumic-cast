@@ -156,7 +156,7 @@ impl LanClient {
 
     /// Asks the player at `ip`, which must be `player_id`, which household it
     /// is in.
-    async fn ask_household(&self, ip: &str, player_id: &str) -> SoapResult<String> {
+    pub(crate) async fn ask_household(&self, ip: &str, player_id: &str) -> SoapResult<String> {
         let expect = SpeakerIdentity {
             player_id: player_id.to_string(),
             household_id: None,

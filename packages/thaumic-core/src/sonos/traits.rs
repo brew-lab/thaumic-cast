@@ -7,6 +7,7 @@ use async_trait::async_trait;
 
 use crate::error::{DiscoveryResult, SoapResult};
 use crate::sonos::discovery::Speaker;
+use crate::sonos::soap::SoapError;
 use crate::sonos::types::{PositionInfo, TransportState, ZoneGroupSnapshot};
 use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 
@@ -212,6 +213,15 @@ pub trait SonosTopology: Send + Sync {
     ///   topology named it
     async fn refresh_zone_groups(&self, ip: &str, _uuid: &str) -> SoapResult<ZoneGroupSnapshot> {
         self.get_zone_group_state(ip).await
+    }
+
+    /// [`Self::refresh_zone_groups`] for speakers that have all just refused
+    /// because UPnP is off, and of which only the addresses are known.
+    ///
+    /// # Arguments
+    /// * `ips` - IP addresses of the speakers
+    async fn refresh_refused(&self, _ips: &[String]) -> SoapResult<ZoneGroupSnapshot> {
+        Err(SoapError::UpnpDisabled)
     }
 
     /// Reads a speaker's transport state, for a speaker just subscribed to

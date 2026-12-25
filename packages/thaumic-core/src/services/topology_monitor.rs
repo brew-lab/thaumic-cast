@@ -22,7 +22,7 @@ use futures::future::join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
 use parking_lot::{Mutex, RwLock};
 use reqwest::Client;
-use tokio::sync::Notify;
+use tokio::sync::{mpsc, Notify};
 use tokio_util::sync::CancellationToken;
 
 use crate::context::{NetworkContext, NetworkError};
@@ -56,8 +56,9 @@ const TRANSPORT_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// list nor a refresh should wait out a whole SOAP timeout for them.
 const KNOWN_SPEAKERS_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// How long the other known speakers have to answer over UPnP once one has
-/// refused because it is off: the one refusal can be another household's.
+/// How long the other known speakers have to answer over UPnP, once one has
+/// refused because it is off, before port 1443 is tried: the one refusal can be
+/// another household's.
 const OTHERS_ANSWER_WITHIN: Duration = Duration::from_secs(1);
 
 /// How long after each answer that settles nothing the groups are read again,
@@ -757,7 +758,11 @@ impl TopologyMonitor {
     /// subscriptions are forgotten, as the speakers have dropped them: still
     /// counted as held, they would not be made again once it is back.
     async fn refresh_all_rooms(&self, ip: &str, uuid: &str) -> SoapResult<ZoneGroupSnapshot> {
-        let read = self.sonos.refresh_zone_groups(ip, uuid).await;
+        self.route_decided(self.sonos.refresh_zone_groups(ip, uuid).await)
+    }
+
+    /// What [`Self::refresh_all_rooms`] makes of a `read` that decided the route.
+    fn route_decided(&self, read: SoapResult<ZoneGroupSnapshot>) -> SoapResult<ZoneGroupSnapshot> {
         if !self.arbiter.route().has_gena() {
             self.gena_manager.forget_all();
         }
@@ -862,9 +867,9 @@ impl TopologyMonitor {
     ///
     /// They are asked on the route the household is on, and do not move it, as
     /// they are many. When they refuse because UPnP is off, the household is
-    /// looked for on port 1443 through one of them ([`Self::ask_refused`]):
+    /// looked for on port 1443 through them ([`SonosTopology::refresh_refused`]):
     /// a cast begun as the run starts would otherwise have to wait for the
-    /// search to end.
+    /// search to end. An answer over UPnP counts for as long as that takes.
     async fn ask_known_speakers(&self, found: &[Ipv4Addr]) -> Option<ZoneGroupSnapshot> {
         let ips: BTreeSet<String> = self
             .known_speaker_ips()
@@ -876,68 +881,48 @@ impl TopologyMonitor {
             return None;
         }
         log::info!("[TopologyMonitor] Asking the known speakers for the groups: {ips:?}");
-        let mut answers: FuturesUnordered<_> = ips
-            .iter()
-            .map(|ip| async move { (ip, self.read_all_rooms(ip).await) })
-            .collect();
-        let mut refused = Vec::new();
-        let mut others = None;
-        loop {
-            let next = match others {
-                Some(until) => tokio::time::timeout_at(until, answers.next())
-                    .await
-                    .unwrap_or(None),
-                None => answers.next().await,
-            };
-            match next {
-                Some((_, Ok(snapshot))) => {
-                    if let Ok(snapshot) = self.answered(snapshot) {
-                        return Some(snapshot);
+        let (refuse, mut refusals) = mpsc::unbounded_channel();
+        let over_upnp = async move {
+            let mut answers: FuturesUnordered<_> = ips
+                .iter()
+                .map(|ip| async move { (ip, self.read_all_rooms(ip).await) })
+                .collect();
+            while let Some((ip, answer)) = answers.next().await {
+                match answer.map(|snapshot| self.answered(snapshot)) {
+                    Ok(Ok(snapshot)) => return Some(snapshot),
+                    Ok(Err(e)) => log::info!("[TopologyMonitor] {ip} has no groups: {e}"),
+                    Err(SoapError::UpnpDisabled) => {
+                        let _ = refuse.send(ip.clone());
+                    }
+                    Err(e) => {
+                        log::info!("[TopologyMonitor] {ip} could not report the groups: {e}");
                     }
                 }
-                Some((ip, Err(SoapError::UpnpDisabled))) => {
-                    refused.push(ip);
-                    others
-                        .get_or_insert_with(|| tokio::time::Instant::now() + OTHERS_ANSWER_WITHIN);
-                }
-                Some((ip, Err(e))) => {
-                    log::info!("[TopologyMonitor] {ip} could not report the groups: {e}");
-                }
-                None => break,
             }
-        }
-        let snapshot = self.ask_refused(&refused).await;
-        if snapshot.is_none() {
+            None
+        };
+        let off_upnp = async {
+            let mut refused = vec![refusals.recv().await?];
+            let _ = tokio::time::timeout(OTHERS_ANSWER_WITHIN, async {
+                while let Some(ip) = refusals.recv().await {
+                    refused.push(ip);
+                }
+            })
+            .await;
+            let read = self.sonos.refresh_refused(&refused).await;
+            self.answered(self.route_decided(read).ok()?).ok()
+        };
+        // Whichever has them first: one that ends without does not end the other.
+        let groups = tokio::select! {
+            biased;
+            Some(snapshot) = over_upnp => Some(snapshot),
+            Some(snapshot) = off_upnp => Some(snapshot),
+            else => None,
+        };
+        if groups.is_none() {
             log::info!("[TopologyMonitor] No known speaker has the groups");
         }
-        snapshot
-    }
-
-    /// Reads the groups through the speakers at `refused`, which all refused
-    /// because UPnP is off, one room after another until one has them. That
-    /// finds the household on port 1443, if it can be controlled there. The
-    /// port needs a speaker's identity as well as its address, so all are asked
-    /// for that at once, and the first to say it is the first tried.
-    async fn ask_refused(&self, refused: &[&String]) -> Option<ZoneGroupSnapshot> {
-        let mut speakers: FuturesUnordered<_> = refused
-            .iter()
-            .map(|ip| self.sonos.identify_speaker(ip))
-            .collect();
-        while let Some(speaker) = speakers.next().await {
-            let read = match speaker {
-                Ok(speaker) if speaker.is_infrastructure_device() => continue,
-                Ok(speaker) => self.read_groups(&speaker.ip, &speaker.uuid).await,
-                Err(e) => {
-                    log::info!("[TopologyMonitor] A speaker did not say what it is: {e}");
-                    continue;
-                }
-            };
-            match read {
-                Ok(snapshot) => return Some(snapshot),
-                Err(e) => log::info!("[TopologyMonitor] Not found on port 1443 either: {e}"),
-            }
-        }
-        None
+        groups
     }
 
     /// Finds the speakers (see [`Self::find_speakers`]), and answers each
