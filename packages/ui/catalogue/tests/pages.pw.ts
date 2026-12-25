@@ -64,8 +64,10 @@ test('the Toast sticks to the end, the end padding follows it, and nothing above
 }) => {
   await open(page, 400);
   const before = await facts(page);
+  // Not the same words outside `main`, which are there for screen readers for a while.
+  const toast = page.getByRole('main').getByText('Evenings removed.');
   await page.getByRole('button', { name: 'Remove Evenings' }).click();
-  await expect(page.getByText('Evenings removed.')).toBeVisible();
+  await expect(toast).toBeVisible();
   // The bar publishes its size from a ResizeObserver, a frame after the Toast is drawn.
   await expect
     .poll(async () => {
@@ -81,7 +83,7 @@ test('the Toast sticks to the end, the end padding follows it, and nothing above
   // The set left the last section; the sections above it stay where they were.
   expect(during.sections.slice(0, -1)).toEqual(before.sections.slice(0, -1));
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByText('Evenings removed.')).toHaveCount(0);
+  await expect(toast).toHaveCount(0);
   const after = await facts(page);
   expect(after.bar).toBe(0);
   expect(after.sections).toEqual(before.sections);
