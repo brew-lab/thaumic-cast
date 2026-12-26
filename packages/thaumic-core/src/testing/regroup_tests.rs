@@ -98,7 +98,7 @@ async fn a_room_silent_about_the_grouping_does_not_hold_up_the_start() {
             .fail(&sys.ip("Kitchen"), "GetZoneGroupState", Failure::Hang);
         let stream = sys.new_stream();
 
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
 
         assert_eq!(sys.outcome(&results), [("Kitchen".to_string(), true)]);
@@ -1644,7 +1644,7 @@ async fn clear_all_bounds_putting_rooms_back() {
         sys.fake
             .fail(&sys.ip("Patio"), "SetAVTransportURI", Failure::Hang);
 
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         assert_eq!(sys.coordinator().clear_all().await, 1);
 
         assert!(

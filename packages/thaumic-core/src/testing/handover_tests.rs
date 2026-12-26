@@ -83,15 +83,9 @@ fn tag(audio: &[u8], at: usize) -> i32 {
 /// the stream from 0.8 s behind what the leader has been sent, gets the
 /// audio the leader got at those very bytes.
 ///
-/// It runs on a paused clock, which the feeder and every cadence share. On
-/// a real clock a busy machine took about a second to build the client and
-/// make the fetch while the cast went on, so the room asked from further
-/// behind than the ring holds and was sent later audio (#365). Paused, time
-/// moves only when every task waits, and the feeder and the cadences move
-/// with it together. Tokio time then runs apart from `Instant::now()`, which
-/// the link-window and epoch timings use; nothing checked here depends on
-/// that.
-#[tokio::test(start_paused = true)]
+/// On the real clock a busy machine let the cast run on past what the ring
+/// holds before the room asked (#365).
+#[tokio::test]
 async fn a_room_taking_over_gets_the_audio_at_the_byte_it_asks_for() {
     within("handover audio", async {
         let sys = TestSystem::builder()

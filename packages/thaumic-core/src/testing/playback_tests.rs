@@ -1,9 +1,7 @@
 //! Playback start, takeover, grouping and promotion, end to end against the
 //! fake household.
 //!
-//! These run on the real clock: every step is an HTTP round trip over
-//! loopback and nothing here waits on a timer, so a paused clock would only
-//! risk firing the SOAP timeout while a request is in flight.
+//! These run on the steady clock (see [`super::clock`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

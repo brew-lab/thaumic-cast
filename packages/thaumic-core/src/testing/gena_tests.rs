@@ -2,11 +2,10 @@
 //! GENA client subscribes to the fakes, and the fakes push NOTIFYs to the real
 //! router, through the real parsers and event processor.
 //!
-//! Real clock throughout. The renewal check would be the natural paused-clock
-//! test, but the subscription store keeps expiry as a `std::time::Instant`,
-//! which a paused tokio clock does not move; instead the fake grants a
-//! lifetime shorter than the renewal buffer, so the first renewal check finds
-//! the subscription due.
+//! The household's steady clock throughout, which passes no faster than real
+//! time. So that no test waits for a subscription to run down, the fake grants
+//! a lifetime shorter than the renewal buffer, and the first renewal check
+//! finds the subscription due.
 
 use std::time::Duration;
 

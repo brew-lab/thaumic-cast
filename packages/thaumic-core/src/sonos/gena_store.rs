@@ -3,9 +3,10 @@
 //! Pure data structure for tracking active subscriptions without I/O operations.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use parking_lot::RwLock;
+use tokio::time::Instant;
 
 use super::services::SonosService;
 

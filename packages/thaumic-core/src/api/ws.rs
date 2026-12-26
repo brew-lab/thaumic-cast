@@ -2064,7 +2064,7 @@ async fn handle_ws(
     let mut stream_guard: Option<StreamGuard> = None;
     let mut capture = BrowserCaptureState::new();
     let mut broadcast_rx = state.event_bridge.subscribe();
-    let mut last_activity = Instant::now();
+    let mut last_activity = tokio::time::Instant::now();
     let mut latency_monitoring = false;
     let mut lag_resync = LagResync::default();
 
@@ -2115,7 +2115,7 @@ async fn handle_ws(
             }
             // Handle incoming messages from the client
             msg = receiver.next() => {
-                last_activity = Instant::now();
+                last_activity = tokio::time::Instant::now();
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         let parsed = serde_json::from_str::<WsIncoming>(&text);
@@ -2128,7 +2128,7 @@ async fn handle_ws(
                                         // for that stream finish first.
                                         if stream_guard.is_some() {
                                             quiesce_control_worker(&cmd_tx, &mut reply_rx, &mut sender).await;
-                                            last_activity = Instant::now();
+                                            last_activity = tokio::time::Instant::now();
                                         }
                                         // Create guard immediately - cleanup happens on drop
                                         let guard =
@@ -2256,7 +2256,7 @@ async fn handle_ws(
                                 // without touching the stream, so it skips the wait.
                                 if stream_guard.is_some() && capture.session.is_none() {
                                     quiesce_control_worker(&cmd_tx, &mut reply_rx, &mut sender).await;
-                                    last_activity = Instant::now();
+                                    last_activity = tokio::time::Instant::now();
                                 }
                                 handle_start_browser_capture(
                                     &state,
@@ -2273,7 +2273,7 @@ async fn handle_ws(
                                 // registered and gets stopped by the removal.
                                 if capture.session.is_some() {
                                     quiesce_control_worker(&cmd_tx, &mut reply_rx, &mut sender).await;
-                                    last_activity = Instant::now();
+                                    last_activity = tokio::time::Instant::now();
                                 }
                                 handle_stop_browser_capture(
                                     &state,

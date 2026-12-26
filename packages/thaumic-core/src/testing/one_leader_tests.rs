@@ -218,7 +218,7 @@ async fn a_stop_is_not_held_up_by_an_add_waiting_for_a_restarting_leader() {
         let first = sys.start_rooms(&stream, &["Kitchen"], None).await;
         assert!(first.iter().all(|r| r.success), "{first:?}");
         sys.fake.vanish("Kitchen");
-        let asked = std::time::Instant::now();
+        let asked = tokio::time::Instant::now();
 
         let (added, stopped_after) =
             tokio::join!(sys.start_rooms(&stream, &["Office"], None), async {
@@ -298,7 +298,7 @@ async fn a_join_still_refused_with_800_is_not_tried_a_third_time() {
         let office = sys.ip("Office");
         sys.fake.fail_joins(&office, Failure::Fault(800));
         let from = sys.fake.next_seq();
-        let asked = std::time::Instant::now();
+        let asked = tokio::time::Instant::now();
 
         let added = sys.start_rooms(&stream, &["Office"], None).await;
 

@@ -5,7 +5,7 @@
 //! cast has ended gives no room the stream. A leader that starved because the
 //! companion was the one cut off plays again instead.
 //!
-//! These run on the real clock (see `failure_tests` for why) with the speaker
+//! These run on the steady clock (see [`super::clock`]) with the speaker
 //! monitor running, so a leader is noticed after its real poll cadence: a
 //! few seconds per test.
 

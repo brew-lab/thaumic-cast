@@ -90,7 +90,7 @@ pub(crate) struct SyncGroupManager {
     regroup_lock: AsyncMutex<()>,
     /// Each room that took a cast's lead over port 1443: the stream, the room
     /// that led it before, and when (see [`Self::take_led_before`]).
-    led_before: parking_lot::Mutex<HashMap<String, (String, String, Instant)>>,
+    led_before: parking_lot::Mutex<HashMap<String, (String, String, tokio::time::Instant)>>,
     /// The coordinator each room was last moved to by a join of ours, and
     /// when (see [`Household::moved`]).
     moves: parking_lot::Mutex<OwnMoves>,
@@ -717,8 +717,8 @@ impl SyncGroupManager {
         if playing() {
             tokio::time::sleep(JOIN_RETRY_SETTLE).await;
         } else {
-            let deadline = Instant::now() + JOIN_RETRY_LEADER_WAIT;
-            while !playing() && !gone() && Instant::now() < deadline {
+            let deadline = tokio::time::Instant::now() + JOIN_RETRY_LEADER_WAIT;
+            while !playing() && !gone() && tokio::time::Instant::now() < deadline {
                 tokio::time::sleep(JOIN_RETRY_POLL).await;
             }
         }
@@ -1283,7 +1283,11 @@ impl SyncGroupManager {
         };
         self.repoint_followers(stream_id, &old_ip, leader_ip, &uuid);
         if self.is_lan() {
-            let led = (stream_id.to_string(), old_ip.clone(), Instant::now());
+            let led = (
+                stream_id.to_string(),
+                old_ip.clone(),
+                tokio::time::Instant::now(),
+            );
             self.led_before.lock().insert(leader_ip.to_string(), led);
         }
         if old_ip == reporter {
@@ -1674,9 +1678,9 @@ impl SyncGroupManager {
     /// cast, to `coordinator_uuid`, also for as long as its session lasts
     /// (see [`Self::stopped_since_moved`]).
     fn note_move(&self, room_ip: &str, coordinator_uuid: &str) {
-        let now = self.note_rejoin(room_ip, coordinator_uuid);
+        self.note_rejoin(room_ip, coordinator_uuid);
         let join = Joined {
-            at: now,
+            at: Instant::now(),
             shown: false,
         };
         self.joined.lock().insert(room_ip.to_string(), join);
@@ -1686,12 +1690,11 @@ impl SyncGroupManager {
     /// `coordinator_uuid`, a room put back into its old group as well as a
     /// room of a cast or a promoted room (see [`OwnMoves`]), for the reads
     /// that trail it (see [`Household::moved`]).
-    fn note_rejoin(&self, room_ip: &str, coordinator_uuid: &str) -> Instant {
-        let now = Instant::now();
+    fn note_rejoin(&self, room_ip: &str, coordinator_uuid: &str) {
+        let now = tokio::time::Instant::now();
         self.moves
             .lock()
             .insert(room_ip.to_string(), (coordinator_uuid.to_string(), now));
-        now
     }
 
     /// Splits a cast group's slaves for a stop: rooms to make leave, rooms

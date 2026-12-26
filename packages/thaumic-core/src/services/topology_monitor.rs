@@ -128,7 +128,7 @@ pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
 /// groups can trail such a move by seconds, more so one from another speaker,
 /// and still show the room leading a group of its own. A promoted room's move
 /// is to lead itself: any read that shows it leading a group has shown it.
-pub type OwnMoves = HashMap<String, (String, Instant)>;
+pub type OwnMoves = HashMap<String, (String, tokio::time::Instant)>;
 
 /// Where the topology monitor takes [`OwnMoves`] from.
 pub type OwnMovesHook = Arc<dyn Fn() -> OwnMoves + Send + Sync>;
@@ -420,7 +420,7 @@ pub struct TopologyMonitor {
     /// the room was moved: reads from then on are trusted over it. One from a
     /// speaker further behind can still subscribe the room; the next read
     /// that shows the move drops that subscription.
-    shown_moves: Mutex<HashMap<String, Instant>>,
+    shown_moves: Mutex<HashMap<String, tokio::time::Instant>>,
     /// The address mDNS was last registered at, to tell when it must move.
     advertised_ip: Mutex<String>,
     /// The last detection failure reported, so it is logged on change only.

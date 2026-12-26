@@ -57,12 +57,13 @@
 //!   takeover, and the session is left there so nothing plays out of view.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::time::Instant;
 
 use super::client::LanClient;
 use super::protocol::{code, transport_error, Command, Frame, Target};
