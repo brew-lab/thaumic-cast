@@ -74,6 +74,7 @@ jobs:
               - 'bun.lock'
               - 'tsconfig.json'
               - '.github/workflows/ci.yml'
+              - '.github/actions/bun-setup/**'
             # The phone app, and what it builds from: core, and the tokens, glyphs, font and
             # locale JSON its theme and words are generated from.
             android:
@@ -90,6 +91,7 @@ jobs:
               - 'bun.lock'
               - '.github/workflows/ci.yml'
               - '.github/actions/android-setup/**'
+              - '.github/actions/bun-setup/**'
             # What the design-system catalogue draws: packages/ui and what it imports.
             ui:
               - 'packages/ui/**'
@@ -99,6 +101,7 @@ jobs:
               - 'bun.lock'
               - 'tsconfig.json'
               - '.github/workflows/ci.yml'
+              - '.github/actions/bun-setup/**'
 
   lint:
     name: Lint
@@ -106,13 +109,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Run ESLint
         run: bun run eslint .
@@ -134,13 +132,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Run type check
         run: bun run typecheck
@@ -153,13 +146,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Run tests
         run: bun run test
@@ -190,13 +178,8 @@ jobs:
           # The screenshot baselines are stored in Git LFS.
           lfs: true
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       # The browser's system packages (some 120 MB of them for WebKit) come from apt, and the
       # runners' mirror can take minutes to serve them; so apt keeps what it fetches in a
@@ -268,13 +251,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Gather the shards' results and new baselines
         uses: actions/download-artifact@v4
@@ -403,13 +381,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Check generated sources
         run: |
@@ -652,13 +625,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Build extension
         run: bun run --filter @thaumic-cast/extension build
