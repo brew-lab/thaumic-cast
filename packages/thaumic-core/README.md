@@ -1,28 +1,19 @@
 # thaumic-core
 
-Core library for Thaumic Cast - a browser-to-Sonos audio streaming system.
+Core library for Thaumic Cast, which plays the audio of a computer or an Android phone on Sonos speakers.
 
 ## Overview
 
-This crate provides the platform-independent core functionality for Thaumic Cast. It's designed to be used by both:
+This crate provides the platform-independent core functionality for Thaumic Cast. It is used by:
 
 - **Desktop app** (`apps/desktop`) - Tauri-based GUI application
 - **Headless server** (`apps/server`) - Standalone server binary
+- **Android app** (`apps/android`) - Embedded over JNI, with the phone as its only client
 
 ## Architecture
 
-The crate is organized into several modules:
-
-| Module      | Description                                               |
-| ----------- | --------------------------------------------------------- |
-| `api`       | HTTP/WebSocket server (Axum-based)                        |
-| `bootstrap` | Service composition and dependency wiring                 |
-| `context`   | Network configuration and URL building                    |
-| `events`    | Event system for real-time client communication           |
-| `services`  | Business logic (discovery, streaming, latency monitoring) |
-| `sonos`     | Sonos speaker control (UPnP/SOAP, GENA subscriptions)     |
-| `state`     | Configuration and runtime state                           |
-| `stream`    | Audio streaming and transcoding                           |
+[`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md#cores-modules) lists the modules, what each holds and which may
+import which.
 
 ## Key Types
 
@@ -86,4 +77,4 @@ Key configuration options:
 
 ## License
 
-MIT
+[AGPL-3.0](../../LICENSE), as the rest of the repository.
