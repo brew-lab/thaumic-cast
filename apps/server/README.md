@@ -5,7 +5,8 @@ Thaumic Cast Server: browser audio to Sonos speakers, for a machine with no scre
 ## Overview
 
 `thaumic-server` is the half of Thaumic Cast that talks to the speakers, with no window of its own. It serves the same
-HTTP/WebSocket API as the desktop app, so the extension can cast through it from any machine on your LAN. It suits:
+HTTP/WebSocket API as the desktop app, so the extension can cast through it from any machine on your LAN. Browser-wide
+capture and casting an app need the desktop app. It suits:
 
 - Home servers, NAS boxes and Proxmox containers
 - Docker containers
@@ -21,12 +22,13 @@ Thaumic Cast does not send audio to a speaker. The server gives each speaker a U
 from it over HTTP. Most of what the host needs follows from that: the speakers have to be able to find their way to
 it.
 
-| Requirement                        | Why                                                                              |
-| ---------------------------------- | -------------------------------------------------------------------------------- |
-| Speakers discoverable              | Discovery uses SSDP and mDNS multicast; see below for speakers on another subnet |
-| Port `49400/tcp` open inbound      | Speakers pull audio and post GENA events; the extension connects here too        |
-| A LAN IP the speakers can reach    | Advertised to Sonos in stream URLs and GENA callbacks (`advertise_ip`)           |
-| No NAT between server and speakers | Docker bridge networking breaks both discovery and the advertised IP             |
+| Requirement                                          | Why                                                                              |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Speakers discoverable                                | Discovery uses SSDP and mDNS multicast; see below for speakers on another subnet |
+| Port `49400/tcp` open inbound                        | Speakers pull audio and post GENA events; the extension connects here too        |
+| Ports `1400/tcp` and `1443/tcp` open to the speakers | The server controls them on 1400, or on 1443 when Sonos UPnP is switched off     |
+| A LAN IP the speakers can reach                      | Advertised to Sonos in stream URLs and GENA callbacks (`advertise_ip`)           |
+| No NAT between server and speakers                   | Docker bridge networking breaks both discovery and the advertised IP             |
 
 The least trouble is the same L2 network / VLAN as the speakers. A different subnet also works, provided unicast
 traffic is routed both ways and one of these holds:
