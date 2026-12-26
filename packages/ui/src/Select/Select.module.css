@@ -42,7 +42,6 @@
     align-items: center;
     min-inline-size: 0;
     max-inline-size: 100%;
-    transition: --layer var(--dur-effects) var(--ease-effects);
   }
 
   .sm {
@@ -65,7 +64,9 @@
     background: var(--select-fill);
     box-shadow: var(--select-shadow);
     pointer-events: none;
-    transition: border-color var(--dur-effects) var(--ease-effects);
+    transition:
+      background-color var(--dur-effects) var(--ease-effects),
+      border-color var(--dur-effects) var(--ease-effects);
   }
 
   /*

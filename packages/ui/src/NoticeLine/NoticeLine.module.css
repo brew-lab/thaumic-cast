@@ -143,7 +143,7 @@
     text-align: start;
     box-shadow: var(--noticeline-shadow);
     cursor: pointer;
-    transition: --layer var(--dur-effects) var(--ease-effects);
+    transition: background-color var(--dur-effects) var(--ease-effects);
   }
 
   .opener:is(:hover, [data-force='hover']) {
