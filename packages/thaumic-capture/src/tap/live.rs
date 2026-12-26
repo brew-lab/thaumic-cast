@@ -19,8 +19,11 @@ use thaumic_core::capture::{AudioSink, BufferFlags, CaptureError, CaptureHandle,
 use tokio_util::sync::CancellationToken;
 
 use super::ring::Ring;
-use super::sys::{create_device, dictionary, objects, set, set_rate, text, Io, STARTED};
+use super::sys::{
+    audio_processes, create_device, dictionary, objects, set, set_rate, text, Io, Tap, STARTED,
+};
 use super::tone::{assert_holds, gaps, holds, wav};
+use crate::steady::Steady;
 use crate::{this_mac, ThisComputer};
 
 /// An output that gives back what it is given, as its own input.
@@ -186,13 +189,14 @@ impl Heard {
 /// Fails where much of `hz` is missing, which can leave the tone audible. A
 /// tap that was lost gives none, or blocks with their ends cut off.
 ///
-/// On a slow runner the player itself stutters now and then. So what is missing
-/// on the Mac as well, where that was listened to, does not count.
-fn assert_whole(what: &str, cast: &[f32], hz: u32, on_the_mac: Option<&[f32]>) {
+/// On a slow runner the player itself stutters now and then, and Core Audio
+/// stands still for a second. So what is missing on the Mac as well does not
+/// count.
+fn assert_whole(what: &str, cast: &[f32], hz: u32, on_the_mac: &[f32]) {
     let (all, missing) = gaps(cast, hz);
-    let there = on_the_mac.map(|heard| gaps(heard, hz));
+    let there = gaps(on_the_mac, hz);
     println!("{what}: {hz} Hz is missing in {missing} of {all} bits, on the Mac in {there:?}");
-    let ours = missing.saturating_sub(there.map_or(0, |(_, missing)| missing));
+    let ours = missing.saturating_sub(there.1);
     assert!(ours * 10 < all, "{what}: more than a tenth is missing");
 }
 
@@ -207,7 +211,9 @@ fn listen<const N: usize>(heard: [&Heard; N], seconds: u32) -> [Vec<f32>; N] {
     heard.map(Heard::take)
 }
 
-/// What is heard on the Mac: all that its output is given.
+/// What is heard on the Mac: all that its output is given, or all that some
+/// apps play. Where nothing comes there is silence, as in a cast, so that the
+/// two can be compared.
 struct Loudspeaker {
     heard: Arc<Heard>,
     over: Arc<AtomicBool>,
@@ -220,17 +226,43 @@ impl Loudspeaker {
     }
 
     fn on(output: AudioObjectID) -> Self {
+        Self::hearing(move || {
+            let sound = Arc::<Ring>::default();
+            let io = Io::start(output, Arc::clone(&sound)).unwrap();
+            (sound, io)
+        })
+    }
+
+    /// All that plays now, muted or not, through a tap that no cast knows of.
+    fn before_any_mute() -> Self {
+        let playing = audio_processes().unwrap().into_iter();
+        let playing = playing.filter(|process| process.sounds);
+        let playing: Vec<_> = playing.map(|process| process.object).collect();
+        Self::hearing(move || {
+            let tap = Tap::open(&playing, false).unwrap();
+            (Arc::clone(&tap.sound), tap)
+        })
+    }
+
+    /// Listens to what `open` gives, for as long as the other thing it gives is
+    /// kept. The sound wakes the thread that opens it.
+    fn hearing<T>(open: impl FnOnce() -> (Arc<Ring>, T) + Send + 'static) -> Self {
         let (heard, over) = (Arc::<Heard>::default(), Arc::<AtomicBool>::default());
         let (into, ends) = (Arc::clone(&heard), Arc::clone(&over));
         let thread = std::thread::spawn(move || {
-            let sound = Arc::<Ring>::default();
-            let _io = Io::start(output, Arc::clone(&sound)).unwrap();
+            let (sound, _open) = open();
+            let mut came = Instant::now();
+            let mut steady = Steady::new(into, came);
             let mut buffer = Vec::new();
             while !ends.load(Ordering::SeqCst) {
-                std::thread::park_timeout(SECOND / 10);
-                sound.read(&mut buffer, |data, _, _| {
-                    into.0.lock().unwrap().extend_from_slice(data);
+                std::thread::park_timeout(SECOND / 20);
+                sound.read(&mut buffer, |data, position, at| {
+                    steady.audio(data, position, at);
+                    came = at;
                 });
+                if came.elapsed() > SECOND / 20 {
+                    steady.idle(Instant::now());
+                }
             }
         });
         Self {
@@ -324,8 +356,8 @@ fn each_cast_hears_its_app_alone_until_that_quits() {
     assert_holds("the first cast", &first, &[1000]);
     assert_holds("the second cast", &second, &[1700]);
     assert_holds("the Mac", &all, &[1000, 1700]);
-    assert_whole("the first cast", &first, 1000, Some(&all));
-    assert_whole("the second cast", &second, 1700, Some(&all));
+    assert_whole("the first cast", &first, 1000, &all);
+    assert_whole("the second cast", &second, 1700, &all);
 
     stage.quit("One");
     let mut why = None;
@@ -489,11 +521,14 @@ fn casts_survive_apps_that_are_held_up() {
         until("both casts, after the last", || {
             one.heard.holds(1000) && two.heard.holds(1700)
         });
-        let [first, second] = listen([&one.heard, &two.heard], 5);
+        // Only now, or its own tap could be lost too. It is not revived.
+        let players = Loudspeaker::before_any_mute();
+        let [first, second, all] = listen([&one.heard, &two.heard, &players.heard], 5);
+        assert_holds("the players", &all, &[1000, 1700]);
         assert_holds(&format!("the first cast, muted: {muted}"), &first, &[1000]);
         assert_holds(&format!("the second, muted: {muted}"), &second, &[1700]);
-        assert_whole("the first", &first, 1000, None);
-        assert_whole("the second", &second, 1700, None);
+        assert_whole("the first", &first, 1000, &all);
+        assert_whole("the second", &second, 1700, &all);
     }
     assert!(one.ended().is_none() && two.ended().is_none());
 }
@@ -579,7 +614,7 @@ fn a_cast_survives_a_restart_of_core_audio() {
     });
     let speaker = Loudspeaker::on(blackhole());
     let [cast, all] = listen([&one.heard, &speaker.heard], 3);
-    assert_whole("the cast", &cast, 1000, Some(&all));
+    assert_whole("the cast", &cast, 1000, &all);
     assert!(one.ended().is_none());
 }
 
@@ -635,7 +670,7 @@ fn safaris_sound_is_found() {
     let [cast, all] = listen([&safari.heard, &speaker.heard], 3);
     assert_holds("the cast", &cast, &[1200]);
     assert_holds("the Mac", &all, &[1200, 1700]);
-    assert_whole("the cast", &cast, 1200, Some(&all));
+    assert_whole("the cast", &cast, 1200, &all);
 }
 
 /// `live/macos.sh` has written a refusal into the system.
