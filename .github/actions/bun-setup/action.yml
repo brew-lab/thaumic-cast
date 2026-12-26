@@ -1,0 +1,21 @@
+name: Bun setup
+description: Bun and the workspace's packages, for each job that runs our TypeScript tools.
+runs:
+  using: composite
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: latest
+
+    # npm refuses some downloads now and then (403). Bun keeps the packages it did get, so another
+    # go only fetches the rest.
+    - name: Install dependencies
+      shell: bash
+      run: |
+        for wait in 15 30; do
+          bun install --frozen-lockfile && exit 0
+          echo "::warning::bun install failed; trying again in $wait s"
+          sleep "$wait"
+        done
+        bun install --frozen-lockfile
