@@ -59,7 +59,8 @@ start_server(app_state).await?;
 ## Features
 
 - **Sonos Discovery**: SSDP multicast/broadcast and mDNS/Bonjour
-- **GENA Subscriptions**: Real-time transport state notifications
+- **Sonos Control**: UPnP on port 1400, or the speakers' own connection on port 1443 when UPnP is switched off
+- **GENA Subscriptions**: Real-time transport state notifications, over UPnP
 - **Audio Streaming**: WAV with ICY metadata, configurable buffering
 - **Latency Monitoring**: End-to-end latency measurement
 - **WebSocket API**: Real-time communication with browser extensions
