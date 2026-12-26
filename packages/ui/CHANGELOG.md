@@ -1,5 +1,12 @@
 # @thaumic-cast/ui
 
+## 5.0.0
+
+### Patch Changes
+
+- Updated dependencies [[`cb017c9`](https://github.com/brew-lab/thaumic-cast/commit/cb017c919b2b5a2eead2ecc594300edf8de15616)]:
+  - @thaumic-cast/protocol@0.7.0
+
 ## 4.0.3
 
 ### Patch Changes
