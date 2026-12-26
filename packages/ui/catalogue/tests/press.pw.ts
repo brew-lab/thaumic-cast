@@ -6,7 +6,7 @@
  * swaps at once. Where corner-shape is missing (WebKit) nothing reshapes at all.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openSections } from './open';
+import { durationOf, openSections } from './open';
 
 const section = (page: Page): Locator =>
   page.locator('#press-states [data-scheme="light"] [data-live]');
@@ -386,10 +386,24 @@ test('a quick click that makes a control busy still plays the whole morph', asyn
   }
 });
 
+/** A key's press on a control, as the page records it: moments on the page's clock, in ms. */
+interface KeyHold {
+  /** When data-pressing came; null when it never did. */
+  from: number | null;
+  /** The first frame drawn with it, from which the control times the morph (utils/press.ts). */
+  drawn: number | null;
+  /** When the key was let go of. */
+  up: number | null;
+  /** When data-pressing went. */
+  to: number | null;
+}
+
 test('Enter and Space each hold a press for the morph', async ({ page }) => {
   // Every control, both keys: past 90 s on the CI WebKit runner.
   test.setTimeout(240_000);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const morph = await durationOf(section(page), '--dur-shape');
+  expect(morph).toBeGreaterThan(100);
   for (const control of CONTROLS) {
     const el = control.find(page);
     await el.scrollIntoViewIfNeeded();
@@ -397,12 +411,29 @@ test('Enter and Space each hold a press for the morph', async ({ page }) => {
       await settle(page);
       const target = control.focus ? el.locator(control.focus) : el;
       await target.focus();
+      // The hold ends by itself, which can be before a slow runner looks, so the page records it.
+      const record = await el.evaluateHandle((node) => {
+        const hold: KeyHold = { from: null, drawn: null, up: null, to: null };
+        new MutationObserver(() => {
+          if (node.hasAttribute('data-pressing')) {
+            hold.from ??= performance.now();
+            requestAnimationFrame((time) => (hold.drawn ??= time));
+          } else hold.to ??= performance.now();
+        }).observe(node, { attributes: true, attributeFilter: ['data-pressing'] });
+        const up = (): void => void (hold.up = performance.now());
+        document.addEventListener('keyup', up, { capture: true, once: true });
+        return hold;
+      });
       await page.keyboard.press(key);
+      await expect(el, `${control.name} ${key} lets go`).not.toHaveAttribute('data-pressing');
+      const hold = await record.jsonValue();
+      const log = `${control.name} ${key}: ${JSON.stringify(hold)}`;
       if (control.keys.includes(key)) {
-        await expect(el, `${control.name} ${key}`).toHaveAttribute('data-pressing', '');
-        await expect(el, `${control.name} ${key} lets go`).not.toHaveAttribute('data-pressing');
+        // However soon the key is let go of, the press shows until the morph has run.
+        expect(hold.drawn, log).not.toBeNull();
+        expect(hold.to! - hold.drawn!, log).toBeGreaterThanOrEqual(morph);
       } else {
-        expect(await el.getAttribute('data-pressing'), `${control.name} ${key}`).toBeNull();
+        expect(hold.from, log).toBeNull();
       }
       await page.keyboard.press('Escape');
     }
@@ -534,18 +565,20 @@ test('a Select list opened by a pointer keeps its chosen option calm; a key show
       ring: getComputedStyle(n).boxShadow,
     }));
 
-  // A mouse open: Chromium focuses the chosen option, but it stays calm: round, no ring.
+  // A mouse open: Chromium focuses the chosen option, and once a key has been used on the page
+  // matches it as :focus-visible, but it stays calm: round, no ring.
+  await page.keyboard.press('Tab');
   await select.click();
+  await expect.poll(() => select.evaluate((n) => n.matches(':open'))).toBe(true);
   await page.waitForTimeout(350);
   expect(await look()).toEqual({ curve: 1, ring: 'none' });
   // A key after it shows the focus: the focused option takes the bevel and the ring.
   await page.keyboard.press('ArrowDown');
-  await page.waitForTimeout(350);
   const focused = page
     .locator('#select [data-scheme="light"] select')
     .first()
     .locator('option:focus');
-  expect(await focused.evaluate((n) => window.readShape(n).curve)).toBe(0);
+  await expect.poll(() => focused.evaluate((n) => window.readShape(n).curve)).toBe(0);
   // Close it by a press outside (light dismiss), away from the Select.
   await page.mouse.click(5, 5);
   await expect.poll(() => select.evaluate((n) => n.matches(':open'))).toBe(false);
@@ -553,9 +586,7 @@ test('a Select list opened by a pointer keeps its chosen option calm; a key show
   // A keyboard open: the chosen option is focused, beveled and ringed.
   await select.focus();
   await page.keyboard.press('Space');
-  await page.waitForTimeout(350);
-  const keyed = await look();
-  expect(keyed.curve).toBe(0);
-  expect(keyed.ring).not.toBe('none');
+  await expect.poll(async () => (await look()).curve).toBe(0);
+  expect((await look()).ring).not.toBe('none');
   await page.mouse.click(5, 5);
 });
