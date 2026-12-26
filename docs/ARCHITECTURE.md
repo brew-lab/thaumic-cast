@@ -1,6 +1,6 @@
 # Thaumic Cast Architecture
 
-Thaumic Cast plays the audio of a browser tab, of an app on a Windows 11 computer, or of an Android
+Thaumic Cast plays the audio of a browser tab, of an app on a computer, or of an Android
 phone, on Sonos speakers. A companion process serves the audio as an HTTP stream and tells the
 speakers to play that stream: over UPnP, or over the speakers' own connection when the household has
 UPnP switched off. For a tab, a browser extension captures the audio and sends it to a companion on

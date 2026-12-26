@@ -13,8 +13,8 @@ We are not interested in your data. We would not know where to put it if we had 
 
 Thaumic Cast does not send your audio or usage data to any servers we operate. The extension sends your audio only to
 the Thaumic Cast companion app you run, and the companion serves it to the Sonos devices on your local network. The
-extension also loads the artwork a page shows, from the address the page gives. On Windows 11 the
-desktop app can also cast an app on your computer by itself, and serves that audio in the same way. The Android app
+extension also loads the artwork a page shows, from the address the page gives. The desktop app
+can also cast an app on your computer by itself, and serves that audio in the same way. The Android app
 stays on your local network, where your Sonos devices are.
 
 There is no cloud. If you see one, it is probably weather.
@@ -69,11 +69,13 @@ stays inside your local network.
 
 ## The desktop app and Thaumic Cast Server
 
-On Windows 11 the desktop app can cast an app on the same computer, without the extension. To do that, it processes:
+On Windows 11, macOS 15 or later, and Linux, the desktop app can cast an app on the same computer, without the
+extension. To do that, it processes:
 
 - The names, icons and window titles of the apps that are open or playing, so that you can choose one.
 - The audio of the app you choose, from every window and tab it has and from anything it runs, from when you press Cast
-  until the cast ends. It does not use the microphone.
+  until the cast ends. It does not use the microphone. macOS asks for this under “Screen & System Audio Recording”;
+  only the sound is taken, never the screen.
 - The name of that app, to show in the window and on Sonos.
 
 The server cannot do this.
