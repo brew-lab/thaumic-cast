@@ -244,7 +244,9 @@ jobs:
   catalogue:
     name: Design System Catalogue
     needs: [changes, catalogue-shard]
-    if: always() && (github.event_name == 'push' || needs.changes.outputs.ui == 'true')
+    # Not always(): a cancelled run would start this, find its shards cancelled and go red. A
+    # shard that fails or runs out of time does not cancel the run, so it is still reported.
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.ui == 'true') }}
     # Pinned: the screenshot baselines were taken on 24.04, and WebKit renders a few
     # pixels differently on newer images.
     runs-on: ubuntu-24.04
