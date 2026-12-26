@@ -100,8 +100,14 @@ mod macos {
         let mut cast = autoreleasepool(|_| Cast::begin(taps, wish.join(), sink))?;
         let _ = opened.send(());
         while !cancel.is_cancelled() {
+            let began = Instant::now();
             std::thread::park_timeout(LONGEST_SLEEP);
+            let woke = Instant::now();
             cast = autoreleasepool(|_| cast.look(notices.take(), Instant::now()))?;
+            let (slept, looked) = (woke - began, woke.elapsed());
+            if (slept + looked).as_millis() > 100 {
+                log::info!("PROBE slept {slept:.1?} looked {looked:.1?}");
+            }
         }
         Ok(())
     }

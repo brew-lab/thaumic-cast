@@ -692,3 +692,113 @@ fn a_refusal_is_told_at_once() {
     let [all] = listen([&speaker.heard], 1);
     assert_holds("the Mac, after the refusal", &all, &[1000]);
 }
+
+#[test]
+#[ignore = "changes the Mac: live/macos.sh runs it on GitHub's"]
+fn probe() {
+    let minutes: u32 = std::env::var("PROBE_MINUTES").unwrap().parse().unwrap();
+    if std::env::var("PROBE").unwrap() == "silence" {
+        probe_silence(minutes);
+    } else {
+        probe_reference(minutes);
+    }
+}
+
+fn probe_silence(minutes: u32) {
+    let stage = Stage::new();
+    stage.app("One", &stage.tone(1000, minutes * 60 + 300));
+    let mac = mac();
+    let one = Cast::of(&mac, "One");
+    until("the first sound", || one.heard.holds(1000));
+    std::thread::spawn(|| loop {
+        let began = Instant::now();
+        sleep(Duration::from_millis(30));
+        if began.elapsed().as_millis() > 130 {
+            log::info!("PROBE another thread slept {:.1?}", began.elapsed());
+        }
+    });
+    let (device, callback) = STARTED.lock().unwrap().expect("a running device");
+    let began = Instant::now();
+    while began.elapsed() < SECOND * 60 * minutes {
+        assert_eq!(unsafe { AudioDeviceStop(device, callback) }, 0);
+        for _ in 0..8 {
+            sleep(SETTLED);
+            let began = Instant::now();
+            one.heard.take();
+            sleep(5 * SECOND);
+            let heard = one.heard.take();
+            let due = began.elapsed().as_millis() as usize / 10;
+            let packets = heard.len() / 960;
+            let right = packets.abs_diff(due) <= 25;
+            log::info!("PROBE window {packets} packets of {due}, right={right}");
+        }
+        assert_eq!(unsafe { AudioDeviceStart(device, callback) }, 0);
+        until("the sound again", || one.heard.holds(1000));
+        log::info!("PROBE playing");
+        sleep(10 * SECOND);
+        log::info!("PROBE stopped again");
+    }
+}
+
+fn probe_reference(minutes: u32) {
+    let stage = Stage::new();
+    for (name, hz) in [("One", 1000), ("Two", 1700), ("Free", 1400)] {
+        stage.app(name, &stage.tone(hz, minutes * 60 + 300));
+    }
+    let speaker = Loudspeaker::of(&stage);
+    for hz in [1000, 1400, 1700] {
+        speaker.waits_for(hz);
+    }
+    let mac = mac();
+    let (mut one, mut two) = (Cast::of(&mac, "One"), Cast::of(&mac, "Two"));
+    let (device, callback) = STARTED.lock().unwrap().expect("a running device");
+    let began = Instant::now();
+    let mut round = 0;
+    while began.elapsed() < SECOND * 60 * minutes {
+        let muted = round % 2 == 1;
+        round += 1;
+        mac.output.set(muted, &CancellationToken::new()).unwrap();
+        for _ in 0..5 {
+            for hz in [1000, 1700] {
+                stage.hold_up(hz);
+                sleep(SECOND / 2);
+            }
+        }
+        until("both casts, after the last", || {
+            one.heard.holds(1000) && two.heard.holds(1700)
+        });
+        let players = Loudspeaker::before_any_mute();
+        for window in 0..8 {
+            // A loss of the second cast's own.
+            let hole = window % 4 == 3;
+            let holes = std::thread::spawn(move || {
+                if hole {
+                    sleep(SECOND * 3);
+                    assert_eq!(unsafe { AudioDeviceStop(device, callback) }, 0);
+                    sleep(Duration::from_millis(800));
+                    assert_eq!(unsafe { AudioDeviceStart(device, callback) }, 0);
+                }
+            });
+            let [first, second, all, out] =
+                listen([&one.heard, &two.heard, &players.heard, &speaker.heard], 5);
+            holes.join().unwrap();
+            let holds = std::panic::catch_unwind(|| {
+                assert_holds("one", &first, &[1000]);
+                assert_holds("two", &second, &[1700]);
+                assert_holds("players", &all, &[1000, 1400, 1700]);
+            });
+            for (cast, hz) in [(&first, 1000), (&second, 1700)] {
+                let ((bits, missing), there) = (gaps(cast, hz), gaps(&all, hz));
+                let old = missing * 10 < bits;
+                let new = std::panic::catch_unwind(|| assert_whole("it", cast, hz, &all)).is_ok();
+                println!(
+                    "PROBE round {round} muted={muted} hole={} {hz}: cast {missing}/{bits} players {there:?} free {:?} old={old} new={new} holds={}",
+                    hole && hz == 1700,
+                    gaps(&out, 1400),
+                    holds.is_ok()
+                );
+            }
+        }
+    }
+    assert!(one.ended().is_none() && two.ended().is_none());
+}

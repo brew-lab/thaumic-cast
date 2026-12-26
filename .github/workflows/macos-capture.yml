@@ -20,19 +20,25 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: probe3-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   macos-capture:
-    name: macOS capture (${{ matrix.os }})
+    name: probe3 ${{ matrix.what }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      PROBE: ${{ matrix.what }}
+      PROBE_MINUTES: ${{ matrix.min }}
     strategy:
       fail-fast: false
       matrix:
         # The oldest macOS that casts apps, and the newest GitHub has.
-        os: [macos-15-intel, macos-26]
+        include:
+          - { what: reference, os: macos-15-intel, min: 32 }
+          - { what: silence, os: macos-15-intel, min: 32 }
+          - { what: reference, os: macos-26, min: 8 }
     steps:
       - uses: actions/checkout@v4
         with:

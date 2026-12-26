@@ -100,8 +100,11 @@ impl AppAudio for RunningApps {
 /// this every second, so no app is asked for more than is needed there. To be
 /// called with a pool.
 fn look(captured: &Captured<App>) -> Result<Mac, CaptureError> {
+    let began = std::time::Instant::now();
     let open = open_apps();
+    let listed = began.elapsed();
     let audio = audio_processes()?;
+    let sounding = began.elapsed() - listed;
     let me = std::process::id();
     let mut mac = Mac {
         me,
@@ -122,6 +125,10 @@ fn look(captured: &Captured<App>) -> Result<Mac, CaptureError> {
         }
     }
     (mac.open, mac.audio) = (open, audio);
+    let all = began.elapsed();
+    if all.as_millis() > 80 {
+        log::info!("PROBE look {all:.1?}: open apps {listed:.1?}, core audio {sounding:.1?}");
+    }
     Ok(mac)
 }
 
