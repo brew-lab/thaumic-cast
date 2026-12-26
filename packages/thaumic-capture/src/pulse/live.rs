@@ -139,6 +139,32 @@ impl Player {
         player
     }
 
+    /// As [`Self::start`], but waits until it plays.
+    ///
+    /// Just after the server starts, WirePlumber 0.4 refuses streams until it has an
+    /// output ready, and nothing tells when that is. A refused stream stays refused,
+    /// so the player is started again.
+    pub(crate) fn playing(server: &Server, level: f32, output: &str) -> Self {
+        let mut player = Self::start(level, output);
+        eventually("the player plays", || {
+            if player.0.try_wait().unwrap().is_some() {
+                player = Self::start(level, output);
+            }
+            player.stream(server)
+        });
+        player
+    }
+
+    /// Its stream, if that plays on an output.
+    fn stream(&self, server: &Server) -> Option<u32> {
+        let pid = self.pid();
+        let streams = server.sink_inputs(move |stream| {
+            (process_of(&stream.proplist) == Some(pid) && stream.sink != u32::MAX)
+                .then_some(stream.index)
+        });
+        streams.unwrap().into_iter().flatten().next()
+    }
+
     fn pid(&self) -> u32 {
         self.0.id()
     }
@@ -171,7 +197,8 @@ const FILM: &[f32] = &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 /// Not a test, but the program of a [`Player`]. Each line it reads is a level
 /// to play in one more stream, with "film " before it for a [`FILM`], or "pause",
 /// "resume" or "stop" for all of them. "launch <level> <program>" starts another
-/// player that is its child. It ends with its input, and that with it.
+/// player that is its child. It ends with its input, and that with it, and when the
+/// server refuses a stream.
 #[test]
 #[ignore = "a player for the live tests"]
 fn a_player() {
@@ -205,6 +232,13 @@ fn a_player() {
                 return;
             }
             _ => continue,
+        }
+        if streams
+            .iter()
+            .any(|(stream, ..)| stream.get_state() == StreamState::Failed)
+        {
+            eprintln!("The server refused the player: {}", context.errno());
+            return;
         }
         // The binding panics when a stream is paused that is not there yet.
         let are_ready = streams
@@ -319,30 +353,19 @@ impl Stage {
                 .then_some(())
         });
         let others = [(OTHER, OUTPUT), (MICROPHONE, ROOM)]
-            .map(|(level, output)| Player::start(level, output));
-        let stage = Self {
+            .map(|(level, output)| Player::playing(&server, level, output));
+        Self {
             server,
             name,
             system: system.unwrap(),
             modules,
             _others: others,
-        };
-        for player in &stage._others {
-            stage.stream_of(player);
         }
-        stage
     }
 
     /// The stream of `player`, once it plays on an output.
     fn stream_of(&self, player: &Player) -> u32 {
-        let pid = player.pid();
-        eventually("the player plays", || {
-            let streams = self.server.sink_inputs(move |stream| {
-                (process_of(&stream.proplist) == Some(pid) && stream.sink != u32::MAX)
-                    .then_some(stream.index)
-            });
-            streams.unwrap().into_iter().flatten().next()
-        })
+        eventually("the player plays", || player.stream(&self.server))
     }
 
     /// The output that a stream plays on, while there is one.
