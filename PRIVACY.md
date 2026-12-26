@@ -24,7 +24,8 @@ To provide its single purpose (streaming tab audio to Sonos via your local compa
 
 - Tab audio you choose to cast (captured through the browser’s tab capture API).
 - The audio of the whole browser, every tab included, if you turn on “Browser-wide capture”. The desktop app then takes
-  the sound from Windows, on the same computer, for as long as the cast runs.
+  the sound from Windows, on the same computer, for as long as the cast runs. In a browser other than Chrome, Edge or
+  Brave, it may take the sound of one of those instead, if one is open.
 - Basic tab information used for display and media identification (for example: tab URL/hostname, page title, favicon
   URL).
 - Media metadata from the page when available (for example: track title/artist) to show in the extension UI and on Sonos.
@@ -44,8 +45,8 @@ The extension stores settings and state to function across sessions, such as:
 - Audio quality settings and codec capability cache.
 - The video sync adjustment you set for each speaker.
 - The notices you have dismissed.
-- Until you close the browser: what your open tabs say they are playing, your speakers and what they are doing, and the
-  colours worked out from artwork.
+- Until you close the browser: what your open tabs say they are playing, your speakers and what they are doing, the
+  last few things that happened to your casts, and the colours worked out from artwork.
 
 This data is stored locally on your device in the browser’s extension storage.
 
@@ -55,11 +56,13 @@ This data is stored locally on your device in the browser’s extension storage.
   point it at a companion elsewhere on your network, only at the address you entered and explicitly allowed through
   your browser's permission prompt.
 - The extension streams audio and related control/metadata messages to that companion app over a local connection.
-- From there, audio is streamed to your Sonos speakers on your local network.
+- From there, the audio and the title, artist and site of what is playing go to your Sonos speakers on your local
+  network. This policy does not cover what Sonos does with them.
 - To show and colour the tab or cast in the popup, the extension loads the artwork the page itself gives (for example,
   the cover a music site displays, or the site’s icon), from the address the page gave it. Whoever runs that address
   sees a request for a picture, as they do when the page loads it.
-- None of this is encrypted on its way across your network. Cast on a network you trust.
+- The audio, and the names of what is playing, are not encrypted on their way across your network. Cast on a network
+  you trust.
 
 In plain terms, your audio does not go to us. It goes from your tab to your machine to your speakers, and stays inside
 your local network.
@@ -70,9 +73,10 @@ The companion holds the audio in memory only for as long as it takes to play, an
 computer it runs on:
 
 - Its settings, any speakers you added by their address, and the addresses of the speakers it last found.
-- A log of its own work, to help when something goes wrong. The log includes the addresses of your speakers and the
-  title, artist and site of what you cast. The desktop app keeps it in a few files of limited size and deletes the
-  oldest. The server writes it to its output, and the system it runs on decides how long that is kept.
+- A log of its own work, to help when something goes wrong. The log includes the addresses of your speakers and of
+  the computers that connect to it, and the title, artist and site of what you cast. The desktop app keeps it in a few
+  files of limited size and deletes the oldest. The server writes it to its output, and the system it runs on decides
+  how long that is kept.
 
 The companion does not send us the log, or anything else.
 
