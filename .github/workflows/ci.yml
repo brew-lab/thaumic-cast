@@ -41,17 +41,21 @@ jobs:
           # pattern, so a line like '!**/CHANGELOG.md' matches nearly every file
           # and turns the filter on for every change.
           filters: |
+            # The protocol's fixtures and the server's example config are read by Rust tests.
             rust:
               - 'packages/thaumic-core/**'
               - 'packages/thaumic-capture/**'
+              - 'packages/protocol/fixtures/**'
               - 'apps/server/src/**'
               - 'apps/server/Cargo.toml'
+              - 'apps/server/config.example.yaml'
               - 'apps/desktop/src-tauri/**'
               - 'apps/wasapi-capture/**'
               - 'apps/android/native/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
+              - '.github/actions/cargo-cache/**'
             # The capture of this computer's apps, and core, whose traits it fills.
             capture:
               - 'packages/thaumic-core/**'
@@ -59,7 +63,11 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
+              - '.github/actions/cargo-cache/**'
+            # The apps' tests read core's source, to check that each reason and state it sends has
+            # its words.
             ts:
+              - 'packages/thaumic-core/src/**'
               - 'apps/extension/**'
               - 'apps/desktop/src/**'
               - 'apps/desktop/index.html'
@@ -84,6 +92,7 @@ jobs:
               - 'packages/ui/src/Icon/**'
               - 'packages/ui/src/fonts/**'
               - 'apps/extension/src/locales/**'
+              - 'apps/extension/src/test-support/**'
               - 'apps/desktop/src/locales/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -92,6 +101,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/actions/android-setup/**'
               - '.github/actions/bun-setup/**'
+              - '.github/actions/cargo-cache/**'
             # What the design-system catalogue draws: packages/ui and what it imports.
             ui:
               - 'packages/ui/**'
