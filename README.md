@@ -27,6 +27,9 @@ is nobody to have an account with.
 
 ## Quick start
 
+**UPnP** has to be on in the Sonos app, as it usually is: **Account > Privacy & Security > Connection Security >
+UPnP**.
+
 ### Cast a browser tab
 
 For Chrome, Edge, Brave and others built on Chrome, on Windows, macOS or Linux.
@@ -58,7 +61,8 @@ For Android 10 or later.
    the [download page](https://www.thaumiccast.com/download/#android); for that one, Android asks you to allow
    installs from your browser first.
 2. Open the app, choose a room or several under **Cast to**, and tap the button. Android asks at every cast whether
-   the app may share the screen; only the sound is sent.
+   the app may share the screen; only the sound is sent. The first time, it also asks about the microphone, which the
+   app never listens to.
 
 [Install on Android](https://www.thaumiccast.com/docs/install-on-android/) has the rest.
 
