@@ -12,14 +12,14 @@
 <h1 align="center">Thaumic Cast</h1>
 
 <h3 align="center">
-  Plays a browser tab, a Windows 11 app or an Android phone on your Sonos speakers, over your own network. Private,
+  Plays a browser tab, an app or an Android phone on your Sonos speakers, over your own network. Private,
   local, and entirely your problem.
 </h3>
 
 | What you want to hear    | What it takes                     | Start here                                                                                     |
 | ------------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- |
 | A **browser tab**        | The desktop app and the extension | [Cast a browser tab](#cast-a-browser-tab)                                                      |
-| An **app on Windows 11** | The desktop app alone             | [Cast an app](#cast-an-app-from-windows-11)                                                    |
+| An **app on a computer** | The desktop app alone             | [Cast an app](#cast-an-app-from-a-computer)                                                    |
 | An **Android phone**     | One app, and no computer          | [Get it on Google Play](https://play.google.com/store/apps/details?id=com.thaumiccast.android) |
 
 A Sonos speaker will play almost anything, provided fetching it was the speaker's idea. Thaumic Cast arranges for your
@@ -44,17 +44,18 @@ For the sort of computer that is kept in a cupboard and visited twice a year, ru
 [Thaumic Cast Server](https://www.thaumiccast.com/docs/run-thaumic-cast-server/) in place of the desktop app: the same
 machinery with the window taken off. It runs on Linux, a NAS included, or in a Docker image you build yourself.
 
-### Cast an app from Windows 11
+### Cast an app from a computer
 
-The desktop app does this alone, with no extension.
+The desktop app does this alone, with no extension, on Windows 11, macOS 15 or later, or Linux.
 
 1. Download and run the **desktop app** from the [download page](https://www.thaumiccast.com/download/), and open its
    **Cast** page.
-2. Pick the app from **Choose an app**, and a room or several under **Cast to**. Then press the button. The rooms hear
-   everything the app plays; a browser goes with all its tabs.
+2. Press play in the app, pick it from **Choose an app**, and choose a room or several under **Cast to**. Then press the
+   button. The rooms hear everything the app plays; a browser goes with all its tabs.
 
-The computer plays along, a little ahead of the rooms. **Mute this computer while casting** stops that, and silences
-every other program too. Some apps do not let their sound be taken; those cannot be cast.
+The computer plays along, a little ahead of the rooms. A switch on the **Cast** page stops that. On a Mac it
+silences only the apps being cast; elsewhere, every other program too. The first time, a Mac asks whether Thaumic Cast
+may record system audio, and the answer is yes. Some apps do not let their sound be taken; those cannot be cast.
 
 > [!NOTE]
 > The speakers fetch the audio from your computer, so its firewall has to let them in: see
