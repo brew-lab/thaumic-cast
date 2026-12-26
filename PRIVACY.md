@@ -11,9 +11,10 @@ extension, the desktop app, the headless server and the Android app.
 
 We are not interested in your data. We would not know where to put it if we had it.
 
-Thaumic Cast does not send your audio or usage data to any servers we operate. The extension talks only to the local
-Thaumic Cast companion app on your machine and the Sonos devices on your local network. The Android app stays on your
-local network, where your Sonos devices are.
+Thaumic Cast does not send your audio or usage data to any servers we operate. The extension sends your audio only to
+the Thaumic Cast companion app you run, and the companion serves it to the Sonos devices on your local network. The
+extension also loads the artwork a page shows, from the address the page gives. The Android app stays on your local
+network, where your Sonos devices are.
 
 There is no cloud. If you see one, it is probably weather.
 
@@ -22,17 +23,29 @@ There is no cloud. If you see one, it is probably weather.
 To provide its single purpose (streaming tab audio to Sonos via your local companion app), the extension processes:
 
 - Tab audio you choose to cast (captured through the browser’s tab capture API).
+- The audio of the whole browser, every tab included, if you turn on “Browser-wide capture”. The desktop app then takes
+  the sound from Windows, on the same computer, for as long as the cast runs.
 - Basic tab information used for display and media identification (for example: tab URL/hostname, page title, favicon
   URL).
 - Media metadata from the page when available (for example: track title/artist) to show in the extension UI and on Sonos.
+  The extension reads this on the pages you open whether or not you cast them. It sends it to your companion only for a
+  tab you cast.
+
+If you turn on “Video sync”, your browser asks whether the extension may have access to every site. Video sync works
+inside each site’s own player, where it changes when the sound is played. It is off until you turn it on, and you can
+take the permission back in your browser’s settings.
 
 ## What data the extension stores
 
 The extension stores settings and state to function across sessions, such as:
 
 - Your configured local server URL (for example, a different port).
-- Speaker/group selection and onboarding progress.
+- The rooms you last cast to, the sets of rooms you save, with the names you give them, and onboarding progress.
 - Audio quality settings and codec capability cache.
+- The video sync adjustment you set for each speaker.
+- The notices you have dismissed.
+- Until you close the browser: what your open tabs say they are playing, your speakers and what they are doing, and the
+  colours worked out from artwork.
 
 This data is stored locally on your device in the browser’s extension storage.
 
@@ -43,12 +56,25 @@ This data is stored locally on your device in the browser’s extension storage.
   your browser's permission prompt.
 - The extension streams audio and related control/metadata messages to that companion app over a local connection.
 - From there, audio is streamed to your Sonos speakers on your local network.
-- To colour the cast card in the popup, the extension loads the artwork the page itself shows (for example, the cover
-  a music site displays), from the address the page gave it. It sends nothing of yours with that request, and keeps
-  only the colour it works out, on your device.
+- To show and colour the tab or cast in the popup, the extension loads the artwork the page itself gives (for example,
+  the cover a music site displays, or the site’s icon), from the address the page gave it. Whoever runs that address
+  sees a request for a picture, as they do when the page loads it.
+- None of this is encrypted on its way across your network. Cast on a network you trust.
 
 In plain terms, your audio does not go to us. It goes from your tab to your machine to your speakers, and stays inside
 your local network.
+
+## The desktop app and Thaumic Cast Server
+
+The companion holds the audio in memory only for as long as it takes to play, and does not record it. It keeps, on the
+computer it runs on:
+
+- Its settings, any speakers you added by their address, and the addresses of the speakers it last found.
+- A log of its own work, to help when something goes wrong. The log includes the addresses of your speakers and the
+  title, artist and site of what you cast. The desktop app keeps it in a few files of limited size and deletes the
+  oldest. The server writes it to its output, and the system it runs on decides how long that is kept.
+
+The companion does not send us the log, or anything else.
 
 ## The Android app
 
@@ -90,14 +116,14 @@ is copied to a cloud backup or to a new phone.
 We do not operate a cloud service for Thaumic Cast. We do not collect or receive your audio, browsing history, or media
 metadata on our servers.
 
-The extension and the Android app:
+The extension, the desktop app, the server and the Android app:
 
 - Have no accounts, no ads and no trackers: no analytics or advertising code of any kind.
 - Do not sell user data.
 - Do not transmit your data to third-party services, or to us.
 
-The extension connects only to the companion app you run, and to the address of artwork the page you cast is already
-showing. The Android app connects only to your local network, to find your speakers and play on them.
+The extension connects only to the companion app you run, and to the address of the artwork a page gives. The companion
+and the Android app connect only to your local network, to find your speakers and play on them.
 
 ## Contact
 
