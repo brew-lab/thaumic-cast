@@ -1,8 +1,9 @@
 # Thaumic Cast Architecture
 
-Thaumic Cast plays the audio of a browser tab on Sonos speakers. A browser extension captures and
-encodes the audio and sends it to a companion process on the local network. The companion serves it
-as an HTTP stream and tells the speakers, over UPnP, to play that stream.
+Thaumic Cast plays the audio of a browser tab, or of an Android phone, on Sonos speakers. A client
+captures the audio and sends it to a companion process, which serves it as an HTTP stream and tells
+the speakers, over UPnP, to play that stream. For a tab the client is a browser extension and the
+companion runs on the local network; the Android app is both at once, on the phone.
 
 This document is a map: what the parts are, where each lives and why it is shaped the way it is. The
 details are in the module documentation (`//!` comments) of the files named here. Paths are relative
@@ -11,22 +12,26 @@ to the repository root unless they start with a module name, in which case they 
 
 ## Components
 
-| Path                       | What it is                                                                                                                 |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `apps/extension`           | Chrome MV3 extension (Preact). The client: captures tab audio, encodes it, sends it, and shows the popup and options page. |
-| `packages/thaumic-core`    | Rust library. The whole companion: HTTP and WebSocket API, stream serving, Sonos control, speaker monitor.                 |
-| `apps/desktop`             | Desktop shell: a Tauri app (Rust in `src-tauri`, Preact window in `src`) around `thaumic-core`.                            |
-| `apps/server`              | Headless shell: a single binary around `thaumic-core`, configured by file, flags and environment.                          |
-| `packages/thaumic-capture` | For the desktop shell: the running apps, their capture and mute, on Windows, and on macOS where nothing offers it yet.     |
-| `apps/wasapi-capture`      | A diagnostic CLI over `thaumic-capture`. Not part of the product.                                                          |
-| `packages/protocol`        | TypeScript types and Zod schemas for the WebSocket messages and events. Its `fixtures/` are also read by core's tests.     |
-| `packages/shared`          | TypeScript utilities (the logger).                                                                                         |
-| `packages/ui`              | Shared Preact components and the theme CSS.                                                                                |
+| Path                       | What it is                                                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/extension`           | Chrome MV3 extension (Preact). The client: captures tab audio, encodes it, sends it, and shows the popup and options page.       |
+| `packages/thaumic-core`    | Rust library. The whole companion: HTTP and WebSocket API, stream serving, Sonos control, speaker monitor.                       |
+| `apps/desktop`             | Desktop shell: a Tauri app (Rust in `src-tauri`, Preact window in `src`) around `thaumic-core`.                                  |
+| `apps/server`              | Headless shell: a single binary around `thaumic-core`, configured by file, flags and environment.                                |
+| `apps/android`             | Android app (Kotlin, Compose) with `thaumic-core` embedded over JNI: client and companion in one.                                |
+| `packages/thaumic-capture` | For the desktop shell: the running apps, their capture and mute, on Windows, and on macOS and Linux where nothing offers it yet. |
+| `apps/wasapi-capture`      | A diagnostic CLI over `thaumic-capture`. Not part of the product.                                                                |
+| `packages/protocol`        | TypeScript types and Zod schemas for the WebSocket messages and events. Its `fixtures/` are also read by core's tests.           |
+| `packages/shared`          | TypeScript utilities (the logger).                                                                                               |
+| `packages/ui`              | Shared Preact components and the theme CSS.                                                                                      |
 
-"The companion" means whichever shell is running: the desktop app or the server. Both run the same
-core; they differ only in how they are configured and what they show.
+"The companion" means whichever shell is running: the desktop app, the server, or the core inside
+the Android app. All run the same core; they differ in how they are configured, what they show and
+which clients they serve.
 
 ## How audio flows
+
+This is the path of a browser tab. A phone's joins it at the WebSocket: see [The shells](#the-shells).
 
 ```mermaid
 graph TD
@@ -111,6 +116,9 @@ would lose the permission to hear other apps. There a cast is a Core Audio proce
 exactly the processes that belong to the app (`apps/audio_processes.rs`), and only the apps being cast
 are muted, by their own taps (`tap/wish.rs`). Nothing of that outlives our process, so nothing is
 written down.
+
+The Linux side (`pulse/`) is built and not offered yet either: it waits for a check by hand on a
+desktop.
 
 ## Core's modules
 
@@ -374,8 +382,8 @@ WebSocket.
 
 ## The shells
 
-Both shells call `bootstrap_services*`, build an `api::AppState` from the result, start the
-background tasks (GENA renewal, topology monitor, speaker monitor) on the general runtime and spawn
+Every shell calls `bootstrap_services*`, builds an `api::AppState` from the result, starts the
+background tasks (GENA renewal, topology monitor, speaker monitor) on the general runtime and spawns
 `start_server` on the `StreamingRuntime`, so the stream handler and its cadence run on the
 high-priority threads.
 
@@ -395,3 +403,10 @@ config (`config.rs`), resolves the speaker settings, bootstraps with a `NetworkC
 the configured address (or a detected one when none is set) and runs until a shutdown signal or
 the HTTP server stops. It has no capture factory, so browser-wide capture is not offered.
 Deployment files (Dockerfile, systemd unit, install scripts) sit beside it in `apps/server/`.
+
+**Android** (`apps/android/`). `native/` builds the core as a library that `core/CoreHost.kt` starts
+over JNI while a screen shows or a cast runs. It is set up as the server is, with one difference: a
+token made at each launch locks `/ws` and the stream routes to the app itself. The app is the only
+client. It captures what the phone plays (`cast/CaptureService.kt`) and sends PCM frames to `/ws` on
+loopback (`cast/StreamSender.kt`); the speakers fetch the stream from the phone. Its README has the
+rest.
