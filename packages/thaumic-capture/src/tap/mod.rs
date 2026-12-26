@@ -154,6 +154,10 @@ mod macos {
             Ok(tap.set_muted(muted)?)
         }
 
+        fn stay_silent(&self) -> bool {
+            sys::taps_stay_silent()
+        }
+
         fn revive(&self, tap: &Tap) -> Result<(), CaptureError> {
             Ok(tap.revive()?)
         }
