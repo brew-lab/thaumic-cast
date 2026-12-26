@@ -190,9 +190,11 @@ jobs:
             shard: 4
         include:
           - project: chromium
+            install: --only-shell chromium
             shards: 3
             weights: '152:163:90'
           - project: webkit
+            install: webkit
             shards: 4
             weights: '130:67:127:81'
     steps:
@@ -228,7 +230,7 @@ jobs:
 
       - name: Install Playwright ${{ matrix.project }}
         working-directory: packages/ui
-        run: bunx playwright install --with-deps ${{ matrix.project }}
+        run: bunx playwright install --with-deps ${{ matrix.install }}
 
       # Packages no longer in the archive are dropped, so the cache does not grow, and the
       # folder is handed back to the runner's user so the cache can read it.
