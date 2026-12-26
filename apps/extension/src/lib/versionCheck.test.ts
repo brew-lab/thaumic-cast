@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import { PROTOCOL_VERSION } from '@thaumic-cast/protocol';
+import { MIN_COMPATIBLE_PROTOCOL_VERSION } from '@thaumic-cast/shared';
+
 import { resetChromeStub } from '../test-support/chrome-stub';
 import {
   compareSemver,
@@ -57,6 +60,13 @@ describe('hasVersionMismatch', () => {
   it('should compare the advertised protocol version against the minimum', () => {
     expect(hasVersionMismatch(companion({ protocolVersion: '0.3.0' }), MIN)).toBe(true);
     expect(hasVersionMismatch(companion({ protocolVersion: '0.4.0' }), MIN)).toBe(false);
+  });
+});
+
+describe('MIN_COMPATIBLE_PROTOCOL_VERSION', () => {
+  it('should not ask for a newer protocol than this build ships', () => {
+    // Otherwise even the latest companion would be told to update.
+    expect(isCompatible(PROTOCOL_VERSION, MIN_COMPATIBLE_PROTOCOL_VERSION)).toBe(true);
   });
 });
 
