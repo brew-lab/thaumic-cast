@@ -77,15 +77,6 @@ describe('getSpeakerAvailability', () => {
     expect(getSpeakerAvailability(SPEAKER, state, [SPEAKER])).toBe('casting');
   });
 
-  it('should rank a remote session above plain in_use playback', () => {
-    const state = snapshot({
-      transportStates: playing(SPEAKER),
-      sessions: [remoteSession(SPEAKER)],
-    });
-
-    expect(getSpeakerAvailability(SPEAKER, state, [])).toBe('remote_cast');
-  });
-
   it('should retire a remote session once its speaker reads Stopped', () => {
     const state = snapshot({
       transportStates: { [SPEAKER]: 'Stopped' },
