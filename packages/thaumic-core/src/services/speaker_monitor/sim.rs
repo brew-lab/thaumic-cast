@@ -138,6 +138,9 @@ pub(crate) struct SimSpeaker {
     /// delivers nothing for `.1` ms, so the cadence queue runs dry and is
     /// held until it refills (a rebuffer), playing silence meanwhile.
     pub source_gap: Option<(f64, f64)>,
+    /// Whether to hash every byte the stream emits, which costs more than
+    /// playing them does.
+    pub hash_bytes: bool,
 }
 
 impl Default for SimSpeaker {
@@ -162,6 +165,7 @@ impl Default for SimSpeaker {
             segment_ms: None,
             reporting_offset_ms: 0.0,
             source_gap: None,
+            hash_bytes: false,
         }
     }
 }
@@ -224,8 +228,9 @@ pub(crate) struct SimReport {
     /// The estimates asked for by [`SimSpeaker::estimate_at_polls`], with
     /// the poll count each was taken at.
     pub at_polls: Vec<(usize, Option<ReserveEstimate>)>,
-    /// A hash of every byte the stream emitted, in order.
-    pub bytes_hash: u64,
+    /// A hash of every byte the stream emitted, in order, if
+    /// [`SimSpeaker::hash_bytes`] asked for it.
+    pub bytes_hash: Option<u64>,
 }
 
 /// The speaker's buffer and playhead.
@@ -351,7 +356,9 @@ impl SimSpeaker {
         let mut controller = DriftController::new(self.control_state.clone());
         controller.start_connection(self.drift, rate_control.is_some());
         let mut next_refresh = 0.0;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = self
+            .hash_bytes
+            .then(std::collections::hash_map::DefaultHasher::new);
         let mut report = SimReport::default();
         let mut notices = NoticeState::new();
         let notice_base = Instant::now();
@@ -382,7 +389,9 @@ impl SimSpeaker {
             let Some(Ok(frame)) = stream.next().await else {
                 break;
             };
-            frame.as_ref().hash(&mut hasher);
+            if let Some(hasher) = &mut hasher {
+                frame.as_ref().hash(hasher);
+            }
             guard
                 .bytes_sent
                 .fetch_add(frame.len() as u64, Ordering::Relaxed);
@@ -576,7 +585,7 @@ impl SimSpeaker {
                 break;
             }
         }
-        report.bytes_hash = hasher.finish();
+        report.bytes_hash = hasher.map(|hasher| hasher.finish());
         report
     }
 }
@@ -997,10 +1006,13 @@ mod tests {
     /// reserve drains exactly as uncorrected.
     #[tokio::test(start_paused = true)]
     async fn plus_20ppm_observe_drains_and_sends_the_bytes_off_sends() {
-        let observe = playbar(20.0, DriftMode::Observe, 33)
-            .run(240.0, false)
-            .await;
-        let off = playbar(20.0, DriftMode::Off, 33).run(240.0, false).await;
+        let hashed = |drift| SimSpeaker {
+            hash_bytes: true,
+            ..playbar(20.0, drift, 33)
+        };
+        let observe = hashed(DriftMode::Observe).run(240.0, false).await;
+        let off = hashed(DriftMode::Off).run(240.0, false).await;
+        assert!(observe.bytes_hash.is_some());
         assert_eq!(observe.bytes_hash, off.bytes_hash, "byte for byte");
         let first = observe
             .estimates
