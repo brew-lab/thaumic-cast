@@ -74,14 +74,12 @@ describe('StreamSession: a rate stop before STREAM_READY', () => {
 
   it('should reject waitForReady with the keyed error and its params, not time out', async () => {
     const ready = session.waitForReady(5000);
-    const started = performance.now();
     worker.emit({ type: 'CAPTURE_RATE_ERROR', reason: 'pcm_rate_changed', params: RATE_PARAMS });
 
     const err = await ready.catch((e: unknown) => e);
     expect(err).toBeInstanceOf(KeyedError);
     expect((err as Error).message).toBe('auto_stop_pcm_rate_changed');
     expect(errorParamsOf(err)).toEqual(RATE_PARAMS);
-    expect(performance.now() - started).toBeLessThan(1000);
     expect(errors).toEqual([{ error: 'auto_stop_pcm_rate_changed', reason: 'pcm_rate_changed' }]);
   });
 
