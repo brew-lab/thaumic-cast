@@ -154,8 +154,8 @@ When you change the wire format:
    edited by hand in the feature PR. `MIN_COMPATIBLE_PROTOCOL_VERSION` is a
    watermark: once set to `X.Y.Z`, the extension surfaces the out-of-date
    warning Alert for any companion reporting a `protocolVersion` below
-   `X.Y.Z`. Companions that omit the field entirely (pre-0.4.0 builds) are
-   treated as "unknown, assume compatible" and never warned.
+   `X.Y.Z`. Companions that omit the field entirely (v0.11.0 and older) are
+   treated as out of date and warned too.
    - **Always** bump MIN on a major wire change — older companions will
      actually break playback, so we want to prompt aggressively.
    - **Optionally** bump MIN on a minor change if you want users to

@@ -10,12 +10,15 @@
 export const DOWNLOAD_URL = 'https://www.thaumiccast.com/download/';
 
 /**
- * Minimum wire-protocol semver the extension requires from the companion
- * (desktop app or headless server) to stream without known-broken behaviour.
- * If an older companion reports a version below this, the extension surfaces
- * a dismissible "update" prompt in the popup.
+ * Oldest wire-protocol semver a companion (desktop app or headless server) can
+ * report without the extension suggesting an update. Below this, or with no
+ * version reported, the popup shows a dismissible "update" prompt.
+ *
+ * Set to what v0.15.0 ships as a stopgap until the desktop app can update
+ * itself: older companions still work, but nothing else tells their users that
+ * a newer one exists.
  *
  * See `CONTRIBUTING.md` → Protocol versioning for when and how to bump this;
  * the policy lives there so it can't drift from this comment.
  */
-export const MIN_COMPATIBLE_PROTOCOL_VERSION = '0.4.0';
+export const MIN_COMPATIBLE_PROTOCOL_VERSION = '0.7.0';
