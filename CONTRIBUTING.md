@@ -58,7 +58,10 @@ With no keystore set, the release build is made unsigned
 - `apps/desktop`: Rust (Tauri) backend + Preact frontend.
 - `apps/extension`: Chrome Extension (Manifest V3).
 - `apps/server`: Headless server binary.
+- `apps/android`: Android app (Kotlin + Compose), with `thaumic-core` embedded.
+- `apps/wasapi-capture`: Diagnostic CLI for `thaumic-capture`, not shipped.
 - `packages/thaumic-core`: Shared Rust library (Sonos, streaming, API).
+- `packages/thaumic-capture`: Audio capture on the computer, for the desktop app.
 - `packages/protocol`: Shared Types/Interfaces.
 - `packages/shared`: Shared TypeScript utilities.
 - `packages/ui`: Shared UI components.
