@@ -8,8 +8,7 @@ import { SECTIONS } from './sections';
 const SCHEMES: Scheme[] = ['light', 'dark'];
 
 // `?section=a,b` draws only those sections, with the same components and stylesheets. The
-// tests open a page this way, as a page of every section takes WebKit seconds to draw; axe
-// and the screenshots still read the whole page.
+// tests open a page this way, as a page of every section takes WebKit seconds to draw.
 const only = new URLSearchParams(location.search).get('section')?.split(',');
 const SHOWN = only ? SECTIONS.filter((s) => only.includes(s.id)) : SECTIONS;
 
