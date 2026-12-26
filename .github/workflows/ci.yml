@@ -39,27 +39,36 @@ jobs:
         with:
           # No negated patterns here: a file matches a filter when it matches ANY
           # pattern, so a line like '!**/CHANGELOG.md' matches nearly every file
-          # and turns the filter on for every change.
+          # and turns the filter on for every change. '**/!(*.md)' is not one: it matches the
+          # files under a folder that are not Markdown.
           filters: |
+            # The protocol's fixtures and the server's example config are read by Rust tests.
             rust:
-              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-core/**/!(*.md)'
               - 'packages/thaumic-capture/**'
+              - 'packages/protocol/fixtures/**'
               - 'apps/server/src/**'
               - 'apps/server/Cargo.toml'
+              - 'apps/server/config.example.yaml'
               - 'apps/desktop/src-tauri/**'
               - 'apps/wasapi-capture/**'
               - 'apps/android/native/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
+              - '.github/actions/cargo-cache/**'
             # The capture of this computer's apps, and core, whose traits it fills.
             capture:
-              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-core/**/!(*.md)'
               - 'packages/thaumic-capture/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
+              - '.github/actions/cargo-cache/**'
+            # The apps' tests read core's source, to check that each reason and state it sends has
+            # its words.
             ts:
+              - 'packages/thaumic-core/src/**'
               - 'apps/extension/**'
               - 'apps/desktop/src/**'
               - 'apps/desktop/index.html'
@@ -74,15 +83,17 @@ jobs:
               - 'bun.lock'
               - 'tsconfig.json'
               - '.github/workflows/ci.yml'
+              - '.github/actions/bun-setup/**'
             # The phone app, and what it builds from: core, and the tokens, glyphs, font and
             # locale JSON its theme and words are generated from.
             android:
               - 'apps/android/**'
-              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-core/**/!(*.md)'
               - 'packages/ui/scripts/**'
               - 'packages/ui/src/Icon/**'
               - 'packages/ui/src/fonts/**'
               - 'apps/extension/src/locales/**'
+              - 'apps/extension/src/test-support/**'
               - 'apps/desktop/src/locales/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -90,15 +101,18 @@ jobs:
               - 'bun.lock'
               - '.github/workflows/ci.yml'
               - '.github/actions/android-setup/**'
+              - '.github/actions/bun-setup/**'
+              - '.github/actions/cargo-cache/**'
             # What the design-system catalogue draws: packages/ui and what it imports.
             ui:
-              - 'packages/ui/**'
+              - 'packages/ui/**/!(*.md)'
               - 'packages/protocol/**'
               - 'packages/shared/**'
               - 'package.json'
               - 'bun.lock'
               - 'tsconfig.json'
               - '.github/workflows/ci.yml'
+              - '.github/actions/bun-setup/**'
 
   lint:
     name: Lint
@@ -106,13 +120,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Run ESLint
         run: bun run eslint .
@@ -134,13 +143,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Run type check
         run: bun run typecheck
@@ -153,13 +157,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Run tests
         run: bun run test
@@ -183,20 +182,29 @@ jobs:
       matrix:
         project: [chromium, webkit]
         shard: [1, 2, 3, 4]
-        shards: [4]
+        # Playwright gives every shard as many tests, but some take most of a minute and most take
+        # two seconds. The weights share the tests out by time instead, as measured in December
+        # 2026; when the shards drift apart, move them. Any weights still run every test once.
+        exclude:
+          - project: chromium
+            shard: 4
+        include:
+          - project: chromium
+            install: --only-shell chromium
+            shards: 3
+            weights: '152:163:90'
+          - project: webkit
+            install: webkit
+            shards: 4
+            weights: '130:67:127:81'
     steps:
       - uses: actions/checkout@v4
         with:
           # The screenshot baselines are stored in Git LFS.
           lfs: true
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       # The browser's system packages (some 120 MB of them for WebKit) come from apt, and the
       # runners' mirror can take minutes to serve them; so apt keeps what it fetches in a
@@ -222,7 +230,7 @@ jobs:
 
       - name: Install Playwright ${{ matrix.project }}
         working-directory: packages/ui
-        run: bunx playwright install --with-deps ${{ matrix.project }}
+        run: bunx playwright install --with-deps ${{ matrix.install }}
 
       # Packages no longer in the archive are dropped, so the cache does not grow, and the
       # folder is handed back to the runner's user so the cache can read it.
@@ -235,6 +243,8 @@ jobs:
         working-directory: packages/ui
         env:
           DS_SCREENSHOTS: '1'
+          # Not in Playwright's docs, though its own CI uses it. Without it the shards are equal.
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.weights }}
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.project }}-${{ matrix.shard }}.zip
         run: >-
           bun run test:catalogue --project=${{ matrix.project }}
@@ -261,20 +271,17 @@ jobs:
   catalogue:
     name: Design System Catalogue
     needs: [changes, catalogue-shard]
-    if: always() && (github.event_name == 'push' || needs.changes.outputs.ui == 'true')
+    # Not always(): a cancelled run would start this, find its shards cancelled and go red. A
+    # shard that fails or runs out of time does not cancel the run, so it is still reported.
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.ui == 'true') }}
     # Pinned: the screenshot baselines were taken on 24.04, and WebKit renders a few
     # pixels differently on newer images.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Gather the shards' results and new baselines
         uses: actions/download-artifact@v4
@@ -367,16 +374,9 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          name: workspace
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -384,8 +384,16 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
+      # The simulated speakers keep every processor busy for minutes, and most other tests wait in
+      # real time, so beside them those came late. Each kind runs on its own, and those that wait
+      # can then run more at once. The two filters are the same, so together they are all tests.
       - name: Run tests
-        run: cargo test --workspace --locked
+        env:
+          RUST_TEST_THREADS: 8
+        run: cargo test --workspace --locked -- --skip services::speaker_monitor::sim
+
+      - name: Run the simulated speakers
+        run: cargo test --workspace --locked -- services::speaker_monitor::sim
 
   # The Android app: its generated theme and words are current, the debug APK and the unsigned
   # release APK build for arm64 (Gradle runs cargo-ndk for the embedded core; the release one
@@ -403,13 +411,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Check generated sources
         run: |
@@ -446,7 +449,7 @@ jobs:
   rust-check-windows:
     name: Rust Check (Windows capture)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.capture == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -455,15 +458,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-capture-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-capture-
+          name: capture
 
       - name: Check the capture crate
         run: cargo check -p thaumic-capture --locked --all-targets
@@ -487,15 +484,9 @@ jobs:
           targets: x86_64-apple-darwin
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-capture-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-capture-
+          name: capture
 
       # The app is built for both kinds of Mac.
       - name: Check the capture crate
@@ -541,15 +532,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-linux-capture-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-linux-capture-
+          name: linux-capture
 
       - name: Build the tests
         run: |
@@ -644,6 +629,17 @@ jobs:
         if: failure()
         run: tail -n 100 sound-server/*.log
 
+      # Whole, as the lines above can miss the server's start, where a fault may be. A job that
+      # hangs until its time is up counts as cancelled.
+      - name: Upload the server's logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sound-server-logs-${{ strategy.job-index }}
+          path: sound-server/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   build-extension:
     name: Build Extension
     needs: changes
@@ -652,13 +648,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Set up Bun and install dependencies
+        uses: ./.github/actions/bun-setup
 
       - name: Build extension
         run: bun run --filter @thaumic-cast/extension build
@@ -676,16 +667,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
 
       - name: Check for changeset
         run: |

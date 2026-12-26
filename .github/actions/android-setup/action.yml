@@ -24,33 +24,11 @@ runs:
         targets: aarch64-linux-android
         components: ${{ inputs.clippy == 'true' && 'clippy' || '' }}
 
-    # The key names the release build since it joined: the cache holds both Cargo profiles,
-    # android-dev (debug) and android (release), and a saved key is never updated.
     - name: Cache Cargo
-      if: inputs.save-cache == 'true'
-      uses: actions/cache@v4
+      uses: ./.github/actions/cargo-cache
       with:
-        path: |
-          ~/.cargo/bin/
-          ~/.cargo/registry/index/
-          ~/.cargo/registry/cache/
-          ~/.cargo/git/db/
-          target/
-        key: ${{ runner.os }}-android-cargo-release-${{ hashFiles('Cargo.lock') }}
-        restore-keys: ${{ runner.os }}-android-cargo-
-
-    - name: Restore the Cargo cache
-      if: inputs.save-cache != 'true'
-      uses: actions/cache/restore@v4
-      with:
-        path: |
-          ~/.cargo/bin/
-          ~/.cargo/registry/index/
-          ~/.cargo/registry/cache/
-          ~/.cargo/git/db/
-          target/
-        key: ${{ runner.os }}-android-cargo-release-${{ hashFiles('Cargo.lock') }}
-        restore-keys: ${{ runner.os }}-android-cargo-
+        name: android
+        save: ${{ inputs.save-cache }}
 
     - name: Install cargo-ndk
       shell: bash
