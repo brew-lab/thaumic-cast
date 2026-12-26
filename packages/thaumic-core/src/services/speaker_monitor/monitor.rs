@@ -522,6 +522,8 @@ impl SpeakerMonitor {
                     // collecting finished ones for cleanup. Nothing here awaits.
                     // Use Option to avoid Vec allocation on every poll (common case: none).
                     let now = Instant::now();
+                    // The same moment on tokio's clock, for what is waited out on it.
+                    let woke = tokio::time::Instant::now();
                     let tick = Duration::from_millis(POLL_INTERVAL_MS);
                     let monitor_only = sessions
                         .values()
@@ -568,9 +570,9 @@ impl SpeakerMonitor {
                             // video-sync one is owned by the client that asked for it.
                             None if session.tap.is_some() => {
                                 session.end_connection(stream_id, *speaker_ip, now);
-                                let lost = *session.tap_lost_at.get_or_insert(now);
+                                let lost = *session.tap_lost_at.get_or_insert(woke);
                                 if !session.emit_events
-                                    && now.saturating_duration_since(lost) >= CONNECTION_LOST_GRACE
+                                    && woke.saturating_duration_since(lost) >= CONNECTION_LOST_GRACE
                                 {
                                     finished
                                         .get_or_insert_with(Vec::new)
@@ -630,7 +632,7 @@ impl SpeakerMonitor {
                         }
                         // Due before the next wake-up: the poll task waits out the
                         // rest so the request goes at its dithered moment.
-                        let Some(start_delay) = session.poll_start_delay(now, tick) else {
+                        let Some(start_delay) = session.poll_start_delay(woke, tick) else {
                             continue;
                         };
 
@@ -643,7 +645,7 @@ impl SpeakerMonitor {
                         }
                         let want_transport = session.gate.take_transport_poll(gena.as_ref(), now);
 
-                        session.mark_polled_at(now + start_delay, monitor_only);
+                        session.mark_polled_at(woke + start_delay, monitor_only);
                         next_poll_id += 1;
                         session.in_flight = Some(next_poll_id);
 

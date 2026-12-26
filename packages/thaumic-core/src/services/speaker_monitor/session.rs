@@ -180,7 +180,7 @@ pub(super) struct SpeakerSession {
     monitor: bool,
     /// When the current connection was found closed, while no newer one has
     /// taken its place.
-    pub(super) tap_lost_at: Option<Instant>,
+    pub(super) tap_lost_at: Option<tokio::time::Instant>,
     /// The speaker reported a track that is not this stream, so it is not
     /// polled until it fetches the stream again.
     pub(super) dormant: bool,
@@ -189,7 +189,7 @@ pub(super) struct SpeakerSession {
     /// Whether the speaker is playing, from evidence that can be trusted.
     pub(super) gate: TransportGate,
     /// When the speaker was last polled, and the dithered interval before the next poll.
-    last_poll: Option<Instant>,
+    last_poll: Option<tokio::time::Instant>,
     next_poll_after: Duration,
     /// Where the dither of each interval is drawn from.
     dither: DitherRng,
@@ -227,7 +227,7 @@ pub(super) struct SpeakerSession {
     /// If this changes, Sonos reconnected and we need to reset.
     last_epoch_id: u64,
     /// When we last saw valid position info (for stale detection).
-    last_valid_position: Option<Instant>,
+    last_valid_position: Option<tokio::time::Instant>,
     /// Whether we've already emitted a Stale event for the current stale state.
     /// Prevents spamming stale events; cleared when valid data resumes.
     stale_emitted: bool,
@@ -579,7 +579,7 @@ impl SpeakerSession {
     /// Records that we received valid position info (for stale detection).
     /// Also clears stale_emitted flag so we can emit again if it goes stale later.
     pub(super) fn record_valid_position(&mut self) {
-        self.last_valid_position = Some(Instant::now());
+        self.last_valid_position = Some(tokio::time::Instant::now());
         self.stale_emitted = false;
     }
 
@@ -607,7 +607,13 @@ impl SpeakerSession {
     /// The dither is then lost and the reserve bounds cannot narrow below
     /// half a second. Returning the delay lets the poll be sent at its own
     /// dithered moment instead.
-    pub(super) fn poll_start_delay(&self, now: Instant, horizon: Duration) -> Option<Duration> {
+    ///
+    /// Told on tokio's clock, as the wait for that moment is a tokio sleep.
+    pub(super) fn poll_start_delay(
+        &self,
+        now: tokio::time::Instant,
+        horizon: Duration,
+    ) -> Option<Duration> {
         let Some(at) = self.last_poll else {
             return Some(Duration::ZERO);
         };
@@ -618,7 +624,7 @@ impl SpeakerSession {
     /// As [`Self::mark_polled_at`], for a poll sent now.
     #[cfg(test)]
     fn mark_polled(&mut self, monitor_only_sessions: usize) {
-        self.mark_polled_at(Instant::now(), monitor_only_sessions);
+        self.mark_polled_at(tokio::time::Instant::now(), monitor_only_sessions);
     }
 
     /// Records a poll that will be sent at `sent_at` and draws the dithered
@@ -632,7 +638,11 @@ impl SpeakerSession {
     /// (see [`DitherRng`]), so it is independent of the speaker's own second
     /// boundaries and of when the monitor wakes. A speaker that has stopped
     /// answering is polled every [`BACKOFF_POLL_INTERVAL_MS`].
-    pub(super) fn mark_polled_at(&mut self, sent_at: Instant, monitor_only_sessions: usize) {
+    pub(super) fn mark_polled_at(
+        &mut self,
+        sent_at: tokio::time::Instant,
+        monitor_only_sessions: usize,
+    ) {
         self.last_poll = Some(sent_at);
         if self.consecutive_failures >= BACKOFF_AFTER_FAILURES {
             self.next_poll_after = Duration::from_millis(BACKOFF_POLL_INTERVAL_MS);
