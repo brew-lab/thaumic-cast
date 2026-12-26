@@ -7,49 +7,47 @@
  * kept like the other baselines (shots.ts).
  */
 import { expect, test, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { finishAnimations, openSections, SECTION_IDS } from './open';
+import { AXE_GROUPS, AXE_TEST_MS, expectNoViolations, nameOf, WHOLE_PAGE_RULES } from './axe';
+import { openOnly, openSections, SECTION_IDS } from './open';
 import { matchesItsScreenshot } from './shots';
 
+/** The floor's address, in dark. */
+const FLOOR = '/?theme=dark&floor=1';
+
 /**
- * Opens the floor in dark: the whole page, or only the sections this file names.
+ * Checks that the page opened is the floor.
  * @param page - The test's page
- * @param whole - Whether to draw every section, as axe reads it
+ * @returns When it is
  */
-async function openFloor(page: Page, whole: boolean): Promise<void> {
-  if (whole) {
-    await page.goto('/?theme=dark&floor=1');
-    await expect(page.locator('html[data-ready]')).toHaveCount(1);
-  } else {
-    await openSections(page, '/?theme=dark&floor=1');
-  }
-  await expect(page.locator('html[data-floor]')).toHaveCount(1);
-}
+const expectFloor = (page: Page): Promise<void> =>
+  expect(page.locator('html[data-floor]')).toHaveCount(1);
 
 for (const id of SECTION_IDS) {
   test(`the ${id} section on the floor matches its screenshot`, async ({ page }) => {
-    await matchesItsScreenshot(page, '/?theme=dark&floor=1', id, `floor-${id}.png`, (opened) =>
-      expect(opened.locator('html[data-floor]')).toHaveCount(1),
-    );
+    await matchesItsScreenshot(page, FLOOR, id, `floor-${id}.png`, expectFloor);
   });
 }
 
-test('axe finds no violations on the floor', async ({ page }) => {
-  test.setTimeout(180_000);
-  await openFloor(page, true);
-  await finishAnimations(page);
-  const results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze();
-  const summary = results.violations.map(
-    (v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`,
-  );
-  expect(summary).toEqual([]);
+for (const ids of AXE_GROUPS) {
+  test(`axe finds no violations on the floor: ${nameOf(ids)}`, async ({ page }) => {
+    test.setTimeout(AXE_TEST_MS);
+    await openOnly(page, FLOOR, ids);
+    await expectFloor(page);
+    await expectNoViolations(page);
+  });
+}
+
+test('axe finds no violations between sections on the floor', async ({ page }) => {
+  test.setTimeout(AXE_TEST_MS);
+  await openOnly(page, FLOOR, SECTION_IDS);
+  await expectFloor(page);
+  await expectNoViolations(page, WHOLE_PAGE_RULES);
 });
 
 test.describe('on the sections it names', () => {
   test.beforeEach(async ({ page }) => {
-    await openFloor(page, false);
+    await openSections(page, FLOOR);
+    await expectFloor(page);
   });
 
   test('the themed tokens come from webkit-fallbacks.css, not light-dark()', async ({ page }) => {

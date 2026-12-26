@@ -1,8 +1,8 @@
 /*
  * The catalogue checks (DESIGN.md §10 row 6).
  *
- * axe: every section, with the page in light and in dark (each section also draws both
- * schemes side by side), against WCAG 2.2 A and AA.
+ * axe (axe.ts): every section, with the page in light and in dark (each section also draws
+ * both schemes side by side).
  *
  * Both run in the Chromium and the WebKit project (playwright.config.ts).
  *
@@ -12,8 +12,8 @@
  * shots.ts says how a baseline is made and committed.
  */
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
-import { finishAnimations, SECTION_IDS } from './open';
+import { AXE_GROUPS, AXE_TEST_MS, expectNoViolations, nameOf, WHOLE_PAGE_RULES } from './axe';
+import { openOnly, SECTION_IDS } from './open';
 import { matchesItsScreenshot } from './shots';
 
 for (const id of SECTION_IDS) {
@@ -38,28 +38,18 @@ test('every section drawn has a screenshot test', async ({ page }) => {
 const THEMES = ['light', 'dark'] as const;
 
 for (const theme of THEMES) {
-  test(`axe finds no violations with the page in ${theme}`, async ({ page }) => {
-    // The whole catalogue, every frame and both schemes, is one long page for axe.
-    test.setTimeout(180_000);
-    await page.goto(`/?theme=${theme}`);
-    await expect(page.locator('html[data-ready]')).toHaveCount(1);
-    // Content runs under a StickyActionBar by design (L-bar), so at the top of a long frame
-    // whatever sits at the bar's edge is partly under it, and axe (target-size) calls it
-    // obscured; which target that is changes with every string. Each bar's scroller is read
-    // at its end instead, where its end padding keeps everything clear of the bar.
-    await page.evaluate(() => {
-      for (const bar of document.querySelectorAll('[data-sticky-bar]')) {
-        const scroller = bar.closest<HTMLElement>('[data-scroller]');
-        if (scroller) scroller.scrollTop = scroller.scrollHeight;
-      }
+  for (const ids of AXE_GROUPS) {
+    test(`axe finds no violations with the page in ${theme}: ${nameOf(ids)}`, async ({ page }) => {
+      test.setTimeout(AXE_TEST_MS);
+      await openOnly(page, `/?theme=${theme}`, ids);
+      await expectNoViolations(page);
     });
-    await finishAnimations(page);
-    const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    const summary = results.violations.map(
-      (v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`,
-    );
-    expect(summary).toEqual([]);
-  });
+  }
 }
+
+test('axe finds no violations between sections', async ({ page }) => {
+  test.setTimeout(AXE_TEST_MS);
+  // The theme changes no id and no title, so one is enough.
+  await openOnly(page, '/?theme=light', SECTION_IDS);
+  await expectNoViolations(page, WHOLE_PAGE_RULES);
+});

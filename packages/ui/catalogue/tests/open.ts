@@ -2,8 +2,7 @@
  * Opening the catalogue for a behaviour test. A page of every section takes headless WebKit
  * seconds to draw and keeps some 80 animations running, so a test opens a page of only the
  * sections its file names (`?section=`, Catalogue.tsx): the same components and stylesheets,
- * fewer of them. axe reads the whole page (catalogue.pw.ts); the screenshots open one page per
- * section (shots.ts).
+ * fewer of them.
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
