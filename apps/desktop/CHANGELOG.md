@@ -1,5 +1,13 @@
 # @thaumic-cast/desktop
 
+## 0.15.1
+
+### Patch Changes
+
+- Updated dependencies [[`db827f1`](https://github.com/brew-lab/thaumic-cast/commit/db827f1a785fb6812942ba9aa650bf46e086ca87)]:
+  - @thaumic-cast/shared@0.1.1
+  - @thaumic-cast/ui@5.0.1
+
 ## 0.15.0
 
 ### Minor Changes
