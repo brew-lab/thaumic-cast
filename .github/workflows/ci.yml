@@ -652,6 +652,17 @@ jobs:
         if: failure()
         run: tail -n 100 sound-server/*.log
 
+      # Whole, as the lines above can miss the server's start, where a fault may be. A job that
+      # hangs until its time is up counts as cancelled.
+      - name: Upload the server's logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sound-server-logs-${{ strategy.job-index }}
+          path: sound-server/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   build-extension:
     name: Build Extension
     needs: changes
