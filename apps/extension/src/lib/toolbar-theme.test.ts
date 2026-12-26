@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { resetChromeStub, runtimeMessages } from '../test-support/chrome-stub';
+import { installFakeClock } from '../test-support/fake-clock';
 import { THEME_POLL_MS, watchToolbarTheme } from './toolbar-theme';
 
 /** A media query whose `matches` the test sets, firing `change` only when asked. */
@@ -40,10 +41,21 @@ describe('watchToolbarTheme', () => {
   });
 
   it('should report a change that comes with no event, as in the offscreen document', async () => {
-    const stop = watchToolbarTheme();
-    query.matches = true;
-    await Bun.sleep(THEME_POLL_MS + 100);
-    stop();
-    expect(themes()).toEqual([false, true]);
+    const clock = installFakeClock();
+    try {
+      const stop = watchToolbarTheme();
+      query.matches = true;
+      await clock.advance(THEME_POLL_MS - 1);
+      expect(themes()).toEqual([false]);
+      await clock.advance(1);
+      expect(themes()).toEqual([false, true]);
+
+      stop();
+      query.matches = false;
+      await clock.advance(THEME_POLL_MS);
+      expect(themes()).toEqual([false, true]);
+    } finally {
+      clock.restore();
+    }
   });
 });

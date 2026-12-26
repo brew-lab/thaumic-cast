@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
+import { installFakeClock, type FakeClock } from '../test-support/fake-clock';
 import { CONTROL_EVENT, METADATA_EVENT } from './constants';
 import { startMediaReader, type ReaderPage } from './reader';
 
@@ -67,6 +68,16 @@ function control(win: EventTarget, action: string): void {
 }
 
 describe('startMediaReader', () => {
+  let clock: FakeClock;
+
+  beforeEach(() => {
+    clock = installFakeClock();
+  });
+
+  afterEach(() => {
+    clock.restore();
+  });
+
   it('should call the page handler once for one control command', () => {
     const page = fakePage();
     expect(startMediaReader(page)).toBe(true);
@@ -116,7 +127,7 @@ describe('startMediaReader', () => {
     page.win.addEventListener(METADATA_EVENT, (e) => void states.push((e as CustomEvent).detail));
 
     page.session.setActionHandler('nexttrack', () => undefined);
-    await new Promise((r) => setTimeout(r, 200));
+    await clock.advance(200);
 
     expect(states).toEqual([
       expect.objectContaining({ supportedActions: ['nexttrack'], playbackState: 'none' }),
@@ -137,7 +148,7 @@ describe('startMediaReader', () => {
     expect(nativeValue(page.session, 'playbackState')).toBe('playing');
     expect(page.session.metadata).toBe(metadata as unknown as MediaMetadata);
     expect(page.session.playbackState).toBe('playing');
-    await new Promise((r) => setTimeout(r, 200));
+    await clock.advance(200);
     expect(states).toEqual([
       expect.objectContaining({ title: 'Song', artist: 'Band', playbackState: 'playing' }),
     ]);
