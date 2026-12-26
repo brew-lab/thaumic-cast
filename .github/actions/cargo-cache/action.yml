@@ -1,0 +1,22 @@
+name: Cargo cache
+description: Keeps Cargo's downloads and the built dependencies from one run to the next.
+inputs:
+  name:
+    description: Names what the job builds. Jobs that build different things need different names.
+    required: true
+  save:
+    description: Save the cache when the job ends; a release only restores it.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    # Its key holds the compiler, our manifests and the dependencies in Cargo.lock, and it leaves
+    # our own crates out. It does not read the root manifest, which has our build profiles, or
+    # know the runner's image: what is built on a newer one may not start on an older one.
+    - name: Cache Cargo
+      uses: Swatinem/rust-cache@v2
+      with:
+        prefix-key: cargo-${{ hashFiles('Cargo.toml') }}
+        shared-key: ${{ inputs.name }}
+        env-vars: ImageOS
+        save-if: ${{ inputs.save }}

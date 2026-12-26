@@ -41,16 +41,11 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # A cache of its own: it holds less than the one ci.yml's job needs.
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-capture-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-capture-
+          name: live-capture
 
       - name: Build the tests
         shell: bash
