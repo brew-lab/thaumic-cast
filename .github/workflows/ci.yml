@@ -171,7 +171,19 @@ jobs:
       matrix:
         project: [chromium, webkit]
         shard: [1, 2, 3, 4]
-        shards: [4]
+        # Playwright gives every shard as many tests, but some take most of a minute and most take
+        # two seconds. The weights share the tests out by time instead, as measured in December
+        # 2026; when the shards drift apart, move them. Any weights still run every test once.
+        exclude:
+          - project: chromium
+            shard: 4
+        include:
+          - project: chromium
+            shards: 3
+            weights: '152:163:90'
+          - project: webkit
+            shards: 4
+            weights: '130:67:127:81'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -218,6 +230,8 @@ jobs:
         working-directory: packages/ui
         env:
           DS_SCREENSHOTS: '1'
+          # Not in Playwright's docs, though its own CI uses it. Without it the shards are equal.
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.weights }}
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.project }}-${{ matrix.shard }}.zip
         run: >-
           bun run test:catalogue --project=${{ matrix.project }}
