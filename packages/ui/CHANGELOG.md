@@ -1,5 +1,12 @@
 # @thaumic-cast/ui
 
+## 5.0.1
+
+### Patch Changes
+
+- Updated dependencies [[`db827f1`](https://github.com/brew-lab/thaumic-cast/commit/db827f1a785fb6812942ba9aa650bf46e086ca87)]:
+  - @thaumic-cast/shared@0.1.1
+
 ## 5.0.0
 
 ### Patch Changes
