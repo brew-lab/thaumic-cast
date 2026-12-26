@@ -1,6 +1,7 @@
-//! Test tones, and which of them a recording holds.
+//! Test tones, which of them a recording holds, and how much of it is missing.
 
 use std::f64::consts::TAU;
+use std::time::Duration;
 
 use thaumic_core::stream::create_wav_header_with_data_size;
 
@@ -11,6 +12,14 @@ const AMPLITUDE: f64 = 0.25;
 /// From here on a tone is there, 28 dB under the played one. Blocks lost on a
 /// busy computer smear one tone over the places of others, but stay below this.
 const PRESENT: f64 = 0.01;
+
+/// The most that is put down to the computer in one recording. On GitHub's Intel
+/// Mac a player, an output or a thread stands still now and then, for 1.1 s at
+/// most. With the stutters around it 1.26 s were missing once, which the tenth
+/// that a cast may lack covers.
+const STANDSTILL: Duration = Duration::from_millis(1200);
+/// How long a bit of [`gaps`] and a packet are.
+const BIT: Duration = Duration::from_millis(10);
 
 /// The tones there are, in Hz.
 pub(super) const TONES: [u32; 4] = [1000, 1200, 1400, 1700];
@@ -33,15 +42,25 @@ fn level(samples: &[f32], hz: u32) -> f64 {
 /// Fails unless each whole second of `samples` holds all of `wanted` and none
 /// of the other [`TONES`].
 pub(super) fn assert_holds(what: &str, samples: &[f32], wanted: &[u32]) {
+    assert_seconds(what, samples, wanted, wanted);
+}
+
+/// Fails unless each whole second of `samples` holds all of `wanted`, and none
+/// of the [`TONES`] that are not `allowed`.
+fn assert_seconds(what: &str, samples: &[f32], wanted: &[u32], allowed: &[u32]) {
     let seconds = samples.chunks_exact((SAMPLE_RATE * u32::from(CHANNELS)) as usize);
     assert!(seconds.len() > 0, "{what}: not a second of sound");
     for (n, second) in seconds.enumerate() {
         let levels = TONES.map(|hz| (hz, level(second, hz)));
         for (hz, level) in levels {
-            let is_right = (level >= PRESENT) == wanted.contains(&hz);
+            let is_right = if level >= PRESENT {
+                allowed.contains(&hz)
+            } else {
+                !wanted.contains(&hz)
+            };
             assert!(
                 is_right,
-                "{what}: wants {wanted:?} Hz only, second {n} has {levels:.4?}"
+                "{what}: wants {allowed:?} Hz only, second {n} has {levels:.4?}"
             );
         }
     }
@@ -60,6 +79,40 @@ pub(super) fn gaps(samples: &[f32], hz: u32) -> (usize, usize) {
     let bits = samples.chunks_exact(PACKET_FRAMES * usize::from(CHANNELS));
     let lacks = |bit: &&[f32]| level(bit, hz) < AMPLITUDE / 4.0;
     (bits.len(), bits.filter(lacks).count())
+}
+
+/// Fails where a second of `cast` holds another tone than `hz`, or where much of
+/// `hz` is missing, which can leave the tone audible. A tap that was lost gives
+/// none, or blocks with their ends cut off.
+///
+/// What `on_the_mac` lacks as well, recorded for the same time, does not count,
+/// up to a [`STANDSTILL`]. It is shorter where its device gave nothing.
+pub(super) fn assert_whole(what: &str, cast: &[f32], hz: u32, on_the_mac: &[f32]) {
+    assert_seconds(what, cast, &[], &[hz]);
+    assert!(holds(on_the_mac, hz), "{what}: the Mac has no {hz} Hz");
+    let (all, missing) = gaps(cast, hz);
+    let there = gaps(on_the_mac, hz);
+    println!("{what}: {hz} Hz is missing in {missing} of {all} bits, on the Mac in {there:?}");
+    let excused = (there.1 + all.saturating_sub(there.0)).min(bits_in(STANDSTILL));
+    let ours = missing.saturating_sub(excused);
+    assert!(ours * 10 < all, "{what}: more than a tenth is missing");
+}
+
+/// Fails unless there are as many packets as come in the time that it `took`.
+/// They may be fewer by what the thread that hands them on has `overslept`, up
+/// to a [`STANDSTILL`]. They need not be: blocks that waited for it still come.
+pub(super) fn assert_in_time(packets: usize, took: Duration, overslept: Duration) {
+    // As measured: a busy Mac sleeps for longer than it is told. A cast hands
+    // its silence on every 100 ms at least, so that much is on its way, and on
+    // a slow runner its thread wakes as much later again.
+    let least = bits_in(took.saturating_sub(overslept.min(STANDSTILL)));
+    let due = least.saturating_sub(25)..=bits_in(took) + 25;
+    println!("{packets} packets in {took:?}, overslept by {overslept:?}");
+    assert!(due.contains(&packets), "{packets} packets, not {due:?}");
+}
+
+fn bits_in(time: Duration) -> usize {
+    (time.as_millis() / BIT.as_millis()) as usize
 }
 
 /// A mono 16-bit WAV file with one tone.
@@ -142,6 +195,74 @@ mod tests {
         let file = wav(1000, 1);
         assert_eq!(file.len(), 44 + 96_000);
         assert_eq!(&file[40..44], &96_000u32.to_le_bytes());
+    }
+
+    /// 5.2 s of 1000 Hz, as a live test records, silent from each time to the
+    /// other, in bits.
+    fn recording(silent: &[(usize, usize)]) -> Vec<f32> {
+        let mut samples = second(&[(1000, AMPLITUDE)]).repeat(6);
+        samples.truncate(520 * 960);
+        for (from, to) in silent {
+            samples[from * 960..to * 960].fill(0.0);
+        }
+        samples
+    }
+
+    fn is_whole(cast: &[f32], on_the_mac: &[f32]) -> bool {
+        std::panic::catch_unwind(|| assert_whole("it", cast, 1000, on_the_mac)).is_ok()
+    }
+
+    #[test]
+    fn a_loss_of_the_casts_own_is_not_excused() {
+        assert!(is_whole(&recording(&[(100, 151)]), &recording(&[])));
+        assert!(!is_whole(&recording(&[(100, 152)]), &recording(&[])));
+        // Nor where the Mac loses 2 s at another time, or all of it.
+        assert!(!is_whole(
+            &recording(&[(0, 240)]),
+            &recording(&[(300, 500)])
+        ));
+        assert!(!is_whole(&recording(&[]), &recording(&[(0, 520)])));
+    }
+
+    /// Wherever it falls, so that it can take a whole second.
+    #[test]
+    fn a_standstill_of_the_player_or_the_output_is_excused() {
+        for from in (0..400).step_by(20) {
+            let cast = recording(&[(from, from + 112)]);
+            assert!(is_whole(&cast, &cast), "{from}");
+            // The output gives no block for that long.
+            let mut shorter = recording(&[]);
+            shorter.drain(from * 960..(from + 101) * 960);
+            assert!(is_whole(&cast, &shorter), "{from}");
+            assert!(is_whole(&recording(&[]), &shorter), "{from}");
+            assert!(passes(&shorter, &[1000]), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_short_leak_of_another_app_is_found() {
+        let both = second(&[(1000, AMPLITUDE), (1700, AMPLITUDE)]);
+        for from in [0, 100, 200] {
+            let mut cast = recording(&[]);
+            let leak = from * 960..(from + 50) * 960;
+            cast[leak.clone()].copy_from_slice(&both[..leak.len()]);
+            assert!(!is_whole(&cast, &recording(&[])), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_thread_may_oversleep_for_a_standstill_and_no_longer() {
+        let is_in_time = |packets, overslept| {
+            let [took, overslept] = [5120, overslept].map(Duration::from_millis);
+            std::panic::catch_unwind(|| assert_in_time(packets, took, overslept)).is_ok()
+        };
+        assert!(is_in_time(512, 0) && is_in_time(487, 0) && !is_in_time(486, 0));
+        // As measured: a sleep of 1.1 s, of which 230 ms are made up for.
+        assert!(is_in_time(423, 870) && !is_in_time(423, 0));
+        assert!(!is_in_time(112, 4000));
+        // Two sleeps of 430 ms, of which the waiting blocks made up for most.
+        assert!(is_in_time(506, 400));
+        assert!(is_in_time(537, 400) && !is_in_time(538, 400));
     }
 
     #[test]

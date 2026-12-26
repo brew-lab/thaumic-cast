@@ -18,9 +18,12 @@ use objc2_foundation::{NSArray, NSString, NSUUID};
 use thaumic_core::capture::{AudioSink, BufferFlags, CaptureError, CaptureHandle, MuteStanding};
 use tokio_util::sync::CancellationToken;
 
+use super::macos::OVERSLEPT;
 use super::ring::Ring;
-use super::sys::{create_device, dictionary, objects, set, set_rate, text, Io, STARTED};
-use super::tone::{assert_holds, gaps, holds, wav};
+use super::sys::{
+    audio_processes, create_device, dictionary, objects, set, set_rate, text, Io, Tap, STARTED,
+};
+use super::tone::{assert_holds, assert_in_time, assert_whole, holds, wav};
 use crate::{this_mac, ThisComputer};
 
 /// An output that gives back what it is given, as its own input.
@@ -175,25 +178,19 @@ impl Heard {
         std::mem::take(&mut self.0.lock().unwrap())
     }
 
+    /// Waits until more has come.
+    fn waits_for_more(&self) {
+        let length = || self.0.lock().unwrap().len();
+        let before = length();
+        until("more of the sound", || length() != before);
+    }
+
     /// Whether the next bit of it holds `hz`.
     fn holds(&self, hz: u32) -> bool {
         self.take();
         sleep(SECOND / 5);
         holds(&self.take(), hz)
     }
-}
-
-/// Fails where much of `hz` is missing, which can leave the tone audible. A
-/// tap that was lost gives none, or blocks with their ends cut off.
-///
-/// On a slow runner the player itself stutters now and then. So what is missing
-/// on the Mac as well, where that was listened to, does not count.
-fn assert_whole(what: &str, cast: &[f32], hz: u32, on_the_mac: Option<&[f32]>) {
-    let (all, missing) = gaps(cast, hz);
-    let there = on_the_mac.map(|heard| gaps(heard, hz));
-    println!("{what}: {hz} Hz is missing in {missing} of {all} bits, on the Mac in {there:?}");
-    let ours = missing.saturating_sub(there.map_or(0, |(_, missing)| missing));
-    assert!(ours * 10 < all, "{what}: more than a tenth is missing");
 }
 
 /// Listens to all of `heard` for the same seconds.
@@ -207,7 +204,8 @@ fn listen<const N: usize>(heard: [&Heard; N], seconds: u32) -> [Vec<f32>; N] {
     heard.map(Heard::take)
 }
 
-/// What is heard on the Mac: all that its output is given.
+/// What is heard on the Mac: all that its output is given, or all that some
+/// apps play. Where nothing comes it is shorter, while a cast has silence there.
 struct Loudspeaker {
     heard: Arc<Heard>,
     over: Arc<AtomicBool>,
@@ -220,11 +218,31 @@ impl Loudspeaker {
     }
 
     fn on(output: AudioObjectID) -> Self {
+        Self::hearing(move || {
+            let sound = Arc::<Ring>::default();
+            let io = Io::start(output, Arc::clone(&sound)).unwrap();
+            (sound, io)
+        })
+    }
+
+    /// All that plays now, muted or not, through a tap that no cast knows of.
+    fn before_any_mute() -> Self {
+        let playing = audio_processes().unwrap().into_iter();
+        let playing = playing.filter(|process| process.sounds);
+        let playing: Vec<_> = playing.map(|process| process.object).collect();
+        Self::hearing(move || {
+            let tap = Tap::open(&playing, false).unwrap();
+            (Arc::clone(&tap.sound), tap)
+        })
+    }
+
+    /// Listens to what `open` gives, for as long as the other thing it gives is
+    /// kept. The sound wakes the thread that opens it.
+    fn hearing<T>(open: impl FnOnce() -> (Arc<Ring>, T) + Send + 'static) -> Self {
         let (heard, over) = (Arc::<Heard>::default(), Arc::<AtomicBool>::default());
         let (into, ends) = (Arc::clone(&heard), Arc::clone(&over));
         let thread = std::thread::spawn(move || {
-            let sound = Arc::<Ring>::default();
-            let _io = Io::start(output, Arc::clone(&sound)).unwrap();
+            let (sound, _open) = open();
             let mut buffer = Vec::new();
             while !ends.load(Ordering::SeqCst) {
                 std::thread::park_timeout(SECOND / 10);
@@ -321,11 +339,8 @@ fn each_cast_hears_its_app_alone_until_that_quits() {
     let (mut one, mut two) = (Cast::of(&mac, "One"), Cast::of(&mac, "Two"));
     let [first, second, all] = listen([&one.heard, &two.heard, &speaker.heard], 5);
     // The second cast also shows that the first could have heard its app.
-    assert_holds("the first cast", &first, &[1000]);
-    assert_holds("the second cast", &second, &[1700]);
-    assert_holds("the Mac", &all, &[1000, 1700]);
-    assert_whole("the first cast", &first, 1000, Some(&all));
-    assert_whole("the second cast", &second, 1700, Some(&all));
+    assert_whole("the first cast", &first, 1000, &all);
+    assert_whole("the second cast", &second, 1700, &all);
 
     stage.quit("One");
     let mut why = None;
@@ -371,16 +386,17 @@ fn helpers_come_and_go() {
 /// Wants a packet of silence every 10 ms, whatever the device does.
 fn assert_goes_on_silently(cast: &Cast) {
     sleep(SETTLED);
+    // From one time that the cast's thread is awake to another, so that all it
+    // has overslept is known.
+    cast.heard.waits_for_more();
     let began = Instant::now();
     cast.heard.take();
+    OVERSLEPT.store(0, Ordering::SeqCst);
     sleep(5 * SECOND);
+    cast.heard.waits_for_more();
     let heard = cast.heard.take();
-    // As measured: a busy Mac sleeps for longer than it is told. A cast hands
-    // its silence on every 100 ms at least, so that much is on its way, and on
-    // a slow runner its thread wakes as much later again.
-    let due = began.elapsed().as_millis() as usize / 10;
-    let packets = heard.len() / 960;
-    assert!(packets.abs_diff(due) <= 25, "{packets} packets, not {due}");
+    let overslept = Duration::from_millis(OVERSLEPT.load(Ordering::SeqCst));
+    assert_in_time(heard.len() / 960, began.elapsed(), overslept);
     assert_holds("the quiet cast", &heard, &[]);
 }
 
@@ -489,11 +505,14 @@ fn casts_survive_apps_that_are_held_up() {
         until("both casts, after the last", || {
             one.heard.holds(1000) && two.heard.holds(1700)
         });
-        let [first, second] = listen([&one.heard, &two.heard], 5);
-        assert_holds(&format!("the first cast, muted: {muted}"), &first, &[1000]);
-        assert_holds(&format!("the second, muted: {muted}"), &second, &[1700]);
-        assert_whole("the first", &first, 1000, None);
-        assert_whole("the second", &second, 1700, None);
+        // Only now, or its own tap could be lost too. It is not revived.
+        let players = Loudspeaker::before_any_mute();
+        // What it lacks counts as the Mac's, so it must have begun.
+        players.waits_for(1000);
+        players.waits_for(1700);
+        let [first, second, all] = listen([&one.heard, &two.heard, &players.heard], 5);
+        assert_whole(&format!("the first, muted: {muted}"), &first, 1000, &all);
+        assert_whole(&format!("the second, muted: {muted}"), &second, 1700, &all);
     }
     assert!(one.ended().is_none() && two.ended().is_none());
 }
@@ -578,8 +597,9 @@ fn a_cast_survives_a_restart_of_core_audio() {
         one.heard.holds(1000)
     });
     let speaker = Loudspeaker::on(blackhole());
+    speaker.waits_for(1000);
     let [cast, all] = listen([&one.heard, &speaker.heard], 3);
-    assert_whole("the cast", &cast, 1000, Some(&all));
+    assert_whole("the cast", &cast, 1000, &all);
     assert!(one.ended().is_none());
 }
 
@@ -597,12 +617,12 @@ fn a_crash_gives_the_sound_back() {
         .spawn()
         .unwrap();
     speaker.waits_for_the_end_of(1000);
-    let [all] = listen([&speaker.heard], 1);
+    let [all] = listen([&speaker.heard], 2);
     assert_holds("the Mac, muted", &all, &[]);
     // It cannot clean up after itself.
     holder.kill().unwrap();
     holder.wait().unwrap();
-    let [all] = listen([&speaker.heard], 1);
+    let [all] = listen([&speaker.heard], 2);
     assert_holds("the Mac, after the crash", &all, &[1000]);
 }
 
@@ -633,9 +653,8 @@ fn safaris_sound_is_found() {
     let mac = mac();
     let safari = Cast::of(&mac, "Safari");
     let [cast, all] = listen([&safari.heard, &speaker.heard], 3);
-    assert_holds("the cast", &cast, &[1200]);
-    assert_holds("the Mac", &all, &[1200, 1700]);
-    assert_whole("the cast", &cast, 1200, Some(&all));
+    assert!(holds(&all, 1700), "the other app is not heard on the Mac");
+    assert_whole("the cast", &cast, 1200, &all);
 }
 
 /// `live/macos.sh` has written a refusal into the system.
@@ -654,6 +673,6 @@ fn a_refusal_is_told_at_once() {
         "{refused:?}"
     );
     assert!(asked.elapsed() < 5 * SECOND, "{:?}", asked.elapsed());
-    let [all] = listen([&speaker.heard], 1);
+    let [all] = listen([&speaker.heard], 2);
     assert_holds("the Mac, after the refusal", &all, &[1000]);
 }
