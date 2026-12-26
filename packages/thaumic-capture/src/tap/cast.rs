@@ -28,10 +28,16 @@ const TRY_AGAIN: Duration = Duration::from_millis(250);
 /// as lost. Shorter and each rest in the music would count, longer and a loss is
 /// a longer hole.
 const LOST_AFTER: Duration = Duration::from_millis(250);
+/// How long a tap that comes back by itself may give no whole block, be it
+/// silence or blocks with their ends cut off, should it not come back after all.
+/// The longest silence measured there was about 1 s, and a revival can cost
+/// sound, so it must not come before that is over.
+const LOST_FOR_GOOD_AFTER: Duration = Duration::from_secs(3);
 
 /// A tap that is being lost gives blocks whose ends are zeros. This many within
 /// this time are no longer the end of a sound. That state was seen to last for
-/// two seconds and more, so it is not left to turn into silence by itself.
+/// two seconds and more, so it is not left to turn into silence by itself where
+/// the tap would then stay silent.
 const CUT_BLOCKS: usize = 3;
 const CUT_WITHIN: Duration = Duration::from_millis(150);
 
@@ -64,6 +70,9 @@ pub(super) trait Taps {
 
     /// Changes whether a running tap mutes the app on this Mac.
     fn set_muted(&self, tap: &Self::Tap, muted: bool) -> Result<(), CaptureError>;
+
+    /// Whether a tap that has gone silent stays so until it is revived.
+    fn stay_silent(&self) -> bool;
 
     /// Brings the sound of a tap back that has gone silent while its app plays.
     fn revive(&self, tap: &Self::Tap) -> Result<(), CaptureError>;
@@ -124,6 +133,8 @@ struct Health {
     /// When sound last came, or the app was last seen not to play. A new tap
     /// has until its first block, whenever that comes.
     well: Option<Instant>,
+    /// The same, but for sound whose end was not cut off.
+    whole: Option<Instant>,
     /// When the last blocks with their ends cut off came.
     cut: Vec<Instant>,
     /// When it was last revived, and how long to leave it alone after that if
@@ -220,7 +231,7 @@ impl<T: Taps> Cast<T> {
             return Ok(self);
         };
         let health = &mut self.hearing.health;
-        if !self.hearing.has_sounded || !health.is_lost(now) {
+        if !self.hearing.has_sounded || !health.is_lost(now, self.taps.stay_silent()) {
             return Ok(self);
         }
         if !self.taps.are_playing(&self.processes) {
@@ -317,6 +328,7 @@ impl Hearing {
     fn block(&mut self, data: &[f32], position: Option<u64>, came: Instant) {
         self.came = came;
         self.health.well.get_or_insert(came);
+        self.health.whole.get_or_insert(came);
         let sounds = data.iter().any(|sample| *sample != 0.0);
         self.has_sounded = self.has_sounded || sounds;
         if sounds {
@@ -330,6 +342,7 @@ impl Health {
     fn new() -> Self {
         Self {
             well: None,
+            whole: None,
             cut: Vec::new(),
             revived: None,
             rest: Duration::ZERO,
@@ -337,7 +350,7 @@ impl Health {
     }
 
     fn is_new(&mut self) {
-        (self.well, self.cut) = (None, Vec::new());
+        (self.well, self.whole, self.cut) = (None, None, Vec::new());
     }
 
     /// Takes in a block that is not all zeros.
@@ -346,6 +359,7 @@ impl Health {
         // One frame of zeros can be the music's own.
         let end = &data[data.len().saturating_sub(2 * usize::from(CHANNELS))..];
         if end.iter().any(|sample| *sample != 0.0) {
+            self.whole = Some(came);
             self.rest = Duration::ZERO;
             return;
         }
@@ -354,18 +368,26 @@ impl Health {
         self.cut.push(came);
     }
 
-    fn is_lost(&self, now: Instant) -> bool {
+    /// `stays_silent`: such a tap does not come back by itself.
+    fn is_lost(&self, now: Instant, stays_silent: bool) -> bool {
         let since = |then: Instant| now.saturating_duration_since(then);
+        let rest = self.rest.max(REVIVE_AGAIN);
+        if self.revived.is_some_and(|revived| since(revived) < rest) {
+            return false;
+        }
+        if !stays_silent {
+            return self
+                .whole
+                .is_some_and(|whole| since(whole) >= LOST_FOR_GOOD_AFTER);
+        }
         let is_silent = self.well.is_some_and(|well| since(well) >= LOST_AFTER);
         // Cut blocks from before whole ones came again say nothing any more.
         let cut = self.cut.iter().filter(|cut| since(**cut) <= CUT_WITHIN);
-        let rest = self.rest.max(REVIVE_AGAIN);
-        let has_rested = self.revived.is_none_or(|revived| since(revived) >= rest);
-        has_rested && (is_silent || cut.count() >= CUT_BLOCKS)
+        is_silent || cut.count() >= CUT_BLOCKS
     }
 
     fn is_well(&mut self, now: Instant) {
-        self.well = Some(now);
+        (self.well, self.whole) = (Some(now), Some(now));
         self.cut.clear();
     }
 
@@ -405,6 +427,8 @@ mod tests {
         is_dead: bool,
         /// Its processes have an output running.
         plays: bool,
+        /// Its taps come back by themselves.
+        recovers: bool,
         /// A running tap takes no change.
         keeps: bool,
         /// Why no tap that mutes can be opened, and why none at all.
@@ -469,6 +493,10 @@ mod tests {
             let mut mac = self.0.borrow_mut();
             mac.asked.push(("mute", Vec::new(), muted));
             mac.takes()
+        }
+
+        fn stay_silent(&self) -> bool {
+            !self.0.borrow().recovers
         }
 
         fn revive(&self, _: &FakeTap) -> Result<(), CaptureError> {
@@ -870,6 +898,36 @@ mod tests {
         assert_eq!(revived(&rig), 0, "a rest in the music");
         rig.block(0.0, None);
         assert_eq!(revived(&rig), 1);
+    }
+
+    #[test]
+    fn a_tap_that_comes_back_by_itself_is_revived_only_if_it_does_not() {
+        let mut cut = vec![0.5; 2 * FRAMES];
+        cut[2 * FRAMES - 4..].fill(0.0);
+        // Cut blocks alone, silence alone, and the one turning into the other.
+        for cut_blocks in [300, 0, 20] {
+            let mut rig = playing();
+            rig.mac.borrow_mut().recovers = true;
+            for n in 1..=300 {
+                assert_eq!(revived(&rig), 0, "{cut_blocks}, before {n}");
+                if n <= cut_blocks {
+                    rig.block_of(cut.clone(), None);
+                } else {
+                    rig.block(0.0, None);
+                }
+            }
+            assert_eq!(revived(&rig), 1, "{cut_blocks}");
+        }
+        // Whole blocks in between show that it has come back.
+        let mut rig = playing();
+        rig.mac.borrow_mut().recovers = true;
+        for _ in 0..4 {
+            for _ in 0..200 {
+                rig.block_of(cut.clone(), None);
+            }
+            rig.block(0.5, None);
+        }
+        assert_eq!(revived(&rig), 0);
     }
 
     #[test]

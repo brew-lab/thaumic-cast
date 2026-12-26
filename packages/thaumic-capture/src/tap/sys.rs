@@ -45,16 +45,28 @@ const BLOCK: u32 = PACKET_FRAMES as u32;
 /// Whether this Mac can tap apps. macOS 14 has the functions, but does not
 /// convert between rates there.
 pub(crate) fn is_available() -> bool {
-    let version = NSOperatingSystemVersion {
-        majorVersion: 15,
-        minorVersion: 0,
-        patchVersion: 0,
-    };
-    NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(version)
+    is_macos(15)
         && AnyClass::get(c"CATapDescription").is_some()
         // SAFETY: the types are those of the header.
         && unsafe { found::<CreateTap>(CREATE_TAP) }.is_some()
         && unsafe { found::<DestroyTap>(DESTROY_TAP) }.is_some()
+}
+
+/// Whether a tap that goes silent stays so until [`Tap::revive`]. macOS 15 gets
+/// there by itself and as soon, while most revivals cut some 50 ms out there.
+/// macOS 26 calls itself 16 in a program that was built with an older SDK.
+pub(super) fn taps_stay_silent() -> bool {
+    is_macos(16)
+}
+
+/// Whether this is that version of macOS or a later one.
+fn is_macos(major: isize) -> bool {
+    let version = NSOperatingSystemVersion {
+        majorVersion: major,
+        minorVersion: 0,
+        patchVersion: 0,
+    };
+    NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(version)
 }
 
 /// Looks a C function up by its name.
@@ -463,7 +475,7 @@ impl Tap {
 
     /// Sets the mute to the other and back. Of all that was tried on macOS 26
     /// that alone brought the sound back each time, and mostly within 0.1 s.
-    /// macOS 15 gets there by itself, only later.
+    /// Rarely for macOS 15, see [`taps_stay_silent`].
     pub fn revive(&self) -> Result<(), Failed> {
         let unmuted = behavior(false);
         let mut before = unmuted;
