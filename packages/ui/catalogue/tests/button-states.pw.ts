@@ -3,9 +3,9 @@
  * Button states specimen (sections/button-states.tsx). Under automation the demo does not
  * loop: a press starts an action, and "Next step" settles it or returns a result to idle.
  *
- * The motion tests turn reduced motion off and slow --dur-change eight times, then log every
- * animation frame in the page while one change runs: which words show and how much, the
- * Button's box and its neighbour's.
+ * The motion tests turn reduced motion off and all but stop --dur-change, then move the
+ * change on step by step (playChange) and log each step and every animation frame: which
+ * words show and how much, the Button's box and its neighbour's.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openSections } from './open';
@@ -33,10 +33,16 @@ interface Blocks {
 }
 
 /**
- * The slowed --dur-change, in ms: eight times, so a loaded runner's headless WebKit (some
- * six frames a second) still logs more than ten frames of every change.
+ * The slowed --dur-change, in ms: so long that a change hardly moves by itself while a slow
+ * runner draws. The tests move it on (playChange), so every engine logs the same steps of it.
  */
-const D = 8 * 268;
+const D = 10 * 60_000;
+
+/** How many steps playChange takes a change through. */
+const STEPS = 24;
+
+/** Every Button in the light panel that its host moves through the statuses. */
+const HOSTS = '#button-states [data-scheme="light"] .states-host > button';
 
 /**
  * A Button in the light panel of the specimen.
@@ -58,12 +64,43 @@ const nextStep = async (page: Page): Promise<void> => {
 };
 
 /**
- * Logs every animation frame while `change` runs and for a little longer than the change.
+ * Moves the change that is running through to its end in even steps, logs each, and waits
+ * until the Buttons have cleared up after it. The animations are the Button's own and stay
+ * running, so each part that ends on the way (the old words' fade) still says so, in a frame.
+ * @param page - The page
+ * @returns When the change has ended
+ */
+const playChange = (page: Page): Promise<void> =>
+  page.locator('#button-states [data-scheme="light"]').evaluate(async (panel, steps) => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    const moves = (): Animation[] =>
+      panel
+        .getAnimations({ subtree: true })
+        .filter((a) => !(a instanceof CSSAnimation || a instanceof CSSTransition))
+        .filter((a) => a.playState === 'running');
+    const end = (a: Animation): number => Number(a.effect!.getComputedTiming().endTime);
+    const { __log: log } = window as unknown as { __log: () => void };
+    const total = Math.max(0, ...moves().map(end));
+    for (let step = 1; step <= steps; step++) {
+      const at = (total * step) / steps;
+      const running = moves();
+      for (const a of running) a.currentTime = Math.min(at, end(a));
+      log();
+      if (running.some((a) => end(a) <= at)) await frame();
+    }
+    while (panel.querySelector('[data-morph], [class*="ghost"]')) await frame();
+    await frame();
+  }, STEPS);
+
+/**
+ * Logs every animation frame, and every step of playChange, while `change` runs to its end.
  * @param target - The Button
  * @param change - What starts the change
  * @returns The frames
  */
 async function framesOf(target: Locator, change: () => Promise<void>): Promise<Frame[]> {
+  const status = (): Promise<string | null> => target.getAttribute('data-status');
+  const before = await status();
   await target.evaluate((b: HTMLElement) => {
     const edges = (el: Element) => {
       const r = el.getBoundingClientRect();
@@ -81,10 +118,9 @@ async function framesOf(target: Locator, change: () => Promise<void>): Promise<F
       neighbour = p.querySelector('[data-neighbour]');
     }
     const frames: Frame[] = [];
-    const w = window as unknown as { __frames: Frame[] | null };
+    const w = window as unknown as { __frames: Frame[] | null; __log: () => void };
     w.__frames = frames;
-    const tick = (): void => {
-      if (w.__frames !== frames) return;
+    w.__log = () => {
       frames.push({
         words: [...b.querySelectorAll('[class*="label"]')].map((l) => ({
           text: l.textContent ?? '',
@@ -94,6 +130,10 @@ async function framesOf(target: Locator, change: () => Promise<void>): Promise<F
         button: edges(b),
         neighbour: neighbour ? edges(neighbour) : null,
       });
+    };
+    const tick = (): void => {
+      if (w.__frames !== frames) return;
+      w.__log();
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -105,7 +145,9 @@ async function framesOf(target: Locator, change: () => Promise<void>): Promise<F
       () => ((window as unknown as { __frames: Frame[] | null }).__frames?.length ?? 0) > 1,
     );
   await change();
-  await target.page().waitForTimeout(D * 1.3 + 150);
+  // A busy Button settles only once it has been busy for BUSY_MIN_MS.
+  await expect.poll(status).not.toBe(before);
+  await playChange(target.page());
   return target.page().evaluate(() => {
     const w = window as unknown as { __frames: Frame[] | null };
     const frames = w.__frames ?? [];
@@ -197,7 +239,22 @@ test('Stop keeps its words while busy; only the square becomes the Clacks', asyn
 
 test('under reduced motion a change is instant: no frame in between', async ({ page }) => {
   const add = button(page, '[data-kind="filled"] [data-case="Add speaker"]');
+  // A stylesheet's transition says so as it is made, however briefly it runs, so none that
+  // moves a box in the Button can start and end between two looks.
+  const eased = await add.evaluateHandle((el: HTMLElement) => {
+    const properties: string[] = [];
+    el.addEventListener('transitionrun', (event) => {
+      if (
+        /width|height|size|padding|margin|gap|inset|translate|scale|transform/.test(
+          event.propertyName,
+        )
+      )
+        properties.push(event.propertyName);
+    });
+    return properties;
+  });
   const frames = await framesOf(add, () => add.click());
+  expect(await eased.jsonValue()).toEqual([]);
   const widths = new Set(frames.map((f) => Math.round(f.button.right - f.button.left)));
   expect(widths.size, JSON.stringify([...widths])).toBeLessThanOrEqual(2);
   expect(frames.every((f) => f.words.length === 1)).toBe(true);
@@ -221,9 +278,6 @@ test('a busy Badge is as tall as every other tone, and so is its line', async ({
 
 test.describe('with motion', () => {
   test.use({ reducedMotion: 'no-preference' });
-  // Three changes per test at the slowed --dur-change: some 25 s on the CI WebKit runner, more
-  // as the catalogue grows, so past the 30 s default.
-  test.describe.configure({ timeout: 90_000 });
 
   test.beforeEach(async ({ page }) => {
     await page.addStyleTag({ content: `.states { --dur-change: ${D}ms; }` });
@@ -234,7 +288,6 @@ test.describe('with motion', () => {
       const add = button(page, `[data-kind="${kind}"] [data-case="Add speaker"]`);
       for (const step of [() => add.click(), () => nextStep(page), () => nextStep(page)]) {
         const frames = await framesOf(add, step);
-        expect(frames.length).toBeGreaterThan(10);
         // The change ran: the old words were still drawn while the new ones waited.
         expect(frames.some((f) => f.words.length === 2)).toBe(true);
         expect(overlapping(frames)).toEqual([]);
@@ -248,28 +301,27 @@ test.describe('with motion', () => {
   test('a change never changes the block size of a Button, its parent or its row', async ({
     page,
   }) => {
-    // Six changes, each waited out at the slowed --dur-change.
+    // Every Button of the specimen changes at once, six times: a CI runner's headless WebKit
+    // takes close to the 30 s default to lay them all out at each step.
     test.slow();
-    const hosts = page.locator('#button-states [data-scheme="light"] .states-host > button');
+    const hosts = page.locator(HOSTS);
     // Every kind in both sizes and densities, with and without a glyph, plus every context.
     expect(
       await page
         .locator('#button-states [data-scheme="light"] [data-context="blocks"] button')
         .count(),
     ).toBe(7 * 4 * 2);
-    await hosts.first().evaluate(() => {
+    await page.evaluate((selector) => {
       const box = (el: Element | null): Element | null => {
         let p = el?.parentElement ?? null;
         while (p && getComputedStyle(p).display === 'contents') p = p.parentElement;
         return p;
       };
-      const all = [
-        ...document.querySelectorAll('#button-states [data-scheme="light"] .states-host > button'),
-      ].map((b) => {
+      const all = [...document.querySelectorAll(selector)].map((b) => {
         const parent = box(b);
         return { b, parent, row: box(parent) };
       });
-      const w = window as unknown as { __blocks: Blocks[] | null };
+      const w = window as unknown as { __blocks: Blocks[] | null; __log: () => void };
       const log: Blocks[] = all.map(({ b }) => ({
         name: [
           b.closest('[data-context]')?.getAttribute('data-context'),
@@ -283,8 +335,7 @@ test.describe('with motion', () => {
         worst: [0, 0, 0],
       }));
       w.__blocks = log;
-      const tick = (): void => {
-        if (w.__blocks !== log) return;
+      w.__log = () => {
         all.forEach(({ b, parent, row }, i) => {
           const h = [b, parent, row].map((el) => el?.getBoundingClientRect().height ?? 0);
           const entry = log[i]!;
@@ -296,21 +347,31 @@ test.describe('with motion', () => {
           const status = b.getAttribute('data-status') ?? 'idle';
           if (!entry.statuses.includes(status)) entry.statuses.push(status);
         });
+      };
+      const tick = (): void => {
+        if (w.__blocks !== log) return;
+        w.__log();
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
-    });
-    const settle = (): Promise<void> => page.waitForTimeout(D * 1.3 + 150);
+    }, HOSTS);
     const pressIdle = async (): Promise<void> => {
       await hosts.evaluateAll((all: HTMLElement[]) => {
         for (const b of all) if (!b.hasAttribute('data-status')) b.click();
       });
-      await settle();
     };
-    // Idle to busy to done to idle, then idle to busy to failed to idle.
-    for (const step of [pressIdle, nextStep, nextStep, pressIdle, nextStep, nextStep]) {
-      await step(page);
-      await settle();
+    // Idle to busy to done to idle, then idle to busy to failed to idle. After each step, no
+    // Button is left in the state it takes them from.
+    for (let round = 0; round < 2; round++) {
+      for (const [step, from] of [
+        [pressIdle, ':not([data-status])'],
+        [nextStep, '[data-status="busy"]'],
+        [nextStep, '[data-status]'],
+      ] as const) {
+        await step(page);
+        await expect(page.locator(HOSTS + from)).toHaveCount(0);
+        await playChange(page);
+      }
     }
     const blocks = await page.evaluate(() => {
       const w = window as unknown as { __blocks: Blocks[] | null };
