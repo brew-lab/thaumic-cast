@@ -465,7 +465,7 @@ fn the_sound_comes_back_after_all_of_the_sound_system_was_restarted() {
         rig.start_again("start all");
         rig.use_output(LASTING);
         std::thread::sleep(1500 * MS);
-        let _player = Player::start(CHOSEN, LASTING);
+        let _player = Player::playing(&rig.server, CHOSEN, LASTING);
         rig.assert_all_undone(&mute, LASTING);
     }
 }
@@ -544,7 +544,7 @@ fn an_unmute_that_was_not_saved_is_done_again_at_the_next_start() {
     drop(player);
     rig.start_again("start all");
     rig.use_output(LASTING);
-    let _player = Player::start(CHOSEN, LASTING);
+    let _player = Player::playing(&rig.server, CHOSEN, LASTING);
     std::thread::sleep(500 * MS);
     println!("muted again: {}", rig.is_muted(LASTING));
 
