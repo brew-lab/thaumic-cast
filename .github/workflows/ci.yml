@@ -389,8 +389,16 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
+      # The simulated speakers keep every processor busy for minutes, and most other tests wait in
+      # real time, so beside them those came late. Each kind runs on its own, and those that wait
+      # can then run more at once. The two filters are the same, so together they are all tests.
       - name: Run tests
-        run: cargo test --workspace --locked
+        env:
+          RUST_TEST_THREADS: 8
+        run: cargo test --workspace --locked -- --skip services::speaker_monitor::sim
+
+      - name: Run the simulated speakers
+        run: cargo test --workspace --locked -- services::speaker_monitor::sim
 
   # The Android app: its generated theme and words are current, the debug APK and the unsigned
   # release APK build for arm64 (Gradle runs cargo-ndk for the embedded core; the release one
