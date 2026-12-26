@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   createEmptySonosState,
   createEncoderConfig,
@@ -9,6 +9,7 @@ import {
 
 import type { BackgroundToPopupMessage } from '../lib/messages';
 import { resetChromeStub, tabMessages } from '../test-support/chrome-stub';
+import { installFakeClock, type FakeClock } from '../test-support/fake-clock';
 // The offscreen broker is mocked process-wide by the test preload; see
 // test-support/offscreen-broker-mock.ts.
 import {
@@ -30,6 +31,7 @@ import {
   handleSonosEvent,
   onSourcePlaybackStarted,
   START_GRACE_MS,
+  TRANSPORT_DEBOUNCE_MS,
   stopCastForTab,
   stopCastOrThrow,
 } from './sonos-event-handlers';
@@ -64,15 +66,21 @@ function registerOwnCast(tabId: number, streamId: string, speakerIps: string[]):
   registerSession(tabId, streamId, speakerIps, speakerNames, ENCODER, false, 'tab');
 }
 
-/** Moves the clock on by `ms`: by default, past the start of every cast there is. */
-function later(ms = START_GRACE_MS): void {
-  setSystemTime(Date.now() + ms);
+let clock: FakeClock;
+
+/** Lets `ms` pass: by default, the start of every cast there is. */
+function later(ms = START_GRACE_MS): Promise<void> {
+  return clock.advance(ms);
 }
+
+/** Lets a transport state's debounce run out. */
+const pastDebounce = (): Promise<void> => later(TRANSPORT_DEBOUNCE_MS);
 
 const notifications: BackgroundToPopupMessage[] = [];
 let unsubscribe = (): void => {};
 
 beforeEach(() => {
+  clock = installFakeClock();
   resetChromeStub();
   clearAllSessions();
   setSonosState(createEmptySonosState());
@@ -83,8 +91,8 @@ beforeEach(() => {
 
 afterEach(() => {
   unsubscribe();
-  setSystemTime();
   resetVideoSyncService();
+  clock.restore();
 });
 
 describe('stream events for other clients’ streams', () => {
@@ -170,7 +178,7 @@ describe('stream events for other clients’ streams', () => {
 
     for (const state of ['PAUSED_PLAYBACK', 'Playing']) {
       await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp: leader, state }));
-      await new Promise((resolve) => setTimeout(resolve, 550));
+      await pastDebounce();
     }
 
     expect(tabMessages.map(({ message }) => message)).toEqual([
@@ -287,9 +295,9 @@ describe('reconnecting the control socket', () => {
 
   /** The room at `speakerIp` stops from the Sonos side and leaves the cast here. */
   async function leaveFromSonos(speakerIp: string): Promise<void> {
-    later();
+    await later();
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    await pastDebounce();
   }
 
   /** The companion stops the room at `speakerIp` and tells this client. */
@@ -768,7 +776,7 @@ describe('sonos events', () => {
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Playing' }));
     expect(getSonosState().transportStates[speakerIp]).toBeUndefined();
 
-    await Bun.sleep(600);
+    await pastDebounce();
 
     expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
     expect(notifications).toEqual([
@@ -802,12 +810,12 @@ describe('sonos events', () => {
     registerOwnCast(1, 'own-stream', [speakerIp]);
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await Bun.sleep(600);
+    await pastDebounce();
     expect(hasSession(1)).toBe(true);
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Playing' }));
-    later();
-    await Bun.sleep(600);
+    await later();
+    await pastDebounce();
     expect(hasSession(1)).toBe(true);
     expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
   });
@@ -815,14 +823,13 @@ describe('sonos events', () => {
   it('should stop a new cast whose speaker is still Stopped once its start is over', async () => {
     const speakerIp = freshIp();
     registerOwnCast(1, 'own-stream', [speakerIp]);
-    later(START_GRACE_MS - 800);
+    await later(START_GRACE_MS - 800);
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await Bun.sleep(600);
+    await later(799);
     expect(hasSession(1)).toBe(true);
 
-    later(800);
-    await Bun.sleep(900);
+    await later(1);
     expect(hasSession(1)).toBe(false);
   });
 
@@ -830,13 +837,13 @@ describe('sonos events', () => {
     const leader = freshIp();
     const added = freshIp();
     registerOwnCast(1, 'own-stream', [leader]);
-    later();
+    await later();
     addToSession(1, [added], ['Office'], { ids: [], targets: {} });
 
     await handleSonosEvent(
       sonosEvent({ type: 'transportState', speakerIp: added, state: 'Stopped' }),
     );
-    await Bun.sleep(600);
+    await pastDebounce();
 
     expect(getSession(1)?.speakerIps).toEqual([leader, added]);
   });
@@ -844,11 +851,11 @@ describe('sonos events', () => {
   it('should stop the cast when its only speaker reports Stopped', async () => {
     const speakerIp = freshIp();
     registerOwnCast(1, 'own-stream', [speakerIp]);
-    later();
+    await later();
     notifications.length = 0;
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await Bun.sleep(600);
+    await pastDebounce();
 
     expect(hasSession(1)).toBe(false);
     expect(broker.stoppedTabs).toEqual([1]);
@@ -871,7 +878,7 @@ describe('sonos events', () => {
     await handleSonosEvent(
       sonosEvent({ type: 'transportState', speakerIp: removed, state: 'Playing' }),
     );
-    await Bun.sleep(600);
+    await pastDebounce();
     notifications.length = 0;
 
     await handleSonosEvent(
@@ -885,7 +892,7 @@ describe('sonos events', () => {
         reason: 'user_removed',
       }),
     );
-    await Bun.sleep(600);
+    await pastDebounce();
 
     expect(getSession(1)?.speakerIps).toEqual([kept]);
     expect(getSonosState().transportStates[removed]).toBe('Stopped');

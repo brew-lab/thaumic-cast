@@ -78,7 +78,8 @@ interface PendingTransport {
 
 /** Per-speaker debounce timers for transport state changes */
 const transportDebounceTimers = new Map<string, PendingTransport>();
-const TRANSPORT_DEBOUNCE_MS = 500;
+/** How long a transport state must hold before it counts. */
+export const TRANSPORT_DEBOUNCE_MS = 500;
 
 /**
  * How long after a speaker joins a cast its `Stopped` does not count yet. A speaker can

@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createEncoderConfig } from '@thaumic-cast/protocol';
 
 import { actionCalls, chromeStorageData, resetChromeStub } from '../test-support/chrome-stub';
+import { installFakeClock } from '../test-support/fake-clock';
 import { recordCastEnded, resetAwayLogForTests } from './away-log';
 import { applyIngestGapsEvent, clearAllIngestGaps } from './ingest-gaps-state';
 import { clearAllSessions, registerSession } from './session-manager';
 import { resetToolbarBadgeForTests } from './toolbar-badge';
-import { refreshToolbarBadge, startToolbarBadge } from './toolbar-badge-runner';
+import { REFRESH_DELAY_MS, refreshToolbarBadge, startToolbarBadge } from './toolbar-badge-runner';
 import { resetToolbarIconForTests, toolbarIconFor } from './toolbar-icon';
 import { setToolbarDark } from './toolbar-badge';
 
@@ -116,21 +117,23 @@ describe('the toolbar icon', () => {
   it('should wait for the restored casts, then follow a theme change by itself', async () => {
     let restore = (): void => {};
     const restored = new Promise<void>((resolve) => (restore = resolve));
+    const clock = installFakeClock();
     const stop = startToolbarBadge(restored);
     try {
-      await Bun.sleep(150);
+      await clock.advance(REFRESH_DELAY_MS);
       expect(icon()).toBeUndefined();
 
       cast();
       restore();
-      await Bun.sleep(150);
+      await clock.advance(REFRESH_DELAY_MS);
       expect(icon()).toEqual({ path: toolbarIconFor(true, false) });
 
       await setToolbarDark(true);
-      await Bun.sleep(150);
+      await clock.advance(REFRESH_DELAY_MS);
       expect(icon()).toEqual({ path: toolbarIconFor(true, true) });
     } finally {
       stop();
+      clock.restore();
     }
   });
 });

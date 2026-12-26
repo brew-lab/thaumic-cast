@@ -43,7 +43,7 @@ import {
 const log = createLogger('ToolbarBadge');
 
 /** Changes this close together are written once. */
-const REFRESH_DELAY_MS = 100;
+export const REFRESH_DELAY_MS = 100;
 
 /**
  * Gathers the badge's sources from the background's state now.
