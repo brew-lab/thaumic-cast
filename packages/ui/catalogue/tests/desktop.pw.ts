@@ -5,6 +5,7 @@
  * it, a failed confirm keeps it open, and the actions stack under a 25rem dialog.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { stopClock } from './open';
 
 /**
  * Opens a frame alone at a window size.
@@ -62,10 +63,12 @@ test('Close and Cancel cancel; the page behind is inert while it is open', async
 
 test('the confirm is busy, then closes the Dialog', async ({ page }) => {
   await open(page, 'dialog');
+  await stopClock(page);
   await page.getByRole('button', { name: 'Stop all casts' }).click();
   const stop = page.getByRole('dialog').getByRole('button', { name: 'Stop', exact: true });
   await stop.click();
   await expect(stop).toHaveAttribute('aria-busy', 'true');
+  await page.clock.runFor(1000);
   await expect(page.getByRole('dialog')).toBeHidden();
   await expect(page.locator('[data-stopped]')).toHaveText('Stopped 1 times.');
 });
@@ -81,11 +84,15 @@ test('a failed confirm keeps the Dialog open and says so', async ({ page }) => {
 
 test('Esc waits while the confirm runs, so a failure still shows', async ({ page }) => {
   await open(page, 'dialog&fail=1');
+  // The confirm runs until the clock moves, so both cancels land while it does.
+  await stopClock(page);
   await page.getByRole('button', { name: 'Stop all casts' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
   await page.keyboard.press('Escape');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeVisible();
+  await page.clock.runFor(1000);
   await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect(dialog).toBeVisible();
   // Once it has settled, Esc cancels again.
