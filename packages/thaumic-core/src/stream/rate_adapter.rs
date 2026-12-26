@@ -139,8 +139,6 @@ pub struct RateAdapter {
     position: f64,
     /// Output sample frames produced minus input sample frames consumed.
     net_frames: i64,
-    /// Filter taps for the current output sample, reused.
-    taps: [f32; RATE_ADAPTER_TAPS],
 }
 
 impl RateAdapter {
@@ -167,7 +165,6 @@ impl RateAdapter {
             input,
             position: (RATE_ADAPTER_DELAY_FRAMES - 1) as f64,
             net_frames: 0,
-            taps: [0.0; RATE_ADAPTER_TAPS],
         })
     }
 
@@ -215,16 +212,26 @@ impl RateAdapter {
             let phase = (self.position - base) * RATE_ADAPTER_PHASES as f64;
             let row = (phase as usize).min(RATE_ADAPTER_PHASES - 1);
             let weight = (phase - row as f64) as f32;
-            let lower = &table[row * RATE_ADAPTER_TAPS..(row + 1) * RATE_ADAPTER_TAPS];
-            let upper = &table[(row + 1) * RATE_ADAPTER_TAPS..(row + 2) * RATE_ADAPTER_TAPS];
-            for ((tap, lo), hi) in self.taps.iter_mut().zip(lower).zip(upper) {
-                *tap = lo + (hi - lo) * weight;
-            }
+            // The two rows the phase lies between, and the input under the
+            // taps. Plain counted loops over these, not iterator chains: an
+            // unoptimised build, which simulates hundreds of hours of audio
+            // in the tests, runs them several times faster.
+            let rows = &table[row * RATE_ADAPTER_TAPS..(row + 2) * RATE_ADAPTER_TAPS];
             let first = (newest + 1 - RATE_ADAPTER_TAPS) * channels;
+            let window = &self.input[first..first + RATE_ADAPTER_TAPS * channels];
+            let mut taps = [0.0f32; RATE_ADAPTER_TAPS];
+            let mut k = 0;
+            while k < RATE_ADAPTER_TAPS {
+                let (lo, hi) = (rows[k], rows[RATE_ADAPTER_TAPS + k]);
+                taps[k] = lo + (hi - lo) * weight;
+                k += 1;
+            }
             for ch in 0..channels {
                 let mut acc = 0.0f32;
-                for (k, tap) in self.taps.iter().enumerate() {
-                    acc += tap * self.input[first + k * channels + ch];
+                let mut k = 0;
+                while k < RATE_ADAPTER_TAPS {
+                    acc += taps[k] * window[k * channels + ch];
+                    k += 1;
                 }
                 out.put_i16_le(acc.round().clamp(-32768.0, 32767.0) as i16);
             }
