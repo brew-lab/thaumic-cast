@@ -31,7 +31,7 @@ mod dither {
     /// each at its own dithered moment and the first `start_ms` into the
     /// second, and returns where in the second each one went.
     fn poll_phases(session: &mut SpeakerSession, start_ms: u64, count: usize) -> Vec<f64> {
-        let origin = Instant::now();
+        let origin = tokio::time::Instant::now();
         let mut sent_ms = start_ms;
         (0..count)
             .map(|_| {
@@ -192,7 +192,7 @@ mod polling {
     /// `GetPositionInfo` call starts.
     struct FakeSpeakers {
         stream_id: String,
-        calls: parking_lot::Mutex<Vec<(String, Instant)>>,
+        calls: parking_lot::Mutex<Vec<(String, tokio::time::Instant)>>,
     }
 
     impl FakeSpeakers {
@@ -203,7 +203,7 @@ mod polling {
             })
         }
 
-        fn calls_to(&self, ip: &str) -> Vec<Instant> {
+        fn calls_to(&self, ip: &str) -> Vec<tokio::time::Instant> {
             self.calls
                 .lock()
                 .iter()
@@ -254,7 +254,9 @@ mod polling {
             Ok(())
         }
         async fn get_position_info(&self, ip: &str) -> SoapResult<PositionInfo> {
-            self.calls.lock().push((ip.to_string(), Instant::now()));
+            self.calls
+                .lock()
+                .push((ip.to_string(), tokio::time::Instant::now()));
             if HUNG_IPS.contains(&ip) {
                 tokio::time::sleep(Duration::from_secs(10)).await;
             }
@@ -394,7 +396,7 @@ mod polling {
         (harness.speakers, taps)
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_hung_speaker_does_not_delay_another_speakers_polls_by_more_than_50ms() {
         let cancel = CancellationToken::new();
         let (speakers, _taps) = watch_hung_and_healthy_speakers(&cancel).await;
@@ -428,11 +430,13 @@ mod polling {
     /// speaker's whole-second RelTime is spread across the second. On the
     /// grid every poll hits one of two phases and the estimate stalls at
     /// about half a second wide, which is what the first field run showed.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn polls_are_sent_at_their_dithered_moment_not_on_the_tick() {
         let cancel = CancellationToken::new();
         let (speakers, _taps) = watch_hung_and_healthy_speakers(&cancel).await;
-        tokio::time::sleep(WATCH).await;
+        // The dither is random, and about one poll in five lands near the grid by
+        // chance: in a minute, not all of some sixty can.
+        tokio::time::sleep(Duration::from_secs(60)).await;
         cancel.cancel();
 
         let healthy = speakers.calls_to(HEALTHY_IP);
@@ -453,7 +457,7 @@ mod polling {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_hung_speaker_is_polled_again_only_after_its_poll_times_out() {
         let cancel = CancellationToken::new();
         let (speakers, _taps) = watch_hung_and_healthy_speakers(&cancel).await;
@@ -479,7 +483,7 @@ mod polling {
     /// (the default) a plain cast polls the speaker that fetches, at the
     /// monitor-only cadence, and never a speaker that does not fetch — a
     /// grouped slave, here one that video sync was even asked for.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_plain_cast_polls_only_fetching_speakers_within_budget() {
         const FETCHING: &str = "192.168.1.20";
         const SLAVE: &str = "192.168.1.21";
@@ -516,7 +520,7 @@ mod polling {
 
     /// Off restores the old behaviour: a plain cast is not polled at all,
     /// and video sync still works.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn speaker_monitor_off_never_polls() {
         const PLAIN: &str = "192.168.1.30";
         const SYNCED: &str = "192.168.1.31";
@@ -545,7 +549,7 @@ mod polling {
     /// A monitored speaker's health reaches clients from its first tick,
     /// naming its stream, so a client learns the speaker is measured
     /// before the first 30 s report; an unmonitored plain cast sends none.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_monitored_speaker_reports_its_health_and_an_unmonitored_one_does_not() {
         use crate::events::SpeakerHealthState;
         const MONITORED: &str = "192.168.1.40";
@@ -580,7 +584,7 @@ mod polling {
     /// A compressed connection's reserve is never measured, so its
     /// speaker is reported unmeasured from the first tick; "locking"
     /// would stand for the whole cast.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_monitored_speaker_on_a_compressed_stream_reports_unmeasured() {
         use crate::events::SpeakerHealthState;
         const COMPRESSED: &str = "192.168.1.42";
