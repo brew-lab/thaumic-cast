@@ -1,9 +1,11 @@
 # Thaumic Cast Architecture
 
-Thaumic Cast plays the audio of a browser tab, or of an Android phone, on Sonos speakers. A client
-captures the audio and sends it to a companion process, which serves it as an HTTP stream and tells
-the speakers, over UPnP, to play that stream. For a tab the client is a browser extension and the
-companion runs on the local network; the Android app is both at once, on the phone.
+Thaumic Cast plays the audio of a browser tab, of an app on a Windows 11 computer, or of an Android
+phone, on Sonos speakers. A companion process serves the audio as an HTTP stream and tells the
+speakers to play that stream: over UPnP, or over the speakers' own connection when the household has
+UPnP switched off. For a tab, a browser extension captures the audio and sends it to a companion on
+the local network. For an app, the desktop app is the companion and does the capture itself. The
+Android app is both halves at once, on the phone.
 
 This document is a map: what the parts are, where each lives and why it is shaped the way it is. The
 details are in the module documentation (`//!` comments) of the files named here. Paths are relative
@@ -31,7 +33,8 @@ which clients they serve.
 
 ## How audio flows
 
-This is the path of a browser tab. A phone's joins it at the WebSocket: see [The shells](#the-shells).
+This is the path of a browser tab, in a household on UPnP. An app of this computer joins it at the
+stream (below), and a phone at the WebSocket: see [The shells](#the-shells).
 
 ```mermaid
 graph TD
@@ -124,22 +127,22 @@ microphone. The mute is the output's, as on Windows, with the same record in `pc
 
 ## Core's modules
 
-| Module               | Holds                                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api`                | The Axum router and server start (`mod.rs`), REST handlers (`http.rs`), the WebSocket handler (`ws.rs`, `ws_connection.rs`), the stream handler (`stream.rs`) |
-| `services`           | Orchestration: `stream_coordinator` (with `continuation`), `speaker_monitor`, `topology_monitor`, `discovery_service`, `gena_event_processor`, sync groups    |
-| `stream`             | The data plane: stream state, codec facts, the PCM cadence and playout, delivery tracking, framing, the TCP link probe, URLs                                  |
-| `sonos`              | UPnP: SOAP, playback and volume commands, zone topology, SSDP and mDNS discovery, GENA subscriptions and parsing                                              |
-| `events`             | The event types sent to clients, the `EventEmitter` trait and the bridge to the WebSocket broadcast channel                                                   |
-| `model`              | Small value types shared by all of the above: drift mode, head start and monitor settings, speaker notice, playout timeline, topology change                  |
-| `state`              | `Config`, `StreamingConfig`, `SonosState` (groups and transport states), manual speakers                                                                      |
-| `app_cast`           | The casts of this computer's apps, started from the desktop app's own window: one task per cast, and the mute they share                                      |
-| `companion_settings` | Resolves the three speaker settings from flag, environment, file and default, once at start-up                                                                |
-| `context`            | `NetworkContext`: the port, the advertised address, URL building                                                                                              |
-| `bootstrap`          | The composition root: builds every service and wires them together                                                                                            |
-| `streaming_runtime`  | A separate Tokio runtime on high-priority threads, for the HTTP server                                                                                        |
-| `capture`            | Traits for a platform audio source and sink, and capture diagnostics                                                                                          |
-| others               | `protocol_constants`, `error`, `artwork`, `runtime` (task spawner), `mdns_advertise`, `utils`                                                                 |
+| Module               | Holds                                                                                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api`                | The Axum router and server start (`mod.rs`), REST handlers (`http.rs`), the WebSocket handler (`ws.rs`, `ws_connection.rs`), the stream handler (`stream.rs`)        |
+| `services`           | Orchestration: `stream_coordinator` (with `continuation`), `speaker_monitor`, `topology_monitor`, `discovery_service`, `gena_event_processor`, sync groups           |
+| `stream`             | The data plane: stream state, codec facts, the PCM cadence and playout, delivery tracking, framing, the TCP link probe, URLs                                         |
+| `sonos`              | Both ways to control the speakers: UPnP (SOAP, GENA) and, in `lan/`, the local Control API; `routed` picks between them. Also zone topology, SSDP and mDNS discovery |
+| `events`             | The event types sent to clients, the `EventEmitter` trait and the bridge to the WebSocket broadcast channel                                                          |
+| `model`              | Small value types shared by all of the above: drift mode, head start and monitor settings, speaker notice, playout timeline, topology change                         |
+| `state`              | `Config`, `StreamingConfig`, `SonosState` (groups and transport states), manual speakers                                                                             |
+| `app_cast`           | The casts of this computer's apps, started from the desktop app's own window: one task per cast, and the mute they share                                             |
+| `companion_settings` | Resolves the three speaker settings from flag, environment, file and default, once at start-up                                                                       |
+| `context`            | `NetworkContext`: the port, the advertised address, URL building                                                                                                     |
+| `bootstrap`          | The composition root: builds every service and wires them together                                                                                                   |
+| `streaming_runtime`  | A separate Tokio runtime on high-priority threads, for the HTTP server                                                                                               |
+| `capture`            | Traits for a platform audio source and sink, and capture diagnostics                                                                                                 |
+| others               | `protocol_constants`, `error`, `artwork`, `runtime` (task spawner), `mdns_advertise`, `utils`                                                                        |
 
 ### Layering
 
@@ -288,13 +291,34 @@ the `ingestGaps` stream event.
 
 ## Sonos control and events
 
-`sonos/` is the UPnP layer. Its capabilities are traits in `sonos/traits.rs` (`SonosPlayback`,
+`sonos/` controls the speakers. Its capabilities are traits in `sonos/traits.rs` (`SonosPlayback`,
 `SonosTopology`, `SonosDiscovery`, `SonosVolumeControl`, and the combinations `SonosTopologyClient`
-and `SonosClient`), implemented by `SonosClientImpl`, so services can be tested against fakes.
+and `SonosClient`), implemented by `SonosClientImpl` over UPnP. `LanClient` does the same work over port
+1443, and `RoutedClient`, which the services hold, sends each call to one of the two. Services can be
+tested against fakes.
 Speakers are found by SSDP and mDNS (`sonos/discovery/`) or added by IP address.
 `services/topology_monitor.rs` refreshes the
 zone topology and manages GENA subscriptions; speakers post their notifications to `/sonos/gena`,
 and `services/gena_event_processor.rs` turns them into `SonosState` updates and events.
+
+### With UPnP switched off
+
+A household whose UPnP is switched off in the Sonos app refuses control on port 1400. It is then
+controlled over the speakers' local Control API, a WebSocket with TLS on port 1443 (`sonos/lan/`).
+
+- **The route** (`sonos/routed.rs`) is one value for the household: `Upnp`, `Lan` or `None`. Every
+  topology refresh tries UPnP first and moves to port 1443 only when UPnP is refused for being off.
+  A live cast on port 1443 holds the route there, so that no cast is split across the two. `None`
+  means that both refuse, as they do with Authentication switched on, and clients show the notice to
+  switch UPnP on.
+- **Playback** (`sonos/lan/playback.rs`) of PCM names a queue on the companion instead of a stream URL
+  (`sonos/lan/queue.rs`). The speaker reads it at `/cq/…` on the same HTTP server
+  (`api/cloud_queue.rs`), which answers only the speakers of that cast. Each item is one PCM segment
+  at the URL that a UPnP cast would use, so the audio is served the same way. AAC and MP3 are loaded
+  by their stream URL. FLAC does not play over this connection, and a FLAC cast is refused.
+- **Events** come over the same WebSocket and are handed on in GENA's form (`sonos/lan/events.rs`).
+- **UPnP switched off during a cast**: the casts are started again on port 1443
+  (`StreamCoordinator::rehome_casts`). One that cannot be (FLAC, or paused) ends and says why.
 
 The topology arrives as Sonos groups. Bonded devices (a home theatre's satellites, the second
 speaker of a stereo pair) are sent marked `invisible`, and `roomsOf()` in `packages/protocol`
@@ -398,7 +422,7 @@ commands the window calls, and `api/app_casts.rs` those that cast this computer'
 `AppCasts` the same `AppState` holds. `settings.rs` persists the three speaker settings as `settings.json` in
 the app data directory; changing one applies it to `Config` and broadcasts `companionAudioChanged`.
 The network address is auto-detected. The window (`apps/desktop/src/`) is Preact: views for
-speakers, server and settings.
+casting this computer's apps (only where that is offered), speakers, server and settings.
 
 **Server** (`apps/server/src/`). `main.rs` parses flags and environment with clap, loads the YAML
 config (`config.rs`), resolves the speaker settings, bootstraps with a `NetworkContext` built from
