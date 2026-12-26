@@ -39,11 +39,12 @@ jobs:
         with:
           # No negated patterns here: a file matches a filter when it matches ANY
           # pattern, so a line like '!**/CHANGELOG.md' matches nearly every file
-          # and turns the filter on for every change.
+          # and turns the filter on for every change. '**/!(*.md)' is not one: it matches the
+          # files under a folder that are not Markdown.
           filters: |
             # The protocol's fixtures and the server's example config are read by Rust tests.
             rust:
-              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-core/**/!(*.md)'
               - 'packages/thaumic-capture/**'
               - 'packages/protocol/fixtures/**'
               - 'apps/server/src/**'
@@ -58,7 +59,7 @@ jobs:
               - '.github/actions/cargo-cache/**'
             # The capture of this computer's apps, and core, whose traits it fills.
             capture:
-              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-core/**/!(*.md)'
               - 'packages/thaumic-capture/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -87,7 +88,7 @@ jobs:
             # locale JSON its theme and words are generated from.
             android:
               - 'apps/android/**'
-              - 'packages/thaumic-core/**'
+              - 'packages/thaumic-core/**/!(*.md)'
               - 'packages/ui/scripts/**'
               - 'packages/ui/src/Icon/**'
               - 'packages/ui/src/fonts/**'
@@ -104,7 +105,7 @@ jobs:
               - '.github/actions/cargo-cache/**'
             # What the design-system catalogue draws: packages/ui and what it imports.
             ui:
-              - 'packages/ui/**'
+              - 'packages/ui/**/!(*.md)'
               - 'packages/protocol/**'
               - 'packages/shared/**'
               - 'package.json'
