@@ -425,7 +425,7 @@ fn a_cast_sounds_as_before_while_the_computer_is_muted() {
 #[ignore = "needs a sound server of its own: live/linux.sh"]
 fn the_sound_comes_back_with_a_server_that_went_in_a_cast() {
     let mut rig = Rig::with(LASTING);
-    let _player = Player::start(CHOSEN, LASTING);
+    let _player = Player::playing(&rig.server, CHOSEN, LASTING);
     let mute = rig.start();
     set(&mute, true).unwrap();
     rig.stop_server();
@@ -502,7 +502,7 @@ fn the_sound_comes_back_after_the_server_stood_still() {
 #[ignore = "needs a sound server of its own: live/linux.sh"]
 fn a_mute_that_is_kept_outlasts_the_server() {
     let mut rig = Rig::with(LASTING);
-    let _player = Player::start(CHOSEN, LASTING);
+    let _player = Player::playing(&rig.server, CHOSEN, LASTING);
     let mute = rig.start();
     set(&mute, true).unwrap();
     rig.stop_server();
