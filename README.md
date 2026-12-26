@@ -12,23 +12,21 @@
 <h1 align="center">Thaumic Cast</h1>
 
 <h3 align="center">
-  Plays what your browser or phone is playing on your Sonos speakers, over your own network. Private, local, and
-  entirely your problem.
+  Plays a browser tab, a Windows 11 app or an Android phone on your Sonos speakers, over your own network. Private,
+  local, and entirely your problem.
 </h3>
 
-| What you want to hear | What it takes                     | Start here                                                                                     |
-| --------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------- |
-| A **browser tab**     | The desktop app and the extension | [Cast a browser tab](#cast-a-browser-tab)                                                      |
-| An **Android phone**  | One app, and no computer          | [Get it on Google Play](https://play.google.com/store/apps/details?id=com.thaumiccast.android) |
+| What you want to hear    | What it takes                     | Start here                                                                                     |
+| ------------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| A **browser tab**        | The desktop app and the extension | [Cast a browser tab](#cast-a-browser-tab)                                                      |
+| An **app on Windows 11** | The desktop app alone             | [Cast an app](#cast-an-app-from-windows-11)                                                    |
+| An **Android phone**     | One app, and no computer          | [Get it on Google Play](https://play.google.com/store/apps/details?id=com.thaumiccast.android) |
 
 A Sonos speaker will play almost anything, provided fetching it was the speaker's idea. Thaumic Cast arranges for your
 audio to be the speaker's idea. It does so over your own network and nobody else's. There is no account, because there
 is nobody to have an account with.
 
 ## Quick start
-
-**UPnP** has to be on in the Sonos app, as it usually is: **Account > Privacy & Security > Connection Security >
-UPnP**.
 
 ### Cast a browser tab
 
@@ -46,6 +44,18 @@ For the sort of computer that is kept in a cupboard and visited twice a year, ru
 [Thaumic Cast Server](https://www.thaumiccast.com/docs/run-thaumic-cast-server/) in place of the desktop app: the same
 machinery with the window taken off. It runs on Linux, a NAS included, or in a Docker image you build yourself.
 
+### Cast an app from Windows 11
+
+The desktop app does this alone, with no extension.
+
+1. Download and run the **desktop app** from the [download page](https://www.thaumiccast.com/download/), and open its
+   **Cast** page.
+2. Pick the app from **Choose an app**, and a room or several under **Cast to**. Then press the button. The rooms hear
+   everything the app plays; a browser goes with all its tabs.
+
+The computer plays along, a little ahead of the rooms. **Mute this computer while casting** stops that, and silences
+every other program too. Some apps do not let their sound be taken; those cannot be cast.
+
 > [!NOTE]
 > The speakers fetch the audio from your computer, so its firewall has to let them in: see
 > [Firewall and ports](https://www.thaumiccast.com/docs/firewall-and-ports/). The desktop app is not signed yet, and
@@ -62,18 +72,20 @@ For Android 10 or later.
    installs from your browser first.
 2. Open the app, choose a room or several under **Cast to**, and tap the button. Android asks at every cast whether
    the app may share the screen; only the sound is sent. The first time, it also asks about the microphone, which the
-   app never listens to.
+   app never listens to. The phone is muted while it casts, unless you turn that off in **Settings**.
 
 [Install on Android](https://www.thaumiccast.com/docs/install-on-android/) has the rest.
 
 ## What it does
 
-- Sends different tabs to different rooms: jazz in the kitchen, “focus noise” in the office, and neither room need
-  know about the other.
+- Sends different tabs and apps to different rooms: jazz in the kitchen, “focus noise” in the office, and neither
+  room need know about the other.
 - Keeps the audio in the house. It goes from your computer or phone to your speakers, and that is the whole of the
   journey.
-- Works with whatever plays: YouTube Music, the Spotify web player, Bandcamp, web radio, or any app on the phone
-  that allows it. Thaumic Cast is not particular about what the audio is, only about where it is going.
+- Works with whatever plays: YouTube Music, the Spotify web player, Bandcamp, web radio, or any app that lets
+  its sound be taken. Thaumic Cast is not particular about what the audio is, only about where it is going.
+- Works with the Sonos app's **UPnP** switch on or off. Two things still need it on: FLAC casts, and speakers with
+  Sonos's **Authentication** switched on.
 
 ## Documentation
 
@@ -111,4 +123,4 @@ cargo build --release -p thaumic-server        # build Thaumic Cast Server
 
 This project is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
-[^1]: The speakers play a little behind the browser. Songs do not mind. Films mind very much, which is what video sync is for.
+[^1]: The speakers play a little behind whatever you cast. Songs do not mind. Films mind very much, which is what video sync is for, in a browser tab.
