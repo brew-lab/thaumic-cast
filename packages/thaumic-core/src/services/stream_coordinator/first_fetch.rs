@@ -75,7 +75,7 @@ impl StreamCoordinator {
         let waiting = || {
             self.leads_cast(&key) && self.never_fetched(&key.stream_id, &key.speaker_ip, told.since)
         };
-        let began = Instant::now();
+        let began = tokio::time::Instant::now();
         tokio::time::sleep(STOPPED_COUNTS_AFTER).await;
         while waiting() {
             // An AAC or MP3 cast paused meanwhile reports STOPPED, as radio does.

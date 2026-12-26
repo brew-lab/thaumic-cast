@@ -1456,7 +1456,7 @@ async fn a_cast_starts_while_another_speaker_does_not_answer_its_subscription() 
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         let stream = sys.new_stream();
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
         assert!(results[0].success, "{results:?}");
         assert!(started.elapsed() < Duration::from_secs(2));

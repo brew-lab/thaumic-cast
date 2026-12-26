@@ -98,6 +98,8 @@ use tokio_util::sync::CancellationToken;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 
+use super::clock::run_on_steady_clock;
+
 mod lan;
 mod lan_cast;
 mod server;
@@ -895,8 +897,10 @@ async fn claim_household_port(
 
 impl FakeSonosSystem {
     /// Starts one fake speaker per room name, each on its own loopback
-    /// address, all on one port claimed on every address at once.
+    /// address, all on one port claimed on every address at once. The test
+    /// is on the steady clock from here on (see [`super::clock`]).
     pub async fn start(names: &[&str]) -> Arc<Self> {
+        run_on_steady_clock();
         assert!(
             !names.is_empty() && names.len() < 200,
             "between 1 and 199 fake speakers"

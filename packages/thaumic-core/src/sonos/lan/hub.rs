@@ -10,9 +10,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::sync::{broadcast, Mutex};
+use tokio::time::Instant;
 
 use super::protocol::{code, transport_error, Command, Frame, Groups, SpeakerIdentity, Target};
 use super::socket::{LanConnector, LanEvent, LanSocket, Reply};

@@ -551,7 +551,7 @@ async fn a_start_with_no_route_left_still_says_upnp_is_off() {
     within("start with no route", async {
         let sys = TestSystem::builder().build().await;
         sys.fake.set_lan_authentication(true);
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let result = start_with_upnp_just_off(&sys).await;
         assert_eq!(result.error.as_deref(), Some(SPEAKERS_UPNP_DISABLED));
         assert_eq!(sys.route(), Route::None);

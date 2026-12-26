@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::protocol::{Frame, SpeakerIdentity, API_KEY, INFO_PATH, SUBPROTOCOL, WS_PATH};
 use super::socket::{LanConnector, LanIo};
 use super::tls::get_info;
+use crate::testing::clock::run_on_steady_clock;
 
 /// What the fake does with one command.
 #[derive(Debug, Clone)]
@@ -58,8 +59,10 @@ pub(crate) struct FakeSpeaker {
 }
 
 impl FakeSpeaker {
-    /// Starts a fake that answers each command with `script`.
+    /// Starts a fake that answers each command with `script`. The test is on
+    /// the steady clock from here on.
     pub async fn start(script: impl Fn(&Frame) -> Vec<Act> + Send + Sync + 'static) -> Self {
+        run_on_steady_clock();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let script: Script = Arc::new(script);
@@ -310,7 +313,7 @@ impl LanConnector for PlainConnector {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use tokio::time::Instant;
 
     use super::*;
     use crate::sonos::lan::hub::{LanHub, RECONNECT_BACKOFF};
@@ -335,6 +338,7 @@ mod tests {
     /// A hub with short timings that knows Office's player id. The Playbar's
     /// is learnt from a moved-group answer.
     fn hub(connector: Arc<FakeConnector>) -> LanHub {
+        run_on_steady_clock();
         let hub = LanHub::new(connector).with_timings(
             Duration::from_millis(300),
             vec![Duration::from_millis(150), Duration::from_millis(300)],

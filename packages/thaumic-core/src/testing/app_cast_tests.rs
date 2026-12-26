@@ -6,13 +6,14 @@ use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::StreamExt;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use tokio::net::TcpSocket;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::app_cast::{
     AppCast, AppCastEnded, AppCastError, AppCastPhase, AppCastRequest, AppCastStarted, AppCasts,
@@ -304,13 +305,6 @@ impl Drop for Rig {
             streams.remove_stream(&stream_id);
         }
     }
-}
-
-/// Lets `gap` pass at once, as the clock does over a sleep.
-async fn skip(gap: Duration) {
-    tokio::time::pause();
-    tokio::time::advance(gap).await;
-    tokio::time::resume();
 }
 
 /// Runs `work`, which must not wait for an app that is held: the fake holds
@@ -673,10 +667,10 @@ async fn a_long_sleep_ends_every_cast() {
     let spotify = rig.start(SPOTIFY, &["Kitchen"]).await;
     let vlc = rig.start(VLC, &["Office"]).await;
     a_look().await;
-    skip(Duration::from_secs(28)).await;
+    tokio::time::advance(Duration::from_secs(28)).await;
     a_look().await;
     assert!(rig.is_casting(&spotify) && rig.is_casting(&vlc));
-    skip(Duration::from_secs(31)).await;
+    tokio::time::advance(Duration::from_secs(31)).await;
     assert_eq!(rig.ended(&spotify).await.reason, EndReason::Slept);
     assert_eq!(rig.ended(&vlc).await.reason, EndReason::Slept);
 }
@@ -1260,7 +1254,7 @@ async fn a_leader_that_stopped_leaves_the_cast() {
         a_look().await;
         assert!(rig.is_casting(&cast), "it may still be starting");
 
-        skip(Duration::from_secs(5)).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
         let ended = rig.ended(&cast).await;
         assert_eq!(ended.reason, EndReason::RoomsLost);
         assert_eq!(
@@ -1279,7 +1273,7 @@ async fn a_leader_that_stopped_leaves_the_cast() {
         let cast = rig.start(SPOTIFY, &["Kitchen"]).await;
         a_look().await;
         let asked = rig.asked_for_transport("Kitchen");
-        skip(Duration::from_secs(5)).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
         a_look().await;
         a_look().await;
         assert!(rig.is_casting(&cast));
@@ -1296,7 +1290,7 @@ async fn a_leader_that_stopped_leaves_the_cast() {
         rig.sys.services.sonos.stop(&ip).await.unwrap();
         rig.sys.fake.fail(&ip, "GetTransportInfo", Failure::Hang);
         rig.hear_stopped("Kitchen");
-        skip(Duration::from_secs(5)).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
         tokio::time::sleep(Duration::from_secs(4)).await;
         assert!(rig.is_casting(&cast), "not without its own word");
 

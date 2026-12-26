@@ -2,7 +2,7 @@
 //! end against the fake household: the cast ends on it, saying why, and only
 //! when no request came.
 //!
-//! These run on the real clock (see `failure_tests` for why).
+//! These run on the steady clock (see [`super::clock`]).
 
 use std::time::{Duration, Instant};
 

@@ -5,6 +5,7 @@
 //! whose apps are cast; [`harness`] wires the crate's real services to it;
 //! the remaining modules are the integration tests.
 
+pub(crate) mod clock;
 pub(crate) mod fake_desk;
 pub(crate) mod fake_sonos;
 pub(crate) mod harness;

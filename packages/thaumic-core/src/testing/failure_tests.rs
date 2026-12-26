@@ -1,15 +1,9 @@
 //! Failure injection: speakers that fault, and speakers that never answer.
 //!
-//! Everything here runs on the real clock, including the hang tests, and
-//! that is deliberate. A paused tokio clock auto-advances to the next timer
-//! whenever the runtime parks without a cross-thread unpark; I/O readiness
-//! found during the zero-length park does not count (`did_wake` is only set
-//! by `Handle::unpark`). With a SOAP timeout pending, every loopback round
-//! trip — even the first `GetZoneGroupState` — would therefore land after
-//! the deadline and time out. So a hang costs a real SOAP timeout, and the
-//! hang tests shorten that timeout through the builder so the cost is
-//! milliseconds; only the retry back-off (1.7s over three retries) is paid
-//! at its production length.
+//! Everything here runs on the steady clock (see [`super::clock`]). A hang
+//! costs a real SOAP timeout, so the hang tests shorten it through the
+//! builder; only the retry back-off (1.7s over three retries) is paid at its
+//! production length.
 
 use std::time::Duration;
 
@@ -214,7 +208,7 @@ async fn a_hanging_stop_holds_teardown_for_one_soap_timeout_then_continues() {
     sys.fake.fail(&kitchen, "Stop", Failure::Hang);
     let from = sys.fake.next_seq();
 
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     within(
         "teardown past a hanging Stop",
         sys.coordinator().remove_stream_async(&stream),
@@ -263,7 +257,7 @@ async fn a_hanging_play_fails_the_start_within_the_retry_budget() {
     sys.fake.fail(&kitchen, "Play", Failure::Hang);
     let stream = sys.new_stream();
 
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     let results = sys.start(&stream, &["Kitchen"], false).await;
     let elapsed = started.elapsed();
 
@@ -446,7 +440,7 @@ async fn an_abandoned_start_to_a_silent_room_stops_after_the_attempt_in_flight()
         cancel.cancel();
     });
 
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     let results = run_abandonable(token, sys.start(&stream, &["Kitchen"], false)).await;
     let elapsed = started.elapsed();
 
@@ -588,7 +582,7 @@ async fn a_join_refused_with_1001_is_tried_once_more_when_the_leader_plays() {
         let stream = sys.new_stream();
         play_after_first_join(&sys, &kitchen, &office, Duration::from_millis(300));
 
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
         let elapsed = started.elapsed();
 
@@ -624,7 +618,7 @@ async fn a_join_refused_with_1001_twice_fails() {
         play_after_first_join(&sys, &sys.ip("Kitchen"), &office, Duration::ZERO);
         let stream = sys.new_stream();
 
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
         let elapsed = started.elapsed();
 
@@ -675,7 +669,7 @@ async fn a_join_refused_with_1001_is_not_retried_once_abandoned() {
             cancel.cancel();
         });
 
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let results = run_abandonable(
             token,
             sys.start_rooms(&stream, &["Kitchen", "Office"], None),
@@ -719,7 +713,7 @@ async fn a_join_refused_with_1001_waits_for_a_playing_heard_since() {
         play_after_first_join(&sys, &kitchen, &office, fresh);
         let stream = sys.new_stream();
 
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
         let elapsed = started.elapsed();
 
@@ -775,7 +769,7 @@ async fn first_repoint(
 
 /// Removes the room at `ip` from `stream` and says how long it took.
 async fn timed_removal(sys: &TestSystem, stream: &str, ip: &str) -> Duration {
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     sys.coordinator()
         .stop_playback_speaker(stream, ip, Some(SpeakerRemovalReason::UserRemoved))
         .await;
