@@ -447,7 +447,7 @@ jobs:
   rust-check-windows:
     name: Rust Check (Windows capture)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.capture == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
