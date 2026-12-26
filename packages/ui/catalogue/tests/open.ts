@@ -6,7 +6,7 @@
  * section (shots.ts).
  */
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /** Every section id, in page order, as sections/index.ts lists them. */
 export const SECTION_IDS: string[] = [
@@ -59,6 +59,18 @@ export async function openOnly(page: Page, address: string, ids: string[]): Prom
   await expect(page.locator('html[data-ready]')).toHaveCount(1);
   await expect(page.locator('main > section.section[id]')).toHaveCount(ids.length);
 }
+
+/**
+ * Reads a duration token where an element sees it.
+ * @param at - The element
+ * @param token - The token, e.g. `--dur-shape`
+ * @returns Its value, in ms
+ */
+export const durationOf = (at: Locator, token: string): Promise<number> =>
+  at.evaluate((el, name) => {
+    const value = getComputedStyle(el).getPropertyValue(name).trim();
+    return parseFloat(value) * (value.endsWith('ms') ? 1 : 1000);
+  }, token);
 
 /**
  * Waits for every finite animation on the page to finish, so a check reads each element at

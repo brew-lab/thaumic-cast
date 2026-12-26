@@ -4,7 +4,7 @@
  * the tiles. The shell's scrolling and scroll padding are in popup.pw.ts.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openSections } from './open';
+import { durationOf, openSections } from './open';
 
 const light = (page: Page, id: string): Locator => page.locator(`#${id} [data-scheme="light"]`);
 
@@ -579,79 +579,73 @@ test('Stop sits at one spot in the head row: one room on a red band, three rooms
   expect(red.row && red.onBand).toBe(true);
 });
 
-/** One frame's colours on the skip specimen's band, as RGBA 0–255, from the page's start. */
-interface BandFrame {
-  /** Milliseconds since the first press. */
-  t: number;
+/** The colours the skip specimen shows at one moment, as premultiplied RGBA 0–255. */
+interface BandColours {
   /** The band's background. */
   bg: number[];
   /** The title's ink. */
   title: number[];
 }
 
+/** One change of track on the skip specimen. */
+interface Skip {
+  /** What was shown when the press came. */
+  before: BandColours;
+  /** How long the band's fade and the title's each run, in ms; null where it does not fade. */
+  fades: { bg: number | null; title: number | null };
+  /** What is shown at each part of the fade; without a fade, what is shown at once. */
+  shown: BandColours[];
+}
+
 /**
- * Presses "Change track" on the skip specimen (again after each delay in `then`) and samples
- * the band and title colours every frame for `ms`.
+ * Presses "Change track" on the skip specimen and reads its colours at parts of the fade. The
+ * fades are the page's own transitions, held from the moment they start and set to each part
+ * in turn, so neither the clock nor the frames an engine happens to draw decide what is read.
+ * They stay held at the last part, so a further skip comes at that moment of the fade.
  * @param specimen - The skip specimen
- * @param ms - How long to sample for
- * @param then - Delays, from the first press, of further presses
- * @returns The frames
+ * @param parts - The parts of the fade to read, from 0 to 1
+ * @returns The change
  */
-async function skipAndSample(
-  specimen: Locator,
-  ms: number,
-  then: number[] = [],
-): Promise<BandFrame[]> {
-  return specimen.evaluate(
-    (root, [ms, then]) =>
-      new Promise<BandFrame[]>((resolve) => {
-        const probe = document
-          .createElement('canvas')
-          .getContext('2d', { willReadFrequently: true })!;
-        const rgba = (color: string): number[] => {
-          probe.clearRect(0, 0, 1, 1);
-          probe.fillStyle = color;
-          probe.fillRect(0, 0, 1, 1);
-          // Premultiplied, so a nearly clear colour reads as nearly clear, whatever its hue.
-          const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
-          return [(r * a) / 255, (g * a) / 255, (b * a) / 255, a];
-        };
-        const title = root.querySelector<HTMLElement>('[id$="-title"]')!;
-        // The band is the head's own element, there with or without a band.
-        const band = title.closest<HTMLElement>('[class*="head"] > div > div')!;
-        const next = [...root.querySelectorAll('button')].find(
-          (b) => b.textContent === 'Change track',
-        )!;
-        // The colours before the press are the first frame: on a slow engine (CI's WebKit
-        // draws a few frames a second) the first frame after it is already part way.
-        const frames: BandFrame[] = [
-          {
-            t: 0,
-            bg: rgba(getComputedStyle(band).backgroundColor),
-            title: rgba(getComputedStyle(title).color),
-          },
-        ];
-        const pending = [...then];
-        next.click();
-        const t0 = performance.now();
-        const tick = (): void => {
-          const t = performance.now() - t0;
-          if (pending.length && t >= pending[0]) {
-            pending.shift();
-            next.click();
-          }
-          frames.push({
-            t,
-            bg: rgba(getComputedStyle(band).backgroundColor),
-            title: rgba(getComputedStyle(title).color),
-          });
-          if (t < ms) requestAnimationFrame(tick);
-          else resolve(frames);
-        };
-        requestAnimationFrame(tick);
-      }),
-    [ms, then] as const,
-  );
+async function skipTrack(specimen: Locator, parts: number[]): Promise<Skip> {
+  return specimen.evaluate(async (root, parts) => {
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const rgba = (color: string): number[] => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = color;
+      probe.fillRect(0, 0, 1, 1);
+      // Premultiplied, so a nearly clear colour reads as nearly clear, whatever its hue.
+      const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+      return [(r * a) / 255, (g * a) / 255, (b * a) / 255, a];
+    };
+    const title = root.querySelector<HTMLElement>('[id$="-title"]')!;
+    // The band is the head's own element, there with or without a band.
+    const band = title.closest<HTMLElement>('[class*="head"] > div > div')!;
+    const colours = () => ({
+      bg: rgba(getComputedStyle(band).backgroundColor),
+      title: rgba(getComputedStyle(title).color),
+    });
+    const fadeOf = (el: Element, property: string): Animation | undefined =>
+      el
+        .getAnimations()
+        .find((a) => a instanceof CSSTransition && a.transitionProperty === property);
+    const length = (fade?: Animation): number | null =>
+      fade ? Number(fade.effect!.getComputedTiming().endTime) : null;
+
+    const before = colours();
+    [...root.querySelectorAll('button')].find((b) => b.textContent === 'Change track')!.click();
+    // Preact draws the change in a microtask, so this is still the task of the press: no frame
+    // has been drawn, and no time has passed for the fades.
+    await Promise.resolve();
+    const [bg, ink] = [fadeOf(band, 'background-color'), fadeOf(title, 'color')];
+    const shown = parts.map((part) => {
+      for (const fade of [bg, ink]) {
+        fade?.pause();
+        if (fade) fade.currentTime = length(fade)! * part;
+      }
+      return colours();
+    });
+    return { before, fades: { bg: length(bg), title: length(ink) }, shown };
+  }, parts);
 }
 
 const apart = (a: number[], b: number[]): number =>
@@ -662,51 +656,43 @@ test('a new track cross-fades the band over --dur-change; a quick skip turns fro
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const specimen = light(page, 'cast-tile').locator('[data-specimen="track-skip"]');
-  const dur = await specimen.evaluate((el) => {
-    const value = getComputedStyle(el).getPropertyValue('--dur-change').trim();
-    return parseFloat(value) * (value.endsWith('ms') ? 1 : 1000);
-  });
+  const dur = await durationOf(specimen, '--dur-change');
   expect(dur).toBeGreaterThan(100);
+  const fades = { bg: dur, title: dur };
 
-  // Pastel to neon: the band and the title's ink pass through colours that are neither end,
-  // and land on neon within the duration.
-  const frames = await skipAndSample(specimen, dur + 400);
+  // Pastel to neon: the band and the title's ink start at the colour shown, pass through
+  // colours that are neither end, and land on neon after the duration.
+  const change = await skipTrack(specimen, [0, 0.3, 1]);
   await expect(specimen).toHaveAttribute('data-track', '1');
-  const [first, last] = [frames[0], frames.at(-1)!];
-  expect(apart(first.bg, last.bg)).toBeGreaterThan(20);
-  // Some frame inside the fade is neither end (any frame: a slow engine draws few of them).
-  const mid = frames.find(
-    (f) => f.t > 0 && f.t < dur * 0.9 && apart(f.bg, first.bg) > 4 && apart(f.bg, last.bg) > 4,
-  );
-  expect(mid, 'a frame part way through the fade').toBeDefined();
-  expect(apart(mid!.title, first.title) + apart(mid!.title, last.title)).toBeGreaterThan(0);
-  const landed = frames.find((f) => apart(f.bg, last.bg) <= 1)!;
-  expect(landed.t).toBeLessThanOrEqual(dur + 100);
+  expect(change.fades).toEqual(fades);
+  const [start, mid, end] = change.shown;
+  expect(apart(start.bg, change.before.bg)).toBeLessThanOrEqual(1);
+  expect(apart(start.title, change.before.title)).toBeLessThanOrEqual(1);
+  expect(apart(start.bg, end.bg)).toBeGreaterThan(20);
+  expect(Math.min(apart(mid.bg, start.bg), apart(mid.bg, end.bg))).toBeGreaterThan(4);
+  expect(Math.min(apart(mid.title, start.title), apart(mid.title, end.title))).toBeGreaterThan(0);
 
-  // Neon to red, then at once to no artwork: the band turns from the colour shown, so no
-  // frame jumps (an instant change moves the whole way in one frame) and none flashes back.
-  const quick = await skipAndSample(specimen, dur + 500, [dur / 3]);
+  // Neon to red, then part way there to no artwork: the band turns from the colour shown, so
+  // it neither jumps nor flashes back, and only ever nears the end of its fade.
+  const red = await skipTrack(specimen, [0, 0.3]);
+  expect(apart(red.shown[0].bg, end.bg)).toBeLessThanOrEqual(1);
+  expect(apart(red.shown[1].bg, end.bg)).toBeGreaterThan(4);
+  const clear = await skipTrack(specimen, [0, 0.1, 0.2, 0.3, 0.5, 0.7, 1]);
   await expect(specimen).toHaveAttribute('data-track', '3');
-  const span = Math.max(...quick.map((f) => apart(f.bg, quick[0].bg)));
-  expect(span).toBeGreaterThan(20);
-  // A jump moves the whole way in one frame. A step may move as far as the time since the last
-  // frame allows, with room for the easing's steepest part (about 3× the linear rate), so a slow
-  // engine's long frames are not taken for a jump. Only frames shorter than a third of the fade
-  // can tell a fade from a jump, so longer ones are not judged.
-  quick.slice(1).forEach((f, i) => {
-    const dt = f.t - quick[i].t;
-    if (dt > dur / 3) return;
-    expect(apart(f.bg, quick[i].bg)).toBeLessThanOrEqual(span * ((dt / dur) * 3 + 0.15));
-  });
-  expect(quick.at(-1)!.bg[3]).toBe(0);
+  expect(clear.fades.bg).toBe(dur);
+  expect(apart(clear.before.bg, red.shown[1].bg)).toBe(0);
+  expect(apart(clear.shown[0].bg, clear.before.bg)).toBeLessThanOrEqual(1);
+  const left = clear.shown.map((c) => apart(c.bg, clear.shown.at(-1)!.bg));
+  expect(left[0]).toBeGreaterThan(20);
+  expect(left).toEqual([...left].sort((a, b) => b - a));
+  expect(clear.shown.at(-1)!.bg[3]).toBe(0);
 
-  // Under reduced motion --dur-change is 0: the band arrives in the next frame.
+  // Under reduced motion --dur-change is 0: nothing fades, and the band is there at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const instant = await skipAndSample(specimen, 200);
+  const instant = await skipTrack(specimen, [0]);
   await expect(specimen).toHaveAttribute('data-track', '0');
-  // instant[0] is before the press; the first frame after it has already arrived.
-  expect(apart(instant[1].bg, instant.at(-1)!.bg)).toBeLessThanOrEqual(1);
-  expect(instant.at(-1)!.bg[3]).toBe(255);
+  expect(instant.fades).toEqual({ bg: null, title: null });
+  expect(apart(instant.shown[0].bg, change.before.bg)).toBeLessThanOrEqual(1);
 });
 
 test('opening a tile puts its band up at once, though a new band fades (§11 calls 83, 99)', async ({
