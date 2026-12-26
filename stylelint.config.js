@@ -81,6 +81,9 @@ export default {
       'text-align': ['left', 'right'],
       float: ['left', 'right'],
       clear: ['left', 'right'],
+      // A registered property in transition upsets WebKit: transition the colour painted from
+      // it (packages/ui/DESIGN.md T-state).
+      '/^transition(-property)?$/': ['/(^|,)\\s*--/'],
     },
     // Allow modern CSS features
     'function-no-unknown': [true, { ignoreFunctions: ['theme', 'light-dark'] }],

@@ -165,8 +165,13 @@
     background: var(--switch-fill);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+
+    /*
+     * Never the registered --layer itself: while it transitions, older WebKit (17.4 and 18.2)
+     * takes the rem of the track's size from the button's own font size, and the track
+     * shrinks (§11 call 79).
+     */
     transition:
-      --layer var(--dur-effects) var(--ease-effects),
       background-color var(--dur-effects) var(--ease-effects),
       border-color var(--dur-effects) var(--ease-effects);
   }
