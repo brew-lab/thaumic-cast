@@ -1,5 +1,116 @@
 # @thaumic-cast/desktop
 
+## 0.15.0
+
+### Minor Changes
+
+- [#500](https://github.com/brew-lab/thaumic-cast/pull/500) [`db34dc3`](https://github.com/brew-lab/thaumic-cast/commit/db34dc327d2db9ba3a558fd7996a925cf8f254a9) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): cast the sound of an app on a Mac and on Linux
+
+  The desktop app can cast this computer's apps on macOS 15 or later and on Linux too. macOS asks whether Thaumic Cast may record system audio, and may need asking again after an update until the app is signed with an Apple certificate. The mute there silences only the apps being cast; on Linux it mutes the whole computer, as on Windows.
+
+- [#494](https://github.com/brew-lab/thaumic-cast/pull/494) [`46d98bd`](https://github.com/brew-lab/thaumic-cast/commit/46d98bde87bab8ba96acfe94313ac7a04a8fb80a) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): cast the sound of an app on this computer
+
+  On Windows 11 the desktop app can cast a single app, such as a music or video player, without the browser extension. Several apps can be cast at once, each to its own rooms, beside casts from the browser. This computer can be muted while its apps are cast, so that only the rooms are heard, and gets its sound back when the last of them ends.
+
+- [#285](https://github.com/brew-lab/thaumic-cast/pull/285) [`cb017c9`](https://github.com/brew-lab/thaumic-cast/commit/cb017c919b2b5a2eead2ecc594300edf8de15616) Thanks [@skezo](https://github.com/skezo)! - feat: cast to Sonos speakers with UPnP switched off
+
+  When the Sonos app's Account > Privacy & Security > Connection Security > UPnP switch is off, Thaumic Cast now
+  controls the speakers over their own local connection (port 1443) instead of refusing to cast. UPnP stays the main
+  route, and is used again as soon as the switch is back on and nothing is playing over the other one.
+
+  PCM, AAC and MP3 casts, long PCM casts carried on past each segment with no gap, rooms grouped and put back
+  afterwards, start levels, volume and mute, drift correction, video sync, and the "taken over" and "stopped" notices
+  work as they do over UPnP. One thing differs: FLAC
+  cannot play over that connection, so a FLAC cast there says so and suggests PCM or AAC.
+
+  If UPnP is switched off during a cast, the cast moves across with a short skip and the popup, or the Android app, says it moved; a cast
+  that cannot move (FLAC, or one that is paused) is stopped and says why. With the Sonos app's Authentication switched
+  on, the speakers refuse both routes: the existing notice to switch UPnP on is shown, and a cast that was playing can
+  still be stopped.
+
+### Patch Changes
+
+- [#494](https://github.com/brew-lab/thaumic-cast/pull/494) [`46d98bd`](https://github.com/brew-lab/thaumic-cast/commit/46d98bde87bab8ba96acfe94313ac7a04a8fb80a) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): end browser-wide capture when Windows stops it, and say why
+
+  A browser that runs as administrator cannot be captured. The desktop app now refuses it at once instead of starting a cast that ended a moment later. When Windows' audio service stops during a cast, the cast now ends instead of sending silence for as long as it was left running.
+
+- [#457](https://github.com/brew-lab/thaumic-cast/pull/457) [`32337b4`](https://github.com/brew-lab/thaumic-cast/commit/32337b4064ff42560fe070263cd3c1e076235d46) Thanks [@skezo](https://github.com/skezo)! - fix: browser-wide capture records only the browser that asked for it
+
+  The desktop app accepted any program's name for browser-wide capture, and when the program was not running it captured whichever supported browser had started first. It now captures only Chrome, Edge or Brave, and only the one the extension names. Anything else is refused, and the extension says why. An extension too old to name its browser needs updating to use browser-wide capture.
+
+- [#494](https://github.com/brew-lab/thaumic-cast/pull/494) [`b083335`](https://github.com/brew-lab/thaumic-cast/commit/b083335f2e6ec6f80a65a8a922a2d672b2b82185) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep casts that run side by side out of each other's rooms
+
+  A room that left its Sonos group for a cast went back to it when the cast stopped, even if the room it rejoined was by then in another cast, and then played that one. It now stays on its own. A cast stopped while it waited for another to start no longer takes a room from the cast that plays there, and two casts started at the same moment can no longer both take the last place the companion has.
+
+- [#483](https://github.com/brew-lab/thaumic-cast/pull/483) [`64fcc43`](https://github.com/brew-lab/thaumic-cast/commit/64fcc432cbda8936a34ebc0dc4ecceb7c699ca06) Thanks [@skezo](https://github.com/skezo)! - fix(core): send the extension only groupings that have been checked
+
+  Just after rooms were regrouped, some of them could vanish from the extension for a moment, because it was sent the speakers' first report before the app had checked it. It now gets only the checked list.
+
+  Right after a regroup, the speakers can give an unfinished answer about which rooms are together, or none at all. The app now asks again after a few seconds, up to three times, so the room list catches up sooner instead of up to half a minute later.
+
+- [#494](https://github.com/brew-lab/thaumic-cast/pull/494) [`fa09af5`](https://github.com/brew-lab/thaumic-cast/commit/fa09af5bbe97abc5732f4d801065dc226562350b) Thanks [@skezo](https://github.com/skezo)! - fix(ui): keep long names, focus rings and tooltips out of the way
+
+  Where an app can be cast, the desktop window opens on a new Cast page, and Settings has a Casting section with "Start no louder than". In a narrow window, the names shown beside the icons on the left no longer cover the icon above, which took the first click on it.
+
+  In the extension and the desktop app, a long name in a list or a notice stays inside its box, and the focus rings of "Add a room" and of a cast's title are drawn whole.
+
+- [#486](https://github.com/brew-lab/thaumic-cast/pull/486) [`b726abc`](https://github.com/brew-lab/thaumic-cast/commit/b726abcfe8fe61b2d3a1e3fb4efb0fc5542d1664) Thanks [@skezo](https://github.com/skezo)! - fix(core): move every room the right way when the whole cast's volume changes
+
+  Turning a cast of several rooms up could make one room jump and turn another down, if a room's own volume had been changed just before. Sonos shared the change out from the rooms' old volumes. It is now told to look at them again first, so the balance between the rooms is kept.
+
+- [#493](https://github.com/brew-lab/thaumic-cast/pull/493) [`16ed4df`](https://github.com/brew-lab/thaumic-cast/commit/16ed4df4583d2fee2699b22ff0cea11e13917429) Thanks [@skezo](https://github.com/skezo)! - fix(core): show a group's own volume again after a cast with UPnP off
+
+  With UPnP switched off, a group could go on showing its leading room's volume as the group's after a cast ended, until the volume was next changed.
+
+- [#466](https://github.com/brew-lab/thaumic-cast/pull/466) [`c20eba5`](https://github.com/brew-lab/thaumic-cast/commit/c20eba5444d2ac043dacc43e638c07f5f8e245e0) Thanks [@skezo](https://github.com/skezo)! - fix(core): let a room moved into another group in the Sonos app leave the cast
+
+  A room moved in the Sonos app from a cast straight into another room's group stayed listed in the cast. The speaker sends no report of its own for such a move, and the cast waited for one. The room now leaves the cast once the household's grouping has shown it with the other room twice, and the cast plays on in its other rooms.
+
+- [#485](https://github.com/brew-lab/thaumic-cast/pull/485) [`71dc7c1`](https://github.com/brew-lab/thaumic-cast/commit/71dc7c1cf90ca4ae67e2bc21cdf8df54a22940cd) Thanks [@skezo](https://github.com/skezo)! - fix: keep a paused cast paused when its leading room is removed
+
+  Removing the room that leads a paused cast started the cast playing in the next room. The other rooms now keep the
+  cast, paused, until it is played again. If none of them can take it over, it ends without a sound.
+
+- [#492](https://github.com/brew-lab/thaumic-cast/pull/492) [`295ab8e`](https://github.com/brew-lab/thaumic-cast/commit/295ab8e14a346abaa5b34ebeacb822256251f60c) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep a paused AAC or MP3 cast when UPnP is off
+
+  With UPnP switched off, a paused AAC or MP3 cast ended when its leading room was removed or the connection to its speaker dropped for a moment. It now stays paused, and plays when told to.
+
+- [#481](https://github.com/brew-lab/thaumic-cast/pull/481) [`f99e68e`](https://github.com/brew-lab/thaumic-cast/commit/f99e68e6b3e9d6d34d821f859fd5192c03c02d22) Thanks [@skezo](https://github.com/skezo)! - fix: keep a paused cast of several rooms quiet when UPnP is switched off
+
+  With a cast paused in more than one room, switching Sonos UPnP off could start it playing in one of them. It now
+  ends in every room and says why, as a cast paused in one room does.
+
+- [#490](https://github.com/brew-lab/thaumic-cast/pull/490) [`6c5964b`](https://github.com/brew-lab/thaumic-cast/commit/6c5964b847c3a4e0c7b5ccb0f958b7e1d0d693cf) Thanks [@skezo](https://github.com/skezo)! - fix: stop AAC and MP3 casts without a ten second wait
+
+  Stopping an AAC or MP3 cast could take about 10 seconds, and the next cast had to wait for it. It now stops at once.
+
+- [#485](https://github.com/brew-lab/thaumic-cast/pull/485) [`c53dc26`](https://github.com/brew-lab/thaumic-cast/commit/c53dc269a736890b04323773ea8dec1ce04f4d98) Thanks [@skezo](https://github.com/skezo)! - fix: treat a paused AAC or MP3 cast as paused, not stopped
+
+  Pausing an AAC or MP3 cast in the Sonos app made the extension take its leading room out of the cast, and end the cast
+  if it was the only room. The cast now stays, paused, until it is played again.
+
+- [#506](https://github.com/brew-lab/thaumic-cast/pull/506) [`db9174e`](https://github.com/brew-lab/thaumic-cast/commit/db9174e3b94496678f4195472e47de8dc4454afc) Thanks [@skezo](https://github.com/skezo)! - fix(core): cast right after a start with Sonos UPnP off
+
+  With UPnP switched off in the Sonos app, a cast started just after the app was opened, or from the phone's Quick Settings tile, could fail and say that UPnP is off. The speakers it knows are now found without waiting for a search of the network, so the cast plays.
+
+- [#489](https://github.com/brew-lab/thaumic-cast/pull/489) [`5f2a3fc`](https://github.com/brew-lab/thaumic-cast/commit/5f2a3fc19e6e46d0766784b13f7ed33333d668e8) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop blaming a firewall when a cast is stopped
+
+  Stopping a cast could log that the speaker never requested the stream and that a firewall or VPN was the usual cause, although it had been playing. Only a speaker that was just told to play is now expected to request the stream, and a stop by the companion no longer counts as the speaker giving up.
+
+- [#507](https://github.com/brew-lab/thaumic-cast/pull/507) [`3af4d39`](https://github.com/brew-lab/thaumic-cast/commit/3af4d39d6bb0ff65585306acdda554d0bd1ad05b) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep a switch's size when the pointer comes to it
+
+  On a Mac with an older Safari, the track of a switch shrank for a moment on hover, and the thumb hung out of it.
+
+- [#495](https://github.com/brew-lab/thaumic-cast/pull/495) [`18d5c52`](https://github.com/brew-lab/thaumic-cast/commit/18d5c52349b2b91804e8a2f5198e37b1808f12bf) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): introduce the app as it is, now that it casts apps
+
+  The desktop app's introduction no longer says that all sound comes from the browser. On Windows 11 the extension is offered as optional, for casting one browser tab, and nothing is waited for. The last step keeps what is still to be known and drops what the steps before it have said.
+
+  In the introduction of both apps, each step now opens at its top, and a screen reader hears the title of every step.
+
+- Updated dependencies [[`cb017c9`](https://github.com/brew-lab/thaumic-cast/commit/cb017c919b2b5a2eead2ecc594300edf8de15616)]:
+  - @thaumic-cast/protocol@0.7.0
+  - @thaumic-cast/ui@5.0.0
+
 ## 0.14.2
 
 ### Patch Changes

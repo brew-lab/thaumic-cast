@@ -1,5 +1,84 @@
 # @thaumic-cast/android
 
+## 0.2.0
+
+### Minor Changes
+
+- [#285](https://github.com/brew-lab/thaumic-cast/pull/285) [`cb017c9`](https://github.com/brew-lab/thaumic-cast/commit/cb017c919b2b5a2eead2ecc594300edf8de15616) Thanks [@skezo](https://github.com/skezo)! - feat: cast to Sonos speakers with UPnP switched off
+
+  When the Sonos app's Account > Privacy & Security > Connection Security > UPnP switch is off, Thaumic Cast now
+  controls the speakers over their own local connection (port 1443) instead of refusing to cast. UPnP stays the main
+  route, and is used again as soon as the switch is back on and nothing is playing over the other one.
+
+  PCM, AAC and MP3 casts, long PCM casts carried on past each segment with no gap, rooms grouped and put back
+  afterwards, start levels, volume and mute, drift correction, video sync, and the "taken over" and "stopped" notices
+  work as they do over UPnP. One thing differs: FLAC
+  cannot play over that connection, so a FLAC cast there says so and suggests PCM or AAC.
+
+  If UPnP is switched off during a cast, the cast moves across with a short skip and the popup, or the Android app, says it moved; a cast
+  that cannot move (FLAC, or one that is paused) is stopped and says why. With the Sonos app's Authentication switched
+  on, the speakers refuse both routes: the existing notice to switch UPnP on is shown, and a cast that was playing can
+  still be stopped.
+
+- [#504](https://github.com/brew-lab/thaumic-cast/pull/504) [`36b5267`](https://github.com/brew-lab/thaumic-cast/commit/36b5267901aba4f2f21756af58712be3021711d8) Thanks [@skezo](https://github.com/skezo)! - feat(android): mute the phone while it casts, and say when there is no sound
+
+  The phone no longer plays along with the rooms: it is muted while a cast plays and gets its sound back when the cast ends. A switch in Settings turns this off. When a cast has no sound yet, the screen says so, and that some apps do not let their sound be cast.
+
+### Patch Changes
+
+- [#494](https://github.com/brew-lab/thaumic-cast/pull/494) [`b083335`](https://github.com/brew-lab/thaumic-cast/commit/b083335f2e6ec6f80a65a8a922a2d672b2b82185) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep casts that run side by side out of each other's rooms
+
+  A room that left its Sonos group for a cast went back to it when the cast stopped, even if the room it rejoined was by then in another cast, and then played that one. It now stays on its own. A cast stopped while it waited for another to start no longer takes a room from the cast that plays there, and two casts started at the same moment can no longer both take the last place the companion has.
+
+- [#483](https://github.com/brew-lab/thaumic-cast/pull/483) [`64fcc43`](https://github.com/brew-lab/thaumic-cast/commit/64fcc432cbda8936a34ebc0dc4ecceb7c699ca06) Thanks [@skezo](https://github.com/skezo)! - fix(core): send the extension only groupings that have been checked
+
+  Just after rooms were regrouped, some of them could vanish from the extension for a moment, because it was sent the speakers' first report before the app had checked it. It now gets only the checked list.
+
+  Right after a regroup, the speakers can give an unfinished answer about which rooms are together, or none at all. The app now asks again after a few seconds, up to three times, so the room list catches up sooner instead of up to half a minute later.
+
+- [#486](https://github.com/brew-lab/thaumic-cast/pull/486) [`b726abc`](https://github.com/brew-lab/thaumic-cast/commit/b726abcfe8fe61b2d3a1e3fb4efb0fc5542d1664) Thanks [@skezo](https://github.com/skezo)! - fix(core): move every room the right way when the whole cast's volume changes
+
+  Turning a cast of several rooms up could make one room jump and turn another down, if a room's own volume had been changed just before. Sonos shared the change out from the rooms' old volumes. It is now told to look at them again first, so the balance between the rooms is kept.
+
+- [#493](https://github.com/brew-lab/thaumic-cast/pull/493) [`16ed4df`](https://github.com/brew-lab/thaumic-cast/commit/16ed4df4583d2fee2699b22ff0cea11e13917429) Thanks [@skezo](https://github.com/skezo)! - fix(core): show a group's own volume again after a cast with UPnP off
+
+  With UPnP switched off, a group could go on showing its leading room's volume as the group's after a cast ended, until the volume was next changed.
+
+- [#466](https://github.com/brew-lab/thaumic-cast/pull/466) [`c20eba5`](https://github.com/brew-lab/thaumic-cast/commit/c20eba5444d2ac043dacc43e638c07f5f8e245e0) Thanks [@skezo](https://github.com/skezo)! - fix(core): let a room moved into another group in the Sonos app leave the cast
+
+  A room moved in the Sonos app from a cast straight into another room's group stayed listed in the cast. The speaker sends no report of its own for such a move, and the cast waited for one. The room now leaves the cast once the household's grouping has shown it with the other room twice, and the cast plays on in its other rooms.
+
+- [#485](https://github.com/brew-lab/thaumic-cast/pull/485) [`71dc7c1`](https://github.com/brew-lab/thaumic-cast/commit/71dc7c1cf90ca4ae67e2bc21cdf8df54a22940cd) Thanks [@skezo](https://github.com/skezo)! - fix: keep a paused cast paused when its leading room is removed
+
+  Removing the room that leads a paused cast started the cast playing in the next room. The other rooms now keep the
+  cast, paused, until it is played again. If none of them can take it over, it ends without a sound.
+
+- [#492](https://github.com/brew-lab/thaumic-cast/pull/492) [`295ab8e`](https://github.com/brew-lab/thaumic-cast/commit/295ab8e14a346abaa5b34ebeacb822256251f60c) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep a paused AAC or MP3 cast when UPnP is off
+
+  With UPnP switched off, a paused AAC or MP3 cast ended when its leading room was removed or the connection to its speaker dropped for a moment. It now stays paused, and plays when told to.
+
+- [#481](https://github.com/brew-lab/thaumic-cast/pull/481) [`f99e68e`](https://github.com/brew-lab/thaumic-cast/commit/f99e68e6b3e9d6d34d821f859fd5192c03c02d22) Thanks [@skezo](https://github.com/skezo)! - fix: keep a paused cast of several rooms quiet when UPnP is switched off
+
+  With a cast paused in more than one room, switching Sonos UPnP off could start it playing in one of them. It now
+  ends in every room and says why, as a cast paused in one room does.
+
+- [#490](https://github.com/brew-lab/thaumic-cast/pull/490) [`6c5964b`](https://github.com/brew-lab/thaumic-cast/commit/6c5964b847c3a4e0c7b5ccb0f958b7e1d0d693cf) Thanks [@skezo](https://github.com/skezo)! - fix: stop AAC and MP3 casts without a ten second wait
+
+  Stopping an AAC or MP3 cast could take about 10 seconds, and the next cast had to wait for it. It now stops at once.
+
+- [#485](https://github.com/brew-lab/thaumic-cast/pull/485) [`c53dc26`](https://github.com/brew-lab/thaumic-cast/commit/c53dc269a736890b04323773ea8dec1ce04f4d98) Thanks [@skezo](https://github.com/skezo)! - fix: treat a paused AAC or MP3 cast as paused, not stopped
+
+  Pausing an AAC or MP3 cast in the Sonos app made the extension take its leading room out of the cast, and end the cast
+  if it was the only room. The cast now stays, paused, until it is played again.
+
+- [#506](https://github.com/brew-lab/thaumic-cast/pull/506) [`db9174e`](https://github.com/brew-lab/thaumic-cast/commit/db9174e3b94496678f4195472e47de8dc4454afc) Thanks [@skezo](https://github.com/skezo)! - fix(core): cast right after a start with Sonos UPnP off
+
+  With UPnP switched off in the Sonos app, a cast started just after the app was opened, or from the phone's Quick Settings tile, could fail and say that UPnP is off. The speakers it knows are now found without waiting for a search of the network, so the cast plays.
+
+- [#489](https://github.com/brew-lab/thaumic-cast/pull/489) [`5f2a3fc`](https://github.com/brew-lab/thaumic-cast/commit/5f2a3fc19e6e46d0766784b13f7ed33333d668e8) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop blaming a firewall when a cast is stopped
+
+  Stopping a cast could log that the speaker never requested the stream and that a firewall or VPN was the usual cause, although it had been playing. Only a speaker that was just told to play is now expected to request the stream, and a stop by the companion no longer counts as the speaker giving up.
+
 ## 0.1.2
 
 ### Patch Changes

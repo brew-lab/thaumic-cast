@@ -1,5 +1,47 @@
 # @thaumic-cast/extension
 
+## 0.15.0
+
+### Minor Changes
+
+- [#285](https://github.com/brew-lab/thaumic-cast/pull/285) [`cb017c9`](https://github.com/brew-lab/thaumic-cast/commit/cb017c919b2b5a2eead2ecc594300edf8de15616) Thanks [@skezo](https://github.com/skezo)! - feat: cast to Sonos speakers with UPnP switched off
+
+  When the Sonos app's Account > Privacy & Security > Connection Security > UPnP switch is off, Thaumic Cast now
+  controls the speakers over their own local connection (port 1443) instead of refusing to cast. UPnP stays the main
+  route, and is used again as soon as the switch is back on and nothing is playing over the other one.
+
+  PCM, AAC and MP3 casts, long PCM casts carried on past each segment with no gap, rooms grouped and put back
+  afterwards, start levels, volume and mute, drift correction, video sync, and the "taken over" and "stopped" notices
+  work as they do over UPnP. One thing differs: FLAC
+  cannot play over that connection, so a FLAC cast there says so and suggests PCM or AAC.
+
+  If UPnP is switched off during a cast, the cast moves across with a short skip and the popup, or the Android app, says it moved; a cast
+  that cannot move (FLAC, or one that is paused) is stopped and says why. With the Sonos app's Authentication switched
+  on, the speakers refuse both routes: the existing notice to switch UPnP on is shown, and a cast that was playing can
+  still be stopped.
+
+### Patch Changes
+
+- [#457](https://github.com/brew-lab/thaumic-cast/pull/457) [`32337b4`](https://github.com/brew-lab/thaumic-cast/commit/32337b4064ff42560fe070263cd3c1e076235d46) Thanks [@skezo](https://github.com/skezo)! - fix: browser-wide capture records only the browser that asked for it
+
+  The desktop app accepted any program's name for browser-wide capture, and when the program was not running it captured whichever supported browser had started first. It now captures only Chrome, Edge or Brave, and only the one the extension names. Anything else is refused, and the extension says why. An extension too old to name its browser needs updating to use browser-wide capture.
+
+- [#494](https://github.com/brew-lab/thaumic-cast/pull/494) [`fa09af5`](https://github.com/brew-lab/thaumic-cast/commit/fa09af5bbe97abc5732f4d801065dc226562350b) Thanks [@skezo](https://github.com/skezo)! - fix(ui): keep long names, focus rings and tooltips out of the way
+
+  Where an app can be cast, the desktop window opens on a new Cast page, and Settings has a Casting section with "Start no louder than". In a narrow window, the names shown beside the icons on the left no longer cover the icon above, which took the first click on it.
+
+  In the extension and the desktop app, a long name in a list or a notice stays inside its box, and the focus rings of "Add a room" and of a cast's title are drawn whole.
+
+- [#495](https://github.com/brew-lab/thaumic-cast/pull/495) [`18d5c52`](https://github.com/brew-lab/thaumic-cast/commit/18d5c52349b2b91804e8a2f5198e37b1808f12bf) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): introduce the app as it is, now that it casts apps
+
+  The desktop app's introduction no longer says that all sound comes from the browser. On Windows 11 the extension is offered as optional, for casting one browser tab, and nothing is waited for. The last step keeps what is still to be known and drops what the steps before it have said.
+
+  In the introduction of both apps, each step now opens at its top, and a screen reader hears the title of every step.
+
+- Updated dependencies [[`cb017c9`](https://github.com/brew-lab/thaumic-cast/commit/cb017c919b2b5a2eead2ecc594300edf8de15616)]:
+  - @thaumic-cast/protocol@0.7.0
+  - @thaumic-cast/ui@5.0.0
+
 ## 0.14.2
 
 ### Patch Changes
