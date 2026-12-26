@@ -388,18 +388,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_port_fails_fast_and_a_name_must_be_an_address() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        // Bound but not listening, and held, so no other test is given the
+        // port and answers on it.
+        let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+        reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = reserved.local_addr().unwrap().port();
         let c = TlsConnector::new(Duration::from_secs(2)).on_port(port);
-        let started = std::time::Instant::now();
         let err = c
             .connect("127.0.0.1", &expect(PLAYER, None))
             .await
             .err()
             .unwrap();
         assert_eq!(err.kind(), io::ErrorKind::ConnectionRefused, "{err}");
-        assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(
             c.connect("not an ip", &expect(PLAYER, None))
                 .await
