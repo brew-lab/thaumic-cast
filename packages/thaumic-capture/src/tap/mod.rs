@@ -44,6 +44,13 @@ mod macos {
     /// stop is seen by then too.
     const LONGEST_SLEEP: Duration = Duration::from_millis(30);
 
+    /// The milliseconds for which the threads of casts slept on although they
+    /// were to wake, past what [`Steady`](crate::steady::Steady) makes up for.
+    /// For the live tests: that is the computer's doing.
+    #[cfg(test)]
+    pub(super) static OVERSLEPT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
     /// The capture of one app. For one use.
     pub(crate) struct TapSource {
         app: Arc<App>,
@@ -100,7 +107,15 @@ mod macos {
         let mut cast = autoreleasepool(|_| Cast::begin(taps, wish.join(), sink))?;
         let _ = opened.send(());
         while !cancel.is_cancelled() {
+            #[cfg(test)]
+            let asleep = Instant::now();
             std::thread::park_timeout(LONGEST_SLEEP);
+            #[cfg(test)]
+            {
+                let made_up_for = LONGEST_SLEEP + crate::steady::MAX_FILL;
+                let too_long = asleep.elapsed().saturating_sub(made_up_for);
+                OVERSLEPT.fetch_add(too_long.as_millis() as u64, Ordering::SeqCst);
+            }
             cast = autoreleasepool(|_| cast.look(notices.take(), Instant::now()))?;
         }
         Ok(())

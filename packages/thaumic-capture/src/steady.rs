@@ -23,7 +23,7 @@ const PACKET_SAMPLES: usize = PACKET_FRAMES * CHANNELS as usize;
 
 /// The most silence pushed for one gap. Core holds this much and has played
 /// silence of its own for the rest, so more would only make the cast later.
-const MAX_FILL: Duration = Duration::from_millis(DEFAULT_JITTER_BUFFER_MS);
+pub(crate) const MAX_FILL: Duration = Duration::from_millis(DEFAULT_JITTER_BUFFER_MS);
 
 /// The longest that silence is held back for the block that may come next: half
 /// of what core holds, so that it does not run dry. A longer block is a device
