@@ -13,8 +13,9 @@ We are not interested in your data. We would not know where to put it if we had 
 
 Thaumic Cast does not send your audio or usage data to any servers we operate. The extension sends your audio only to
 the Thaumic Cast companion app you run, and the companion serves it to the Sonos devices on your local network. The
-extension also loads the artwork a page shows, from the address the page gives. The Android app stays on your local
-network, where your Sonos devices are.
+extension also loads the artwork a page shows, from the address the page gives. On Windows 11 the
+desktop app can also cast an app on your computer by itself, and serves that audio in the same way. The Android app
+stays on your local network, where your Sonos devices are.
 
 There is no cloud. If you see one, it is probably weather.
 
@@ -24,8 +25,7 @@ To provide its single purpose (streaming tab audio to Sonos via your local compa
 
 - Tab audio you choose to cast (captured through the browser’s tab capture API).
 - The audio of the whole browser, every tab included, if you turn on “Browser-wide capture”. The desktop app then takes
-  the sound from Windows, on the same computer, for as long as the cast runs. In a browser other than Chrome, Edge or
-  Brave, it may take the sound of one of those instead, if one is open.
+  the sound from Windows, on the same computer, for as long as the cast runs.
 - Basic tab information used for display and media identification (for example: tab URL/hostname, page title, favicon
   URL).
 - Media metadata from the page when available (for example: track title/artist) to show in the extension UI and on Sonos.
@@ -64,19 +64,30 @@ This data is stored locally on your device in the browser’s extension storage.
 - The audio, and the names of what is playing, are not encrypted on their way across your network. Cast on a network
   you trust.
 
-In plain terms, your audio does not go to us. It goes from your tab to your machine to your speakers, and stays inside
-your local network.
+In plain terms, your audio does not go to us. It goes from your tab or app to your machine to your speakers, and
+stays inside your local network.
 
 ## The desktop app and Thaumic Cast Server
+
+On Windows 11 the desktop app can cast an app on the same computer, without the extension. To do that, it processes:
+
+- The names, icons and window titles of the apps that are open or playing, so that you can choose one.
+- The audio of the app you choose, from every window and tab it has and from anything it runs, from when you press Cast
+  until the cast ends. It does not use the microphone.
+- The name of that app, to show in the window and on Sonos.
+
+The server cannot do this.
 
 The companion holds the audio in memory only for as long as it takes to play, and does not record it. It keeps, on the
 computer it runs on:
 
 - Its settings, any speakers you added by their address, and the addresses of the speakers it last found.
+- In the desktop app: the app and the rooms you last cast, and “Start no louder than”. If you choose “Mute this computer
+  while casting”, also which sound output it muted, until it has given the sound back.
 - A log of its own work, to help when something goes wrong. The log includes the addresses of your speakers and of
-  the computers that connect to it, and the title, artist and site of what you cast. The desktop app keeps it in a few
-  files of limited size and deletes the oldest. The server writes it to its output, and the system it runs on decides
-  how long that is kept.
+  the computers that connect to it, and the title, artist and site of what you cast, or the name of the app. The
+  desktop app keeps it in a few files of limited size and deletes the oldest. The server writes it to its output, and
+  the system it runs on decides how long that is kept.
 
 The companion does not send us the log, or anything else.
 
@@ -104,7 +115,8 @@ you trust.
 
 What the app keeps, on your phone only:
 
-- Its settings ("Start no louder than" and the speaker head start).
+- Its settings ("Start no louder than", "Mute this phone while casting" and the speaker head start).
+- Whether it muted the phone, until it has given the sound back.
 - The sets of rooms you save, with the names you give them.
 - The rooms you last cast to, so the next cast and the Quick Settings tile can use them.
 - Any speakers you added by their address, and the addresses of the speakers it last found, so it can find them again
