@@ -73,6 +73,20 @@ export const durationOf = (at: Locator, token: string): Promise<number> =>
   }, token);
 
 /**
+ * Stops the page's timers and frame callbacks where they are, once the page is ready: from
+ * here on they run only as far as `page.clock.runFor()` takes them. A state that lasts a set
+ * time (busy, "Copied") then lasts for as long as the test looks at it, however slow the
+ * runner. CSS transitions and animations keep their own clock.
+ * @param page - The test's page
+ */
+export async function stopClock(page: Page): Promise<void> {
+  await page.clock.install();
+  // A clock can only be stopped ahead of where it is, so it stops well ahead: a slow runner
+  // may take seconds between the two calls.
+  await page.clock.pauseAt(Date.now() + 60_000);
+}
+
+/**
  * Waits for every finite animation on the page to finish, so a check reads each element at
  * rest rather than mid-fade (axe would take a half-faded colour for low contrast). Infinite
  * ones (a busy Button's Clacks) never finish and are left running, as are animations on other

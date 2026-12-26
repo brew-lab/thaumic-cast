@@ -4,7 +4,8 @@
  * details-based Disclosure, the notices' roles, and WizardStep's header.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { openSections } from './open';
+import { COPY_CONFIRM_MS } from '../../src/tokens';
+import { openSections, stopClock } from './open';
 
 const light = (page: Page, id: string) => page.locator(`#${id} [data-scheme="light"]`);
 
@@ -18,9 +19,13 @@ test('"Copied" is brief: it returns to the rest label after COPY_CONFIRM_MS', as
     .locator('.copy-states > .stack')
     .filter({ has: page.getByText(/^copied, then back to rest/) })
     .first();
+  await stopClock(page);
   await specimen.getByRole('button').first().click();
   await expect(specimen.getByRole('button', { name: 'Copied' })).toBeVisible();
-  await page.waitForTimeout(2600);
+  await page.clock.runFor(COPY_CONFIRM_MS - 100);
+  await expect(specimen.getByRole('button', { name: 'Copied' })).toBeVisible();
+  // Past the end by the moment the timer takes to start after the draw.
+  await page.clock.runFor(300);
   await expect(specimen.getByRole('button', { name: 'Copy address' })).toBeVisible();
 });
 

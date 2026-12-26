@@ -4,7 +4,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { TOOLTIP_DELAY_MS } from '../../src/tokens';
-import { openSections } from './open';
+import { openSections, stopClock } from './open';
 
 const light = (page: Page, id: string) => page.locator(`#${id} [data-scheme="light"]`);
 
@@ -489,17 +489,22 @@ test('the rail BrandBlock centres its mark on the name, not on the name and vers
 
 test('every Clacks steps on the document clock, one shown later too', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  // A Button that turns busy well after the page's Clacks started walking.
-  await page.waitForTimeout(500);
+  const starts = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter((a): a is CSSAnimation => a instanceof CSSAnimation && a.animationName === 'clack')
+        .map((a) => a.startTime),
+    );
+  // The walk that turning motion on starts is put on the clock as it starts, a frame later.
+  await expect.poll(async () => [...new Set(await starts())]).toEqual([0]);
+  // A Button that turns busy after the page's Clacks started walking, and stays busy while
+  // it is read: its action ends on a timer.
+  await stopClock(page);
   const cycle = light(page, 'button').locator('button[data-cycle]').first();
   await cycle.click();
   await expect(cycle).toHaveAttribute('aria-busy', 'true');
-  const starts = await page.evaluate(() =>
-    document
-      .getAnimations()
-      .filter((a): a is CSSAnimation => a instanceof CSSAnimation && a.animationName === 'clack')
-      .map((a) => a.startTime),
-  );
+  const all = await starts();
   const late = await cycle.evaluate(
     (el) =>
       el
@@ -507,8 +512,8 @@ test('every Clacks steps on the document clock, one shown later too', async ({ p
         .filter((a) => a instanceof CSSAnimation && a.animationName === 'clack').length,
   );
   expect(late).toBe(8);
-  expect(starts.length).toBeGreaterThan(8);
-  expect([...new Set(starts)]).toEqual([0]);
+  expect(all.length).toBeGreaterThan(8);
+  expect([...new Set(all)]).toEqual([0]);
 });
 
 test('the Clacks animate only opacity and scale, never a custom property', async ({ page }) => {
