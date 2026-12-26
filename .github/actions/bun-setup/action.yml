@@ -3,10 +3,10 @@ description: Bun and the workspace's packages, for each job that runs our TypeSc
 runs:
   using: composite
   steps:
+    # The version is package.json's packageManager. An exact one is kept in the Actions cache;
+    # "latest" is looked up and downloaded from GitHub in each job.
     - name: Setup Bun
       uses: oven-sh/setup-bun@v2
-      with:
-        bun-version: latest
 
     # npm refuses some downloads now and then (403). Bun keeps the packages it did get, so another
     # go only fetches the rest.
