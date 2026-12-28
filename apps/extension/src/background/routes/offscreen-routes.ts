@@ -2,7 +2,7 @@
  * Offscreen Routes
  *
  * Handles message routing for offscreen document communication:
- * - WS_CONNECTED, WS_DISCONNECTED, WS_PERMANENTLY_DISCONNECTED
+ * - WS_CONNECTED, WS_DISCONNECTED, WS_NOT_ANSWERING, WS_PERMANENTLY_DISCONNECTED
  * - SONOS_EVENT, NETWORK_EVENT, TOPOLOGY_EVENT
  * - OFFSCREEN_READY, SESSION_DISCONNECTED
  */
@@ -13,6 +13,7 @@ import { registerRoute, registerValidatedRoute } from '../router';
 import {
   handleWsConnected,
   handleWsTemporarilyDisconnected,
+  handleWsNotAnswering,
   handleWsPermanentlyDisconnected,
   handleNetworkEvent,
   handleTopologyEvent,
@@ -60,6 +61,11 @@ export function registerOffscreenRoutes(): void {
 
   registerRoute('WS_DISCONNECTED', () => {
     handleWsTemporarilyDisconnected();
+    return { success: true };
+  });
+
+  registerRoute('WS_NOT_ANSWERING', async () => {
+    await handleWsNotAnswering();
     return { success: true };
   });
 

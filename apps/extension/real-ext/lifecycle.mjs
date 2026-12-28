@@ -36,11 +36,15 @@ function check(name, ok, detail) {
 
 /**
  * Starts the companion on the fake household.
+ * @param {number} [port] - The port it takes; the first of the extension's range otherwise
  * @returns {Promise<import('node:child_process').ChildProcess>} Its process, once it listens
  */
-async function startCompanion() {
+async function startCompanion(port = 49400) {
   const args = ['testing::real_ext_companion::real_ext_companion', '--ignored', '--nocapture'];
-  const c = spawn(process.env.BIN, [...args, '--exact'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const c = spawn(process.env.BIN, [...args, '--exact'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, REALEXT_PORT: String(port) },
+  });
   let out = '';
   // It says it is ready on stderr.
   c.stdout.on('data', (d) => (out += d));
@@ -618,6 +622,19 @@ try {
     restartProblems.length === 0,
     restartProblems,
   );
+
+  // ── The companion comes back on another port ──────────────────────────
+  // With the popup shut, the extension looks for it once a restart would be over (22 s).
+  await stopCompanion(companion);
+  await lib.sleep(1000);
+  companion = await startCompanion(49401);
+  const url = () =>
+    env.sw.evaluate(async () => {
+      const { connectionState: s } = await chrome.storage.session.get('connectionState');
+      return s?.connected ? s.desktopAppUrl : null;
+    });
+  const moved = await until(async () => (await url()) === 'http://localhost:49401', 35000);
+  check('a companion that comes back on another port is found again', Boolean(moved), await url());
 
   // ── Nothing answers: About and the banner offer the download ──────────
   await downloadPass(env, () => stopCompanion(companion));

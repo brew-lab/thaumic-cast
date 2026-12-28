@@ -10,7 +10,6 @@
  * - WebSocket lifecycle (connect, reconnect, disconnect)
  * - Heartbeat management
  * - Command sending
- * - State caching for service worker recovery
  *
  * Non-responsibilities:
  * - Audio streaming (handled by StreamSession)
@@ -29,58 +28,75 @@ import { isExpectedClose } from './ws-close';
 const log = createLogger('Offscreen');
 
 const MAX_RECONNECT_ATTEMPTS = 10;
-/** Heartbeat interval (5 seconds - server timeout is 10s) */
+/**
+ * Attempts that give the companion the time a restart takes: an update from 0.12 kept it away
+ * for 21 s, and the seventh comes after 22 s. Only then may it be at another port.
+ */
+const RESTART_ATTEMPTS = 7;
+/** How long an attempt may take, up to the companion's first message. */
+const ANSWER_TIMEOUT = 5000;
+/** Heartbeat interval (5 seconds - the companion gives up on a silent client after 30 s) */
 const CONTROL_HEARTBEAT_INTERVAL = 5000;
+/** Heartbeats the companion may leave unanswered, each with 5 s to answer, before it is gone. */
+const MAX_UNANSWERED_HEARTBEATS = 3;
 
 interface ControlConnection {
-  ws: WebSocket | null;
+  ws: WebSocket;
   url: string;
-  reconnectAttempts: number;
-  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  /** Runs until the companion's first message. */
+  answerTimer: ReturnType<typeof setTimeout>;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
+  /** Heartbeats sent since the companion last sent anything. */
+  unansweredHeartbeats: number;
 }
 
 /** Control WebSocket connection state. */
 let controlConnection: ControlConnection | null = null;
-
-/** Cached Sonos state for service worker recovery. */
-let cachedSonosState: SonosStateSnapshot | null = null;
+/** Attempts of this round, made or waiting; connections asked for do not count. */
+let reconnectAttempts = 0;
+/** Waits for the next attempt of the round. */
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * Connects the control WebSocket to the desktop app.
+ * Connects the control WebSocket to the desktop app. Changes nothing when it is connected or
+ * connecting to that address already, and nothing about when the next attempt is due.
  * @param url - The WebSocket URL to connect to
  */
 export function connectControlWebSocket(url: string): void {
-  if (controlConnection?.ws?.readyState === WebSocket.OPEN) {
-    log.info('Control WS already connected');
+  const state = controlConnection?.ws.readyState;
+  if (
+    controlConnection?.url === url &&
+    (state === WebSocket.OPEN || state === WebSocket.CONNECTING)
+  ) {
+    log.info('Control WS already connected or connecting');
     return;
   }
 
   log.info(`Connecting control WebSocket to: ${url}`);
+  // Leaving one companion for another: nothing known of the first holds any more.
+  if (state === WebSocket.OPEN) {
+    chrome.runtime.sendMessage({ type: 'WS_DISCONNECTED' }).catch(noop);
+  }
+  closeControlSocket();
 
   const ws = new WebSocket(url);
 
-  // Preserve reconnectAttempts during reconnection, only reset on successful connect
-  const currentAttempts = controlConnection?.reconnectAttempts ?? 0;
-
-  controlConnection = {
+  const connection: ControlConnection = {
     ws,
     url,
-    reconnectAttempts: currentAttempts,
-    reconnectTimer: null,
+    answerTimer: setTimeout(handleControlSilent, ANSWER_TIMEOUT),
     heartbeatTimer: null,
+    unansweredHeartbeats: 0,
   };
+  controlConnection = connection;
 
   ws.onopen = () => {
     log.info('Control WebSocket connected');
-    if (controlConnection) {
-      controlConnection.reconnectAttempts = 0;
-      // Start heartbeat to keep connection alive
-      startControlHeartbeat();
-    }
+    startControlHeartbeat();
   };
 
   ws.onmessage = (event) => {
+    connection.unansweredHeartbeats = 0;
     if (typeof event.data !== 'string') return;
 
     try {
@@ -89,7 +105,9 @@ export function connectControlWebSocket(url: string): void {
 
       // INITIAL_STATE on connect
       if (message.type === 'INITIAL_STATE') {
-        cachedSonosState = message.payload as SonosStateSnapshot;
+        // Only this says that the companion is there: any program can accept a connection.
+        clearTimeout(connection.answerTimer);
+        stopControlReconnect();
         // Forward Sonos state + companion version metadata in a single
         // message. Combining them avoids ordering races at the background:
         // by the time the popup re-fetches connection state in response to
@@ -110,7 +128,7 @@ export function connectControlWebSocket(url: string): void {
         chrome.runtime
           .sendMessage({
             type: 'WS_CONNECTED',
-            state: cachedSonosState,
+            state: message.payload as SonosStateSnapshot,
             appVersion: typeof payload.appVersion === 'string' ? payload.appVersion : null,
             protocolVersion:
               typeof payload.protocolVersion === 'string' ? payload.protocolVersion : null,
@@ -159,11 +177,7 @@ export function connectControlWebSocket(url: string): void {
     const message = `Control WebSocket closed: ${event.code}`;
     if (isExpectedClose(event.code)) log.info(message);
     else log.warn(message);
-    // Stop heartbeat
-    stopControlHeartbeat();
-    // Notify background immediately so UI updates
-    chrome.runtime.sendMessage({ type: 'WS_DISCONNECTED' }).catch(noop);
-    attemptControlReconnect();
+    handleControlLost();
   };
 
   ws.onerror = () => {
@@ -173,47 +187,91 @@ export function connectControlWebSocket(url: string): void {
 }
 
 /**
- * Attempts to reconnect the control WebSocket with exponential backoff.
+ * Drops a connection on which nothing is answered.
  */
-function attemptControlReconnect(): void {
-  if (!controlConnection) return;
+function handleControlSilent(): void {
+  log.info('The companion does not answer');
+  handleControlLost(true);
+}
 
-  controlConnection.reconnectAttempts++;
+/**
+ * Tells the background that the connection is lost, and sets about getting it back: with
+ * attempts of its own, further and further apart, and by having the background look for the
+ * companion at the other ports.
+ * @param silent - Whether the address accepts connections and answers nothing. A companion
+ *   that restarts refuses them, so this one hangs or has moved.
+ */
+function handleControlLost(silent = false): void {
+  closeControlSocket();
+  // Notify background immediately so UI updates
+  chrome.runtime.sendMessage({ type: 'WS_DISCONNECTED' }).catch(noop);
 
-  if (controlConnection.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+  // One that was asked for failed; the next attempt is already waiting its turn.
+  if (!controlConnection || reconnectTimer) return;
+
+  if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
     // The companion is gone (quit, or the computer it runs on is off). Not a fault in the
     // extension, but the casts have to stop, so it is worth a warning.
     log.warn('Control WS max reconnect attempts exceeded');
     // Stop all active sessions (tab + browser capture) - desktop is unreachable
     stopAllSessions();
     chrome.runtime.sendMessage({ type: 'WS_PERMANENTLY_DISCONNECTED' }).catch(noop);
-    controlConnection = null;
+    disconnectControlWebSocket();
     return;
   }
 
-  const delay = exponentialBackoff(controlConnection.reconnectAttempts, 500, 5000);
-  log.info(
-    `Reconnecting control WS in ${delay}ms (attempt ${controlConnection.reconnectAttempts})...`,
-  );
+  if (silent || reconnectAttempts >= RESTART_ATTEMPTS) {
+    chrome.runtime.sendMessage({ type: 'WS_NOT_ANSWERING' }).catch(noop);
+  }
 
-  controlConnection.reconnectTimer = setTimeout(() => {
-    if (controlConnection) {
-      connectControlWebSocket(controlConnection.url);
-    }
+  reconnectAttempts++;
+  const delay = exponentialBackoff(reconnectAttempts, 500, 5000);
+  log.info(`Reconnecting control WS in ${delay}ms (attempt ${reconnectAttempts})...`);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (controlConnection) connectControlWebSocket(controlConnection.url);
   }, delay);
 }
 
 /**
- * Starts the control WebSocket heartbeat timer.
+ * Ends the round of attempts, so the next one has them all to go.
+ */
+function stopControlReconnect(): void {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  reconnectAttempts = 0;
+}
+
+/**
+ * Closes the current socket and cancels its timers. Nothing is heard from it again: with a
+ * companion that hangs its close event would come late, over whatever has replaced it.
+ */
+function closeControlSocket(): void {
+  if (!controlConnection) return;
+  clearTimeout(controlConnection.answerTimer);
+  stopControlHeartbeat();
+  controlConnection.ws.onclose = null;
+  controlConnection.ws.close();
+}
+
+/**
+ * Starts the control WebSocket heartbeat timer. A companion that leaves several heartbeats
+ * unanswered is gone, even when nothing ever closed the connection: the socket alone would go
+ * on saying it is open. One up to 0.12 answers late while a speaker keeps it waiting.
  */
 function startControlHeartbeat(): void {
   stopControlHeartbeat(); // Clear any existing timer
   if (!controlConnection) return;
 
   controlConnection.heartbeatTimer = setInterval(() => {
-    if (controlConnection?.ws?.readyState === WebSocket.OPEN) {
-      controlConnection.ws.send(JSON.stringify({ type: 'HEARTBEAT' }));
+    if (controlConnection?.ws.readyState !== WebSocket.OPEN) return;
+
+    if (controlConnection.unansweredHeartbeats >= MAX_UNANSWERED_HEARTBEATS) {
+      handleControlSilent();
+      return;
     }
+    controlConnection.unansweredHeartbeats++;
+    controlConnection.ws.send(JSON.stringify({ type: 'HEARTBEAT' }));
   }, CONTROL_HEARTBEAT_INTERVAL);
 }
 
@@ -228,20 +286,12 @@ function stopControlHeartbeat(): void {
 }
 
 /**
- * Disconnects the control WebSocket.
+ * Ends the control connection, or the attempts to get one. Tells the background nothing: it
+ * asked for this, or has been told already.
  */
 export function disconnectControlWebSocket(): void {
-  if (!controlConnection) return;
-
-  log.info('Disconnecting control WebSocket');
-
-  stopControlHeartbeat();
-
-  if (controlConnection.reconnectTimer) {
-    clearTimeout(controlConnection.reconnectTimer);
-  }
-
-  controlConnection.ws?.close();
+  stopControlReconnect();
+  closeControlSocket();
   controlConnection = null;
 }
 
@@ -251,7 +301,7 @@ export function disconnectControlWebSocket(): void {
  * @returns True if the command was sent successfully
  */
 export function sendControlCommand(command: WsControlCommand): boolean {
-  if (!controlConnection?.ws || controlConnection.ws.readyState !== WebSocket.OPEN) {
+  if (controlConnection?.ws.readyState !== WebSocket.OPEN) {
     log.warn('Control WS not connected, cannot send command');
     return false;
   }
@@ -265,26 +315,5 @@ export function sendControlCommand(command: WsControlCommand): boolean {
  * @returns The current WebSocket status
  */
 export function getWsStatus(): WsStatusResponse {
-  return {
-    connected: controlConnection?.ws?.readyState === WebSocket.OPEN,
-    url: controlConnection?.url,
-    reconnectAttempts: controlConnection?.reconnectAttempts ?? 0,
-    state: cachedSonosState ?? undefined,
-  };
-}
-
-/**
- * Gets the current control connection for reconnect handling.
- * @returns The control connection or null
- */
-export function getControlConnection(): ControlConnection | null {
-  return controlConnection;
-}
-
-/**
- * Updates the cached Sonos state (for sync from background).
- * @param state - The Sonos state to cache
- */
-export function setCachedSonosState(state: SonosStateSnapshot): void {
-  cachedSonosState = state;
+  return { connected: controlConnection?.ws.readyState === WebSocket.OPEN };
 }

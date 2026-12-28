@@ -13,17 +13,11 @@
 
 import type {
   EncoderConfig,
-  SonosStateSnapshot,
   SpeakerRemovalReason,
   StreamMetadata,
   SupportedCodecsResult,
 } from '@thaumic-cast/protocol';
-import type {
-  ExtensionResponse,
-  PlaybackRequest,
-  StartPlaybackResponse,
-  WsStatusResponse,
-} from '../lib/messages';
+import type { ExtensionResponse, PlaybackRequest, StartPlaybackResponse } from '../lib/messages';
 import {
   sendToOffscreen,
   stopOffscreenSession,
@@ -181,22 +175,6 @@ class OffscreenBroker {
     await sendToOffscreen({ type: 'WS_DISCONNECT' });
   }
 
-  /**
-   * Triggers WebSocket reconnection.
-   * @param url - Optional URL to reconnect to (uses cached URL if not provided)
-   */
-  async reconnectWebSocket(url?: string): Promise<void> {
-    await sendToOffscreen({ type: 'WS_RECONNECT', url });
-  }
-
-  /**
-   * Gets the current WebSocket status.
-   * @returns The WebSocket status including connection state and cached Sonos state
-   */
-  async getWebSocketStatus(): Promise<WsStatusResponse | undefined> {
-    return sendToOffscreen<WsStatusResponse>({ type: 'GET_WS_STATUS' });
-  }
-
   // ─────────────────────────────────────────────────────────────────────────────
   // Sonos Control
   // ─────────────────────────────────────────────────────────────────────────────
@@ -229,15 +207,6 @@ class OffscreenBroker {
     group?: boolean,
   ): Promise<{ success: boolean } | undefined> {
     return sendToOffscreen<{ success: boolean }>({ type: 'SET_MUTE', speakerIp, muted, group });
-  }
-
-  /**
-   * Syncs Sonos state to offscreen document.
-   * Fire-and-forget: errors are silently ignored.
-   * @param state - The Sonos state snapshot to sync
-   */
-  syncSonosState(state: SonosStateSnapshot): void {
-    sendToOffscreen({ type: 'SYNC_SONOS_STATE', state }).catch(noop);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────

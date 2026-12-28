@@ -60,7 +60,7 @@ import {
 } from '../session-manager';
 import { getSpeakerGroups, getSonosState } from '../sonos-state';
 import { recordJoinFailed } from '../away-log';
-import { getConnectionState, clearConnectionState } from '../connection-state';
+import { getConnectionState } from '../connection-state';
 import { stopCastOrThrow } from '../sonos-event-handlers';
 import { ensureOffscreen } from '../offscreen-manager';
 import { offscreenBroker } from '../offscreen-broker';
@@ -131,10 +131,7 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
 
     // 1. Discover Desktop App and its limits (do this early to fail fast)
     const app = await discoverAndCache();
-    if (!app) {
-      clearConnectionState();
-      throw new Error('error_desktop_not_found');
-    }
+    if (!app) throw new Error('error_desktop_not_found');
 
     // The chosen rooms, planned from this worker's own Sonos state so the
     // popup's line and what is sent agree (lib/cast-plan.ts): one Sonos group
@@ -215,9 +212,8 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
       const browser = detectBrowserExecutable();
       if (!browser) throw new Error('error_browser_unsupported');
 
-      if (!getConnectionState().connected) {
-        await connectWebSocket(app.url);
-      }
+      // The rooms are controlled through the companion that plays the cast.
+      await connectWebSocket(app.url);
 
       captureRequested = true;
       const response = await offscreenBroker.startBrowserCapture(
@@ -249,9 +245,8 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
       await chrome.tabs.update(tabId, { autoDiscardable: false });
       disabledAutoDiscard = true;
 
-      if (!getConnectionState().connected) {
-        await connectWebSocket(app.url);
-      }
+      // The rooms are controlled through the companion that plays the cast.
+      await connectWebSocket(app.url);
 
       captureRequested = true;
       const response = await offscreenBroker.startCapture(

@@ -282,15 +282,12 @@ function handleTransportState(
 }
 
 /**
- * Records a speaker's transport state and tells the offscreen document and the popup.
+ * Records a speaker's transport state and tells the popup.
  * @param speakerIp - The speaker IP address
  * @param state - Its transport state
  */
 function recordTransportState(speakerIp: string, state: TransportState): void {
   updateTransportState(speakerIp, state);
-
-  // Sync updated state to offscreen for service worker recovery
-  syncStateToOffscreen();
 
   notifyPopup({
     type: 'TRANSPORT_STATE_UPDATE',
@@ -417,14 +414,6 @@ async function sendMediaControlToTab(
     // Content script may not be available (tab closed, navigated, etc.)
     log.debug(`Failed to send ${action} to tab ${tabId} - content script unavailable`);
   }
-}
-
-/**
- * Syncs current Sonos state to offscreen document for service worker recovery.
- */
-function syncStateToOffscreen(): void {
-  const state = getSonosState();
-  offscreenBroker.syncSonosState(state);
 }
 
 /**

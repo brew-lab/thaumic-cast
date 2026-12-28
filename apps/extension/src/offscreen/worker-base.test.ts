@@ -8,6 +8,7 @@ import {
   WsMessageSchema,
 } from '@thaumic-cast/protocol';
 
+import { HandshakeSocket } from '../test-support/handshake-socket';
 import {
   connectWebSocket,
   createWorkerState,
@@ -285,67 +286,6 @@ describe('parseServerMessage', () => {
     expect(parseServerMessage(null)).toBeNull();
   });
 });
-
-/**
- * Stand-in for the browser WebSocket during the handshake: the test opens it
- * and plays the server's part by hand.
- */
-class HandshakeSocket {
-  static instances: HandshakeSocket[] = [];
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-
-  binaryType = 'blob';
-  readyState = HandshakeSocket.CONNECTING;
-  bufferedAmount = 0;
-  sent: string[] = [];
-  onopen: (() => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  onerror: (() => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  private listeners = new Set<(event: MessageEvent) => void>();
-
-  constructor(readonly url: string) {
-    HandshakeSocket.instances.push(this);
-  }
-
-  addEventListener(_type: 'message', listener: (event: MessageEvent) => void): void {
-    this.listeners.add(listener);
-  }
-
-  removeEventListener(_type: 'message', listener: (event: MessageEvent) => void): void {
-    this.listeners.delete(listener);
-  }
-
-  send(data: string): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.readyState = HandshakeSocket.CLOSED;
-  }
-
-  /** The connection opens. */
-  open(): void {
-    this.readyState = HandshakeSocket.OPEN;
-    this.onopen?.();
-  }
-
-  /** The server sends a text message. */
-  receive(message: unknown): void {
-    const event = { data: JSON.stringify(message) } as MessageEvent;
-    for (const listener of [...this.listeners]) listener(event);
-    this.onmessage?.(event);
-  }
-
-  /** The server closes the connection. */
-  serverClose(code: number, reason = ''): void {
-    this.readyState = HandshakeSocket.CLOSED;
-    this.onclose?.({ code, reason } as CloseEvent);
-  }
-}
 
 describe('connectWebSocket handshake', () => {
   const realWebSocket = globalThis.WebSocket;

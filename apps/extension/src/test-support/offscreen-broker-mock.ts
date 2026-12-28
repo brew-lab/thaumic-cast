@@ -12,7 +12,7 @@
  */
 
 import { mock } from 'bun:test';
-import type { SonosStateSnapshot, StartVolume } from '@thaumic-cast/protocol';
+import type { StartVolume } from '@thaumic-cast/protocol';
 import type { PlaybackRequest } from '../lib/messages';
 
 /** The arguments of one `startPlayback` call. */
@@ -28,14 +28,14 @@ export interface StartPlaybackCall {
 export const brokerCalls = {
   /** Tab ids passed to `stopSession`. */
   stoppedTabs: [] as number[],
-  /** Snapshots passed to `syncSonosState`. */
-  syncedStates: [] as SonosStateSnapshot[],
   /** Calls to `startPlayback`. */
   startedPlayback: [] as StartPlaybackCall[],
   /** Tab ids passed to `startCapture`. */
   startedCapture: [] as number[],
   /** Browser names passed to `startBrowserCapture`. */
   capturedBrowsers: [] as string[],
+  /** Addresses passed to `connectWebSocket`. */
+  connectedUrls: [] as string[],
 };
 
 /** One speaker's answer to a `startPlayback` call. */
@@ -61,16 +61,19 @@ export const brokerReplies = {
  */
 export function resetBrokerCalls(): void {
   brokerCalls.stoppedTabs.length = 0;
-  brokerCalls.syncedStates.length = 0;
   brokerCalls.startedPlayback.length = 0;
   brokerCalls.startedCapture.length = 0;
   brokerCalls.capturedBrowsers.length = 0;
+  brokerCalls.connectedUrls.length = 0;
   brokerReplies.playbackResult = undefined;
   brokerReplies.stopError = undefined;
 }
 
 mock.module('../background/offscreen-broker', () => ({
   offscreenBroker: {
+    async connectWebSocket(url: string): Promise<void> {
+      brokerCalls.connectedUrls.push(url);
+    },
     async startCapture(tabId: number): Promise<{ success: boolean; streamId: string }> {
       brokerCalls.startedCapture.push(tabId);
       return { success: true, streamId: `stream-${tabId}` };
@@ -87,9 +90,6 @@ mock.module('../background/offscreen-broker', () => ({
     async stopSession(tabId: number): Promise<void> {
       brokerCalls.stoppedTabs.push(tabId);
       if (brokerReplies.stopError) throw brokerReplies.stopError;
-    },
-    syncSonosState(state: SonosStateSnapshot): void {
-      brokerCalls.syncedStates.push(state);
     },
     async startPlayback(
       tabId: number,

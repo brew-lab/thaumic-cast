@@ -22,7 +22,7 @@ import {
   type WsStatusResponse,
 } from '../lib/messages';
 import { setConnected, getConnectionState } from './connection-state';
-import { setSonosState } from './sonos-state';
+import { getSonosState } from './sonos-state';
 import { notifyPopup } from './notification-service';
 import { noop } from '../lib/noop';
 
@@ -206,23 +206,9 @@ export async function recoverOffscreenState(): Promise<boolean> {
       const status = await sendToOffscreen<WsStatusResponse>({ type: 'GET_WS_STATUS' });
       if (status) {
         setConnected(status.connected);
-        if (status.state) {
-          setSonosState(status.state);
-          log.info('Recovered Sonos state from offscreen cache');
-
-          // Notify popup of recovered state (it may already be open)
-          if (status.connected) {
-            notifyPopup({
-              type: 'WS_STATE_CHANGED',
-              state: status.state,
-            });
-          }
-        }
-
-        // If not connected but has URL, trigger reconnection
-        if (!status.connected && status.url) {
-          log.info('Triggering WebSocket reconnection...');
-          sendToOffscreen({ type: 'WS_RECONNECT' }).catch(noop);
+        // The rooms came back with session storage; the popup may already be open.
+        if (status.connected) {
+          notifyPopup({ type: 'WS_STATE_CHANGED', state: getSonosState() });
         }
       }
     } else {

@@ -395,12 +395,6 @@ export const WsDisconnectMessageSchema = z.object({
 });
 export type WsDisconnectMessage = z.infer<typeof WsDisconnectMessageSchema>;
 
-export const WsReconnectMessageSchema = z.object({
-  type: z.literal('WS_RECONNECT'),
-  url: z.string().url().optional(),
-});
-export type WsReconnectMessage = z.infer<typeof WsReconnectMessageSchema>;
-
 export const GetWsStatusMessageSchema = z.object({
   type: z.literal('GET_WS_STATUS'),
 });
@@ -408,17 +402,8 @@ export type GetWsStatusMessage = z.infer<typeof GetWsStatusMessageSchema>;
 
 export const WsStatusResponseSchema = z.object({
   connected: z.boolean(),
-  url: z.string().optional(),
-  reconnectAttempts: z.number().optional(),
-  state: SonosStateSnapshotSchema.optional(),
 });
 export type WsStatusResponse = z.infer<typeof WsStatusResponseSchema>;
-
-export const SyncSonosStateMessageSchema = z.object({
-  type: z.literal('SYNC_SONOS_STATE'),
-  state: SonosStateSnapshotSchema,
-});
-export type SyncSonosStateMessage = z.infer<typeof SyncSonosStateMessageSchema>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WebSocket Status Messages (offscreen → background)
@@ -450,6 +435,12 @@ export const WsDisconnectedMessageSchema = z.object({
   type: z.literal('WS_DISCONNECTED'),
 });
 export type WsDisconnectedMessage = z.infer<typeof WsDisconnectedMessageSchema>;
+
+/** Sent when the companion may have moved: its address is silent, or refused for too long. */
+export const WsNotAnsweringMessageSchema = z.object({
+  type: z.literal('WS_NOT_ANSWERING'),
+});
+export type WsNotAnsweringMessage = z.infer<typeof WsNotAnsweringMessageSchema>;
 
 export const WsPermanentlyDisconnectedMessageSchema = z.object({
   type: z.literal('WS_PERMANENTLY_DISCONNECTED'),

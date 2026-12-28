@@ -198,17 +198,6 @@ export function setDesktopApp(
 }
 
 /**
- * Records whether the companion regroups, from a fresh `/health` answer at the
- * address already known.
- * @param regroup - Whether `/health` says it regroups
- */
-export function setRegroup(regroup: boolean): void {
-  if (state.regroup === regroup) return;
-  state = { ...state, regroup };
-  storage.schedule();
-}
-
-/**
  * Records companion version metadata captured from `INITIAL_STATE`.
  *
  * Called whenever the WebSocket (re)connects. `appType` is allowed to be
