@@ -66,10 +66,11 @@ data class RoomRoute(
  * The live cast as a routing session.
  *
  * @property names the playing rooms' names, in order: the switcher calls the session by them.
- * @property selected the routes that play the cast, in its order. None is offered to add
- *   (selectable) in any build: rooms are added on the app's screen, and a switcher offered one
- *   shows an add checkbox whose refused request leaves the room's row spinning.
- * @property transferable the routes the cast can move to: a tap plays it there only.
+ * @property selected the routes that play the cast, in its order.
+ * @property transferable the routes the cast can move to (a tap plays it there only) or add. A
+ *   room that is joining stays among them: before Android 16 QPR2 the switcher does not show that
+ *   it joins, and a second tap on its add control must not become a move.
+ * @property deselectable the routes that can be removed from the cast.
  * @property volume the session's level, the cast's ([CastLevels.cast]), when it may be changed;
  *   null for fixed.
  */
@@ -77,6 +78,7 @@ data class CastRoutes(
     val names: List<String>,
     val selected: List<String>,
     val transferable: List<String>,
+    val deselectable: List<String>,
     val volume: Int?,
 )
 
@@ -119,17 +121,20 @@ fun roomRoutes(
 /**
  * The live cast's session, or null when no cast is live or no room plays it yet. It selects the
  * rooms that play, each of which [roomRoutes] publishes whether or not [rooms] holds it. The
- * other rooms are offered to move to only, never to add.
+ * cast can move to any other room or add it, and remove one that plays unless it is the last
+ * (Stop ends the cast).
  */
 fun castRoutes(rooms: List<Room>, cast: CastState, levels: CastLevels): CastRoutes? {
     if (!cast.live) return null
     val playing = cast.rooms
     if (playing.isEmpty()) return null
+    val selected = playing.map { routeIdOf(it.id) }
     val others = withCastRooms(rooms, cast).filter { r -> playing.none { it.id == r.id } }.map { routeIdOf(it.id) }
     return CastRoutes(
         names = playing.map { it.name },
-        selected = playing.map { routeIdOf(it.id) },
+        selected = selected,
         transferable = others,
+        deselectable = if (playing.size > 1) selected else emptyList(),
         volume = levels.cast.volume.takeIf { levels.cast.adjustable },
     )
 }

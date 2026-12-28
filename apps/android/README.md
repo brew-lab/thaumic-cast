@@ -36,8 +36,9 @@ itself, over JNI, and the speakers fetch the stream from the phone.
   does (`cast/CastVolume.kt`, which the lines and their mutes share). The rooms are media routes
   (`routes/RoomRouteProvider.kt`) in Thaumic's own output switcher, opened from the card during a
   cast: each of the cast's rooms has its own volume, and tapping another room plays the cast
-  there only. A cast starts from the screen or the tile (a long press on the tile opens the
-  screen to choose rooms). Android lists the rooms in no other app's switcher.
+  there only. From Android 14 the switcher also adds rooms to the cast and removes them. A cast
+  starts from the screen or the tile (a long press on the tile opens the screen to choose rooms).
+  Android lists the rooms in no other app's switcher.
 
 The package and application id are `com.thaumiccast.android`. Requires Android 10 (API 29) or
 later.

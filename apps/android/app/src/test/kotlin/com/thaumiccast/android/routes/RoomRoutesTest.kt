@@ -67,28 +67,39 @@ class RoomRoutesTest {
     }
 
     @Test
-    fun `the session selects the cast's rooms and offers the others to move to`() {
+    fun `the session selects the cast's room and offers the others to move to or add`() {
         assertEquals(
-            CastRoutes(listOf("Kitchen"), listOf("room:K"), listOf("room:S", "room:O"), 26),
+            CastRoutes(
+                names = listOf("Kitchen"),
+                selected = listOf("room:K"),
+                transferable = listOf("room:S", "room:O"),
+                deselectable = emptyList(), // The last room: Stop ends the cast.
+                volume = 26,
+            ),
             castRoutes(rooms, playingIn(kitchen), levels(CastLevel("10.0.0.2", 26))),
         )
     }
 
     @Test
-    fun `with several rooms the session's volume is the cast's, and each room's its own`() {
+    fun `with several rooms each can be removed, and the session's volume is the cast's`() {
         val levels = levels(CastLevel("10.0.0.4", 20), CastLevel("10.0.0.2", 40), cast = CastLevel("10.0.0.4", 30))
-        val routes = castRoutes(rooms, playingIn(study, kitchen), levels)
         assertEquals(
-            CastRoutes(listOf("Study", "Kitchen"), listOf("room:S", "room:K"), listOf("room:O"), 30),
-            routes,
+            CastRoutes(
+                names = listOf("Study", "Kitchen"),
+                selected = listOf("room:S", "room:K"),
+                transferable = listOf("room:O"),
+                deselectable = listOf("room:S", "room:K"),
+                volume = 30,
+            ),
+            castRoutes(rooms, playingIn(study, kitchen), levels),
         )
     }
 
     @Test
-    fun `with several rooms only the rooms not in the cast are offered, and only to move to`() {
-        val routes = castRoutes(rooms, playingIn(study, kitchen), levels(CastLevel("10.0.0.4", 20)))
-        assertEquals(listOf("room:S", "room:K"), routes?.selected)
-        assertEquals(listOf("room:O"), routes?.transferable)
+    fun `a joining room is still offered, and the one room playing cannot be removed`() {
+        val joining = castRoutes(rooms, playingIn(kitchen, joining = listOf(study)), CastLevels())
+        assertEquals(listOf("room:S", "room:O"), joining?.transferable)
+        assertEquals(emptyList<String>(), joining?.deselectable)
     }
 
     @Test
@@ -100,8 +111,9 @@ class RoomRoutesTest {
     @Test
     fun `a cast has its session and routes before any room is found`() {
         val cast = playingIn(kitchen, joining = listOf(study))
-        assertEquals(listOf("room:K"), castRoutes(emptyList(), cast, CastLevels())?.selected)
-        assertEquals(listOf("Kitchen"), castRoutes(emptyList(), cast, CastLevels())?.names)
+        val session = castRoutes(emptyList(), cast, CastLevels())
+        assertEquals(listOf("room:K"), session?.selected)
+        assertEquals(listOf("Kitchen"), session?.names)
         val routes = roomRoutes(emptyList(), cast, levels(CastLevel("10.0.0.2", 26)))
         assertEquals(listOf("room:K", "room:S"), routes.map { it.id })
         assertEquals(listOf(true, false), routes.map { it.playing })

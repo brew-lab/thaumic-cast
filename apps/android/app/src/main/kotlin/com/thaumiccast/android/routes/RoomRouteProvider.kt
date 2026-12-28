@@ -1,5 +1,6 @@
 package com.thaumiccast.android.routes
 
+import android.content.Intent
 import android.media.MediaRoute2Info
 import android.media.MediaRoute2ProviderService
 import android.media.RoutingSessionInfo
@@ -15,6 +16,7 @@ import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastState
 import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.core.TAG
+import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.chosenOf
 import com.thaumiccast.android.rooms.listOfNames
@@ -42,11 +44,13 @@ import kotlinx.coroutines.launch
  * Android opens only over one of the app's screens. With no cast the switcher cannot be reached
  * (it opens from the cast's card), so a request to start one is failed at once.
  *
+ * From Android 14 a row also has a control that adds its room to the cast or, unless it is the
+ * only one playing, removes it, as the app's screen does. Those requests are not held: the
+ * switcher spins the row only until the rooms next change, and the cast's own changes, a room
+ * that starts joining or could not join included, do that.
+ *
  * Only Thaumic's own switcher lists the rooms: another app's lists only the routes that app asks
- * for. Rooms are added and removed on the app's screen: no room is offered as selectable or
- * deselectable, in any build, so the switcher shows no add or remove control. A request to add
- * or remove one anyway is logged and refused, and the session published again so the switcher
- * does not wait on it.
+ * for.
  *
  * Android binds it while the app asks for rooms ([RoomScan]) or has a session. Every callback
  * runs on the main thread.
@@ -162,6 +166,12 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             .apply {
                 routes.selected.forEach(::addSelectedRoute)
                 routes.transferable.forEach(::addTransferableRoute)
+                // On Android 13 a tap on a row that can be added adds it, where a tap is to move
+                // the cast there; from 14 the row has a control of its own to add or remove it.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    routes.transferable.forEach(::addSelectableRoute)
+                    routes.deselectable.forEach(::addDeselectableRoute)
+                }
             }
             .setVolumeHandling(handling(routes.volume))
             .setVolumeMax(CastVolume.MAX)
@@ -192,7 +202,7 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     private fun moveFor(move: MoveRequest.Held, room: Room) {
         moves.hold(move)?.let { fail(it.id, REASON_REJECTED, "a newer move was asked for") }
         main.removeCallbacks(moveExpire)
-        if (!move(room)) {
+        if (!ask(CaptureService.moveIntent(this, chosenOf(room), "switcher"))) {
             moves.drop()
             return fail(move.id, REASON_REJECTED, "the cast could not be moved")
         }
@@ -210,37 +220,31 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
         Log.i(TAG, "routes: request $requestId: release session $sessionId, which ends the cast")
         if (!CastState.flow.value.live) return notifySessionReleased(sessionId)
         // The cast's end releases the session.
-        try {
-            startService(CaptureService.stopIntent(this, "switcher"))
-        } catch (e: IllegalStateException) { // Android refused a start from the background.
-            Log.w(TAG, "routes: could not stop the cast: ${e.message}")
-            notifySessionReleased(sessionId)
+        if (!ask(CaptureService.stopIntent(this, "switcher"))) notifySessionReleased(sessionId)
+    }
+
+    override fun onSelectRoute(requestId: Long, sessionId: String, routeId: String) {
+        Log.i(TAG, "routes: request $requestId: add $routeId to $sessionId")
+        val room = roomOf(routeId) ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "no such room")
+        if (!CastState.flow.value.live) return fail(requestId, REASON_REJECTED, "no live cast")
+        if (!ask(CaptureService.addIntent(this, listOf(chosenOf(room)), "switcher"))) {
+            fail(requestId, REASON_REJECTED, "the room could not be added")
         }
     }
 
-    override fun onSelectRoute(requestId: Long, sessionId: String, routeId: String) =
-        refuse(requestId, "select", routeId)
-
-    override fun onDeselectRoute(requestId: Long, sessionId: String, routeId: String) =
-        refuse(requestId, "deselect", routeId)
-
-    /**
-     * Logs the switcher's request [requestId] to [what] (select or deselect) the room behind
-     * [routeId], and refuses it: rooms are added and removed on the app's screen for now. The
-     * session is published again even though nothing changed, as the switcher keeps a room it
-     * asked to add or remove spinning until the session's next update, whatever the answer.
-     */
-    private fun refuse(requestId: Long, what: String, routeId: String) {
-        Log.i(TAG, "routes: request $requestId: $what ${roomOf(routeId)?.name ?: routeId}")
-        fail(requestId, REASON_INVALID_COMMAND, "rooms are added in the app for now")
-        republish()
+    override fun onDeselectRoute(requestId: Long, sessionId: String, routeId: String) {
+        Log.i(TAG, "routes: request $requestId: remove $routeId from $sessionId")
+        val room = castRoomOf(routeId)
+            ?: return fail(requestId, REASON_ROUTE_NOT_AVAILABLE, "the room does not play the cast")
+        if (!ask(CaptureService.removeIntent(this, room, "switcher"))) {
+            fail(requestId, REASON_REJECTED, "the room could not be removed")
+        }
     }
 
     override fun onSetRouteVolume(requestId: Long, routeId: String, volume: Int) {
         // Only the cast's rooms have a slider; each sets that room's own level.
-        val room = roomOf(routeId) ?: return
-        val plays = CastState.flow.value.rooms.any { it.id == room.id }
-        if (!plays || !CastVolume.set(volume, "the switcher's room slider", ip = room.ip)) republish()
+        val room = castRoomOf(routeId)
+        if (room == null || !CastVolume.set(volume, "the switcher's room slider", ip = room.ip)) republish()
     }
 
     override fun onSetSessionVolume(requestId: Long, sessionId: String, volume: Int) {
@@ -248,16 +252,16 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
     }
 
     /**
-     * Has the capture service play the live cast in [room] only.
+     * Sends the capture service [intent], to change or stop the live cast.
      *
      * @return false if Android refused to reach the capture service.
      */
-    private fun move(room: Room): Boolean {
+    private fun ask(intent: Intent): Boolean {
         return try {
-            startService(CaptureService.moveIntent(this, chosenOf(room), "switcher"))
+            startService(intent)
             true
         } catch (e: IllegalStateException) { // Android refused a start from the background.
-            Log.w(TAG, "routes: could not move the cast: ${e.message}")
+            Log.w(TAG, "routes: could not reach the cast: ${e.message}")
             false
         }
     }
@@ -293,6 +297,14 @@ class RoomRouteProvider : MediaRoute2ProviderService() {
             val id = roomIdOf(routeId) ?: return null
             return Rooms.list.value.firstOrNull { it.id == id }
         }
+
+        /**
+         * The room behind [routeId] that plays the live cast, by the cast's own rooms: Sonos leaves
+         * a room out of the list for a moment while the household regroups. A room whose address
+         * changed during the cast can be in it at both, the new one last.
+         */
+        fun castRoomOf(routeId: String): ChosenRoom? =
+            CastState.flow.value.takeIf { it.live }?.rooms?.lastOrNull { routeIdOf(it.id) == routeId }
 
         fun handling(volume: Int?): Int =
             if (volume == null) MediaRoute2Info.PLAYBACK_VOLUME_FIXED else MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE
