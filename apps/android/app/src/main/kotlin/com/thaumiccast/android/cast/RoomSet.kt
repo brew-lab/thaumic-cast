@@ -48,8 +48,8 @@ internal class RoomSet {
         get() = (waiting + calls.values.flatten()).filter { it.id !in drop && !plays(it.id) }.distinctBy { it.id }
 
     /**
-     * The rooms the user asked for, in order: what the tile casts to next. When none of them
-     * plays or joins (a move whose room did not join), the rooms the cast has.
+     * The rooms the user asked for, in order: what the tile casts to next. When there are none
+     * (only rooms added in the Sonos app are left), the rooms the cast has.
      */
     val choice: List<ChosenRoom>
         get() = chosen.toList().ifEmpty { (playingRooms + joining).distinctBy { it.id } }
@@ -195,10 +195,6 @@ internal class RoomSet {
                 else -> {
                     failed += room
                     chosen.removeAll { it.id == room.id }
-                    if (onlyId == room.id) {
-                        onlyId = null
-                        onlyOthers = emptySet()
-                    }
                 }
             }
         }
@@ -206,6 +202,13 @@ internal class RoomSet {
         if (only != null && joined.any { it.id == only }) {
             onlyId = null
             stops += keepOnly(only)
+        } else if (only != null && failed.any { it.id == only }) {
+            onlyId = null
+            onlyOthers = emptySet()
+            // The move did not happen, so the user still has the rooms it would have left, ahead of
+            // any added since.
+            val kept = (playingRooms + joining).filter { r -> r.id !in unasked && chosen.none { it.id == r.id } }
+            chosen.addAll(0, kept)
         }
         return Answer(joined, failed, stops, over = playingRooms.isEmpty() && waiting.isEmpty() && calls.isEmpty())
     }

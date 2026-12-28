@@ -204,6 +204,28 @@ class RoomSetTest {
     }
 
     @Test
+    fun `a room added after a move that failed joins the rooms that play in the choice`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.only(study)
+        set.send("2")
+        set.answer("2")
+        set.add(listOf(office))
+        assertEquals(listOf(kitchen, office), set.choice)
+    }
+
+    @Test
+    fun `a move that failed does not choose a room added in the Sonos app`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.joined(office)
+        set.only(study)
+        set.send("2")
+        set.answer("2")
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
     fun `a joining room keeps its start level until it answers`() {
         val set = asked(kitchen)
         set.answer("1", kitchen)
