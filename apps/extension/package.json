@@ -18,10 +18,10 @@
     "@thaumic-cast/protocol": "workspace:*",
     "@thaumic-cast/shared": "workspace:*",
     "@thaumic-cast/ui": "workspace:*",
-    "i18next": "^26.0.6",
-    "preact": "~10.28.4",
-    "react-i18next": "^17.0.4",
-    "zod": "^4.2.1"
+    "i18next": "^27.2.17",
+    "preact": "~11.3.0",
+    "react-i18next": "^18.0.5",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^2.4.0",
