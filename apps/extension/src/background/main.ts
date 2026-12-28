@@ -51,8 +51,9 @@ import { offscreenBroker } from './offscreen-broker';
 // Connection handlers needed for lifecycle events
 import {
   connectWebSocket,
-  discoverAndCache,
+  ensureConnection,
   endCastsWithoutOffscreen,
+  forgetSpeakerReadings,
   handleOffscreenGone,
 } from './handlers/connection';
 import { OFFSCREEN_LIFELINE_PORT } from '../lib/offscreen-lifeline';
@@ -206,22 +207,18 @@ initPromise.then(() => {
 async function reapplyServerConfig(): Promise<void> {
   log.info('Server settings changed, reconnecting...');
 
-  // Disconnect existing WebSocket before clearing state
-  if (getConnectionState().connected) {
-    await offscreenBroker.disconnectWebSocket().catch(noop);
-  }
+  // Also when only trying to connect: the attempts at the old address must end
+  await offscreenBroker.disconnectWebSocket().catch(noop);
 
   // Clear connection state to force fresh discovery
+  forgetSpeakerReadings();
   clearConnectionState();
-
-  // Trigger fresh discovery and connection
-  const app = await discoverAndCache(true);
-  if (app) {
-    await connectWebSocket(app.url);
-  }
 
   // Notify popup of connection state change
   notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'settings_changed' });
+
+  // Connects to what it finds, and tells the popup when it finds nothing
+  await ensureConnection();
 }
 
 /**

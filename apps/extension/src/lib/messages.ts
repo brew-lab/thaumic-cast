@@ -86,20 +86,18 @@ export {
   type WsConnectMessage,
   WsDisconnectMessageSchema,
   type WsDisconnectMessage,
-  WsReconnectMessageSchema,
-  type WsReconnectMessage,
   GetWsStatusMessageSchema,
   type GetWsStatusMessage,
   WsStatusResponseSchema,
   type WsStatusResponse,
-  SyncSonosStateMessageSchema,
-  type SyncSonosStateMessage,
 
   // WebSocket status messages
   WsConnectedMessageSchema,
   type WsConnectedMessage,
   WsDisconnectedMessageSchema,
   type WsDisconnectedMessage,
+  WsNotAnsweringMessageSchema,
+  type WsNotAnsweringMessage,
   WsPermanentlyDisconnectedMessageSchema,
   type WsPermanentlyDisconnectedMessage,
   SonosEventMessageSchema,
@@ -236,7 +234,6 @@ import type {
   GetVideoSyncStateMessage,
   WsConnectMessage,
   WsDisconnectMessage,
-  WsReconnectMessage,
   TabStateChangedMessage,
   ActiveCastsChangedMessage,
   CastAutoStoppedMessage,
@@ -265,11 +262,11 @@ import type {
   StartPlaybackMessage,
   OffscreenMetadataMessage,
   GetWsStatusMessage,
-  SyncSonosStateMessage,
   DetectCodecsMessage,
   StopPlaybackSpeakerMessage,
   WsConnectedMessage,
   WsDisconnectedMessage,
+  WsNotAnsweringMessage,
   WsPermanentlyDisconnectedMessage,
   SonosEventMessage,
   NetworkEventMessage,
@@ -315,8 +312,7 @@ export type PopupToBackgroundType =
   | 'GET_VIDEO_SYNC_STATE'
   | 'VIDEO_SYNC_REARM'
   | 'WS_CONNECT'
-  | 'WS_DISCONNECT'
-  | 'WS_RECONNECT';
+  | 'WS_DISCONNECT';
 
 /** Message types: Background → Popup */
 export type BackgroundToPopupType =
@@ -357,9 +353,7 @@ export type BackgroundToOffscreenType =
   | 'OFFSCREEN_METADATA_UPDATE'
   | 'WS_CONNECT'
   | 'WS_DISCONNECT'
-  | 'WS_RECONNECT'
   | 'GET_WS_STATUS'
-  | 'SYNC_SONOS_STATE'
   | 'DETECT_CODECS'
   | 'SET_VOLUME'
   | 'SET_MUTE'
@@ -369,6 +363,7 @@ export type BackgroundToOffscreenType =
 export type OffscreenToBackgroundType =
   | 'WS_CONNECTED'
   | 'WS_DISCONNECTED'
+  | 'WS_NOT_ANSWERING'
   | 'WS_PERMANENTLY_DISCONNECTED'
   | 'SONOS_EVENT'
   | 'NETWORK_EVENT'
@@ -413,8 +408,7 @@ export type PopupToBackgroundMessage =
   | GetVideoSyncStateMessage
   | VideoSyncRearmMessage
   | WsConnectMessage
-  | WsDisconnectMessage
-  | WsReconnectMessage;
+  | WsDisconnectMessage;
 
 /**
  * Messages sent from background to popup.
@@ -471,9 +465,7 @@ export type BackgroundToOffscreenMessage =
   | OffscreenMetadataMessage
   | WsConnectMessage
   | WsDisconnectMessage
-  | WsReconnectMessage
   | GetWsStatusMessage
-  | SyncSonosStateMessage
   | DetectCodecsMessage
   | SetVolumeMessage
   | SetMuteMessage
@@ -486,6 +478,7 @@ export type BackgroundToOffscreenMessage =
 export type OffscreenToBackgroundMessage =
   | WsConnectedMessage
   | WsDisconnectedMessage
+  | WsNotAnsweringMessage
   | WsPermanentlyDisconnectedMessage
   | SonosEventMessage
   | NetworkEventMessage

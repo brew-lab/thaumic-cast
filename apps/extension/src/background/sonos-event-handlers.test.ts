@@ -782,7 +782,6 @@ describe('sonos events', () => {
     expect(notifications).toEqual([
       { type: 'TRANSPORT_STATE_UPDATE', speakerIp, state: 'Playing' },
     ]);
-    expect(broker.syncedStates).toHaveLength(1);
   });
 
   it('should drop a casting speaker whose source changed and say why', async () => {

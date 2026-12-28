@@ -10,7 +10,12 @@ import {
 } from '../../test-support/offscreen-broker-mock';
 import { setCachedCodecSupport } from '../../lib/codec-cache';
 import { saveExtensionSettings } from '../../lib/settings';
-import { clearConnectionState, setConnected, setDesktopApp } from '../connection-state';
+import {
+  clearConnectionState,
+  getConnectionState,
+  setConnected,
+  setDesktopApp,
+} from '../connection-state';
 import { clearAllSessions, getActiveCasts, getSession } from '../session-manager';
 import { setSonosState } from '../sonos-state';
 import { handleStartCast } from './cast';
@@ -240,5 +245,30 @@ describe('handleStartCast with browser-wide capture', () => {
     });
     expect(brokerCalls.capturedBrowsers).toEqual([]);
     expect(brokerCalls.startedCapture).toEqual([]);
+  });
+});
+
+describe('handleStartCast and the companion it goes through', () => {
+  beforeEach(() => companion(true));
+
+  it('should keep the known address when the companion does not answer', async () => {
+    globalThis.fetch = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+
+    expect(await cast(['RINCON_STUDY'])).toMatchObject({ success: false });
+    expect(getConnectionState().desktopAppUrl).toBe(APP_URL);
+  });
+
+  it('should control the rooms through the companion that plays the cast', async () => {
+    const other = 'http://localhost:49401';
+    globalThis.fetch = (async (input: string) => {
+      if (!input.startsWith(other)) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify({ service: 'thaumic-cast', regroup: true }));
+    }) as unknown as typeof fetch;
+    brokerReplies.playbackResult = (speakerIp) => ({ speakerIp, success: true });
+
+    expect(await cast(['RINCON_STUDY'])).toMatchObject({ success: true });
+    expect(brokerCalls.connectedUrls).toEqual(['ws://localhost:49401/ws']);
   });
 });

@@ -18,8 +18,6 @@ import { detectSupportedCodecs } from '@thaumic-cast/protocol';
 import { isOffscreenTargetedMessage, type OffscreenInboundMessage } from '../lib/messages';
 import {
   WsConnectMessageSchema,
-  WsReconnectMessageSchema,
-  SyncSonosStateMessageSchema,
   SetVolumeMessageSchema,
   SetMuteMessageSchema,
   StopPlaybackSpeakerMessageSchema,
@@ -35,8 +33,6 @@ import {
   disconnectControlWebSocket,
   sendControlCommand,
   getWsStatus,
-  getControlConnection,
-  setCachedSonosState,
 } from './control-connection';
 import { StreamSession, activeSessions, MAX_OFFSCREEN_SESSIONS } from './stream-session';
 import { noop } from '../lib/noop';
@@ -88,48 +84,14 @@ export function setupMessageHandlers(): void {
     }
 
     if (msg.type === 'WS_DISCONNECT') {
+      log.info('Disconnecting control WebSocket');
       disconnectControlWebSocket();
       sendResponse({ success: true });
       return true;
     }
 
-    if (msg.type === 'WS_RECONNECT') {
-      try {
-        const validated = WsReconnectMessageSchema.parse(msg);
-        const controlConnection = getControlConnection();
-        if (validated.url) {
-          disconnectControlWebSocket();
-          connectControlWebSocket(validated.url);
-        } else if (controlConnection) {
-          controlConnection.reconnectAttempts = 0;
-          if (controlConnection.reconnectTimer) {
-            clearTimeout(controlConnection.reconnectTimer);
-            controlConnection.reconnectTimer = null;
-          }
-          connectControlWebSocket(controlConnection.url);
-        }
-        sendResponse({ success: true });
-      } catch (err) {
-        log.error('WS_RECONNECT validation failed:', err);
-        sendResponse({ success: false, error: String(err) });
-      }
-      return true;
-    }
-
     if (msg.type === 'GET_WS_STATUS') {
       sendResponse(getWsStatus());
-      return true;
-    }
-
-    if (msg.type === 'SYNC_SONOS_STATE') {
-      try {
-        const validated = SyncSonosStateMessageSchema.parse(msg);
-        setCachedSonosState(validated.state);
-        sendResponse({ success: true });
-      } catch (err) {
-        log.error('SYNC_SONOS_STATE validation failed:', err);
-        sendResponse({ success: false, error: String(err) });
-      }
       return true;
     }
 

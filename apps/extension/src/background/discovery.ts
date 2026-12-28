@@ -21,8 +21,8 @@ import {
 } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import { hasHostPermission } from '../lib/hostPermission';
-import { loadExtensionSettings } from '../lib/settings';
-import { getConnectionState, setDesktopApp, setRegroup } from './connection-state';
+import { loadExtensionSettings, type ExtensionSettings } from '../lib/settings';
+import { getConnectionState, setDesktopApp } from './connection-state';
 
 const log = createLogger('Discovery');
 
@@ -85,12 +85,13 @@ export async function discoveryFailureError(): Promise<
 /**
  * Probes a specific URL to check if it's a valid Thaumic Cast Desktop App.
  * @param url - The URL to probe
+ * @param timeoutMs - How long it may take to answer
  * @returns Discovered app info or null if not valid
  */
-async function probeUrl(url: string): Promise<DiscoveredApp | null> {
+async function probeUrl(url: string, timeoutMs = 500): Promise<DiscoveredApp | null> {
   try {
     const response = await fetch(`${url}/health`, {
-      signal: AbortSignal.timeout(500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (response.ok) {
@@ -114,65 +115,21 @@ async function probeUrl(url: string): Promise<DiscoveredApp | null> {
 }
 
 /**
- * Discovers the active port of the Desktop App.
- *
- * This function respects extension settings:
- * - If useAutoDiscover is false and serverUrl is set, uses that URL directly
- * - Otherwise, scans localhost ports 49400-49410 in parallel
- *
- * Uses connection-state as the single source of truth for caching.
- *
- * @param force - If true, bypasses the cache and performs a full scan.
- * @returns Discovered app info or null if not found.
+ * Looks for the companion where the settings say it is: at the server entered by hand, or on
+ * the localhost ports 49400-49410, the known address first.
+ * @param settings - The extension settings
+ * @returns Discovered app info or null if not found
  */
-export async function discoverDesktopApp(force = false): Promise<DiscoveredApp | null> {
-  const now = Date.now();
-
-  // Check extension settings for custom server URL
-  const settings = await loadExtensionSettings();
-
+async function findDesktopApp(settings: ExtensionSettings): Promise<DiscoveredApp | null> {
   if (!settings.useAutoDiscover && settings.serverUrl) {
     log.info(`Using custom server URL: ${settings.serverUrl}`);
-    const app = await probeUrl(settings.serverUrl);
-
-    if (app) {
-      setDesktopApp(app.url, app.maxStreams, app.appType, app.browserCapture, app.regroup);
-      return app;
-    }
-
-    log.warn(`Custom server URL not responding: ${settings.serverUrl}`);
-    return null;
+    return probeUrl(settings.serverUrl);
   }
 
-  // Auto-discover mode: check cache first (using connection-state as source of truth)
-  const connState = getConnectionState();
-  if (!force && connState.desktopAppUrl && connState.lastDiscoveredAt) {
-    const cacheAge = now - connState.lastDiscoveredAt;
-    if (cacheAge < CACHE_TTL) {
-      // Verify cached URL is still alive
-      try {
-        const response = await fetch(`${connState.desktopAppUrl}/health`, {
-          signal: AbortSignal.timeout(200),
-        });
-
-        if (response.ok) {
-          // What the companion can do is read again: the one at this address may have been
-          // replaced by an older one that cannot regroup.
-          const health = HealthResponseSchema.safeParse(await response.json().catch(() => null));
-          const regroup = health.success && health.data.regroup === true;
-          setRegroup(regroup);
-          return {
-            url: connState.desktopAppUrl,
-            maxStreams: connState.maxStreams ?? DEFAULT_MAX_CONCURRENT_STREAMS,
-            appType: connState.appType ?? undefined,
-            browserCapture: connState.browserCapture ?? undefined,
-            regroup,
-          };
-        }
-      } catch {
-        log.debug('Cached Desktop App URL no longer responding, rescanning...');
-      }
-    }
+  const { desktopAppUrl, lastDiscoveredAt } = getConnectionState();
+  if (desktopAppUrl && Date.now() - (lastDiscoveredAt ?? 0) < CACHE_TTL) {
+    const known = await probeUrl(desktopAppUrl, 200);
+    if (known) return known;
   }
 
   // Scan all ports in parallel
@@ -180,23 +137,34 @@ export async function discoverDesktopApp(force = false): Promise<DiscoveredApp |
     { length: PORT_RANGE.end - PORT_RANGE.start + 1 },
     (_, i) => PORT_RANGE.start + i,
   );
+  const results = await Promise.all(ports.map((port) => probeUrl(`http://localhost:${port}`)));
+  // The companion already known keeps its place when another one answers too.
+  return (
+    results.find((app) => app?.url === desktopAppUrl) ?? results.find((app) => app !== null) ?? null
+  );
+}
 
-  const scanPromises = ports.map((port) => probeUrl(`http://localhost:${port}`));
-  const results = await Promise.all(scanPromises);
-  const foundApp = results.find((app) => app !== null);
+/**
+ * Discovers the companion and records what it says of itself in connection-state, the single
+ * source of truth for its address.
+ * @returns Discovered app info or null if not found.
+ */
+export async function discoverDesktopApp(): Promise<DiscoveredApp | null> {
+  const settings = await loadExtensionSettings();
+  const app = await findDesktopApp(settings);
 
-  if (foundApp) {
-    log.info(`Desktop App discovered at: ${foundApp.url} (Limit: ${foundApp.maxStreams})`);
-    setDesktopApp(
-      foundApp.url,
-      foundApp.maxStreams,
-      foundApp.appType,
-      foundApp.browserCapture,
-      foundApp.regroup,
-    );
-    return foundApp;
+  const now = await loadExtensionSettings();
+  if (now.useAutoDiscover !== settings.useAutoDiscover || now.serverUrl !== settings.serverUrl) {
+    log.info('Server settings changed while looking, looking again');
+    return discoverDesktopApp();
   }
 
-  log.warn('Desktop App not found in port range.');
-  return null;
+  if (!app) {
+    // Ordinary while the app restarts; a caller that needs it now tells the user.
+    log.info('Desktop App not found.');
+    return null;
+  }
+  log.info(`Desktop App discovered at: ${app.url} (Limit: ${app.maxStreams})`);
+  setDesktopApp(app.url, app.maxStreams, app.appType, app.browserCapture, app.regroup);
+  return app;
 }

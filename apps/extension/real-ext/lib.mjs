@@ -167,6 +167,11 @@ class Cdp {
       if (msg.error) rej(new Error(JSON.stringify(msg.error)));
       else res(msg.result);
     });
+    // A target that has closed never answers.
+    ws.addEventListener('close', () => {
+      for (const { rej } of this.pending.values()) rej(new Error('the target closed'));
+      this.pending.clear();
+    });
   }
 
   /**
@@ -307,7 +312,10 @@ export class Target {
   async clickAt({ x, y }) {
     await this.mouse('mouseMoved', x, y);
     await this.mouse('mousePressed', x, y);
-    await this.mouse('mouseReleased', x, y);
+    // The click may close its own page before it is answered: a link in the popup opens a tab.
+    await this.mouse('mouseReleased', x, y).catch((e) => {
+      if (this.cdp.ws.readyState === WebSocket.OPEN) throw e;
+    });
     await sleep(250);
   }
 

@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { resetChromeStub } from '../test-support/chrome-stub';
-import {
-  clearConnectionState,
-  getConnectionState,
-  setDesktopApp,
-  setRegroup,
-} from './connection-state';
+import { clearConnectionState, getConnectionState, setDesktopApp } from './connection-state';
 
 const DESKTOP = 'http://localhost:49400';
 const SERVER = 'http://192.168.1.20:49400';
@@ -68,9 +63,6 @@ describe('whether the companion regroups', () => {
   it('should drop to false when an older companion answers at the same address', () => {
     setDesktopApp(DESKTOP, 10, 'desktop', undefined, true);
     setDesktopApp(DESKTOP, 10, 'desktop', undefined, false);
-    expect(getConnectionState().regroup).toBe(false);
-    setDesktopApp(DESKTOP, 10, 'desktop', undefined, true);
-    setRegroup(false);
     expect(getConnectionState().regroup).toBe(false);
   });
 

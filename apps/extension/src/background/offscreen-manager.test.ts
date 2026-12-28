@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { stopOffscreenSession } from './offscreen-manager';
+import type { BackgroundToPopupMessage } from '../lib/messages';
+import { notificationService } from './notification-service';
+import { recoverOffscreenState, stopOffscreenSession } from './offscreen-manager';
+import { getSonosState, setSonosState, updateGroups, updateVolume } from './sonos-state';
+import { createEmptySonosState } from '@thaumic-cast/protocol';
 
 const runtime = chrome.runtime as unknown as Record<string, unknown>;
 const realSendMessage = runtime.sendMessage;
@@ -59,5 +63,27 @@ describe('stopOffscreenSession', () => {
       throw new Error('Offscreen message timed out');
     });
     await expect(stopOffscreenSession(1)).rejects.toThrow('timed out');
+  });
+});
+
+describe('recoverOffscreenState', () => {
+  it('should keep the rooms and levels session storage brought back', async () => {
+    const notifications: BackgroundToPopupMessage[] = [];
+    const unsubscribe = notificationService.subscribe((msg) => notifications.push(msg));
+    const ip = '10.0.0.1';
+    const members = [{ uuid: 'RINCON_K', ip, zoneName: 'Kitchen', model: 'Play:1' }];
+    updateGroups([
+      { id: 'K:1', name: 'Kitchen', coordinatorUuid: 'RINCON_K', coordinatorIp: ip, members },
+    ]);
+    updateVolume(ip, 61);
+    const restored = getSonosState();
+    given(1, async () => ({ connected: true, url: 'ws://localhost:49400/ws' }));
+
+    await recoverOffscreenState();
+    unsubscribe();
+
+    expect(getSonosState()).toEqual(restored);
+    expect(notifications).toEqual([{ type: 'WS_STATE_CHANGED', state: restored }]);
+    setSonosState(createEmptySonosState());
   });
 });

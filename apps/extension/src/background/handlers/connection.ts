@@ -101,11 +101,10 @@ export async function handleWsConnectRequest(url: string, maxStreams?: number): 
 /**
  * Discovers the desktop app and returns the result.
  * Discovery now updates connection-state internally via setDesktopApp().
- * @param force - Whether to force fresh discovery (ignore cache)
  * @returns The discovered app info, or null if not found
  */
-export async function discoverAndCache(force = false): Promise<DiscoverResult | null> {
-  const app = await discoverDesktopApp(force);
+export async function discoverAndCache(): Promise<DiscoverResult | null> {
+  const app = await discoverDesktopApp();
   if (!app) return null;
   // Note: setDesktopApp is now called inside discoverDesktopApp
   return { url: app.url, maxStreams: app.maxStreams };
@@ -134,7 +133,7 @@ export function handleWsConnected(
   setConnectionMetadata(metadata);
   setCompanionAudio(companionAudio);
   notifyPopup({ type: 'COMPANION_AUDIO_CHANGED', audio: companionAudio });
-  updateSonosState(state);
+  setSonosState(state);
   addRoomsJoinedWhileAway(state);
   void markConnectionRecovered();
   log.info('WebSocket connected');
@@ -169,6 +168,17 @@ export function handleWsTemporarilyDisconnected(): void {
   // giving up (handleWsPermanentlyDisconnected) is worth a warning.
   log.info('WebSocket disconnected, reconnecting...');
   notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'reconnecting' });
+}
+
+/**
+ * Looks for the companion once its address answers nothing, or has refused connections for
+ * longer than a restart takes, and connects where it answers. The desktop app takes the first
+ * free port of its range each time it starts, while the offscreen document retries only the
+ * address it was given.
+ */
+export async function handleWsNotAnswering(): Promise<void> {
+  const app = await discoverAndCache();
+  if (app) await connectWebSocket(app.url);
 }
 
 /**
@@ -243,7 +253,7 @@ export async function handleOffscreenGone(): Promise<void> {
  * reporting; after a reconnect it sends fresh ones for whatever is still
  * playing.
  */
-function forgetSpeakerReadings(): void {
+export function forgetSpeakerReadings(): void {
   if (clearAllSpeakerHealth()) {
     notifyPopup(speakerHealthBroadcast());
   }
@@ -262,6 +272,11 @@ function forgetSpeakerReadings(): void {
  * @returns The connection result
  */
 export async function ensureConnection(): Promise<EnsureConnectionResponse> {
+  // After giving up on it, the companion may be at another port by now.
+  const known = getConnectionState();
+  if (known.desktopAppUrl && known.lastError) await discoverAndCache();
+
+  // Read only now: the connection may have come back while it was looked for.
   const connState = getConnectionState();
 
   // Already connected - notify popup and return current state
@@ -285,7 +300,7 @@ export async function ensureConnection(): Promise<EnsureConnectionResponse> {
       await connectWebSocket(connState.desktopAppUrl);
       // Connection is async - return optimistically, WS_STATE_CHANGED will confirm
       return {
-        connected: false, // Not yet confirmed, but connecting
+        connected: getConnectionState().connected, // Usually not yet confirmed, but connecting
         desktopAppUrl: connState.desktopAppUrl,
         maxStreams: connState.maxStreams,
         error: null,
@@ -342,16 +357,6 @@ export async function ensureConnection(): Promise<EnsureConnectionResponse> {
       error: message,
     };
   }
-}
-
-/**
- * Updates the cached Sonos state and syncs to offscreen for recovery.
- * @param state - The new Sonos state snapshot
- */
-function updateSonosState(state: SonosStateSnapshot): void {
-  setSonosState(state);
-  // Sync to offscreen for service worker recovery
-  offscreenBroker.syncSonosState(state);
 }
 
 /**

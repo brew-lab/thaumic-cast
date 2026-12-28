@@ -5,6 +5,7 @@ import {
   type ZoneGroup,
 } from '@thaumic-cast/protocol';
 
+import { persistenceManager } from './persistence-manager';
 import {
   addRemoteSession,
   getSonosState,
@@ -201,5 +202,19 @@ describe('field updates', () => {
     const after = updateVolume(SPEAKER_A, 1);
 
     expect(getSonosState()).toBe(after);
+  });
+});
+
+describe('a worker that starts again', () => {
+  it('should have the rooms and levels it last knew', async () => {
+    updateVolume(SPEAKER_A, 61);
+    await persistenceManager.persistAll();
+    const known = structuredClone(getSonosState());
+    setSonosState(createEmptySonosState());
+
+    await persistenceManager.restoreAll();
+
+    expect(getSonosState()).toEqual(known);
+    expect(getSonosState().groupVolumes[SPEAKER_A]).toBe(61);
   });
 });
