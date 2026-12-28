@@ -30,6 +30,7 @@ import android.util.Log
 import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.core.CoreHost
+import com.thaumiccast.android.core.InSight
 import com.thaumiccast.android.core.TAG
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
@@ -63,10 +64,10 @@ import java.util.concurrent.Executors
  * allows capture, never this app's own), and hands 20 ms frames to a [StreamSender]. A partial
  * wake lock keeps the phone serving the stream with the screen off. Its one notification is the
  * cast's media card ([CastMediaSession]), which also takes the volume keys; the rooms' levels
- * go to [CastVolume]. Rooms join the cast from the screen ([addIntent]) and leave it
- * ([removeIntent]); the output switcher plays it in one room only ([moveIntent]). Each change of
- * the rooms asked for is kept as the [RoomChoice], so the tile casts to them next time, and,
- * once a room plays, as Last cast ([RoomSetStore]). It ends
+ * go to [CastVolume]. Rooms join the cast from the screen or the output switcher ([addIntent])
+ * and leave it ([removeIntent]); the switcher can also play it in one room only ([moveIntent]).
+ * Each change of the rooms asked for is kept as the [RoomChoice], so the tile casts to them next
+ * time, and, once a room plays, as Last cast ([RoomSetStore]). It ends
  * from the card, the tile, the screen or the switcher ([stopIntent]), when the system revokes
  * the projection, or when the sender says it cannot go on: its last room stopped, or no room
  * played. Every method runs on the main thread except the capture loop and the blocking work
@@ -277,7 +278,8 @@ class CaptureService : Service() {
 
     /**
      * Takes the room in [intent] out of the live cast, if it is in it and is not the last room
-     * playing (Stop ends the cast). The screen shows it left, with Undo, at its level now.
+     * playing (Stop ends the cast). With the app in sight the screen shows it left, with Undo, at
+     * its level now; removed from the switcher over another app, no such line waits for the user.
      */
     private fun remove(intent: Intent) {
         val room = intent.rooms().firstOrNull() ?: return
@@ -289,7 +291,7 @@ class CaptureService : Service() {
             return
         }
         Log.i(TAG, "cast: removed ${room.name} from the ${intent.from()}")
-        CastState.note(CastNote.Removed(room, level))
+        if (InSight.shown) CastState.note(CastNote.Removed(room, level)) else CastState.dismissRemoved()
     }
 
     /**
