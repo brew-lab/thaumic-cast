@@ -97,6 +97,10 @@ pub const POSITION_POLL_TIMEOUT_MS: u64 = 1500;
 /// Maximum size of GENA notification body (bytes).
 pub const MAX_GENA_BODY_SIZE: usize = 64 * 1024;
 
+/// Largest HTTP reply read from a speaker (bytes). The largest real one, the
+/// household's zone groups, is under [`MAX_GENA_BODY_SIZE`].
+pub const MAX_SPEAKER_REPLY_SIZE: usize = 1024 * 1024;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Application Identity
 // ─────────────────────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ use crate::protocol_constants::GENA_SUBSCRIPTION_TIMEOUT_SECS;
 use crate::sonos::utils::SONOS_PORT;
 
 use super::gena::GenaError;
+use super::reply::read_reply;
 use super::soap::is_upnp_refusal;
 
 /// Convenient Result alias for GENA operations.
@@ -71,7 +72,10 @@ impl GenaClient {
             .get(reqwest::header::SERVER)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let body = response.text().await.unwrap_or_default();
+        // Only a reply read to its end can be told to be empty.
+        let Ok(body) = read_reply(response).await else {
+            return otherwise(status.as_u16());
+        };
         if is_upnp_refusal(status, server.as_deref(), &body) {
             GenaError::UpnpDisabled
         } else {

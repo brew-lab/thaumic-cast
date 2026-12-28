@@ -34,6 +34,7 @@ pub mod gena_store;
 pub(crate) mod grouping;
 pub mod lan;
 pub(crate) mod playback;
+pub(crate) mod reply;
 pub(crate) mod retry;
 pub mod routed;
 pub mod services;
