@@ -1471,13 +1471,9 @@ fn handle_handshake(
 
 /// Handles a METADATA_UPDATE message: updates stream metadata.
 fn handle_metadata_update(state: &AppState, stream_id: &str, metadata: StreamMetadata) {
-    // [DIAG] Log metadata updates from extension
     log::info!(
-        "[WS] METADATA_UPDATE for stream {}: title={:?}, artist={:?}, source={:?}",
-        stream_id,
-        metadata.title,
-        metadata.artist,
-        metadata.source
+        "[WS] METADATA_UPDATE for stream {stream_id}: {}",
+        metadata.fields_for_log()
     );
     state
         .stream_coordinator
@@ -1738,13 +1734,12 @@ async fn handle_start_playback(
     latency_monitoring: bool,
     payload: StartPlaybackRequest,
 ) -> WsOutgoing {
-    // [DIAG] Log START_PLAYBACK request with initial metadata
     log::info!(
         "[WS] START_PLAYBACK: metadata={:?}",
-        payload.metadata.as_ref().map(|m| format!(
-            "title={:?}, artist={:?}, source={:?}",
-            m.title, m.artist, m.source
-        ))
+        payload
+            .metadata
+            .as_ref()
+            .map(StreamMetadata::fields_for_log)
     );
 
     let Some(stream_id) = stream_id else {
@@ -3090,6 +3085,65 @@ mod tests {
                 panic!("expected PLAYBACK_ERROR");
             };
             assert_eq!(payload.call_id.as_deref(), Some("x:2"));
+        })
+        .await;
+    }
+
+    /// Proves: a released build's log says that a title, an artist and a site
+    /// came with a cast and with its next track, and that another source took
+    /// the room over, and names none of them.
+    #[tokio::test]
+    async fn the_released_log_does_not_name_what_is_cast() {
+        use crate::sonos::types::TransportState;
+        use crate::testing::harness::{within, TestSystem};
+        use crate::testing::released_log::ReleasedLog;
+
+        let log = ReleasedLog::record();
+        within("a cast, its next track and a takeover", async {
+            let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+            let kitchen = sys.ip("Kitchen");
+            let stream = sys.new_stream();
+            let payload: StartPlaybackRequest = serde_json::from_value(serde_json::json!({
+                "speakerIps": [kitchen],
+                "metadata": {
+                    "title": "Quillfeather One",
+                    "artist": "Quillfeather Band",
+                    "source": "Quillfeather FM"
+                }
+            }))
+            .unwrap();
+            let reply =
+                handle_start_playback(&sys.app_state, Some(stream.clone()), false, payload).await;
+            assert!(matches!(reply, WsOutgoing::PlaybackResults { .. }));
+
+            let next = serde_json::json!({ "title": "Quillfeather Two" });
+            handle_metadata_update(
+                &sys.app_state,
+                &stream,
+                serde_json::from_value(next).unwrap(),
+            );
+
+            sys.fake
+                .notify_av_transport(
+                    &kitchen,
+                    TransportState::Playing,
+                    "x-sonosapi-stream:quillfeather?sid=254",
+                )
+                .await;
+            sys.events
+                .wait_for_sonos(|event| matches!(event, SonosEvent::SourceChanged { .. }))
+                .await;
+
+            let named = log.lines_with("quillfeather");
+            assert!(named.is_empty(), "{named:#?}");
+            let update = format!("{stream}: title=yes, artist=no, source=no");
+            for said in [
+                "metadata=Some(\"title=yes, artist=yes, source=yes\")",
+                update.as_str(),
+                "current=x-sonosapi-stream:…",
+            ] {
+                assert!(!log.lines_with(said).is_empty(), "nothing says {said:?}");
+            }
         })
         .await;
     }

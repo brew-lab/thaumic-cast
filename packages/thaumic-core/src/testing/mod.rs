@@ -3,12 +3,14 @@
 //! Compiled for tests only. [`fake_sonos`] is a household of fake speakers
 //! served over real HTTP; [`fake_desk`] is the computer
 //! whose apps are cast; [`harness`] wires the crate's real services to it;
-//! the remaining modules are the integration tests.
+//! [`released_log`] is what a released build would log; the remaining modules
+//! are the integration tests.
 
 pub(crate) mod clock;
 pub(crate) mod fake_desk;
 pub(crate) mod fake_sonos;
 pub(crate) mod harness;
+pub(crate) mod released_log;
 
 mod app_cast_tests;
 mod failure_tests;

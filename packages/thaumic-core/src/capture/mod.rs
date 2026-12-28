@@ -29,7 +29,8 @@ pub trait AudioSource: Send + Sync {
     /// Blocking, for as long as the system asks the user for permission.
     fn start(&self, sink: Arc<dyn AudioSink>) -> Result<CaptureHandle, CaptureError>;
 
-    /// Human-readable name for logging/UI.
+    /// Human-readable name for logging/UI: how the sound is captured, never
+    /// the app it is captured from, which the log does not name.
     fn name(&self) -> &str;
 
     /// Audio format this source produces.

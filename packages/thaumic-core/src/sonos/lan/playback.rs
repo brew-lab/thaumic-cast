@@ -77,8 +77,8 @@ use crate::sonos::traits::{NextItem, SonosPlayback};
 use crate::sonos::types::{PositionInfo, TransportState};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::stream::{
-    parse_stream_uri, AudioCodec, AudioFormat, PcmContinuation, PcmHttpSwitches, SegmentLayout,
-    StreamMetadata,
+    parse_stream_uri, uri_for_log, AudioCodec, AudioFormat, PcmContinuation, PcmHttpSwitches,
+    SegmentLayout, StreamMetadata,
 };
 use crate::utils::now_millis;
 
@@ -1222,7 +1222,10 @@ impl LanClient {
             casts.get(ip).filter(|c| c.loaded_at() == Some(loaded_at))?;
             casts.remove(ip)?
         };
-        log::warn!("[Lan] {ip}: found on \"{track}\" instead of our item");
+        log::warn!(
+            "[Lan] {ip}: found on \"{}\" instead of our item",
+            uri_for_log(track)
+        );
         Some(self.taken_over(ip.to_string(), cast, "session gone"))
     }
 

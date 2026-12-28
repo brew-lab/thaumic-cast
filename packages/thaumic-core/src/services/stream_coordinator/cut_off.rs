@@ -91,7 +91,7 @@ use crate::error::SoapResult;
 use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::GroupRole;
 use crate::sonos::types::TransportState;
-use crate::stream::parse_stream_uri;
+use crate::stream::{parse_stream_uri, uri_for_log};
 
 /// How long a speaker whose fetch closed part way has to answer before it
 /// is taken for cut off. With the network up one answers in well under a
@@ -529,7 +529,7 @@ impl StreamCoordinator {
                 }
             }
         };
-        let on = track_uri.as_deref().unwrap_or("its track");
+        let on = track_uri.as_deref().map_or("its track".into(), uri_for_log);
         if record {
             self.sonos_state.record_transport_state(ip, state);
             log::info!(

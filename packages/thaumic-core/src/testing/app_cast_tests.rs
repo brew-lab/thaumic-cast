@@ -28,6 +28,7 @@ use crate::sonos::types::TransportState;
 use super::fake_desk::{FakeDesk, Sound, APPS};
 use super::fake_sonos::Failure;
 use super::harness::{both_routes, eventually, within, TestSystem, TestSystemBuilder};
+use super::released_log::ReleasedLog;
 
 const SPOTIFY: &str = "Spotify:1";
 const VLC: &str = "VLC:1";
@@ -1718,6 +1719,44 @@ async fn the_window_is_told_in_the_agreed_words() {
                 "id": "Spotify:1", "rememberKey": "spotify.exe", "name": "Spotify",
                 "blocked": false,
             })
+        );
+    })
+    .await;
+}
+
+/// Proves: a released build's log names an app when it could not be cast,
+/// whether it closed before its capture began or before a room played, and
+/// not when its cast was stopped.
+#[tokio::test]
+async fn the_released_log_names_an_app_only_when_it_cannot_be_cast() {
+    const APP: &str = "Mothwick:1";
+    let log = ReleasedLog::record();
+    within("casts that are stopped and casts that fail", async {
+        let rooms = TestSystem::builder().speakers(["Kitchen"]);
+        let rig = Rig::with_apps(rooms, &["Mothwick"]).await;
+        let cast = rig.start(APP, &["Kitchen"]).await;
+        let stream = rig.stream(&cast);
+        rig.casts.stop(&cast).await;
+        rig.ended(&cast).await;
+        let (stopped, start) = rig.start_held(APP, &["Kitchen"]).await;
+        rig.casts.stop(&stopped).await;
+        rig.let_open(APP);
+        assert_eq!(start.await.unwrap().unwrap_err(), AppCastError::Stopped);
+        let end = format!("Ending the cast of stream {stream}: Stopped");
+        assert_eq!(log.lines_with(&end).len(), 1);
+        assert_eq!(log.lines_with("Mothwick"), [""; 0]);
+
+        rig.slow("Kitchen", "GetZoneGroupState", 600);
+        let seq = rig.sys.fake.next_seq();
+        let start = rig.start_soon(APP, &["Kitchen"]);
+        rig.wait_for_call(seq, "GetZoneGroupState").await;
+        rig.desk.app(APP).exit();
+        assert_eq!(start.await.unwrap().unwrap_err(), AppCastError::AppGone);
+        let refused = rig.try_start(APP, &["Kitchen"]).await;
+        assert_eq!(refused.unwrap_err(), AppCastError::AppGone);
+        assert_eq!(
+            log.lines_with("Mothwick"),
+            ["[AppCast] Could not cast Mothwick: The app has closed"; 2]
         );
     })
     .await;
