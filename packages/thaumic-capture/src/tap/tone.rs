@@ -86,14 +86,18 @@ pub(super) fn gaps(samples: &[f32], hz: u32) -> (usize, usize) {
 /// none, or blocks with their ends cut off.
 ///
 /// What `on_the_mac` lacks as well, recorded for the same time, does not count,
-/// up to a [`STANDSTILL`]. It is shorter where its device gave nothing.
+/// up to a [`STANDSTILL`]. It is shorter where its device gave nothing. One
+/// without the tone excuses nothing: its own tap may be lost.
 pub(super) fn assert_whole(what: &str, cast: &[f32], hz: u32, on_the_mac: &[f32]) {
     assert_seconds(what, cast, &[], &[hz]);
-    assert!(holds(on_the_mac, hz), "{what}: the Mac has no {hz} Hz");
     let (all, missing) = gaps(cast, hz);
     let there = gaps(on_the_mac, hz);
     println!("{what}: {hz} Hz is missing in {missing} of {all} bits, on the Mac in {there:?}");
-    let excused = (there.1 + all.saturating_sub(there.0)).min(bits_in(STANDSTILL));
+    let excused = if holds(on_the_mac, hz) {
+        (there.1 + all.saturating_sub(there.0)).min(bits_in(STANDSTILL))
+    } else {
+        0
+    };
     let ours = missing.saturating_sub(excused);
     assert!(ours * 10 < all, "{what}: more than a tenth is missing");
 }
@@ -216,12 +220,27 @@ mod tests {
     fn a_loss_of_the_casts_own_is_not_excused() {
         assert!(is_whole(&recording(&[(100, 151)]), &recording(&[])));
         assert!(!is_whole(&recording(&[(100, 152)]), &recording(&[])));
-        // Nor where the Mac loses 2 s at another time, or all of it.
+        // Nor where the Mac loses 2 s at another time.
         assert!(!is_whole(
             &recording(&[(0, 240)]),
             &recording(&[(300, 500)])
         ));
-        assert!(!is_whole(&recording(&[]), &recording(&[(0, 520)])));
+    }
+
+    #[test]
+    fn a_recording_of_the_mac_without_the_tone_excuses_nothing() {
+        let lost = recording(&[(0, 520)]);
+        assert!(is_whole(&recording(&[]), &lost));
+        assert!(!is_whole(&recording(&[(0, 60)]), &lost));
+        assert!(is_whole(&recording(&[(0, 60)]), &recording(&[(0, 60)])));
+    }
+
+    /// As where a recording can only be compared with itself.
+    #[test]
+    fn a_mute_that_lasts_is_not_excused_as_a_standstill() {
+        let muted = |bits| recording(&[(0, bits)]);
+        assert!(is_whole(&muted(171), &muted(171)));
+        assert!(!is_whole(&muted(172), &muted(172)));
     }
 
     /// Wherever it falls, so that it can take a whole second.
