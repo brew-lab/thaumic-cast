@@ -495,6 +495,7 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
   const starting = plan.rooms.filter((room) => !playing(room));
   const newTargets = [...new Set(starting.map((room) => plan.targetOf[room.id]))];
   const results = new Map<string, { success: boolean; error?: string }>();
+  let castEnded = false;
 
   if (newTargets.length > 0) {
     try {
@@ -513,6 +514,7 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
       for (const result of response?.results ?? []) {
         results.set(result.speakerIp, { success: result.success, error: result.error });
       }
+      castEnded = response?.ended === true;
       if (!response) log.warn('Adding rooms: the offscreen document did not answer');
       else if (response.error) log.warn(`Adding rooms failed: ${response.error}`);
     } catch (err) {
@@ -530,9 +532,10 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
     targets: Object.fromEntries(added.map((room) => [room.id, plan.targetOf[room.id]])),
   });
 
-  // A popup that shut while the rooms were joining hears of a failure in its away line.
+  // A popup that shut while the rooms were joining hears of a failure in its away line, unless
+  // the whole cast ended: the line then leads with that.
   for (const room of plan.rooms) {
-    if (!joined(room)) await recordJoinFailed(tabId, room.name);
+    if (!castEnded && !joined(room)) await recordJoinFailed(tabId, room.name);
   }
 
   return {

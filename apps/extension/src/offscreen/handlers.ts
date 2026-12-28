@@ -306,8 +306,7 @@ export function setupMessageHandlers(): void {
                 .catch(noop);
             };
 
-            // A PCM cast whose audio arrives at a rate it did not declare is
-            // stopped; the background ends the cast and the popup says why.
+            // The session stopped itself; the background ends the cast and the popup says why.
             const onError = (error: string, reason?: string, params?: ErrorParams): void => {
               activeSessions.delete(tabId);
               chrome.runtime
@@ -401,6 +400,7 @@ export function setupMessageHandlers(): void {
               results: [],
               error: err instanceof Error ? err.message : String(err),
               errorParams: errorParamsOf(err),
+              ended: activeSessions.get(tabId) !== session,
             };
             sendResponse(response);
           });

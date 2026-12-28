@@ -560,14 +560,22 @@ async function frozenCompanionPass(c) {
     p.close();
 
     c.kill('SIGSTOP');
-    await lib.sleep(38000);
+    // Read while it is still frozen: once it goes on, it ends the cast itself, for its own reason.
+    const stored = (key) =>
+      env.sw.evaluate(async (k) => (await chrome.storage.session.get(k))[k] ?? null, key);
+    const why = await until(
+      async () => (await stored('awayEvents'))?.map((event) => event.key).join(),
+      45000,
+    );
     c.kill('SIGCONT');
-    await lib.sleep(6000);
+    check('a cast whose companion froze ends for that', why === 'auto_stop_companion_silent', why);
+    // The popup is opened once only: it counts what it shows as seen.
+    await until(async () => (await stored('connectionState'))?.connected, 15000);
     p = await env.popup();
     const text = await p.text();
     const [before, after] = lib.t('cast_ended', { name: '|' }).split('|');
     check(
-      'a cast whose companion froze has ended, and the popup says so once it is back',
+      'and the popup says so once the companion is back',
       !text.includes(lib.t('active_casts')) &&
         text.split('\n').some((line) => line.startsWith(before) && line.endsWith(after)),
       text,

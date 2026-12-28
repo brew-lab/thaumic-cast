@@ -46,7 +46,7 @@ class FakeWorker {
 
 const RATE_PARAMS = { rate: 44100, declared: 48000 };
 
-describe('StreamSession: a rate stop before STREAM_READY', () => {
+describe('StreamSession: a session that ends', () => {
   const realWorker = globalThis.Worker;
   let errors: Array<{ error: string; reason?: string }>;
   let session: StreamSession;
@@ -110,27 +110,55 @@ describe('StreamSession: a rate stop before STREAM_READY', () => {
     worker.emit({ type: 'STREAM_READY', bufferSize: 3 } as WorkerOutboundMessage);
     await ready;
   });
-});
 
-describe('StreamSession: a companion that goes silent', () => {
-  it('should stop the cast and say why', async () => {
-    const realWorker = globalThis.Worker;
-    globalThis.Worker = FakeWorker as unknown as typeof Worker;
-    const reasons: Array<string | undefined> = [];
-    const session = StreamSession.forBrowserCapture(
-      { codec: 'pcm', sampleRate: 48000, channels: 2 } as never,
-      'http://127.0.0.1:1',
-      undefined,
-      (_, reason) => reasons.push(reason),
-    );
-    await session.init();
-    const worker = FakeWorker.last!;
+  /**
+   * Starts playback on one room and waits until the worker has been asked.
+   * @returns What the start fails with, once it does
+   */
+  async function waitingStart(): Promise<{ failure: Promise<unknown> }> {
+    worker.emit({ type: 'STREAM_READY', bufferSize: 3 } as WorkerOutboundMessage);
+    const failure = session
+      .startPlayback({ speakerIps: ['192.168.1.20'] }, 1000)
+      .catch((e: unknown) => e);
+    await Promise.resolve();
+    expect(worker.posted.at(-1)?.type).toBe('START_PLAYBACK');
+    return { failure };
+  }
+
+  it('should stop the cast and say why when the companion goes silent', () => {
+    worker.emit({ type: 'COMPANION_SILENT' });
+
+    expect(errors).toEqual([{ error: 'auto_stop_companion_silent', reason: 'companion_silent' }]);
+    expect(worker.posted.at(-1)).toEqual({ type: 'STOP' });
+  });
+
+  it('should fail a start the silent companion never answered, with the reason', async () => {
+    const { failure } = await waitingStart();
 
     worker.emit({ type: 'COMPANION_SILENT' });
 
-    expect(reasons).toEqual(['companion_silent']);
-    expect(worker.posted.at(-1)).toEqual({ type: 'STOP' });
-    globalThis.Worker = realWorker;
+    const err = await failure;
+    expect((err as Error).message).toBe('auto_stop_companion_silent');
+    expect(errorParamsOf(err)).toEqual({});
+  });
+
+  it('should fail a waiting start at once when the companion disconnects', async () => {
+    const { failure } = await waitingStart();
+
+    worker.emit({ type: 'DISCONNECTED', reason: 'Code 1006' });
+
+    expect(((await failure) as Error).message).toBe('The session has stopped');
+  });
+
+  it('should fail a wait for the stream, and any later start, once stopped', async () => {
+    const ready = session.waitForReady(1000).catch((e: unknown) => e);
+
+    session.stop();
+
+    expect(((await ready) as Error).message).toBe('The session has stopped');
+    expect(session.startPlayback({ speakerIps: ['192.168.1.20'] }, 1000)).rejects.toThrow(
+      'The session has stopped',
+    );
   });
 });
 

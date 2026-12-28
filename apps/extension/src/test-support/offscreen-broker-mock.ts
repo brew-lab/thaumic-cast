@@ -13,7 +13,7 @@
 
 import { mock } from 'bun:test';
 import type { StartVolume } from '@thaumic-cast/protocol';
-import type { PlaybackRequest } from '../lib/messages';
+import type { PlaybackRequest, StartPlaybackResponse } from '../lib/messages';
 
 /** The arguments of one `startPlayback` call. */
 export interface StartPlaybackCall {
@@ -48,10 +48,11 @@ export interface PlaybackResult {
 /**
  * How the mocked `startPlayback` answers: by default it resolves with nothing,
  * as an offscreen document that did not answer. Set `playbackResult` to answer
- * each speaker.
+ * each speaker, or `castEnded` to answer as a cast that ended meanwhile.
  */
 export const brokerReplies = {
   playbackResult: undefined as ((speakerIp: string) => PlaybackResult) | undefined,
+  castEnded: false,
   /** Set to make `stopSession` fail with it, as an offscreen document that could not stop. */
   stopError: undefined as Error | undefined,
 };
@@ -66,6 +67,7 @@ export function resetBrokerCalls(): void {
   brokerCalls.capturedBrowsers.length = 0;
   brokerCalls.connectedUrls.length = 0;
   brokerReplies.playbackResult = undefined;
+  brokerReplies.castEnded = false;
   brokerReplies.stopError = undefined;
 }
 
@@ -94,7 +96,7 @@ mock.module('../background/offscreen-broker', () => ({
     async startPlayback(
       tabId: number,
       request: PlaybackRequest,
-    ): Promise<{ success: boolean; results: PlaybackResult[] } | undefined> {
+    ): Promise<StartPlaybackResponse | undefined> {
       const { speakerIps, startVolume, rooms } = request;
       brokerCalls.startedPlayback.push({
         tabId,
@@ -102,6 +104,9 @@ mock.module('../background/offscreen-broker', () => ({
         startVolume,
         ...(rooms ? { rooms } : {}),
       });
+      if (brokerReplies.castEnded) {
+        return { success: false, results: [], error: 'The session has stopped', ended: true };
+      }
       const answer = brokerReplies.playbackResult;
       if (!answer) return undefined;
       const results = speakerIps.map(answer);

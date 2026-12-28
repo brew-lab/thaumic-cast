@@ -33,7 +33,8 @@ import type {
 import { noop } from '../lib/noop';
 import { KeyedError, type ErrorParams } from '../lib/keyed-error';
 import type { PlaybackRequest } from '../lib/messages';
-import { playbackTimeoutMs } from '../lib/message-schemas';
+import { autoStopMessageKey } from '../lib/auto-stop-message';
+import { playbackTimeoutMs, type CastAutoStopReason } from '../lib/message-schemas';
 
 const log = createLogger('Offscreen');
 
@@ -151,11 +152,10 @@ export class StreamSession {
   private streamReadyPromise: Promise<void>;
 
   /**
-   * The reason the session stopped itself, once it has. The companion sends
-   * STREAM_READY only after the first audio frame, so a rate stop on that frame
-   * lands while the start is still waiting; the start then fails with this.
+   * Why the session has stopped, once it has: a `KeyedError` when it stopped itself for a reason
+   * the popup has words for. A start that is still waiting, or comes later, fails with this.
    */
-  private fatalError: KeyedError | null = null;
+  private fatalError: Error | null = null;
 
   /** Resolver for the connection promise. */
   private connectionResolver: {
@@ -202,8 +202,8 @@ export class StreamSession {
   private onDisconnected?: () => void;
 
   /**
-   * Callback when the capture fails partway: the server reports an error
-   * (browser capture), or a PCM tab cast's audio arrives at an undeclared rate.
+   * Callback when the cast fails partway: the server reports an error (browser capture), a PCM
+   * tab cast's audio arrives at an undeclared rate, or the companion does not answer.
    */
   private onError?: (error: string, reason?: string, params?: ErrorParams) => void;
 
@@ -277,7 +277,8 @@ export class StreamSession {
    * @param encoderConfig - Audio encoder configuration
    * @param baseUrl - Desktop app base URL
    * @param onDisconnected - Optional callback when worker WebSocket disconnects
-   * @param onError - Optional callback when server reports a capture error
+   * @param onError - Optional callback when the server reports a capture error or the companion
+   *   does not answer
    * @param browserName - Browser executable name; the companion refuses without one
    * @returns A new StreamSession configured for browser-wide WASAPI capture
    */
@@ -687,8 +688,7 @@ export class StreamSession {
           break;
 
         case 'COMPANION_SILENT':
-          this.onError?.('The companion does not answer', 'companion_silent');
-          this.stop();
+          this.endFor('companion_silent');
           break;
 
         case 'ERROR':
@@ -750,25 +750,11 @@ export class StreamSession {
           this.stop();
           break;
 
-        case 'CAPTURE_RATE_ERROR': {
-          // The cast's audio is at a rate it did not declare. A start still in
-          // flight fails with the reason, whether it is waiting for STREAM_READY
-          // or for the speakers; a running cast is stopped with it.
-          const key = `auto_stop_${msg.reason}`;
-          log.error(`Capture rate error: ${key} ${JSON.stringify(msg.params)}`);
-          const rateError = new KeyedError(key, msg.params);
-          this.fatalError = rateError;
-          this.streamReadyReject?.(rateError);
-          this.playbackResultsResolver?.reject(rateError);
-          this.playbackResultsResolver = null;
-          if (this.onError) {
-            this.onError(key, msg.reason, msg.params);
-          } else {
-            this.onDisconnected?.();
-          }
-          this.stop();
+        case 'CAPTURE_RATE_ERROR':
+          // The cast's audio is at a rate it did not declare.
+          log.error(`Capture rate error: ${msg.reason} ${JSON.stringify(msg.params)}`);
+          this.endFor(msg.reason, msg.params);
           break;
-        }
 
         case 'CAPTURE_DELAY':
           this.onCaptureDelay?.(msg.ms);
@@ -891,9 +877,28 @@ export class StreamSession {
   }
 
   /**
-   * Stops the session and releases all resources.
+   * Ends the session for a reason of its own, which a start still waiting fails with and the
+   * background announces.
+   * @param reason - Why it ends
+   * @param params - The values the reason's message prints
+   */
+  private endFor(reason: CastAutoStopReason, params: ErrorParams = {}): void {
+    const key = autoStopMessageKey(reason, false);
+    this.fatalError = new KeyedError(key, params);
+    if (this.onError) this.onError(key, reason, params);
+    else this.onDisconnected?.();
+    this.stop();
+  }
+
+  /**
+   * Stops the session and releases all resources. A start still waiting for the stream or the
+   * speakers fails at once: left to its timer, it would end whatever cast the tab has by then.
    */
   public stop(): void {
+    this.fatalError ??= new Error('The session has stopped');
+    this.streamReadyReject?.(this.fatalError);
+    this.playbackResultsResolver?.reject(this.fatalError);
+
     this.stopHeartbeatChecker();
 
     // Unwire the health callback before deferring terminate — a late STATS
@@ -1015,7 +1020,7 @@ export class StreamSession {
    * @param timeoutMs - Maximum time to wait in milliseconds
    * @returns Promise that resolves when stream is ready
    * @throws {KeyedError} If the session stopped itself first, with the reason and its values
-   * @throws Error if timeout expires before stream is ready
+   * @throws Error if the session was stopped, or the timeout expires before stream is ready
    */
   public async waitForReady(timeoutMs = 10000): Promise<void> {
     if (this.fatalError) throw this.fatalError;
@@ -1062,7 +1067,7 @@ export class StreamSession {
    *   rooms, so a slow regroup's late success is not dropped as a failure
    * @returns Promise resolving with per-speaker playback results
    * @throws {KeyedError} If the session stopped itself, with the reason and its values
-   * @throws Error if all playback attempts fail or timeout
+   * @throws Error if the session was stopped, or all playback attempts fail or timeout
    */
   public startPlayback(
     request: PlaybackRequest,

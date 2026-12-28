@@ -113,8 +113,8 @@ export interface WorkerDisconnectedMessage {
 }
 
 /**
- * The companion has stopped answering, although nothing closed the connection. The session
- * stops the cast.
+ * The companion has stopped answering, whether or not the connection has closed since. The
+ * session stops the cast.
  */
 export interface WorkerCompanionSilentMessage {
   type: 'COMPANION_SILENT';
