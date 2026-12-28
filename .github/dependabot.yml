@@ -5,11 +5,16 @@ updates:
     directory: '/'
     schedule:
       interval: 'weekly'
+    # The default of 5 would let open major versions hold up the groups.
+    open-pull-requests-limit: 15
+    # Each major version gets a pull request of its own.
     groups:
       dev-dependencies:
         dependency-type: 'development'
+        update-types: ['minor', 'patch']
       production-dependencies:
         dependency-type: 'production'
+        update-types: ['minor', 'patch']
 
   # Cargo dependencies
   - package-ecosystem: 'cargo'
