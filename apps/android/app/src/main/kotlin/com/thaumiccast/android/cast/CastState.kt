@@ -113,6 +113,19 @@ sealed interface CastNote {
 }
 
 /**
+ * This line once [playing] play the cast: a room it says did not join, or left, may play after
+ * all, as when it is added again. @return what still holds of it, or null.
+ */
+internal fun CastNote.given(playing: List<ChosenRoom>): CastNote? {
+    fun plays(room: ChosenRoom) = playing.any { it.id == room.id }
+    return when (this) {
+        is CastNote.JoinFailed -> rooms.filterNot(::plays).takeIf { it.isNotEmpty() }?.let(CastNote::JoinFailed)
+        is CastNote.Left -> takeUnless { plays(room) }
+        else -> this
+    }
+}
+
+/**
  * The cast as the screen, the tile and the switcher see it.
  *
  * @property phase where the cast is.
@@ -174,8 +187,8 @@ data class CastState(
 
         /**
          * The live cast plays in [rooms] and waits for [joining], each at its level in
-         * [joinLevels] if it has one; it is playing from the first room that plays. Ignored once
-         * the cast has ended.
+         * [joinLevels] if it has one; it is playing from the first room that plays. A line that
+         * says otherwise of a room that plays goes ([given]). Ignored once the cast has ended.
          */
         internal fun rooms(
             rooms: List<ChosenRoom>,
@@ -190,6 +203,7 @@ data class CastState(
                     rooms = rooms,
                     joining = joining,
                     joinLevels = joinLevels,
+                    note = it.note?.given(rooms),
                 )
             }
         }
