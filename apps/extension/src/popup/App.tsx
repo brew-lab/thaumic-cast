@@ -12,6 +12,7 @@ import {
 import { DOWNLOAD_URL } from '@thaumic-cast/shared';
 import {
   Badge,
+  Button,
   CastBar,
   castHasMaster,
   Notice,
@@ -28,6 +29,7 @@ import {
   type NoticeSlotItem,
   type PickerRoom,
   type PopupConnection,
+  type RoomPickerProps,
 } from '@thaumic-cast/ui';
 import type {
   AddRoomsMessage,
@@ -42,11 +44,9 @@ import { autoStopMessageKey } from '../lib/auto-stop-message';
 import { castBarFailure, placeNotices, type SlotPlan, type Words } from '../lib/popup-notices';
 import {
   addableRooms,
-  barReplaceHint,
   castRows,
   inCast,
   masterTargets,
-  replaceHint,
   scaleLevels,
   undoLevels,
   type CastRow,
@@ -89,6 +89,9 @@ function openOptionsAt(id: string): void {
 
 /** The TabCard's id, so Stop can move focus to its heading (P-stop). */
 const TAB_CARD_ID = 'this-tab';
+
+/** "Cast this tab", so focus can come back to it. */
+const CAST_THIS_TAB_ID = 'cast-this-tab';
 
 /**
  * A row that joins waits this long for ADD_ROOMS to answer: longer than the background's own
@@ -176,7 +179,8 @@ export function App(): JSX.Element | null {
 /**
  * The popup (DESIGN.md L-popup): the PopupHeader, the one banner, the away
  * line, "Casting now" with a CastTile per cast, the TabCard while this tab is
- * not casting, and the StickyActionBar holding the Toast and the CastBar.
+ * not casting (its head alone while others cast, until "Cast this tab"), and
+ * the StickyActionBar holding the Toast and the CastBar.
  * Every notice sits at its source (P-notices).
  * @returns The rendered main popup
  */
@@ -234,6 +238,11 @@ function MainPopup(): JSX.Element {
     setNoReplyDismissed(true);
     chrome.storage.local.set({ [NO_REPLY_DISMISSED_KEY]: true }).catch(noop);
   }, []);
+  // This tab's rooms are shown (P-picker): with no cast at all, or once they were asked for.
+  const [picking, setPicking] = useState(false);
+  const pickingAsked = useRef(false);
+  // A cast was asked for and not answered: the bar is that cast's until then.
+  const [starting, setStarting] = useState(false);
   const [pickerFold, setPickerFold] = useState(false);
   const [query, setQuery] = useState('');
   const pendingFocus = useRef<PendingFocus | null>(null);
@@ -338,6 +347,19 @@ function MainPopup(): JSX.Element {
             ?.querySelector<HTMLElement>('h3, button[aria-expanded]');
     target?.focus();
   }, [casts]);
+
+  // "Cast this tab" goes as its rooms come, and Cancel as they go, so focus moves on with them.
+  useLayoutEffect(() => {
+    if (!pickingAsked.current) return;
+    pickingAsked.current = false;
+    if (!picking) {
+      document.getElementById(CAST_THIS_TAB_ID)?.focus();
+      return;
+    }
+    const card = document.getElementById(TAB_CARD_ID);
+    card?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: 'start' });
+  }, [picking]);
 
   // Add mode closes once no room is left to add (the last one joined, or every other room
   // went into the cast another way): "Add a room" is gone with it.
@@ -507,6 +529,7 @@ function MainPopup(): JSX.Element {
     for (const room of rooms) if (roomIds.includes(room.id)) tookIps.current.add(room.ip);
     // Set before asking: the new list can arrive before the answer does.
     pendingFocus.current = { kind: 'cast', before: new Set(casts.map((cast) => cast.tabId)) };
+    setStarting(true);
     const message: StartCastMessage = {
       type: 'START_CAST',
       payload: { roomIds, startLevels: start.levelsFor(roomIds) },
@@ -533,6 +556,8 @@ function MainPopup(): JSX.Element {
     } catch {
       pendingFocus.current = null;
       setCastFailure(castBarFailure(undefined));
+    } finally {
+      setStarting(false);
     }
   }, [choice.choice, start, rooms, casts]);
 
@@ -606,16 +631,89 @@ function MainPopup(): JSX.Element {
 
   // ── This tab ──────────────────────────────────────────────────────────
   const browserMode = captureMode === 'browser';
-  const thisTabCasting = browserMode
-    ? casts.some((cast) => cast.captureMode === 'browser')
-    : currentTab !== null && casts.some((cast) => cast.tabId === currentTab.tabId);
+  const ownCast = casts.find((cast) =>
+    browserMode ? cast.captureMode === 'browser' : cast.tabId === currentTab?.tabId,
+  );
+  const thisTabCasting = ownCast !== undefined;
   const showTabCard = !thisTabCasting && (browserMode || currentTab !== null);
+  // With other tabs casting, their casts fill the popup: the rooms would open under them, out
+  // of view of the Cast that acts on them. Rooms already shown stay when another tab starts to
+  // cast, as someone may be choosing.
+  const noCasts = casts.length === 0;
+  const showPicker = showTabCard && (noCasts || picking);
+  const hadFocus = document.activeElement !== document.body;
+  useLayoutEffect(() => {
+    if (castsLoading) return;
+    if (!noCasts) {
+      if (thisTabCasting) setPicking(false);
+      return;
+    }
+    setPicking(true);
+    // A last cast that ended by itself took focus with its tile, or with "Cast this tab".
+    if (hadFocus && document.activeElement === document.body) {
+      document.getElementById(TAB_CARD_ID)?.querySelector<HTMLElement>('h2')?.focus();
+    }
+  }, [castsLoading, noCasts, thisTabCasting]);
+
+  /**
+   * The cast a room plays in, or is on its way into.
+   * @param room - The room
+   * @returns The cast, or undefined for a room in none of this browser's casts
+   */
+  const holderOf = (room: Room): ActiveCast | undefined =>
+    casts.find(
+      (cast) => inCast(cast, room) || joining[cast.tabId]?.some((j) => j.roomId === room.id),
+    );
+
+  // A room another cast takes while it is ticked here is unticked, so that one press does not
+  // take it back. One it held already was ticked on purpose.
+  const heldElsewhere = rooms
+    .filter((room) => {
+      const holder = holderOf(room);
+      return holder !== undefined && holder !== ownCast;
+    })
+    .map((room) => room.id);
+  const heldBefore = useRef<RoomId[]>([]);
+  useLayoutEffect(() => {
+    const taken = heldElsewhere.filter((id) => !heldBefore.current.includes(id));
+    heldBefore.current = heldElsewhere;
+    if (taken.length === 0) return;
+    taken.forEach((id) => choice.toggle(id, false));
+    setAddChoice((prev) => prev.filter((id) => !taken.includes(id)));
+  }, [heldElsewhere.join()]);
+
+  /**
+   * Shows this tab's rooms while other tabs cast, or puts them away. Either way they are
+   * chosen afresh.
+   * @param open - Show them
+   */
+  const askPicker = (open: boolean): void => {
+    pickingAsked.current = true;
+    setCastFailure(null);
+    setPicking(open);
+    choice.reopen(rooms.filter((room) => !holderOf(room)));
+    start.clear(rooms.map((room) => room.id));
+    setPickerFold(false);
+    setQuery('');
+  };
+
+  // By the cast first: the speakers' groups catch up a moment after a room joins one.
+  const doing = (room: Room) =>
+    holderOf(room) ? 'casting' : roomAvailability(room, sonos.state, castingIps);
+  const linesFor = (ids: RoomId[], together: boolean): string[] =>
+    castBarLines(
+      planCast(ids, rooms, { regroup: together, transport: sonos.state.transportStates }),
+      doing,
+      list,
+    ).map(sayWords);
 
   const pickRow = (room: Room, checked: boolean, onChecked: (on: boolean) => void): PickerRoom => {
-    const availability = roomAvailability(room, sonos.state, castingIps);
+    const availability = doing(room);
+    // A room of a cast says which one holds it. Its Sonos group is the cast's own rooms.
+    const holder = holderOf(room);
     // A room in one of this browser's casts has its own level followed: read
     // that, so it says what its CastTile row says.
-    const level = roomLevel(room, sonos.state, availability === 'casting');
+    const level = roomLevel(room, sonos.state, holder !== undefined && inCast(holder, room));
     // Not connected, who plays or casts where is last known, not now: no Badge says it.
     const badge: { tone: BadgeTone; key: string } | null = !connected
       ? null
@@ -628,8 +726,9 @@ function MainPopup(): JSX.Element {
             : null;
     return {
       room: { id: room.id, name: room.name },
+      heldBy: holder && castTitle(holder),
       grouped:
-        room.groupedWith.length > 0
+        !holder && room.groupedWith.length > 0
           ? t('room_grouped_with', { names: list(room.groupedWith) })
           : undefined,
       badge: badge ? { tone: badge.tone, label: t(badge.key) } : undefined,
@@ -656,18 +755,13 @@ function MainPopup(): JSX.Element {
           ? 'ready'
           : 'loading';
 
-  const plan = planCast(choice.choice, rooms, { regroup, transport: sonos.state.transportStates });
-  const hint = barReplaceHint(plan, replaceHint(choice.chosen, sonos.state, castingIps));
   // With nothing to choose (no rooms, still asking, not connected) the picker says why.
   const castLines =
     !connected || pickerState !== 'ready'
       ? []
       : choice.choice.length === 0
         ? [t('error_no_speakers_selected')]
-        : [
-            ...castBarLines(plan, list).map((line) => t(line.key, line.params)),
-            ...(hint ? [t(hint)] : []),
-          ];
+        : linesFor(choice.choice, regroup);
 
   const tabMedia = browserMode
     ? {
@@ -681,6 +775,53 @@ function MainPopup(): JSX.Element {
         title: currentTab ? getDisplayTitle(currentTab, t('untitled_page')) : '',
         subtitle: currentTab ? (getDisplaySubtitle(currentTab) ?? '') : '',
       };
+
+  const tabPicker: RoomPickerProps | undefined = showPicker
+    ? {
+        rooms: rooms.map((room) =>
+          pickRow(room, choice.choice.includes(room.id), (on) => choice.toggle(room.id, on)),
+        ),
+        sets: choice.sets.map((set) => ({
+          id: set.id,
+          name:
+            set.kind === 'last'
+              ? t('last_cast')
+              : set.kind === 'everywhere'
+                ? t('everywhere')
+                : (set.name ?? ''),
+          kind: set.kind,
+          // Every set's label is its room count (owner), a saved set's too.
+          trail: t('rooms_count', { count: set.present.length }),
+          pressed: set.pressed,
+          description:
+            set.missing.length > 0
+              ? t('set_partial', {
+                  count: set.present.length,
+                  missing: t('set_partial_missing', {
+                    count: set.missing.length,
+                    names: list(set.missing.map((ref) => ref.name)),
+                  }),
+                  rest: list(set.present.map((room) => room.name)),
+                })
+              : undefined,
+        })),
+        onSet: choice.chooseSet,
+        foldOpen: pickerFold,
+        onFoldChange: setPickerFold,
+        query,
+        onQuery: setQuery,
+        save: {
+          ...choice.save,
+          error: choice.save.error ? t(choice.save.error) : undefined,
+        },
+        state: pickerState,
+        // The speakers answered with a refusal, so "no speaker answered" would be wrong.
+        strings:
+          placed.banner?.id === 'upnp_disabled'
+            ? { ...words.picker, empty: t('notice_lead_upnp_disabled') }
+            : words.picker,
+      }
+    : undefined;
 
   // ── Casting now ───────────────────────────────────────────────────────
   const addCast = casts.find((cast) => cast.tabId === addFor) ?? null;
@@ -827,6 +968,14 @@ function MainPopup(): JSX.Element {
               onOpenChange: (open: boolean) => {
                 setAddChoice([]);
                 setAddFor(open ? tabId : null);
+                if (!open) return;
+                // The list stays in view when another cast is listed, and folds this tile.
+                setTileOpen((prev) => ({ ...prev, [tabId]: true }));
+                // The bar has one job at a time, and a start is one until it is answered.
+                if (starting) return;
+                setCastFailure(null);
+                setPicking(false);
+                start.clear(rooms.map((room) => room.id));
               },
               rooms: addList,
             },
@@ -858,7 +1007,13 @@ function MainPopup(): JSX.Element {
         onItsTab={cast.tabId === activeTabId}
         open={open}
         onOpenChange={
-          single ? undefined : (next) => setTileOpen((prev) => ({ ...prev, [cast.tabId]: next }))
+          single
+            ? undefined
+            : (next) => {
+                setTileOpen((prev) => ({ ...prev, [cast.tabId]: next }));
+                // Its list folds with it, so the bar is not left adding rooms out of view.
+                if (!next && addFor === cast.tabId) setAddFor(null);
+              }
         }
         onStop={() => handleStop(cast)}
         volume={castVolume(cast, rows)}
@@ -888,42 +1043,40 @@ function MainPopup(): JSX.Element {
 
   // ── The bar ───────────────────────────────────────────────────────────
   const addCount = addChoice.length;
-  // Add mode says what the rooms being added leave and restart, as Cast does.
-  const addPlan =
-    addCast &&
-    planCast(addChoice, rooms, {
-      regroup: regroup && addCast.syncSpeakers,
-      transport: sonos.state.transportStates,
-    });
-  const addHint =
-    addPlan && barReplaceHint(addPlan, replaceHint(addPlan.rooms, sonos.state, castingIps));
-  const addLines = addPlan
-    ? [
-        ...castBarLines(addPlan, list).map((line) => t(line.key, line.params)),
-        ...(addHint ? [t(addHint)] : []),
-      ]
-    : [];
-  const castBar = addCast ? (
-    <CastBar
-      mode="add"
-      label={t('start_casting')}
-      busyLabel={t('starting')}
-      onCast={async () => {}}
-      lines={addLines}
-      disabled={addCount === 0}
-      add={{
-        label: addCount > 0 ? t('add_n_rooms', { count: addCount }) : t('add_room'),
-        name:
+  const barCommon = {
+    busyLabel: t('starting'),
+    dismissLabel: t('dismiss'),
+    // A start that failed is said in whichever form the bar has by then.
+    failure: castFailure
+      ? {
+          lead: sayWords(castFailure.lead),
+          text: sayWords(castFailure.text),
+          onDismiss: () => setCastFailure(null),
+        }
+      : undefined,
+  };
+  const castBar =
+    addCast && !starting ? (
+      <CastBar
+        {...barCommon}
+        key="add"
+        label={addCount > 0 ? t('add_n_rooms', { count: addCount }) : t('add_room')}
+        name={
           addCount > 0
             ? t('add_n_rooms_to', { count: addCount, title: castTitle(addCast) })
-            : t('add_room'),
-        busyLabel: t('starting'),
-        cancelLabel: t('cancel'),
-        onCancel: () => {
-          setAddFor(null);
-          setAddChoice([]);
-        },
-        onAdd: async () => {
+            : undefined
+        }
+        // The rooms being added say what they leave and restart, as Cast's do.
+        lines={linesFor(addChoice, regroup && addCast.syncSpeakers)}
+        disabled={addCount === 0}
+        cancel={{
+          label: t('cancel'),
+          onCancel: () => {
+            setAddFor(null);
+            setAddChoice([]);
+          },
+        }}
+        onAction={async () => {
           setToast(null);
           const ids = addChoice;
           const levels = start.levelsFor(ids);
@@ -932,34 +1085,36 @@ function MainPopup(): JSX.Element {
           setFoldOpen((prev) => ({ ...prev, [addCast.tabId]: true }));
           start.clear(ids);
           await addRooms(addCast.tabId, ids, levels);
-        },
-      }}
-      dismissLabel={t('dismiss')}
-    />
-  ) : showTabCard ? (
-    <CastBar
-      mode="cast"
-      label={
-        choice.choice.length > 0 && !placed.disconnected
-          ? t('cast_to_n_rooms', { count: choice.choice.length })
-          : t('start_casting')
-      }
-      busyLabel={t('starting')}
-      onCast={handleCast}
-      lines={castLines}
-      failure={
-        castFailure
-          ? {
-              lead: sayWords(castFailure.lead),
-              text: sayWords(castFailure.text),
-              onDismiss: () => setCastFailure(null),
-            }
-          : undefined
-      }
-      disabled={choice.choice.length === 0 || !connected || !connection.desktopAppUrl}
-      dismissLabel={t('dismiss')}
-    />
-  ) : null;
+        }}
+      />
+    ) : showPicker ? (
+      <CastBar
+        {...barCommon}
+        key="cast"
+        label={
+          choice.choice.length > 0 && !placed.disconnected
+            ? t('cast_to_n_rooms', { count: choice.choice.length })
+            : t('start_casting')
+        }
+        lines={castLines}
+        disabled={choice.choice.length === 0 || !connected || !connection.desktopAppUrl}
+        // Under running casts the rooms can be put away.
+        cancel={noCasts ? undefined : { label: t('cancel'), onCancel: () => askPicker(false) }}
+        onAction={handleCast}
+      />
+    ) : showTabCard ? (
+      <Button
+        key="this-tab"
+        id={CAST_THIS_TAB_ID}
+        kind="tonal"
+        size="md"
+        icon="cast"
+        fullWidth
+        onClick={() => askPicker(true)}
+      >
+        {browserMode ? t('start_casting') : t('cast_this_tab')}
+      </Button>
+    ) : null;
 
   const toastView = toast && (
     <Toast
@@ -1074,50 +1229,7 @@ function MainPopup(): JSX.Element {
         <TabCard
           id={TAB_CARD_ID}
           media={{ ...tabMedia, strings: words.media }}
-          picker={{
-            rooms: rooms.map((room) =>
-              pickRow(room, choice.choice.includes(room.id), (on) => choice.toggle(room.id, on)),
-            ),
-            sets: choice.sets.map((set) => ({
-              id: set.id,
-              name:
-                set.kind === 'last'
-                  ? t('last_cast')
-                  : set.kind === 'everywhere'
-                    ? t('everywhere')
-                    : (set.name ?? ''),
-              kind: set.kind,
-              // Every set's label is its room count (owner), a saved set's too.
-              trail: t('rooms_count', { count: set.present.length }),
-              pressed: set.pressed,
-              description:
-                set.missing.length > 0
-                  ? t('set_partial', {
-                      count: set.present.length,
-                      missing: t('set_partial_missing', {
-                        count: set.missing.length,
-                        names: list(set.missing.map((ref) => ref.name)),
-                      }),
-                      rest: list(set.present.map((room) => room.name)),
-                    })
-                  : undefined,
-            })),
-            onSet: choice.chooseSet,
-            foldOpen: pickerFold,
-            onFoldChange: setPickerFold,
-            query,
-            onQuery: setQuery,
-            save: {
-              ...choice.save,
-              error: choice.save.error ? t(choice.save.error) : undefined,
-            },
-            state: pickerState,
-            // The speakers answered with a refusal, so "no speaker answered" would be wrong.
-            strings:
-              placed.banner?.id === 'upnp_disabled'
-                ? { ...words.picker, empty: t('notice_lead_upnp_disabled') }
-                : words.picker,
-          }}
+          picker={tabPicker}
         />
       )}
     </PopupShell>

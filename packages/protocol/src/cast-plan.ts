@@ -21,7 +21,7 @@
  */
 
 import type { Room, RoomId } from './rooms.js';
-import type { TransportState } from './sonos.js';
+import type { SpeakerAvailability, TransportState } from './sonos.js';
 
 /** What a cast to the chosen rooms will do. */
 export interface CastPlan {
@@ -108,35 +108,50 @@ export function planCast(
 /** One CastBar line, ready for `t`. */
 export interface CastLine {
   /** The string key (a plural when `params.count` is set). */
-  key: 'cast_leaves_group' | 'cast_music_restarts' | 'cast_plays_too';
+  key:
+    | 'cast_leaves_group'
+    | 'cast_music_restarts'
+    | 'cast_plays_too'
+    | 'hint_replace_cast'
+    | 'hint_replace_source';
   /** The values it takes. */
   params: Record<string, string | number>;
 }
 
 /**
- * The CastBar's lines about Sonos groups, in order: which chosen rooms leave their groups
- * ("Kitchen leaves its Sonos group until you stop."), then whose music starts again ("Music
- * in Patio starts again from the top."). With an older companion, the one line instead says
- * which unchosen rooms play too. None when the chosen rooms are exactly Sonos groups.
+ * What a cast to the plan's rooms does, for the line above Cast, in order: which rooms leave
+ * their Sonos groups ("Kitchen leaves its Sonos group until you stop."), whose music starts
+ * again ("Music in Patio starts again from the top."), with an older companion which unchosen
+ * rooms play too, which rooms leave the cast they are in ("Kitchen leaves its cast."), and
+ * which stop what they play. None for free rooms that are exactly Sonos groups.
+ *
+ * A cast plays on in the rooms it keeps when another takes one of them, whoever started it, so
+ * a room leaves its cast and the cast is not said to end. The Sonos group of a cast is the
+ * cast's own, so nothing is said of that group: neither that a room leaves it, nor that the
+ * rooms left behind start again.
  * @param plan - The cast plan
+ * @param doing - Says what a room is doing now
  * @param list - Joins names as a list in the UI language ("Kitchen and Study")
- * @returns The lines, at most two
+ * @returns The lines, at most three
  */
-export function castBarLines(plan: CastPlan, list: (names: string[]) => string): CastLine[] {
+export function castBarLines(
+  plan: CastPlan,
+  doing: (room: Room) => SpeakerAvailability,
+  list: (names: string[]) => string,
+): CastLine[] {
   const lines: CastLine[] = [];
   const names = (rooms: Room[]): string => list(rooms.map((room) => room.name));
-  if (plan.leaving.length > 0) {
+  const inCast = (room: Room): boolean => ['casting', 'remote_cast'].includes(doing(room));
+  const leaving = plan.leaving.filter((room) => !inCast(room));
+  if (leaving.length > 0) {
     lines.push({
       key: 'cast_leaves_group',
-      params: {
-        count: plan.leaving.length,
-        name: plan.leaving[0].name,
-        names: names(plan.leaving),
-      },
+      params: { count: leaving.length, name: leaving[0].name, names: names(leaving) },
     });
   }
-  if (plan.restarting.length > 0) {
-    lines.push({ key: 'cast_music_restarts', params: { names: names(plan.restarting) } });
+  const restarting = plan.restarting.filter((room) => !inCast(room));
+  if (restarting.length > 0) {
+    lines.push({ key: 'cast_music_restarts', params: { names: names(restarting) } });
   }
   const extra = plan.extraRooms;
   if (extra.length > 0) {
@@ -147,5 +162,22 @@ export function castBarLines(plan: CastPlan, list: (names: string[]) => string):
       params: { count: extra.length, name: first.name, with: names(grouped), names: names(extra) },
     });
   }
-  return lines;
+  // With an older companion the unchosen rooms of a group go along, out of their cast too.
+  const taken = [...plan.rooms, ...plan.extraRooms].filter(inCast).sort(byName);
+  if (taken.length > 0) {
+    lines.push({ key: 'hint_replace_cast', params: { count: taken.length, names: names(taken) } });
+  }
+  // Of a room whose music starts again in the rooms it leaves, "stops" would mean two things.
+  const playsOn = (room: Room): boolean =>
+    restarting.some((other) => other.groupId === room.groupId);
+  const stopping = plan.rooms
+    .filter((room) => doing(room) === 'in_use' && !playsOn(room))
+    .sort(byName);
+  if (stopping.length > 0) {
+    lines.push({
+      key: 'hint_replace_source',
+      params: { count: stopping.length, names: names(stopping) },
+    });
+  }
+  return lines.slice(0, 3);
 }

@@ -11,6 +11,11 @@
     padding-inline: var(--space-1);
   }
 
+  /* No rooms under the head, so it sits as far from the card's end as from its start. */
+  .tab:has(> .head:only-child) {
+    padding-block-start: var(--space-3);
+  }
+
   .head {
     padding-inline: var(--space-3);
   }

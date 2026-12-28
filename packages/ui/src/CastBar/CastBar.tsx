@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { useAnnouncer } from '../Announcer';
 import { Button } from '../Button';
 import { NoticeLine } from '../NoticeLine';
@@ -17,38 +17,25 @@ export interface CastBarFailure {
 
 /** Props for {@link CastBar}. */
 export interface CastBarProps {
-  /**
-   * cast: the filled Cast button. add: Cancel and the filled Add button, committing the
-   * rooms chosen in a GroupVolume's add list.
-   */
-  mode: 'cast' | 'add';
-  /** The Cast button's words: "Cast to 3 rooms" (it counts rooms), or "Cast" with none. */
+  /** The button's words: "Cast to 3 rooms", "Add 2 rooms", or "Cast" with none chosen. */
   label: string;
+  /** Its name, where the words leave something out: "Add 2 rooms to {{title}}". */
+  name?: string;
   /** Its busy words: "Starting…". */
   busyLabel: string;
-  /** Starts the cast; busy until it settles. */
-  onCast: () => Promise<unknown>;
-  /** Add mode: the words, the name and the actions. */
-  add?: {
-    /** "Add 2 rooms". */
-    label: string;
-    /** "Add 2 rooms to {{title}}". */
-    name: string;
-    /** Its busy words. */
-    busyLabel?: string;
-    /** Adds the rooms; busy until it settles. */
-    onAdd: () => Promise<unknown>;
+  /** Starts the cast, or adds the rooms; busy until it settles. */
+  onAction: () => Promise<unknown>;
+  /** Cancel, before the button, where the rooms can be put away. */
+  cancel?: {
     /** "Cancel". */
-    cancelLabel: string;
-    /** Leaves add mode. */
+    label: string;
+    /** Puts the rooms away. */
     onCancel: () => void;
   };
   /**
-   * The polite line, at most three sentences: which rooms leave their Sonos groups, whose
-   * music starts again from the top, and the replace hint (with an older companion, which
-   * rooms play too and the hint), or why Cast is disabled. With nothing to say there is no
-   * line and no space kept for one; a line arrives with the notices' entrance, and grows the
-   * bar only on a choice the user makes.
+   * The polite line, at most three sentences (`castBarLines` in `@thaumic-cast/protocol`), or
+   * why the button is disabled. With nothing to say there is no line and no space kept for one;
+   * a line arrives with the notices' entrance, and grows the bar only on a choice the user makes.
    */
   lines?: string[];
   /** A failure: a danger NoticeLine above the button, with X. */
@@ -60,43 +47,42 @@ export interface CastBarProps {
 }
 
 /**
- * Starts the cast (DESIGN.md C-castbar). It sits in the StickyActionBar, after the rooms it
- * acts on: a failure line (danger NoticeLine with X, said urgently) above the filled
- * the polite line, only while it has something to say, then the
- * full-width md button, "Cast to {{count}} rooms", busy "Starting…". The line is always
- * above Cast, in every state. Add mode is Cancel (outline) and "Add {{count}} rooms" (filled, `plus`). The line is
- * said by the Announcer once per change, never by a live region.
+ * Starts the cast, or adds rooms to one (DESIGN.md C-castbar). It sits after the rooms it acts
+ * on: a failure line (danger NoticeLine with X, said urgently), then the polite line, only while
+ * it has something to say, then the full-width md button, "Cast to {{count}} rooms", with Cancel
+ * (outline) before it where the rooms can be put away. The line is always above the button, and
+ * is said by the Announcer once per change, never by a live region. It describes the button too,
+ * as a bar can come with its line already there, which is no change.
+ *
+ * From the press until the action settles the bar stays as it was pressed, but for its busy
+ * words and a disabled Cancel, which would not take back what was asked for. A start changes
+ * the casts, and what can be said of them, before it is answered.
  * @param props - Component props
- * @param props.mode - cast or add
- * @param props.label - The Cast button's words
- * @param props.busyLabel - Its busy words
- * @param props.onCast - Starts the cast
- * @param props.add - Add mode
- * @param props.lines - The polite line
- * @param props.failure - A failure
- * @param props.disabled - Disabled
- * @param props.dismissLabel - The X's name
  * @returns The bar's content
  */
-export function CastBar({
-  mode,
-  label,
-  busyLabel,
-  onCast,
-  add,
-  lines = [],
-  failure,
-  disabled = false,
-  dismissLabel,
-}: CastBarProps): JSX.Element {
+export function CastBar(props: CastBarProps): JSX.Element {
   const { say } = useAnnouncer();
+  const [pressed, setPressed] = useState<CastBarProps | null>(null);
+  const { label, name, busyLabel, onAction, cancel, lines = [], disabled } = pressed ?? props;
+  const { failure, dismissLabel } = props;
+
   const line = lines.slice(0, 3).join(' ');
+  const lineId = useId();
   const said = useRef(line);
   useEffect(() => {
     if (said.current === line) return;
     said.current = line;
     if (line) say(line);
   }, [line, say]);
+
+  const run = async (): Promise<void> => {
+    setPressed(props);
+    try {
+      await onAction();
+    } finally {
+      setPressed(null);
+    }
+  };
 
   return (
     <div class={styles.bar}>
@@ -110,40 +96,34 @@ export function CastBar({
           urgent
         />
       )}
-      {line && <p class={styles.line}>{line}</p>}
-      {mode === 'add' && add ? (
-        <div class={styles.add}>
-          <Button kind="outline" size="md" onClick={add.onCancel}>
-            {add.cancelLabel}
-          </Button>
-          <span class={styles.grow}>
-            <Button
-              kind="filled"
-              size="md"
-              icon="plus"
-              fullWidth
-              disabled={disabled}
-              aria-label={add.name}
-              onAction={add.onAdd}
-              labels={{ busy: add.busyLabel }}
-            >
-              {add.label}
-            </Button>
-          </span>
-        </div>
-      ) : (
-        <Button
-          kind="filled"
-          size="md"
-          icon="cast"
-          fullWidth
-          disabled={disabled}
-          onAction={onCast}
-          labels={{ busy: busyLabel }}
-        >
-          {label}
-        </Button>
+      {line && (
+        <p id={lineId} class={styles.line}>
+          {line}
+        </p>
       )}
+      <div class={styles.actions}>
+        {cancel && (
+          <Button kind="outline" size="md" disabled={pressed !== null} onClick={cancel.onCancel}>
+            {cancel.label}
+          </Button>
+        )}
+        {/* One button with Cancel or without, so it keeps focus when Cancel comes or goes. */}
+        <span class={styles.grow}>
+          <Button
+            kind="filled"
+            size="md"
+            icon={cancel ? 'plus' : 'cast'}
+            fullWidth
+            disabled={disabled}
+            aria-label={name}
+            aria-describedby={line ? lineId : undefined}
+            onAction={run}
+            labels={{ busy: busyLabel }}
+          >
+            {label}
+          </Button>
+        </span>
+      </div>
     </div>
   );
 }

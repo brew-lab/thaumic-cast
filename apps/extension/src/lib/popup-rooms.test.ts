@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import type { CastPlan, Room } from '@thaumic-cast/protocol';
+import type { Room } from '@thaumic-cast/protocol';
 import { EMPTY_ROOM_SETS, createEmptySonosState, setViews } from '@thaumic-cast/protocol';
 
 import {
   addableRooms,
-  barReplaceHint,
   canSaveSet,
   castRows,
   inCast,
   masterTargets,
-  replaceHint,
   scaleLevels,
   undoLevels,
 } from './popup-rooms';
@@ -57,39 +55,6 @@ describe('canSaveSet', () => {
         everywhere,
       ),
     ).toBe(false);
-  });
-});
-
-describe('replaceHint', () => {
-  it('should say a cast on a chosen room ends, before what plays there stops', () => {
-    const state = {
-      ...createEmptySonosState(),
-      transportStates: { [STUDY.ip]: 'Playing' as const },
-    };
-    expect(replaceHint([STUDY], state, [])).toBe('hint_replace_source');
-    expect(replaceHint([STUDY, KITCHEN], state, [KITCHEN.ip])).toBe('hint_replace_cast');
-    expect(replaceHint([BEDROOM], state, [])).toBeNull();
-  });
-});
-
-describe('barReplaceHint', () => {
-  const plan = (restarting: Room[]): CastPlan => ({
-    rooms: [KITCHEN],
-    targets: [KITCHEN.ip],
-    targetOf: { [KITCHEN.id]: KITCHEN.ip },
-    extraRooms: [],
-    leaving: [KITCHEN],
-    restarting,
-  });
-
-  it('should drop "whatever plays will stop" when the bar says music starts again', () => {
-    expect(barReplaceHint(plan([STUDY]), 'hint_replace_source')).toBeNull();
-    expect(barReplaceHint(plan([]), 'hint_replace_source')).toBe('hint_replace_source');
-  });
-
-  it('should still say a cast on a chosen room ends', () => {
-    expect(barReplaceHint(plan([STUDY]), 'hint_replace_cast')).toBe('hint_replace_cast');
-    expect(barReplaceHint(plan([STUDY]), null)).toBeNull();
   });
 });
 

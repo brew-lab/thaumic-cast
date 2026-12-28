@@ -1,22 +1,14 @@
 /**
  * Popup Rooms
  *
- * The popup's pure rules over rooms: when a choice can be saved, what the
- * CastBar says a cast ends, a running cast's rows, and how a master moves
- * them. The hooks wire these to state and Chrome; nothing here reads either.
+ * The popup's pure rules over rooms: when a choice can be saved, a running cast's rows, and how
+ * a master moves them. The hooks wire these to state and Chrome; nothing here reads either.
  * The rules the desktop window shares are in `@thaumic-cast/protocol`
  * (`room-sets`, `cast-plan`) and `@thaumic-cast/ui` (`castHasMaster`).
  */
 
-import type {
-  ActiveCast,
-  CastPlan,
-  Room,
-  RoomId,
-  SetView,
-  SonosStateSnapshot,
-} from '@thaumic-cast/protocol';
-import { roomAvailability, roomLevel } from '@thaumic-cast/protocol';
+import type { ActiveCast, Room, RoomId, SetView, SonosStateSnapshot } from '@thaumic-cast/protocol';
+import { roomLevel } from '@thaumic-cast/protocol';
 
 /**
  * Whether "Save these rooms as a set" is offered: two or more rooms chosen
@@ -27,43 +19,6 @@ import { roomAvailability, roomLevel } from '@thaumic-cast/protocol';
  */
 export function canSaveSet(choice: readonly RoomId[], views: readonly SetView[]): boolean {
   return choice.length >= 2 && !views.some((view) => view.pressed);
-}
-
-/** The replace hint's key for a choice, if a chosen room is busy. */
-export type ReplaceHint = 'hint_replace_cast' | 'hint_replace_source';
-
-/**
- * Says what a cast to the chosen rooms will interrupt: a cast already on one
- * of them ends, or whatever one of them plays stops. Another client's cast
- * counts as something playing.
- * @param chosen - The chosen rooms that are here
- * @param state - The Sonos state
- * @param castingIps - The speakers this browser casts to
- * @returns The hint's key, or null
- */
-export function replaceHint(
-  chosen: readonly Room[],
-  state: SonosStateSnapshot,
-  castingIps: string[],
-): ReplaceHint | null {
-  const kinds = chosen.map((room) => roomAvailability(room, state, castingIps));
-  if (kinds.includes('casting')) return 'hint_replace_cast';
-  if (kinds.includes('in_use') || kinds.includes('remote_cast')) return 'hint_replace_source';
-  return null;
-}
-
-/**
- * The replace hint the CastBar shows beside a plan's lines. When the lines already say that
- * music elsewhere starts again from the top, "Whatever the speaker is playing will stop."
- * would sit right after a room whose music plays on, and "stop" would mean two things, so it
- * is dropped: the leaves line already says the chosen room goes. A cast that ends is still
- * said.
- * @param plan - The cast plan the lines come from
- * @param hint - The choice's replace hint (see {@link replaceHint})
- * @returns The hint to show, or null
- */
-export function barReplaceHint(plan: CastPlan, hint: ReplaceHint | null): ReplaceHint | null {
-  return hint === 'hint_replace_source' && plan.restarting.length > 0 ? null : hint;
 }
 
 /** One row of a running cast: a target, and the rooms it plays in. */

@@ -102,6 +102,22 @@ test('a chosen room takes its StartLevel outside the label, and opening it moves
   await expect(row.getByRole('checkbox')).toHaveAccessibleName('Living Room at 72 now');
 });
 
+test('a long title of the cast that holds a room is cut, and its Badge stays beside it', async ({
+  page,
+}) => {
+  const row = light(page, 'room-row-pick').locator('[data-room="RINCON_ATTIC"]');
+  const title = row.getByText('a_very_long_recording_of_a_concert_2026_final_version.mp3');
+  expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const [r, t, b] = [
+    await box(row),
+    await box(title),
+    await box(row.getByText('Casting', { exact: true })),
+  ];
+  expect(b.x).toBeGreaterThanOrEqual(t.x + t.width);
+  expect(b.x + b.width).toBeLessThan(r.x + r.width);
+  expect(Math.abs(b.y + b.height / 2 - (t.y + t.height / 2))).toBeLessThan(2);
+});
+
 test('the start line indents to the room name', async ({ page }) => {
   const row = light(page, 'room-row-pick').locator('[data-room="RINCON_KITCHEN"]').first();
   const name = await box(row.getByText('Kitchen', { exact: true }));
@@ -380,21 +396,30 @@ test('the CastBar keeps no empty line: with nothing to say it ends at Cast', asy
   const section = light(page, 'cast-bar');
   const empty = section.getByRole('button', { name: 'Cast to 1 room' });
   const full = section.getByRole('button', { name: 'Cast to 4 rooms' });
-  const [a, barA] = [await box(empty), await box(empty.locator('xpath=..'))];
+  // The button, its place in the row, the row, the bar.
+  const barOf = (button: typeof empty) => button.locator('xpath=../../..');
+  const [a, barA] = [await box(empty), await box(barOf(empty))];
   expect(Math.abs(barA.y + barA.height - (a.y + a.height))).toBeLessThan(1);
-  await expect(empty.locator('xpath=..').locator('p')).toHaveCount(0);
-  await expect(full.locator('xpath=..').locator('p')).toHaveCount(1);
+  await expect(barOf(empty).locator('p')).toHaveCount(0);
+  await expect(barOf(full).locator('p')).toHaveCount(1);
 });
 
 test('add mode names Add with the cast, and a failure sits above Cast', async ({ page }) => {
   const section = light(page, 'cast-bar');
   await expect(section.getByRole('button', { name: 'Add 2 rooms to Album title' })).toBeVisible();
-  await expect(section.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  const cancel = section.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeEnabled();
   const lead = await box(section.getByText('The cast did not start'));
   const cast = await box(section.getByRole('button', { name: 'Cast to 2 rooms' }).last());
   expect(lead.y).toBeLessThan(cast.y);
   await section.getByRole('button', { name: 'Dismiss' }).click();
   await expect(section.getByText('The cast did not start')).toHaveCount(0);
+});
+
+test('Cancel is disabled while the add runs, as it would not take it back', async ({ page }) => {
+  const section = light(page, 'cast-bar');
+  await section.getByRole('button', { name: 'Add 2 rooms to Album title' }).click();
+  await expect(section.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 });
 
 test('the slot draws its first item in full and the rest as lines', async ({ page }) => {
@@ -459,9 +484,18 @@ test('the save form names the set, and says when it has no name', async ({ page 
 
 test('the TabCard is a section named by its h2 title', async ({ page }) => {
   const section = light(page, 'tab-card');
-  const card = section.getByRole('region', { name: 'Video title' });
+  const card = section.getByRole('region', { name: 'Video title' }).first();
   await expect(card.getByRole('heading', { level: 2, name: 'Video title' })).toBeVisible();
   await expect(card.getByRole('group', { name: 'Cast to' })).toBeVisible();
+});
+
+test('the TabCard is its head alone while another tab casts', async ({ page }) => {
+  const cards = light(page, 'tab-card').getByRole('region', { name: 'Video title' });
+  await expect(cards).toHaveCount(2);
+  const head = cards.last();
+  await expect(head.getByRole('heading', { level: 2, name: 'Video title' })).toBeVisible();
+  await expect(head.getByRole('group')).toHaveCount(0);
+  await expect(head.getByRole('checkbox')).toHaveCount(0);
 });
 
 test('the TabCard shows no live dot: nothing goes out to speakers until it casts', async ({

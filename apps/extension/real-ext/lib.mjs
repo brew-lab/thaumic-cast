@@ -292,28 +292,30 @@ export class Target {
    * @param {string} type - mouseMoved, mousePressed or mouseReleased
    * @param {number} x - CSS pixels from the viewport's start
    * @param {number} y - CSS pixels from the viewport's top
+   * @param {number} [clicks] - Which click it is: 2 for the second of a double-click
    * @returns {Promise<void>} Resolves once sent
    */
-  async mouse(type, x, y) {
+  async mouse(type, x, y, clicks = 1) {
     await this.cdp.send('Input.dispatchMouseEvent', {
       type,
       x,
       y,
       button: 'left',
-      clickCount: type === 'mouseMoved' ? 0 : 1,
+      clickCount: type === 'mouseMoved' ? 0 : clicks,
     });
   }
 
   /**
    * Clicks a point the way a user does.
    * @param {{x: number, y: number}} at - The point
+   * @param {number} [clicks] - Which click it is: 2 for the second of a double-click
    * @returns {Promise<void>} Resolves a moment after the click
    */
-  async clickAt({ x, y }) {
+  async clickAt({ x, y }, clicks = 1) {
     await this.mouse('mouseMoved', x, y);
-    await this.mouse('mousePressed', x, y);
+    await this.mouse('mousePressed', x, y, clicks);
     // The click may close its own page before it is answered: a link in the popup opens a tab.
-    await this.mouse('mouseReleased', x, y).catch((e) => {
+    await this.mouse('mouseReleased', x, y, clicks).catch((e) => {
       if (this.cdp.ws.readyState === WebSocket.OPEN) throw e;
     });
     await sleep(250);
@@ -323,9 +325,10 @@ export class Target {
    * Clicks the first element matching `selector` whose text or label includes `text`.
    * @param {string} selector - A CSS selector
    * @param {string} [text] - Text it must include
+   * @param {number} [clicks] - Which click it is: 2 for the second of a double-click
    * @returns {Promise<void>} Resolves a moment after the click
    */
-  async click(selector, text = '') {
+  async click(selector, text = '', clicks = 1) {
     const at = await this.eval(
       `
       const e = [...document.querySelectorAll(args.selector)].find((e) =>
@@ -338,7 +341,7 @@ export class Target {
       { selector, text },
     );
     if (!at) throw new Error(`click: no ${selector} with "${text}"`);
-    await this.clickAt(at);
+    await this.clickAt(at, clicks);
   }
 
   /**
@@ -359,6 +362,20 @@ export class Target {
     );
     if (!at) throw new Error(`no room ${name}`);
     await this.clickAt(at);
+  }
+
+  /**
+   * Asks for this tab's rooms: while another tab casts they wait behind "Cast this tab".
+   * @returns {Promise<void>} Resolves once they show
+   */
+  async castThisTab() {
+    await this.click('[data-sticky-bar] button', t('cast_this_tab'));
+    for (let i = 0; i < 40; i++) {
+      if (await this.eval(`return Boolean(document.querySelector('label input[type=checkbox]'))`))
+        return;
+      await sleep(50);
+    }
+    throw new Error('castThisTab: the rooms did not show');
   }
 
   /**
