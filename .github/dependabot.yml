@@ -20,3 +20,8 @@ updates:
       rust-dependencies:
         patterns:
           - '*'
+    ignore:
+      # Kept at the version axum uses, or the apps ship two copies of it.
+      # Raise it, and this, when axum moves.
+      - dependency-name: 'tokio-tungstenite'
+        versions: ['>=0.30']
