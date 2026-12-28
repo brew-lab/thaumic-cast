@@ -28,7 +28,8 @@ To provide its single purpose (streaming tab audio to Sonos via your local compa
   the sound from Windows, on the same computer, for as long as the cast runs.
 - Basic tab information used for display and media identification (for example: tab URL/hostname, page title, favicon
   URL).
-- Media metadata from the page when available (for example: track title/artist) to show in the extension UI and on Sonos.
+- Media metadata from the page when available (for example: track title/artist) to show in the extension UI, in the
+  desktop app's window and on Sonos.
   The extension reads this on the pages you open whether or not you cast them. It sends it to your companion only for a
   tab you cast.
 
@@ -58,6 +59,7 @@ This data is stored locally on your device in the browser’s extension storage.
 - The extension streams audio and related control/metadata messages to that companion app over a local connection.
 - From there, the audio and the title, artist and site of what is playing go to your Sonos speakers on your local
   network. This policy does not cover what Sonos does with them.
+- The desktop app shows the title, artist and site of every cast in its window, to whoever uses that computer.
 - To show and colour the tab or cast in the popup, the extension loads the artwork the page itself gives (for example,
   the cover a music site displays, or the site’s icon), from the address the page gave it. Whoever runs that address
   sees a request for a picture, as they do when the page loads it.
@@ -76,7 +78,7 @@ extension. To do that, it processes:
 - The audio of the app you choose, from every window and tab it has and from anything it runs, from when you press Cast
   until the cast ends. It does not use the microphone. macOS asks for this under “Screen & System Audio Recording”;
   only the sound is taken, never the screen.
-- The name of that app, to show in the window and on Sonos.
+- The name of that app, to show in the window, on Sonos, and in the extension in a browser on the same computer.
 
 The server cannot do this.
 

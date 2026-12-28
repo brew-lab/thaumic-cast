@@ -76,17 +76,26 @@ import {
   toldEndings,
   type StartLimit,
 } from '../lib/cast-memory';
-import { openChoice, returnedChoice, withoutTaken, type RoomsNow } from '../lib/cast-rooms';
+import {
+  describeMedia,
+  openChoice,
+  returnedChoice,
+  withoutTaken,
+  type CastHere,
+  type RoomsNow,
+} from '../lib/cast-rooms';
 import { commandErrorCode } from '../lib/command-error';
 import type { PlaybackStoppedPayload } from '../lib/events';
 import type { Words } from '../lib/words';
 import {
   appCasts,
   castingSpeakers,
+  castingStreams,
   debouncedFetchGroups,
   forgetStreams,
   groups,
   noteNeverFetched,
+  nowPlaying,
   stats,
   toast,
   transportStates,
@@ -264,14 +273,39 @@ export function patchAdding(change: (adding: Adding) => Partial<Adding>): void {
 /** The rooms here now, by name. */
 export const rooms = computed<Room[]>(() => roomsOf(groups.value));
 
-let heldLast: ReadonlySet<string> = new Set();
+let ownLast: (CastHere & Pick<AppCast, 'streamId'>)[] = [];
 
-/** The rooms in this window's casts or on their way into one: the same Set while they are. */
-const held = computed<ReadonlySet<string>>(() => {
-  const now = new Set(appCasts.value.casts.flatMap((cast) => cast.rooms));
-  const same = now.size === heldLast.size && [...now].every((ip) => heldLast.has(ip));
-  if (!same) heldLast = now;
-  return heldLast;
+/** This window's casts: the same array until one changes, as each sound an app makes sends them. */
+const ownCasts = computed(() => {
+  const now = appCasts.value.casts.map(({ streamId, rooms: ips, name, icon }) => ({
+    streamId,
+    ips,
+    name,
+    art: icon ?? undefined,
+  }));
+  if (JSON.stringify(now) !== JSON.stringify(ownLast)) ownLast = now;
+  return ownLast;
+});
+
+/** The rooms in this window's casts or on their way into one. */
+const held = computed<ReadonlySet<string>>(
+  () => new Set(ownCasts.value.flatMap((cast) => cast.ips)),
+);
+
+/** Every cast by the rooms it holds: this window's, then the browsers'. */
+export const castsHere = computed<CastHere[]>(() => {
+  const own = new Set(ownCasts.value.map((cast) => cast.streamId));
+  const browsers = new Map<string, string[]>();
+  for (const [ip, streamId] of Object.entries(castingStreams.value)) {
+    if (!own.has(streamId)) browsers.set(streamId, [...(browsers.get(streamId) ?? []), ip]);
+  }
+  return [
+    ...ownCasts.value,
+    ...[...browsers].map(([streamId, ips]) => ({
+      ips,
+      ...describeMedia(nowPlaying.value[streamId]),
+    })),
+  ];
 });
 
 /** The rooms as the page's rules read them. */
@@ -292,7 +326,13 @@ export const roomsNow = computed<RoomsNow>(() => {
     groupVolumeFixed: known('fixed'),
     sessions: [],
   };
-  return { rooms: rooms.value, sonos, casting: [...castingSpeakers.value], held: held.value };
+  return {
+    rooms: rooms.value,
+    sonos,
+    casting: [...castingSpeakers.value],
+    held: held.value,
+    casts: castsHere.value,
+  };
 });
 
 /** The apps the list offers. */

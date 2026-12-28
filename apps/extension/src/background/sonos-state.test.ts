@@ -50,6 +50,11 @@ beforeEach(() => {
 });
 
 describe('addRemoteSession', () => {
+  it('should keep the app when the companion names it, and no other', () => {
+    expect(addRemoteSession('alias-1', SPEAKER_A, 'Spotify').sessions?.[0]?.app).toBe('Spotify');
+    expect(addRemoteSession('alias-2', SPEAKER_A).sessions?.[0]?.app).toBeUndefined();
+  });
+
   it('should record another client’s session as redacted with no stream URL', () => {
     addRemoteSession('alias-1', SPEAKER_A);
 

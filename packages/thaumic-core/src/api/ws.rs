@@ -891,6 +891,26 @@ fn session_for_connection(conn: &ConnectionGuard, session: &PlaybackSession) -> 
     redacted_session(session)
 }
 
+/// Whether `conn` may be told which app `stream_id` casts.
+///
+/// Only of this app's own casts, and only on this computer: whoever sits at it
+/// sees the desktop app too. Everyone else on the network learns that the
+/// speaker is taken, and not by what. A browser's cast is never named.
+fn may_name_app(conn: &ConnectionGuard, local_ip: &str, stream_id: &str) -> bool {
+    conn.stream_is_this_apps(stream_id) && is_companion_host(local_ip, conn.remote_addr().ip())
+}
+
+/// The app `stream_id` casts, for a client that may be told (see
+/// [`may_name_app`]).
+fn app_named_to(state: &AppState, conn: &ConnectionGuard, stream_id: &str) -> Option<String> {
+    if !may_name_app(conn, &state.network.get_local_ip(), stream_id) {
+        return None;
+    }
+    let stream = state.stream_coordinator.get_stream(stream_id)?;
+    let app = stream.metadata.read().source.clone();
+    app
+}
+
 /// Returns `true` if `event` may be forwarded to `conn`.
 ///
 /// `/stream/{id}/live.wav` serves whoever knows the id, so every event that
@@ -1061,6 +1081,31 @@ fn redact_foreign_streams(conn: &ConnectionGuard, event: &mut BroadcastEvent) {
     }
 }
 
+/// `event` as `conn` may see it, or `None` if it may not see it at all: the
+/// events' counterpart of [`session_for_connection`].
+fn event_for_connection(
+    state: &AppState,
+    conn: &ConnectionGuard,
+    mut event: BroadcastEvent,
+) -> Option<serde_json::Value> {
+    if !event_is_visible_to(conn, &event) {
+        return None;
+    }
+    // Asked before the redaction, which replaces the stream's id.
+    let app = match &event {
+        BroadcastEvent::Stream(StreamEvent::PlaybackStarted { stream_id, .. }) => {
+            app_named_to(state, conn, stream_id)
+        }
+        _ => None,
+    };
+    redact_foreign_streams(conn, &mut event);
+    let mut seen = serde_json::to_value(&event).ok()?;
+    if let Some(app) = app {
+        seen["app"] = app.into();
+    }
+    Some(seen)
+}
+
 /// Builds the initial state message for WebSocket clients.
 ///
 /// Includes Sonos state (groups, transport, volume, mute), active playback
@@ -1084,7 +1129,13 @@ fn build_initial_state(state: &AppState, conn: &ConnectionGuard) -> Option<Messa
                 .stream_coordinator
                 .get_all_sessions()
                 .iter()
-                .map(|session| session_for_connection(conn, session))
+                .map(|session| {
+                    let mut seen = session_for_connection(conn, session);
+                    if let Some(app) = app_named_to(state, conn, &session.stream_id) {
+                        seen["app"] = app.into();
+                    }
+                    seen
+                })
                 .collect(),
         );
         map.insert("sessions".to_string(), sessions_json);
@@ -1644,6 +1695,12 @@ async fn handle_start_browser_capture(
 
             // Create stream guard for RAII cleanup
             let guard = StreamGuard::new(state, conn, stream_id.clone());
+
+            // Before the client hears of the stream, and so before any speaker
+            // plays it and the window shows it.
+            if let Some(stream) = state.stream_coordinator.get_stream(&stream_id) {
+                stream.mark_whole_browser();
+            }
 
             // Send handshake ack with the stream ID
             let ack = WsOutgoing::HandshakeAck {
@@ -2320,15 +2377,12 @@ async fn handle_ws(
             // Handle broadcasted events (GENA, etc.)
             received = broadcast_rx.recv() => {
                 match received {
-                    Ok(mut event) => {
+                    Ok(event) => {
                         // Each connection owns its copy of the event, so filtering and
                         // redaction here are per-client and cannot affect anyone else.
-                        if event_is_visible_to(&conn_guard, &event) {
-                            redact_foreign_streams(&conn_guard, &mut event);
-                            if let Ok(json) = serde_json::to_string(&event) {
-                                if sender.send(Message::Text(json.into())).await.is_err() {
-                                    break;
-                                }
+                        if let Some(seen) = event_for_connection(&state, &conn_guard, event) {
+                            if sender.send(Message::Text(seen.to_string().into())).await.is_err() {
+                                break;
                             }
                         }
                     }
@@ -3406,6 +3460,75 @@ mod tests {
         assert_eq!(seen["redacted"], true);
         assert!(seen["streamId"].as_str().is_some_and(|id| !id.is_empty()));
         assert_eq!(seen["streamUrl"], "");
+    }
+
+    /// The name of an app says what someone listens to.
+    #[test]
+    fn an_app_is_named_only_on_its_own_computer() {
+        const HOST: &str = "192.168.1.5";
+        let manager = Arc::new(WsConnectionManager::new());
+        let here = manager.register(addr("127.0.0.1:5001"), None);
+        let here_by_lan = manager.register(addr("192.168.1.5:5002"), None);
+        let elsewhere = manager.register(addr("192.168.1.20:5003"), None);
+
+        manager.claim_for_this_app("app-cast");
+        assert!(may_name_app(&here, HOST, "app-cast"));
+        assert!(may_name_app(&here_by_lan, HOST, "app-cast"));
+        assert!(!may_name_app(&elsewhere, HOST, "app-cast"));
+
+        // Another browser's cast is not an app's, wherever it is asked from.
+        elsewhere.claim_stream("tab-cast");
+        assert!(!may_name_app(&here, HOST, "tab-cast"));
+        assert!(!may_name_app(&here, HOST, "no such stream"));
+    }
+
+    #[tokio::test]
+    async fn an_app_cast_tells_its_name_only_to_this_computer() {
+        use crate::app_cast::{AppCastRequest, CastRoom};
+        use crate::testing::fake_desk::FakeDesk;
+        use crate::testing::harness::TestSystem;
+
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let state = &sys.app_state;
+        let here = state.ws_manager.register(addr("127.0.0.1:5001"), None);
+        let elsewhere = state.ws_manager.register(addr("192.0.2.20:5002"), None);
+        let mut events = sys.services.broadcast_tx.subscribe();
+
+        let casts = FakeDesk::new(&sys.fake, &["Spotify"]).app_casts(&sys);
+        casts.list().await.expect("a list");
+        let request = AppCastRequest {
+            app_id: "Spotify:1".into(),
+            rooms: vec![CastRoom {
+                uuid: sys.uuid("Kitchen"),
+                ip: sys.ip("Kitchen"),
+            }],
+            start_volume: None,
+            artwork_url: sys.artwork_url(),
+        };
+        casts.start(request).await.expect("a cast");
+
+        let started = loop {
+            let event = events.recv().await.expect("the start");
+            if let BroadcastEvent::Stream(StreamEvent::PlaybackStarted { stream_id, .. }) = &event {
+                break (stream_id.clone(), event);
+            }
+        };
+        let seen = |conn: &ConnectionGuard| {
+            let event = event_for_connection(state, conn, started.1.clone()).expect("visible");
+            let Some(Message::Text(snapshot)) = build_initial_state(state, conn) else {
+                panic!("no snapshot");
+            };
+            // Neither gets the id that plays the stream.
+            assert!(!event.to_string().contains(&started.0));
+            assert!(!snapshot.contains(&started.0));
+            (event, snapshot.to_string())
+        };
+        let (event, snapshot) = seen(&here);
+        assert_eq!(event["app"], "Spotify");
+        assert!(snapshot.contains(r#""app":"Spotify""#), "{snapshot}");
+        let (event, snapshot) = seen(&elsewhere);
+        assert!(!event.to_string().contains("Spotify"), "{event}");
+        assert!(!snapshot.contains("Spotify"), "{snapshot}");
     }
 
     #[test]

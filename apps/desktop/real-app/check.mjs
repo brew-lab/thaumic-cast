@@ -225,6 +225,7 @@ const roomCards = (app) =>
         meterText:
           card.querySelector('meter, [role="meter"]')?.getAttribute('aria-valuetext') ?? '',
         copy: [...card.querySelectorAll('button')].map((b) => b.innerText.trim()),
+        wide: card.scrollWidth > card.clientWidth + 1,
         text: card.innerText,
       };
     });
@@ -1239,6 +1240,108 @@ try {
     check('two rooms play', (await sessions()).length === 2, await sessions());
     await a.shot(`14-cast-two-${tag}`);
     await checkAxe(a, 'Cast with two casts');
+
+    // ── Which cast has which room, in the room list ──
+    const title = 'A Horse with No Name (Live at the Old Grey Whistle Test, 2006 Remaster)';
+    const browserCast = (cast) =>
+      lib.control(`/cast?${new URLSearchParams({ codec: 'pcm', source: 'YouTube', ...cast })}`);
+    await browserCast({ rooms: 'Living Room', title, artist: 'America' });
+    // A whole browser says the title of the tab it was started from, which is not what plays.
+    await browserCast({ rooms: 'Study', title: 'The news', browser: 'whole' });
+    const row = (room) =>
+      a.page
+        .locator('main label')
+        .filter({ hasText: room })
+        .filter({ has: a.page.locator('input[type="checkbox"]') })
+        .first();
+    const says = (room) => row(room).evaluate((el) => el.innerText.split('\n').filter(Boolean));
+    // The bar with the line is outside the page's main area.
+    const line = () => a.page.evaluate(() => document.body.innerText);
+    await button(lib.t('cast.another')).click();
+    await until(async () => (await row('Living Room').count()) === 1);
+    const named = await until(async () => {
+      const rows = {
+        Kitchen: await says('Kitchen'),
+        Office: await says('Office'),
+        'Living Room': await says('Living Room'),
+        Study: await says('Study'),
+      };
+      return rows.Kitchen.includes('Spotify') &&
+        rows.Office.includes('VLC') &&
+        rows['Living Room'].includes(title) &&
+        rows.Study.includes(lib.t('whole_browser'))
+        ? rows
+        : null;
+    });
+    check(
+      'a room in use names the cast that has it, an app or a browser',
+      Boolean(named),
+      named ?? [await says('Kitchen'), await says('Living Room'), await says('Study')],
+    );
+    // The line above Cast says what a cast does once there is an app to cast.
+    await a.page.locator('#cast-app').selectOption({ label: 'Firefox: News' });
+    await row('Kitchen').click();
+    const ends = lib.t('hint_end_cast', { count: 1, names: 'Kitchen' });
+    const squeezed = await row('Living Room').evaluate((el) =>
+      [...el.querySelectorAll('span')]
+        .filter((e) => e.childElementCount === 0 && e.getClientRects().length > 0)
+        .filter((e) => {
+          const text = document.createRange();
+          text.selectNodeContents(e);
+          return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size > 1;
+        })
+        .map((e) => e.innerText),
+    );
+    check('a long title squeezes nothing beside it onto two lines', !squeezed.length, squeezed);
+    check(
+      "taking a cast's only room says that the cast ends",
+      Boolean(await until(async () => (await line()).includes(ends))),
+      ends,
+    );
+    await a.shot(`14-cast-rooms-named-${tag}`);
+    await checkAxe(a, 'Cast with rooms in use');
+    await button(lib.t('cancel')).click();
+
+    // ── What plays, on the Rooms cards ──
+    // By the rail and not by a reload, which would cut a request short.
+    const go = (name) => a.page.getByRole('link', { name: lib.t(name) }).click();
+    await go('nav.speakers');
+    for (const size of ['default', 'narrow']) {
+      await a.page.setViewportSize(SIZES[size]);
+      // Off the rail, so its tip shuts, and until the rail has taken its width.
+      await a.page.mouse.move(SIZES[size].width / 2, 4);
+      await a.page.waitForTimeout(600);
+      const cards = await until(async () => {
+        const all = await roomCards(a);
+        return all.some((c) => c.text.includes(title)) && all;
+      });
+      const of = (name) => (cards || []).find((c) => c.name === name)?.text ?? '';
+      check(
+        `Rooms (${size}): a casting card says what plays there`,
+        of('Kitchen').includes('Spotify') &&
+          of('Living Room').includes(title) &&
+          of('Living Room').includes('America · YouTube') &&
+          of('Study').includes(lib.t('whole_browser')) &&
+          !of('Study').includes('The news') &&
+          of('Bedroom') !== '' &&
+          !of('Bedroom').includes('Spotify'),
+        (cards || []).map((c) => [c.name, c.text]),
+      );
+      check(
+        `Rooms (${size}): a long title makes no card wider`,
+        (cards || []).every((c) => !c.wide),
+        (cards || []).filter((c) => c.wide).map((c) => c.name),
+      );
+      await checkShell(a, 'Rooms with titles', size);
+      await a.shot(`14-rooms-playing-${size}-${tag}`);
+      if (size === 'default') await checkAxe(a, 'Rooms with titles');
+    }
+    await a.page.setViewportSize(SIZES.default);
+    // The rooms play something else, so the browsers' casts are over.
+    await lib.control('/play_music?room=Living%20Room');
+    await lib.control('/play_music?room=Study');
+    await until(async () => (await sessions()).length === 2);
+    await go('start_casting');
 
     await mute.click({ force: true });
     const muted = await until(async () => (await lib.ipc('get_app_casts')).mute.on);

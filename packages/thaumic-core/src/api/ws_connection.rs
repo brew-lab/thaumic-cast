@@ -248,6 +248,13 @@ impl WsConnectionManager {
             .is_some_and(|owner| owner.client_ip() != Some(state.owner_ip()))
     }
 
+    /// Returns `true` if `stream_id` is a cast of this app itself.
+    fn is_this_apps(&self, stream_id: &str) -> bool {
+        self.stream_owners
+            .get(stream_id)
+            .is_some_and(|owner| matches!(*owner, StreamOwner::ThisApp))
+    }
+
     /// Returns the number of active connections.
     #[must_use]
     pub fn connection_count(&self) -> usize {
@@ -380,6 +387,12 @@ impl ConnectionGuard {
     #[must_use]
     pub fn owns_stream(&self, stream_id: &str) -> bool {
         self.manager.owns_stream(&self.state, stream_id)
+    }
+
+    /// Returns `true` if `stream_id` is live and a cast of this app itself.
+    #[must_use]
+    pub fn stream_is_this_apps(&self, stream_id: &str) -> bool {
+        self.manager.is_this_apps(stream_id)
     }
 
     /// Returns `true` if `stream_id` is live and belongs to a *different*

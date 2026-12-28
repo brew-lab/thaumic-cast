@@ -113,46 +113,41 @@ export interface CastLine {
     | 'cast_music_restarts'
     | 'cast_plays_too'
     | 'hint_replace_cast'
+    | 'hint_end_cast'
     | 'hint_replace_source';
   /** The values it takes. */
   params: Record<string, string | number>;
 }
 
 /**
- * What a cast to the plan's rooms does, for the line above Cast, in order: which rooms leave
- * their Sonos groups ("Kitchen leaves its Sonos group until you stop."), whose music starts
- * again ("Music in Patio starts again from the top."), with an older companion which unchosen
- * rooms play too, which rooms leave the cast they are in ("Kitchen leaves its cast."), and
- * which stop what they play. None for free rooms that are exactly Sonos groups.
+ * What a cast to the plan's rooms does, for the line above Cast. First what ends or stops: with
+ * an older companion which unchosen rooms play too, which rooms leave the cast they are in
+ * ("Kitchen leaves its cast."), which casts end ("The cast in Study ends."), and which rooms stop
+ * what they play. Then what moves: which rooms leave their Sonos groups ("Kitchen leaves its
+ * Sonos group until you stop."), and whose music starts again ("Music in Patio starts again from
+ * the top."). None for free rooms that are exactly Sonos groups.
  *
  * A cast plays on in the rooms it keeps when another takes one of them, whoever started it, so
- * a room leaves its cast and the cast is not said to end. The Sonos group of a cast is the
- * cast's own, so nothing is said of that group: neither that a room leaves it, nor that the
- * rooms left behind start again.
+ * it ends only when it keeps none. The Sonos group of a cast is the cast's own, so nothing is
+ * said of that group: neither that a room leaves it, nor that the rooms left behind start again.
  * @param plan - The cast plan
+ * @param rooms - Every room, as given to `planCast`
  * @param doing - Says what a room is doing now
+ * @param castOf - Says which cast holds a room, by anything that tells two casts apart;
+ *   undefined when that is not known
  * @param list - Joins names as a list in the UI language ("Kitchen and Study")
- * @returns The lines, at most three
+ * @returns The lines, at most three: a fourth would be the least of them
  */
 export function castBarLines(
   plan: CastPlan,
+  rooms: readonly Room[],
   doing: (room: Room) => SpeakerAvailability,
+  castOf: (room: Room) => unknown,
   list: (names: string[]) => string,
 ): CastLine[] {
   const lines: CastLine[] = [];
-  const names = (rooms: Room[]): string => list(rooms.map((room) => room.name));
+  const names = (named: Room[]): string => list(named.map((room) => room.name));
   const inCast = (room: Room): boolean => ['casting', 'remote_cast'].includes(doing(room));
-  const leaving = plan.leaving.filter((room) => !inCast(room));
-  if (leaving.length > 0) {
-    lines.push({
-      key: 'cast_leaves_group',
-      params: { count: leaving.length, name: leaving[0].name, names: names(leaving) },
-    });
-  }
-  const restarting = plan.restarting.filter((room) => !inCast(room));
-  if (restarting.length > 0) {
-    lines.push({ key: 'cast_music_restarts', params: { names: names(restarting) } });
-  }
   const extra = plan.extraRooms;
   if (extra.length > 0) {
     const first = extra[0];
@@ -164,9 +159,23 @@ export function castBarLines(
   }
   // With an older companion the unchosen rooms of a group go along, out of their cast too.
   const taken = [...plan.rooms, ...plan.extraRooms].filter(inCast).sort(byName);
-  if (taken.length > 0) {
-    lines.push({ key: 'hint_replace_cast', params: { count: taken.length, names: names(taken) } });
+  const takenIds = new Set(taken.map((room) => room.id));
+  const playingOn = new Set(rooms.filter((room) => !takenIds.has(room.id)).map(castOf));
+  const ends = (room: Room): boolean => castOf(room) !== undefined && !playingOn.has(castOf(room));
+  const parting = taken.filter((room) => !ends(room));
+  if (parting.length > 0) {
+    lines.push({
+      key: 'hint_replace_cast',
+      params: { count: parting.length, names: names(parting) },
+    });
   }
+  const ending = taken.filter(ends);
+  if (ending.length > 0) {
+    // Counted by cast: one cast in two rooms is "The cast in Kitchen and Study ends."
+    const casts = new Set(ending.map(castOf));
+    lines.push({ key: 'hint_end_cast', params: { count: casts.size, names: names(ending) } });
+  }
+  const restarting = plan.restarting.filter((room) => !inCast(room));
   // Of a room whose music starts again in the rooms it leaves, "stops" would mean two things.
   const playsOn = (room: Room): boolean =>
     restarting.some((other) => other.groupId === room.groupId);
@@ -178,6 +187,16 @@ export function castBarLines(
       key: 'hint_replace_source',
       params: { count: stopping.length, names: names(stopping) },
     });
+  }
+  const leaving = plan.leaving.filter((room) => !inCast(room));
+  if (leaving.length > 0) {
+    lines.push({
+      key: 'cast_leaves_group',
+      params: { count: leaving.length, name: leaving[0].name, names: names(leaving) },
+    });
+  }
+  if (restarting.length > 0) {
+    lines.push({ key: 'cast_music_restarts', params: { names: names(restarting) } });
   }
   return lines.slice(0, 3);
 }

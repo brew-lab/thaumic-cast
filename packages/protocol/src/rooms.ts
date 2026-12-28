@@ -148,6 +148,25 @@ export function roomAvailability(
 }
 
 /**
+ * Finds what holds a room, such as a cast: by the room's own IP first, as a room on its way into
+ * a cast is still in its old Sonos group, then by its coordinator's.
+ * @param room - The room
+ * @param holders - What may hold it
+ * @param ipsOf - The speaker IPs one of them holds
+ * @returns The holder, or undefined for a room none holds
+ */
+export function holderOfRoom<T>(
+  room: Room,
+  holders: readonly T[],
+  ipsOf: (holder: T) => readonly string[],
+): T | undefined {
+  return (
+    holders.find((holder) => ipsOf(holder).includes(room.ip)) ??
+    holders.find((holder) => ipsOf(holder).includes(room.coordinatorIp))
+  );
+}
+
+/**
  * Finds the room whose primary has a speaker IP: a cast target's own room.
  * @param rooms - The rooms
  * @param ip - A speaker IP

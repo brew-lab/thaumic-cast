@@ -1,8 +1,10 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ActiveCast, Room, RoomId } from '@thaumic-cast/protocol';
+import type { ActiveCast, PlaybackSession, Room, RoomId } from '@thaumic-cast/protocol';
 import {
   castBarLines,
+  holderOfRoom,
+  liveRemoteSessions,
   getDisplaySubtitle,
   getDisplayTitle,
   planCast,
@@ -700,10 +702,16 @@ function MainPopup(): JSX.Element {
   // By the cast first: the speakers' groups catch up a moment after a room joins one.
   const doing = (room: Room) =>
     holderOf(room) ? 'casting' : roomAvailability(room, sonos.state, castingIps);
+  // Another client's cast is known only by its sessions, which all carry the same stand-in id.
+  const others = liveRemoteSessions(sonos.state);
+  const sessionIn = (room: Room): PlaybackSession | undefined =>
+    holderOfRoom(room, others, (session) => [session.speakerIp]);
   const linesFor = (ids: RoomId[], together: boolean): string[] =>
     castBarLines(
       planCast(ids, rooms, { regroup: together, transport: sonos.state.transportStates }),
+      rooms,
       doing,
+      (room) => holderOf(room) ?? sessionIn(room)?.streamId,
       list,
     ).map(sayWords);
 
@@ -711,6 +719,9 @@ function MainPopup(): JSX.Element {
     const availability = doing(room);
     // A room of a cast says which one holds it. Its Sonos group is the cast's own rooms.
     const holder = holderOf(room);
+    // Or, for a cast of the desktop app on this computer, which app it is.
+    const app = availability === 'remote_cast' ? sessionIn(room)?.app : undefined;
+    const heldBy = holder ? castTitle(holder) : app;
     // A room in one of this browser's casts has its own level followed: read
     // that, so it says what its CastTile row says.
     const level = roomLevel(room, sonos.state, holder !== undefined && inCast(holder, room));
@@ -719,16 +730,16 @@ function MainPopup(): JSX.Element {
       ? null
       : availability === 'in_use'
         ? { tone: 'warning', key: 'speaker_availability_in_use' }
-        : availability === 'casting'
+        : availability === 'casting' || app
           ? { tone: 'casting', key: 'speaker_availability_casting' }
           : availability === 'remote_cast'
             ? { tone: 'neutral', key: 'speaker_availability_remote_cast' }
             : null;
     return {
       room: { id: room.id, name: room.name },
-      heldBy: holder && castTitle(holder),
+      heldBy,
       grouped:
-        !holder && room.groupedWith.length > 0
+        !heldBy && room.groupedWith.length > 0
           ? t('room_grouped_with', { names: list(room.groupedWith) })
           : undefined,
       badge: badge ? { tone: badge.tone, label: t(badge.key) } : undefined,

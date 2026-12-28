@@ -47,8 +47,11 @@ export interface MediaHeaderProps extends DataAttributes {
   art?: string;
   /** The media title, or "Whole browser". One line, with an ellipsis. */
   title: string;
-  /** The site (TabCard), "Browser-wide capture", or the rooms joined by " + " (a tile). */
-  subtitle: string;
+  /**
+   * The site (TabCard), "Browser-wide capture", or the rooms joined by " + " (a tile). None on a
+   * RoomCard that shows an app, whose name says it all.
+   */
+  subtitle?: string;
   /** Sound is going out: the live dot shows before the subtitle. */
   playing: boolean;
   /** md (a tile, Artwork md) or lg (the TabCard, Artwork lg). */
@@ -150,10 +153,12 @@ export function MediaHeader({
       <Title id={titleId} class={styles.title} tabIndex={Title === 'span' ? undefined : -1}>
         {title}
       </Title>
-      <span class={styles.subtitle}>
-        {playing && <StatusDot state="live" onFill={Boolean(band)} />}
-        <span class={styles.subtitleText}>{subtitle}</span>
-      </span>
+      {(playing || subtitle) && (
+        <span class={styles.subtitle}>
+          {playing && <StatusDot state="live" onFill={Boolean(band)} />}
+          <span class={styles.subtitleText}>{subtitle}</span>
+        </span>
+      )}
     </span>
   );
 

@@ -13,8 +13,12 @@
 //! A control API on 127.0.0.1:49499 changes the household from outside:
 //! `GET /state`, `GET /log`, and `POST` to `/volume?room=&v=`,
 //! `/play_music?room=`, `/regroup?member=&coordinator=`, `/standalone?room=`,
-//! `/vanish?room=`, `/slow?room=&action=&ms=`, `/refresh` and
+//! `/vanish?room=`, `/slow?room=&action=&ms=`, `/refresh`,
+//! `/app_cast?room=&app=`, `/stop_all` and
 //! `/knobs?initial_rc=0|1&initial_grc=0|1&initial_avt=0|1&zgt_delay=ms`.
+//! `/app_cast` casts an app of the fake computer ([`super::fake_desk`]) to a
+//! room, such as `app=Spotify:1`, and `/stop_all` ends every cast; the
+//! desktop's companion has its own commands for both.
 //! `/slow` makes a room answer one SOAP action only after `ms` (0 undoes it),
 //! as a slow speaker does: a room joining a cast stays "Joining…" that long.
 //! `initial_rc=0` drops each RenderingControl subscription's first event, as
@@ -42,9 +46,11 @@ use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::Router;
 
+use super::fake_desk::{FakeDesk, APPS};
 use super::fake_sonos::Failure;
 use super::harness::TestSystem;
 use crate::api::{AppInfo, AppType};
+use crate::app_cast::{AppCastRequest, CastRoom};
 use crate::sonos::services::SonosService;
 
 type Params = Query<HashMap<String, String>>;
@@ -104,7 +110,33 @@ fn env_or(name: &str, default: &str) -> String {
 #[ignore = "a long-running companion for the real-extension check, started by hand"]
 async fn real_ext_companion() {
     let system = start_companion(AppType::Server).await;
-    serve_control(control_routes().with_state(system), "REALEXT").await;
+    let casts = FakeDesk::new(&system.fake, APPS).app_casts(&system);
+    casts.list().await.expect("the fake computer's apps");
+    let to_stop = Arc::clone(&casts);
+    let app_cast = move |State(sys): Sys, Query(q): Params| async move {
+        let room = CastRoom {
+            uuid: sys.uuid(param(&q, "room")),
+            ip: sys.ip(param(&q, "room")),
+        };
+        let request = AppCastRequest {
+            app_id: param(&q, "app").to_string(),
+            rooms: vec![room],
+            start_volume: None,
+            artwork_url: sys.artwork_url(),
+        };
+        match casts.start(request).await {
+            Ok(_) => "ok\n".to_string(),
+            Err(e) => format!("{e:?}\n"),
+        }
+    };
+    let stop_all = move || async move {
+        to_stop.stop_all(None).await;
+        "ok\n"
+    };
+    let routes = control_routes()
+        .route("/app_cast", post(app_cast))
+        .route("/stop_all", post(stop_all));
+    serve_control(routes.with_state(system), "REALEXT").await;
 }
 
 /// Starts the companion on the fake household, as the environment shapes it,

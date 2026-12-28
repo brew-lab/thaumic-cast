@@ -137,7 +137,12 @@ export async function handleSonosEvent(event: BroadcastEvent): Promise<void> {
   } else if (event.category === 'stream') {
     switch (event.type) {
       case 'playbackStarted':
-        handlePlaybackStarted(eventData.streamId as string, eventData.speakerIp as string);
+        handlePlaybackStarted(
+          eventData.streamId as string,
+          eventData.speakerIp as string,
+          // Unvalidated, and absent from older companions.
+          typeof eventData.app === 'string' ? eventData.app : undefined,
+        );
         break;
 
       case 'ended':
@@ -667,15 +672,16 @@ async function handleStreamEnded(streamId: string): Promise<void> {
  * use by another client" state and the slot count current between snapshots.
  * @param streamId - The stream id, aliased when the stream is another client's
  * @param speakerIp - The speaker that started playing it
+ * @param app - The app this computer casts there, when the companion named it
  */
-function handlePlaybackStarted(streamId: string, speakerIp: string): void {
+function handlePlaybackStarted(streamId: string, speakerIp: string, app?: string): void {
   const session = getSessionByStreamId(streamId);
   if (session) {
     if (!session.speakerIps.includes(speakerIp)) addJoinedRooms(session.tabId, [speakerIp]);
     return;
   }
   log.info(`Speaker ${speakerIp} is now held by another client of the companion`);
-  notifyPopup({ type: 'WS_STATE_CHANGED', state: addRemoteSession(streamId, speakerIp) });
+  notifyPopup({ type: 'WS_STATE_CHANGED', state: addRemoteSession(streamId, speakerIp, app) });
 }
 
 /**

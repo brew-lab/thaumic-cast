@@ -18,13 +18,25 @@ pub use super::codec::AudioCodec;
 ///
 /// DIDL-Lite uses static branding based on `source` (not per-track album/artwork
 /// from MediaSession, which can't be updated via ICY metadata).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamMetadata {
     pub title: Option<String>,
     pub artist: Option<String>,
     /// Source name derived from tab URL (e.g., "YouTube", "Spotify").
     /// Used to format album as "{source} • {APP_NAME}" in DIDL-Lite.
     pub source: Option<String>,
+}
+
+/// What a stream plays, for this computer's own window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NowPlaying {
+    /// What its client says it plays.
+    #[serde(flatten)]
+    pub metadata: StreamMetadata,
+    /// It is a whole browser, every tab of it, so `metadata` is at best one
+    /// tab's.
+    pub whole_browser: bool,
 }
 
 impl StreamMetadata {
@@ -282,6 +294,8 @@ pub struct StreamState {
     /// Used for WAV header generation and silence frame creation.
     pub audio_format: AudioFormat,
     pub metadata: Arc<parking_lot::RwLock<StreamMetadata>>,
+    /// It carries a whole browser: see [`NowPlaying::whole_browser`].
+    whole_browser: AtomicBool,
     /// Broadcast channel for distributing audio frames to HTTP clients
     pub tx: broadcast::Sender<Bytes>,
     /// Recent frames buffer with timestamps for epoch calculation.
@@ -367,6 +381,7 @@ impl StreamState {
             codec,
             audio_format,
             metadata: Arc::new(parking_lot::RwLock::new(StreamMetadata::default())),
+            whole_browser: AtomicBool::new(false),
             tx,
             buffer: Arc::new(parking_lot::RwLock::new(VecDeque::with_capacity(
                 buffer_frames,
@@ -588,9 +603,27 @@ impl StreamState {
         snapshot
     }
 
-    /// Updates the metadata for the stream.
-    pub fn update_metadata(&self, metadata: StreamMetadata) {
-        *self.metadata.write() = metadata;
+    /// Updates the metadata for the stream. Returns whether that changed it:
+    /// clients send it again with every update of theirs.
+    pub fn update_metadata(&self, metadata: StreamMetadata) -> bool {
+        let mut now = self.metadata.write();
+        let changed = *now != metadata;
+        *now = metadata;
+        changed
+    }
+
+    /// Marks the stream as a whole browser's.
+    pub fn mark_whole_browser(&self) {
+        self.whole_browser.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns what the stream plays.
+    #[must_use]
+    pub fn now_playing(&self) -> NowPlaying {
+        NowPlaying {
+            metadata: self.metadata.read().clone(),
+            whole_browser: self.whole_browser.load(Ordering::Relaxed),
+        }
     }
 
     /// Returns the number of frames currently in the buffer.

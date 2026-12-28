@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { roomsOf, type SonosStateSnapshot, type ZoneGroup } from '@thaumic-cast/protocol';
 import {
   availabilityOf,
+  castName,
+  describeMedia,
   openChoice,
   returnedChoice,
   roomsLine,
@@ -22,6 +24,7 @@ const list = listFormat('en');
  * @param now.playing - The rooms playing
  * @param now.casting - The rooms a cast plays in
  * @param now.held - The rooms held by a cast of this window
+ * @param now.casts - The rooms of each cast; one cast of the held rooms when left out
  * @returns What the rules read
  */
 function house({
@@ -29,11 +32,13 @@ function house({
   playing = [],
   casting = [],
   held = [],
+  casts = held.length > 0 ? [held] : [],
 }: {
   together?: string[];
   playing?: string[];
   casting?: string[];
   held?: string[];
+  casts?: string[][];
 } = {}): RoomsNow {
   const alone = NAMES.filter((name) => !together.includes(name)).map((name) => [name]);
   const groups: ZoneGroup[] = [...(together.length > 0 ? [together] : []), ...alone].map(
@@ -58,6 +63,7 @@ function house({
     sonos,
     casting: casting.map(ip),
     held: new Set(held.map(ip)),
+    casts: casts.map((names) => ({ ips: names.map(ip) })),
   };
 }
 
@@ -120,6 +126,35 @@ describe('returnedChoice', () => {
   });
 });
 
+describe('describeMedia', () => {
+  it('should give the title, then who it is by and where it comes from', () => {
+    const media = {
+      title: 'Harvest Moon',
+      artist: 'Neil Young',
+      source: 'YouTube',
+      wholeBrowser: false,
+    };
+    expect(describeMedia(media)).toEqual({ name: 'Harvest Moon', detail: 'Neil Young · YouTube' });
+    expect(describeMedia({ ...media, artist: null }).detail).toBe('YouTube');
+  });
+
+  it('should name a page without a title by its site, and say nothing with neither', () => {
+    expect(
+      describeMedia({ title: null, artist: null, source: 'YouTube', wholeBrowser: false }),
+    ).toEqual({
+      name: 'YouTube',
+    });
+    expect(describeMedia(undefined).name).toBeUndefined();
+  });
+
+  it('should call a whole browser that, and not by the tab it was started from', () => {
+    const tab = { title: 'The news', artist: null, source: 'chrome.exe', wholeBrowser: true };
+    const cast = { ips: [], ...describeMedia(tab) };
+    expect(castName(cast, (key) => key)).toBe('whole_browser');
+    expect(cast.detail).toBeUndefined();
+  });
+});
+
 describe('withoutTaken', () => {
   it('should untick a room taken since, and keep one the user ticked while it was held', () => {
     const now = house({ held: ['Kitchen', 'Office'] });
@@ -163,5 +198,12 @@ describe('roomsLine', () => {
       rooms: [],
       effects: [{ key: 'hint_replace_cast', params: { count: 1, names: 'Kitchen' } }],
     });
+  });
+
+  it('should say that a cast ends when it keeps no room', () => {
+    const now = house({ casting: ['Office'], casts: [['Office']] });
+    expect(roomsLine(['Office'], now, list).effects).toEqual([
+      { key: 'hint_end_cast', params: { count: 1, names: 'Office' } },
+    ]);
   });
 });

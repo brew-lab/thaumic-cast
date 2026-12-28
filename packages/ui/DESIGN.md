@@ -1330,9 +1330,11 @@ Where the packets disagreed with canon or with each other, these are the calls m
      - **Rooms already shown stay** when another tab starts to cast, as someone may be choosing; Cancel joins Cast, and goes again when the last other cast ends.
      - **The CastBar stays as pressed until the start is answered.** Taking a cast's only room ends that cast before the new one is listed, and a bar that changed then showed Cast again for 0.7 s, so a second press could restart the cast. A start that fails is said in whichever form the bar has by then.
      - **With browser-wide capture** the button is "Cast", as the card says "Whole browser".
-     - **A room says which cast holds it,** on the line that said "Grouped with", its title cut to one line beside the Badge: a cast's Sonos group is its own rooms, and says nothing to someone choosing.
-     - **Taking a room is said as it is** (replaces call 84's replace hint). "The cast already in this room will end." was wrong for a cast of several rooms, which plays on in the rest. Both apps now say "Kitchen leaves its cast.", of anyone's cast. There is still no confirmation.
+     - **A room says which cast holds it,** in the popup and on the desktop's Cast page, on the line that said "Grouped with", its title cut to one line beside the Badge: a cast's Sonos group is its own rooms, and says nothing to someone choosing.
+     - **Taking a room is said as it is** (replaces call 84's replace hint). "The cast already in this room will end." was wrong for a cast of several rooms, which plays on in the rest. Both apps now say "Kitchen leaves its cast.", of anyone's cast, and "The cast in Kitchen ends." when that cast keeps no room (owner, 2026-12-28). What ends or stops is said before what moves, so the cap of three lines never cuts it. There is still no confirmation.
      - **Go to tab** brings the tab's window forward too.
+     - **The desktop's Rooms cards say what plays:** a read-only MediaHeader md with the title, then who it is by and the site; for an app its icon and name alone; for a whole browser "Whole browser", as in the popup, and never the title of one of its tabs. No live dot, as the Badge says "Casting", and no artwork for a browser's cast, as the core is not sent any. The titles go from the core to its own window only.
+     - **An app the desktop app casts is named in the popup,** "Spotify" with the Badge "Casting", only to a browser on the same computer, whose user sees the desktop app too. Every other browser on the network still reads "Casting from elsewhere", and another browser's cast is never named: what someone listens to is theirs.
      - **Rejected:** this tab first with the casts under it (no extra press, but every Stop and volume of another cast is below the fold, and the popup is often opened over another tab just for those).
 
 ## 12. Still open
@@ -1362,7 +1364,6 @@ Where the packets disagreed with canon or with each other, these are the calls m
 **Outside the design system:**
 
 - The round 12 Sonos hardware tests ran on the owner's speakers (2026-10-09; member leaves, coordinator leaves with a restart, restore without Play). Bonded sets are re-tested after the owner re-bonds the Sub.
-- The desktop needs now-playing metadata wired up before RoomCard can show what plays.
 
 ## 13. Decision log
 

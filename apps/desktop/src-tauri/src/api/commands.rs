@@ -7,8 +7,8 @@ use tauri::{Manager, WebviewWindow};
 use thaumic_core::api::ws_connection::RemotePeers;
 use thaumic_core::{
     now_millis, parse_speaker_ip, probe_speaker_by_ip, CompanionAudio, ErrorCode, EventEmitter,
-    ManualSpeakerConfig, NetworkHealth, PlaybackSession, SettingOrigin, Speaker, StopAllOutcome,
-    StreamEvent, ZoneGroup,
+    ManualSpeakerConfig, NetworkHealth, NowPlaying, PlaybackSession, SettingOrigin, Speaker,
+    StopAllOutcome, StreamEvent, ZoneGroup,
 };
 
 use crate::api::AppState;
@@ -128,6 +128,15 @@ pub fn get_transport_states(
         .into_iter()
         .map(|(ip, state)| (ip, state.to_string()))
         .collect()
+}
+
+/// Returns what each stream plays, by stream id, as the event
+/// `now-playing-changed` sends it.
+#[tauri::command]
+pub fn get_now_playing(
+    state: tauri::State<'_, AppState>,
+) -> std::collections::HashMap<String, NowPlaying> {
+    state.services.stream_coordinator.now_playing()
 }
 
 /// Returns all active playback sessions.

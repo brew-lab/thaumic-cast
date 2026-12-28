@@ -219,6 +219,7 @@ impl AppState {
 
         // Set app handle on TauriEventEmitter for frontend events
         self.tauri_emitter.set_app_handle(handle.clone());
+        self.tell_now_playing(handle.clone());
 
         // Set app data dir for manual speaker configuration, and apply the
         // saved settings before the server starts reading them.
@@ -245,6 +246,19 @@ impl AppState {
         // with the current IP/port, handling both auto-assigned ports and IP changes.
         let artwork_source = self.artwork_config().resolve();
         *self.cached_artwork_source.write() = Some(artwork_source);
+    }
+
+    /// Tells the window what the casts play at every change.
+    fn tell_now_playing(&self, handle: AppHandle) {
+        let coordinator = Arc::clone(&self.services.stream_coordinator);
+        let mut changes = coordinator.watch_now_playing();
+        tauri::async_runtime::spawn(async move {
+            while changes.changed().await.is_ok() {
+                if let Err(e) = handle.emit("now-playing-changed", coordinator.now_playing()) {
+                    log::warn!("[AppState] Failed to emit now-playing-changed: {e}");
+                }
+            }
+        });
     }
 
     /// Makes the apps of this computer ready to be cast, once that is possible.

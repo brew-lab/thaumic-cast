@@ -28,11 +28,12 @@ use crate::api::app_casts::{
 use crate::api::commands::{
     add_manual_speaker_ip, clear_all_connections, clear_all_streams, get_autostart_enabled,
     get_capture_capabilities, get_drift_compensation, get_groups, get_manual_speaker_ips,
-    get_network_health, get_pcm_connect_burst_ms, get_platform, get_playback_sessions,
-    get_server_port, get_speaker_monitor, get_speaker_setting_defaults, get_speakers, get_stats,
-    get_transport_states, probe_speaker_ip, refresh_topology, remove_manual_speaker_ip,
-    restart_server, set_autostart_enabled, set_drift_compensation, set_pcm_connect_burst_ms,
-    set_speaker_monitor, show_main_window, start_network_services, start_playback,
+    get_network_health, get_now_playing, get_pcm_connect_burst_ms, get_platform,
+    get_playback_sessions, get_server_port, get_speaker_monitor, get_speaker_setting_defaults,
+    get_speakers, get_stats, get_transport_states, probe_speaker_ip, refresh_topology,
+    remove_manual_speaker_ip, restart_server, set_autostart_enabled, set_drift_compensation,
+    set_pcm_connect_burst_ms, set_speaker_monitor, show_main_window, start_network_services,
+    start_playback,
 };
 use crate::api::AppState;
 
@@ -73,6 +74,7 @@ pub fn run() {
             get_stats,
             get_transport_states,
             get_playback_sessions,
+            get_now_playing,
             get_network_health,
             get_platform,
             start_playback,

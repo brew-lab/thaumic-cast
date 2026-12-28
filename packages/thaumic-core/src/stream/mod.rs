@@ -26,8 +26,8 @@ pub use delivery::{
 pub use framing::{BodyFraming, DeclaredEnd, EndedBy};
 pub use icy::{IcyMetadataInjector, ICY_METAINT};
 pub use manager::{
-    PlaybackEpoch, StreamMetadata, StreamReaderSlot, StreamRegistry, StreamState, StreamTiming,
-    TooManyStreams, MAX_UNLISTED_STREAM_READERS, STREAM_END_GRACE,
+    NowPlaying, PlaybackEpoch, StreamMetadata, StreamReaderSlot, StreamRegistry, StreamState,
+    StreamTiming, TooManyStreams, MAX_UNLISTED_STREAM_READERS, STREAM_END_GRACE,
 };
 pub use pcm_http::{
     PcmContinuation, PcmHttpFraming, PcmHttpSettings, PcmHttpSwitches, PcmSegmentDidl,
