@@ -251,16 +251,21 @@ export function setConnectionError(error: string): void {
  * @param reason - The reason for degraded health (null if healthy)
  */
 export function setNetworkHealth(health: NetworkHealthStatus, reason: string | null): void {
-  // "No reply" dismissed in the popup stays dismissed only while it lasts.
-  if (reason !== 'speakers_not_responding') {
-    chrome.storage.local.remove(NO_REPLY_DISMISSED_KEY).catch(() => undefined);
-  }
   state = {
     ...state,
     networkHealth: health,
     networkHealthReason: reason,
   };
   storage.schedule();
+}
+
+/**
+ * Forgets that "No reply" was dismissed in the popup, unless it still lasts. Call it only on
+ * news of the speakers: a companion that has just started says `ok` before it has any.
+ */
+export function forgetNoReplyDismissal(): void {
+  if (state.networkHealthReason === 'speakers_not_responding') return;
+  chrome.storage.local.remove(NO_REPLY_DISMISSED_KEY).catch(() => undefined);
 }
 
 /**

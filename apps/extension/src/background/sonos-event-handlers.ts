@@ -65,7 +65,7 @@ import {
 } from '@thaumic-cast/protocol';
 import { applyIngestGapsEvent, ingestGapsBroadcast } from './ingest-gaps-state';
 import { applyCastMoved, castMovedBroadcast } from './cast-moved-state';
-import { getConnectionState, setCompanionAudio } from './connection-state';
+import { forgetNoReplyDismissal, getConnectionState, setCompanionAudio } from './connection-state';
 import { handleVideoSyncLatency, resumeVideoSync, stopVideoSync } from './video-sync/service';
 
 const log = createLogger('SonosEvents');
@@ -106,6 +106,7 @@ export async function handleSonosEvent(event: BroadcastEvent): Promise<void> {
   if (event.category === 'sonos') {
     switch (event.type) {
       case 'transportState':
+        forgetNoReplyDismissal();
         handleTransportState(eventData.speakerIp as string, eventData.state as TransportState);
         break;
 
