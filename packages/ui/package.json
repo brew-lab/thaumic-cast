@@ -37,14 +37,14 @@
     "preact": "~10.28.4"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.13.0",
-    "@playwright/test": "^1.63.0",
-    "@preact/preset-vite": "^2.10.5",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@preact/preset-vite": "^2.10.6",
     "@thaumic-cast/protocol": "workspace:*",
     "@thaumic-cast/shared": "workspace:*",
     "preact": "~10.28.4",
-    "prettier": "^3.7.4",
-    "typescript": "^7.0.2",
-    "vite": "^8.0.8"
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }
