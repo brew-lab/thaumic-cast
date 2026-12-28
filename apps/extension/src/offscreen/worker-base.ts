@@ -58,6 +58,13 @@ export const AUDIO_GAP_THRESHOLD_US = 5000;
 export const HEARTBEAT_INTERVAL_MS = 5000;
 
 /**
+ * Heartbeats the companion may leave unanswered before the cast ends: 30 s, which is also how
+ * long it waits for a silent client. The control connection waits half as long, as dropping
+ * that one costs only a reconnect.
+ */
+const MAX_UNANSWERED_HEARTBEATS = 6;
+
+/**
  * Maximum frame queue size in bytes (~30 seconds of audio).
  * At 48kHz/16-bit stereo PCM: ~5.76MB for 30s. With headroom: 8MB.
  */
@@ -119,6 +126,8 @@ export interface WorkerState {
   streamId: string | null;
   /** Heartbeat interval timer handle. */
   heartbeatInterval: ReturnType<typeof setInterval> | null;
+  /** Heartbeats sent since the companion last sent anything. */
+  unansweredHeartbeats: number;
   /** Current streaming policy (realtime vs quality mode). */
   policy: StreamingPolicy | null;
 
@@ -180,6 +189,7 @@ export function createWorkerState(name: string): WorkerState {
     socket: null,
     streamId: null,
     heartbeatInterval: null,
+    unansweredHeartbeats: 0,
     policy: null,
     lastStatsTime: 0,
     frameQueue: [],
@@ -540,15 +550,23 @@ function getCtrlIndices(): {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Starts the heartbeat timer for a worker state.
+ * Starts the heartbeat timer for a worker state. A companion that leaves several heartbeats
+ * unanswered is gone, even when nothing ever closed the connection.
  * @param s - Worker state
  */
 function startHeartbeat(s: WorkerState): void {
   stopHeartbeat(s);
   s.heartbeatInterval = setInterval(() => {
-    if (s.socket?.readyState === WebSocket.OPEN) {
-      s.socket.send(JSON.stringify({ type: 'HEARTBEAT' }));
+    if (s.socket?.readyState !== WebSocket.OPEN) return;
+
+    if (s.unansweredHeartbeats >= MAX_UNANSWERED_HEARTBEATS) {
+      s.log.info('The companion does not answer');
+      stopHeartbeat(s);
+      postToMain({ type: 'COMPANION_SILENT' });
+      return;
     }
+    s.unansweredHeartbeats++;
+    s.socket.send(JSON.stringify({ type: 'HEARTBEAT' }));
   }, HEARTBEAT_INTERVAL_MS);
 }
 
@@ -597,6 +615,7 @@ export function parseServerMessage(raw: unknown): WsMessage | null {
  * @param event - MessageEvent from WebSocket
  */
 function handleWsMessage(s: WorkerState, event: MessageEvent): void {
+  s.unansweredHeartbeats = 0;
   if (typeof event.data !== 'string') return;
 
   try {

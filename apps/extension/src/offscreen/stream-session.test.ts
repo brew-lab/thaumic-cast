@@ -112,6 +112,28 @@ describe('StreamSession: a rate stop before STREAM_READY', () => {
   });
 });
 
+describe('StreamSession: a companion that goes silent', () => {
+  it('should stop the cast and say why', async () => {
+    const realWorker = globalThis.Worker;
+    globalThis.Worker = FakeWorker as unknown as typeof Worker;
+    const reasons: Array<string | undefined> = [];
+    const session = StreamSession.forBrowserCapture(
+      { codec: 'pcm', sampleRate: 48000, channels: 2 } as never,
+      'http://127.0.0.1:1',
+      undefined,
+      (_, reason) => reasons.push(reason),
+    );
+    await session.init();
+    const worker = FakeWorker.last!;
+
+    worker.emit({ type: 'COMPANION_SILENT' });
+
+    expect(reasons).toEqual(['companion_silent']);
+    expect(worker.posted.at(-1)).toEqual({ type: 'STOP' });
+    globalThis.Worker = realWorker;
+  });
+});
+
 describe('StreamSession: overlapping playback starts', () => {
   const realWorker = globalThis.Worker;
   let session: StreamSession;

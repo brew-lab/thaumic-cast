@@ -240,7 +240,8 @@ export class StreamSession {
    * @param options - Additional session options
    * @param options.keepTabAudible - Play audio at low volume to prevent Chrome throttling
    * @param options.onHealthChanged - Capture-health transition callback (tab+PCM only)
-   * @param options.onError - Callback when the cast stops over its sample rate (tab+PCM only)
+   * @param options.onError - Callback when the cast stops over its sample rate (PCM only) or
+   *   because the companion does not answer
    * @param options.onCaptureDelay - Callback with the audio held in the worker, in ms
    *   (tab+PCM with video sync only)
    * @returns A new StreamSession configured for tab audio capture
@@ -307,7 +308,8 @@ export class StreamSession {
    * @param config.encoderConfig - Audio encoder configuration
    * @param config.baseUrl - Desktop app base URL
    * @param config.onDisconnected - Optional callback when worker WebSocket disconnects
-   * @param config.onError - Optional callback when the capture fails partway
+   * @param config.onError - Optional callback when the capture fails partway or the companion
+   *   stops answering
    * @param config.onHealthChanged - Capture-health transition callback (tab capture + PCM only)
    * @param config.onCaptureDelay - Audio held in the worker, in ms (tab + PCM with video sync only)
    * @param config.keepTabAudible - Play audio at low volume to prevent Chrome throttling (tab capture only)
@@ -681,6 +683,11 @@ export class StreamSession {
           // The worker logged the close at its level; the session only ends.
           log.info(`Worker disconnected: ${msg.reason}`);
           this.onDisconnected?.();
+          this.stop();
+          break;
+
+        case 'COMPANION_SILENT':
+          this.onError?.('The companion does not answer', 'companion_silent');
           this.stop();
           break;
 

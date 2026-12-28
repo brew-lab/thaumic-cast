@@ -6,10 +6,11 @@ import { NO_REPLY_DISMISSED_KEY } from '../../lib/speaker-notices';
 import { chromeStorageData, resetChromeStub } from '../../test-support/chrome-stub';
 import { notificationService } from '../notification-service';
 import { dispatch } from '../router';
-import { clearAllSessions, registerSession } from '../session-manager';
+import { clearAllSessions, getSession, registerSession } from '../session-manager';
 import { clearAllSpeakerHealth, getSpeakerHealth } from '../speaker-health-state';
 import { clearAllIngestGaps, getIngestGaps } from '../ingest-gaps-state';
 import { clearConnectionState, getConnectionState } from '../connection-state';
+import { getAwayEvents } from '../away-log';
 import { registerOffscreenRoutes } from './offscreen-routes';
 
 const ENCODER = createEncoderConfig({ codec: 'pcm' });
@@ -195,6 +196,33 @@ describe('SONOS_EVENT route (notice-related stream events)', () => {
 
     expect(getConnectionState().companionAudio).toBeNull();
     expect(notifications).toEqual([]);
+  });
+});
+
+describe('BROWSER_CAPTURE_ERROR route', () => {
+  it('should say why a cast ended when the companion went silent, now and later', async () => {
+    registerSession(1, 'stream-1', [KITCHEN], ['Kitchen'], ENCODER, false, 'tab');
+
+    await dispatch(
+      {
+        type: 'BROWSER_CAPTURE_ERROR',
+        tabId: 1,
+        error: 'The companion does not answer',
+        reason: 'companion_silent',
+      } as never,
+      SENDER,
+    );
+
+    expect(getSession(1)).toBeUndefined();
+    expect(notifications).toContainEqual({
+      type: 'CAST_AUTO_STOPPED',
+      tabId: 1,
+      speakerIp: KITCHEN,
+      reason: 'companion_silent',
+    });
+    expect(await getAwayEvents()).toMatchObject([
+      { kind: 'cast_ended', sev: 'warning', key: 'auto_stop_companion_silent' },
+    ]);
   });
 });
 
