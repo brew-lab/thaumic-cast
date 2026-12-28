@@ -124,7 +124,7 @@ async function pressAll(page: Page, ms: number): Promise<Run[]> {
           const [a, b] = frames.slice(-2);
           return !!a && !!b && Math.abs(a.button[2] - b.button[2]) < 0.01;
         });
-      for (const end = performance.now() + 5000; !still() && performance.now() < end; ) {
+      for (const end = performance.now() + 5000; !still() && performance.now() < end;) {
         await new Promise((done) => requestAnimationFrame(done));
       }
       on = false;

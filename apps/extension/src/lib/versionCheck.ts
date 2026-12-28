@@ -141,8 +141,7 @@ export function shouldWarnAboutVersion(
 export async function getDismissedCompanionVersion(): Promise<DismissedCompanionVersion | null> {
   const result = await chrome.storage.local.get(DISMISSED_COMPANION_VERSION_STORAGE_KEY);
   const value = result[DISMISSED_COMPANION_VERSION_STORAGE_KEY] as
-    | DismissedCompanionVersion
-    | undefined;
+    DismissedCompanionVersion | undefined;
   return value ?? null;
 }
 

@@ -17,11 +17,7 @@ export const AWAY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** What happened. */
 export type AwayEventKind =
-  | 'cast_ended'
-  | 'speaker_left'
-  | 'connection_lost'
-  | 'stop_failed'
-  | 'join_failed';
+  'cast_ended' | 'speaker_left' | 'connection_lost' | 'stop_failed' | 'join_failed';
 
 /** How serious it is: neutral events never set the badge. */
 export type AwaySeverity = 'neutral' | 'warning' | 'danger';
