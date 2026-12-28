@@ -66,7 +66,9 @@ reconnect); a companion that comes back on another port must be found again with
 does) with a tab open must throw nothing when the tab's orphaned content scripts next hear from
 the page; and with a second copy of the extension loaded beside it (as a store install beside an
 unpacked build), one Next must still run the page's handler once; and with the offscreen document
-closed mid-cast the rooms must stop, and Stop must remove the cast with no failure. Each step is
+closed mid-cast the rooms must stop, and Stop must remove the cast with no failure; and with the
+companion's process frozen mid-cast and the popup shut, the cast must end, and the popup say so once
+the companion answers again. Each step is
 checked and screenshotted into `real-ext/shots/` (`REALEXT_SHOTS` moves them). It prints PASS or
 FAIL per check and exits 1 on any failure. A check on a link that opens a tab reads the address
 the tab was opened with, from the browser's own target events, so it needs no network and never

@@ -479,6 +479,7 @@ export type SessionDisconnectedMessage = z.infer<typeof SessionDisconnectedMessa
  * Capture error reasons that are valid CastAutoStopReason values.
  * - `pcm_rate_changed`: a PCM tab cast's audio arrived at a rate other than the one declared
  * - `pcm_rate_unsupported`: it arrived at a rate no PCM cast can declare
+ * - `companion_silent`: the companion stopped answering on the cast's connection
  */
 const CaptureErrorReasons = [
   'capture_error',
@@ -486,6 +487,7 @@ const CaptureErrorReasons = [
   'device_disconnected',
   'pcm_rate_changed',
   'pcm_rate_unsupported',
+  'companion_silent',
 ] as const;
 
 /** Interpolation values that travel beside a reason whose message prints figures. */

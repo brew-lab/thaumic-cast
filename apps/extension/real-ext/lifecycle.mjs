@@ -538,6 +538,48 @@ async function closedDocumentPass() {
 }
 
 /**
+ * The companion hangs mid-cast with the popup shut: its process is frozen, so its connections
+ * stay open and nothing on them is answered. The cast must end after 30 to 35 s, and the popup
+ * must say so once the companion is back.
+ * @param {import('node:child_process').ChildProcess} c - The companion's process
+ */
+async function frozenCompanionPass(c) {
+  const env = await lib.launch({ profile: 'lifecycle-frozen' });
+  try {
+    await env.audioTab();
+    let p = await skipOnboarding(env);
+    await p.clickRoom('Kitchen');
+    await p.click('button', lib.t('target_speaker'));
+    const casting = await until(
+      async () => (await p.text()).includes(lib.t('active_casts')),
+      10000,
+    );
+    check('a cast plays before the companion freezes', Boolean(casting), await p.text());
+    // The delay lets the popup answer before it goes.
+    await p.eval('setTimeout(() => window.close(), 300)');
+    p.close();
+
+    c.kill('SIGSTOP');
+    await lib.sleep(38000);
+    c.kill('SIGCONT');
+    await lib.sleep(6000);
+    p = await env.popup();
+    const text = await p.text();
+    const [before, after] = lib.t('cast_ended', { name: '|' }).split('|');
+    check(
+      'a cast whose companion froze has ended, and the popup says so once it is back',
+      !text.includes(lib.t('active_casts')) &&
+        text.split('\n').some((line) => line.startsWith(before) && line.endsWith(after)),
+      text,
+    );
+    p.close();
+  } finally {
+    c.kill('SIGCONT');
+    await env.close();
+  }
+}
+
+/**
  * Walks past onboarding.
  * @param {object} env - What lib.launch() returned
  * @returns {Promise<import('./lib.mjs').Target>} A popup on its main page
@@ -671,6 +713,9 @@ try {
 
   // ── The offscreen document goes away mid-cast ──────────────────────────
   await closedDocumentPass();
+
+  // ── The companion hangs mid-cast ───────────────────────────────────────
+  await frozenCompanionPass(companion);
 } catch (e) {
   check('the lifecycle pass finished', false, String(e.stack ?? e));
 } finally {

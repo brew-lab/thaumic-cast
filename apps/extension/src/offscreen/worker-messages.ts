@@ -112,6 +112,14 @@ export interface WorkerDisconnectedMessage {
   reason: string;
 }
 
+/**
+ * The companion has stopped answering, although nothing closed the connection. The session
+ * stops the cast.
+ */
+export interface WorkerCompanionSilentMessage {
+  type: 'COMPANION_SILENT';
+}
+
 /** Error occurred in the worker. */
 export interface WorkerErrorMessage {
   type: 'ERROR';
@@ -252,6 +260,7 @@ export interface WorkerMetricsDumpMessage {
 export type WorkerOutboundMessage =
   | WorkerConnectedMessage
   | WorkerDisconnectedMessage
+  | WorkerCompanionSilentMessage
   | WorkerErrorMessage
   | WorkerStreamReadyMessage
   | WorkerPlaybackStartedMessage

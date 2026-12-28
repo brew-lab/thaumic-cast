@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -8,6 +8,7 @@ import {
   WsMessageSchema,
 } from '@thaumic-cast/protocol';
 
+import { installFakeClock, type FakeClock } from '../test-support/fake-clock';
 import { HandshakeSocket } from '../test-support/handshake-socket';
 import {
   connectWebSocket,
@@ -18,6 +19,7 @@ import {
   FRAME_QUEUE_MAX_BYTES,
   handleCommonMessage,
   FRAME_QUEUE_TARGET_BYTES,
+  HEARTBEAT_INTERVAL_MS,
   isWsBackpressured,
   parseServerMessage,
   refusalKey,
@@ -355,6 +357,57 @@ describe('connectWebSocket handshake', () => {
     opened.serverClose(1006);
 
     expect(streamId).rejects.toThrow('WebSocket closed during handshake: Code 1006');
+  });
+
+  describe('a companion that goes silent', () => {
+    let clock: FakeClock;
+    let opened: HandshakeSocket;
+    /** What the main thread was told, oldest first. */
+    let posted: unknown[];
+
+    beforeEach(async () => {
+      clock = installFakeClock();
+      posted = [];
+      spyOn(self, 'postMessage').mockImplementation((message: unknown) => {
+        posted.push(message);
+      });
+      const connection = connect();
+      opened = connection.socket;
+      opened.receive({ type: 'HANDSHAKE_ACK', payload: { streamId: 'stream-1' } });
+      await connection.streamId;
+    });
+
+    afterEach(() => {
+      mock.restore();
+      clock.restore();
+    });
+
+    it('should say so once six heartbeats are unanswered, and only once', async () => {
+      await clock.advance(34_000);
+      expect(posted).toEqual([]);
+
+      await clock.advance(60_000);
+      expect(posted).toEqual([{ type: 'COMPANION_SILENT' }]);
+    });
+
+    it('should keep a cast whose heartbeats are answered', async () => {
+      for (let t = 0; t < 120_000; t += HEARTBEAT_INTERVAL_MS) {
+        await clock.advance(HEARTBEAT_INTERVAL_MS);
+        opened.receive({ type: 'HEARTBEAT_ACK' });
+      }
+
+      expect(posted).toEqual([]);
+    });
+
+    it('should count any message as an answer, and start over from it', async () => {
+      await clock.advance(34_000);
+      opened.receive({ category: 'sonos', type: 'transportState' });
+      await clock.advance(30_000);
+      expect(posted).toEqual([]);
+
+      await clock.advance(5000);
+      expect(posted).toHaveLength(1);
+    });
   });
 });
 
