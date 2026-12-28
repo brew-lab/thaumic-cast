@@ -357,7 +357,7 @@ impl AudioSource for FakeApp {
     }
 
     fn name(&self) -> &str {
-        &self.listed.name
+        "Fake app capture"
     }
 
     fn format(&self) -> AudioFormat {

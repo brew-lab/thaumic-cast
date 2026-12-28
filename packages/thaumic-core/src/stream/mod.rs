@@ -43,7 +43,7 @@ pub use rate_adapter::{RateAdapter, RateControl};
 pub use tap::{ConnectionTap, HeadStart, MonitorRegistrar, SpeakerFigures, SpeakerSnapshot};
 pub use uri::{
     parse_segment_file, parse_stream_uri, pcm_segment_uri, same_stream, segment_base_uri,
-    StreamRef, StreamResource,
+    uri_for_log, StreamRef, StreamResource,
 };
 pub use wav::{create_wav_header, create_wav_header_with_data_size};
 

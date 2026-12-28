@@ -86,10 +86,13 @@ computer it runs on:
 - Its settings, any speakers you added by their address, and the addresses of the speakers it last found.
 - In the desktop app: the app and the rooms you last cast, and “Start no louder than”. If you choose “Mute this computer
   while casting”, also which sound output it muted, until it has given the sound back.
-- A log of its own work, to help when something goes wrong. The log includes the addresses of your speakers and of
-  the computers that connect to it, and the title, artist and site of what you cast, or the name of the app. The
-  desktop app keeps it in a few files of limited size and deletes the oldest. The server writes it to its output, and
-  the system it runs on decides how long that is kept.
+- A log of its own work, to help when something goes wrong. It includes the names and addresses of your speakers, the
+  name of the computer it runs on, and the addresses of computers that connect to it or cast to the same speakers. It
+  can name your browser, or an app that could not be cast, but not what you play. Of anything else that takes over a
+  speaker, it notes at most the kind, such as Spotify or the TV. The desktop app keeps the log in a few files of limited
+  size and deletes the oldest; files from earlier versions may still name what you cast. The server writes it to its
+  output, and the system it runs on decides how long that is kept. Set to debug or trace, the server's log does name
+  what you cast and what takes over a speaker.
 
 The companion does not send us the log, or anything else.
 
@@ -128,6 +131,9 @@ What the app keeps, on your phone only:
 Your settings, saved sets and added speakers stay until you change or remove them; the rest is replaced as you use the
 app. Clearing the app's storage or uninstalling it deletes all of it. The app turns off Android backup, so none of this
 is copied to a cloud backup or to a new phone.
+
+The app also writes a log of its own work to Android's system log, which Android clears as it fills up. It includes the
+names and addresses of your speakers, but not what you play.
 
 ## What data we collect
 

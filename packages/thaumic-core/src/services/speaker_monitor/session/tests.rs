@@ -159,6 +159,7 @@ mod dither {
 
 mod polling {
     use super::super::*;
+    use crate::testing::released_log::ReleasedLog;
     use tokio_util::sync::CancellationToken;
 
     use crate::error::SoapResult;
@@ -775,13 +776,14 @@ mod polling {
 
     #[test]
     fn a_speaker_playing_another_track_is_left_alone_until_it_fetches_again() {
+        let log = ReleasedLog::record();
         let mut session = SpeakerSession::new(false, 0);
         let tap = started_tap("stream", HUNG_IP, true);
         session.attach(&tap);
         assert!(session.wants_polls());
 
         let elsewhere = || PositionInfo {
-            track_uri: "x-sonos-spotify:track".to_string(),
+            track_uri: "x-sonos-spotify:harrowgate".to_string(),
             rel_time_ms: 5000,
         };
         // Attaching syncs the session to the connection's epoch, so the
@@ -800,6 +802,11 @@ mod polling {
         session.in_flight = Some(2);
         apply_poll_result(&mut session, answer(2), &NoEvents, None);
         assert!(!session.wants_polls(), "dormant until the next fetch");
+        assert_eq!(
+            log.lines_with("something else (x-sonos-spotify:…)").len(),
+            1
+        );
+        assert_eq!(log.lines_with("harrowgate"), [""; 0]);
 
         let refetch = started_tap("stream", HUNG_IP, true);
         session.attach(&refetch);

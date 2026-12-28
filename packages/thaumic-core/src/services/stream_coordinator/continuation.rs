@@ -71,8 +71,8 @@ use crate::services::sync_group_manager::tell_released;
 use crate::sonos::traits::NextItem;
 use crate::sonos::types::TransportState;
 use crate::stream::{
-    parse_stream_uri, PcmContinuation, PcmSegmentDidl, PlayoutChain, PlayoutEvent, PlayoutEvents,
-    StreamState,
+    parse_stream_uri, uri_for_log, PcmContinuation, PcmSegmentDidl, PlayoutChain, PlayoutEvent,
+    PlayoutEvents, StreamState,
 };
 
 /// How long a STOPPED on the segment that ended must last before it is
@@ -780,7 +780,7 @@ impl StreamCoordinator {
                     key.stream_id,
                     key.speaker_ip,
                     target,
-                    next_uri.unwrap_or_default()
+                    uri_for_log(next_uri.unwrap_or_default())
                 );
             }
             let generation = self
@@ -852,7 +852,7 @@ impl StreamCoordinator {
                     key.stream_id,
                     key.speaker_ip,
                     arm.url_segment,
-                    next
+                    uri_for_log(next)
                 );
                 return false;
             }
@@ -2733,6 +2733,7 @@ mod tests {
     mod cut_off {
         use super::*;
         use crate::sonos::types::{ZoneGroup, ZoneGroupMember};
+        use crate::testing::released_log::ReleasedLog;
 
         /// A speaker of the household outside the cast, asked as a witness.
         const NEIGHBOUR: &str = "192.168.1.102";
@@ -2866,10 +2867,11 @@ mod tests {
         /// it is released, and its STOPPED is shown once.
         #[tokio::test(start_paused = true)]
         async fn a_leader_on_another_source_is_released_and_shown_stopped() {
+            let log = ReleasedLog::record();
             let rig = cut_rig(false);
             close_mid(&rig, true).await;
             sleep_ms(2_500).await;
-            let spotify = "x-sonos-spotify:spotify%3atrack%3a1";
+            let spotify = "x-sonos-spotify:fennimore";
             assert!(!rig.gena(COORDINATOR, TransportState::Stopped, Some(spotify)));
             rig.sonos.stopped_on(spotify);
             rig.sonos.set_cut(false);
@@ -2877,6 +2879,8 @@ mod tests {
             assert!(!rig.state.is_transport_held(COORDINATOR));
             assert_eq!(rig.told(COORDINATOR), [TransportState::Stopped]);
             assert_eq!(plays(&rig), 0);
+            assert_eq!(log.lines_with("on x-sonos-spotify:…").len(), 1);
+            assert_eq!(log.lines_with("fennimore"), [""; 0]);
         }
 
         /// A leader that will not play again answers, so the network is up:

@@ -19,6 +19,7 @@ use crate::sonos::gena_parser;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 use crate::state::SonosState;
+use crate::stream::uri_for_log;
 
 /// How long after a cast's leader reports STOPPED it is first asked whether it
 /// is (see [`GenaEventProcessor::check_stopped`]). Clients act on a STOPPED
@@ -330,7 +331,7 @@ impl GenaEventProcessor {
                 log::warn!(
                     "[GenaEventProcessor] Source changed on {}: current={}, expected={:?}",
                     speaker_ip,
-                    current_uri,
+                    uri_for_log(current_uri),
                     expected_uri
                 );
                 // Clean up playback session - speaker is no longer playing our stream

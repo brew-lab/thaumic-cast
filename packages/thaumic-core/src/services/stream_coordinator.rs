@@ -1241,6 +1241,7 @@ impl StreamCoordinator {
 
     /// Updates metadata for a stream.
     pub fn update_metadata(&self, stream_id: &str, metadata: StreamMetadata) {
+        log::debug!("[Stream] Metadata of stream {stream_id}: {metadata:?}");
         if let Some(stream) = self.stream_registry.get_stream(stream_id) {
             stream.update_metadata(metadata);
         }

@@ -874,7 +874,10 @@ impl AppCasts {
         if cast.reason.set(reason).is_err() {
             return false;
         }
-        log::info!("[AppCast] Ending the cast of {}: {reason:?}", cast.app.name);
+        log::info!(
+            "[AppCast] Ending the cast of stream {}: {reason:?}",
+            cast.stream_id.get().map_or("<none>", String::as_str)
+        );
         if !casts.casts.iter().any(|cast| cast.is_live()) && casts.mute.close() {
             self.output.put_back();
         }
@@ -930,7 +933,6 @@ impl AppCasts {
         let session = match self.open(&cast).await {
             Ok(session) => session,
             Err(e) => {
-                log::warn!("[AppCast] Could not cast {}: {e}", cast.app.name);
                 let told = self.give_up(&cast, Err(e));
                 self.finish(&cast, None);
                 let _ = answer.send(told);
@@ -995,13 +997,17 @@ impl AppCasts {
     /// `result`, or why it ended if that was decided first.
     fn give_up(&self, cast: &Cast, result: Started) -> Started {
         // The reason is told to nobody: only a cast that played is.
-        if self.end(cast, EndReason::Stopped) {
-            return result;
+        let told = if self.end(cast, EndReason::Stopped) {
+            result
+        } else {
+            cast.reason.get().map_or(result, |&why| Err(why.into()))
+        };
+        // The log names an app only for a fault, which is hard to help with
+        // otherwise. A cast that was stopped had none.
+        if let Some(e) = told.as_ref().err().filter(|e| **e != AppCastError::Stopped) {
+            log::warn!("[AppCast] Could not cast {}: {e}", cast.app.name);
         }
-        match cast.reason.get() {
-            Some(&reason) => Err(reason.into()),
-            None => result,
-        }
+        told
     }
 
     /// Opens the app and starts its capture into a new stream. The system can

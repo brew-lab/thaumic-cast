@@ -9,7 +9,7 @@ use crate::sonos::utils::{
     extract_empty_val_attrs, extract_master_channel_attrs, extract_xml_text,
 };
 use crate::sonos::zone_groups::{parse_household_topology, parse_zone_group_xml};
-use crate::stream::same_stream;
+use crate::stream::{same_stream, uri_for_log};
 use crate::utils::now_millis;
 
 /// Parses an AVTransport NOTIFY event body and builds events.
@@ -86,7 +86,7 @@ where
                     "[GENA] Source changed on {}: expected={}, current={}",
                     ip,
                     expected,
-                    uri
+                    uri_for_log(uri)
                 );
                 events.push(SonosEvent::SourceChanged {
                     speaker_ip: ip.to_string(),

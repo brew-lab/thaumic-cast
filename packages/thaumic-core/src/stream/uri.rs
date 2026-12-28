@@ -15,6 +15,8 @@
 //! `live/1.wav` has not changed source. [`same_stream`] is the one place that
 //! decides that, by host and stream id rather than by the exact URL.
 
+use uuid::Uuid;
+
 /// Which of a stream's resources a URL names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamResource {
@@ -180,6 +182,25 @@ pub fn same_stream(current: &str, expected: &str) -> bool {
         (None, Some(_)) | (Some(_), None) => false,
         (None, None) => strip_schemes(current).eq_ignore_ascii_case(strip_schemes(expected)),
     }
+}
+
+/// Returns what the log may say of `uri`, the item a speaker is on.
+///
+/// A Thaumic Cast stream URL, this computer's or another's, or the
+/// `x-rincon:` URI of a room that follows another, is written in full.
+/// Anything else can name the track, the station or the file someone listens
+/// to, so only its scheme is kept: `x-sonos-spotify:…`. A log at debug gets
+/// every URI in full.
+#[must_use]
+pub fn uri_for_log(uri: &str) -> String {
+    // A radio station could serve `/stream/jazz/live`: our ids are UUIDs.
+    let a_cast = parse_stream_uri(uri).is_some_and(|s| Uuid::try_parse(s.stream_id).is_ok());
+    let in_full = a_cast || uri.is_empty() || uri.starts_with("x-rincon:");
+    if in_full || log::log_enabled!(log::Level::Debug) {
+        return uri.to_string();
+    }
+    let scheme = uri.split_once(':').map_or("", |(scheme, _)| scheme);
+    format!("{scheme}:…")
 }
 
 #[cfg(test)]
@@ -395,5 +416,24 @@ mod tests {
             None
         );
         assert_eq!(segment_base_uri("x-rincon:RINCON_000E58000000001400"), None);
+    }
+
+    #[test]
+    fn the_log_gets_only_the_scheme_of_a_uri_that_can_name_music() {
+        let ours = pcm_segment_uri(
+            &format!("http://192.168.1.2:49400/stream/{}/live", Uuid::new_v4()),
+            3,
+        );
+        for (uri, logged) in [
+            (ours.as_str(), ours.as_str()),
+            ("x-rincon:RINCON_ABC01400", "x-rincon:RINCON_ABC01400"),
+            ("", ""),
+            ("x-sonos-spotify:spotify%3atrack%3a4uL", "x-sonos-spotify:…"),
+            ("aac://http://radio.example/jazz", "aac:…"),
+            ("http://radio.example/stream/jazz/live", "http:…"),
+            ("song.flac", ":…"),
+        ] {
+            assert_eq!(uri_for_log(uri), logged, "{uri}");
+        }
     }
 }

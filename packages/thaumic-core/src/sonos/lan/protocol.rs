@@ -314,10 +314,9 @@ impl Frame {
         if c == code::NO_PERMISSION {
             return Err(SoapError::UpnpDisabled);
         }
-        let message = self
-            .reason()
-            .map(str::to_string)
-            .unwrap_or_else(|| self.body.to_string());
+        // Not the body, which can name the track: this error is logged.
+        let message = self.reason().unwrap_or("no reason given").to_string();
+        log::debug!("[Lan] refused with {c}: {}", self.body);
         Err(SoapError::Lan { code: c, message })
     }
 }

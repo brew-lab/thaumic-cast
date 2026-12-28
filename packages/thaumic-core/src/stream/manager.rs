@@ -27,6 +27,21 @@ pub struct StreamMetadata {
     pub source: Option<String>,
 }
 
+impl StreamMetadata {
+    /// Returns which fields are set, for the log: it may say that a title
+    /// arrived, but not what is cast.
+    #[must_use]
+    pub fn fields_for_log(&self) -> String {
+        let set = |field: &Option<String>| if field.is_some() { "yes" } else { "no" };
+        format!(
+            "title={}, artist={}, source={}",
+            set(&self.title),
+            set(&self.artist),
+            set(&self.source)
+        )
+    }
+}
+
 /// A playback epoch represents one Sonos streaming session per speaker.
 ///
 /// Each time a Sonos speaker connects and starts consuming audio, a new epoch

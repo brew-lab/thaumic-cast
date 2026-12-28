@@ -95,7 +95,7 @@ use crate::services::speaker_monitor::{
     TransportStateView, TransportVerdict,
 };
 use crate::sonos::traits::SonosPlayback;
-use crate::stream::{ConnectionTap, MonitorRegistrar, PlaybackEpoch, StreamRegistry};
+use crate::stream::{uri_for_log, ConnectionTap, MonitorRegistrar, PlaybackEpoch, StreamRegistry};
 use crate::utils::now_millis;
 
 pub use crate::model::monitor_switch::{
@@ -897,7 +897,7 @@ pub(super) fn apply_poll_result(
                  it until it fetches the stream again",
                 stream_id,
                 speaker_ip,
-                position.track_uri
+                uri_for_log(&position.track_uri)
             );
         } else {
             log::debug!(
