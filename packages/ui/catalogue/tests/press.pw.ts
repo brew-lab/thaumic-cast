@@ -550,7 +550,7 @@ test('a Select list opened by a pointer keeps its chosen option calm; a key show
   );
   const select = page.locator('#select [data-scheme="light"] select').first();
   await select.scrollIntoViewIfNeeded();
-  const chosen = select.locator('option:checked');
+  const chosen = select.locator(':scope > option:checked');
   /**
    * The chosen option's corner and ring.
    * @returns Its curve and box shadow

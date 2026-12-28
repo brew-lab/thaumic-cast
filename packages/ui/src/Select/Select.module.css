@@ -214,6 +214,18 @@
     }
 
     /*
+     * WebKit is trying out copying each whole option into the trigger, where the standard
+     * copies only what the chosen one holds. Such a copy has no box and no check of its own.
+     */
+    .trigger option {
+      display: contents;
+    }
+
+    .trigger option::checkmark {
+      display: none;
+    }
+
+    /*
      * A chosen name too long for the trigger ends in an ellipsis, as in the native fallback:
      * the clipping box is the words' own. The strong-width twin keeps its width and gives up
      * its height, so the trigger is as wide as it was.
@@ -251,7 +263,7 @@
       position-try-fallbacks: flip-block;
     }
 
-    .select option {
+    .select > option {
       --option-bg: transparent;
       --option-fg: var(--on-surface);
       --option-fill: color-mix(in oklch, var(--option-fg) var(--layer), var(--option-bg));
@@ -278,7 +290,7 @@
         corner-shape var(--dur-shape) var(--ease-effects);
     }
 
-    .select option:hover {
+    .select > option:hover {
       --layer: var(--layer-hover);
     }
 
@@ -288,25 +300,25 @@
      * ([data-pointer], set by the Select and cleared by any key) shows no focus until a key
      * is used, so a mouse open draws the chosen option calm (§11 call 78).
      */
-    .select:not([data-pointer]) option:focus-visible {
+    .select:not([data-pointer]) > option:focus-visible {
       --layer: var(--layer-focus);
       --option-shadow: inset 0 0 0 var(--line-bold) var(--focus);
 
       outline: var(--line-bold) solid transparent;
     }
 
-    .select option:active {
+    .select > option:active {
       --layer: var(--layer-press);
     }
 
-    .select option:checked {
+    .select > option:checked {
       --option-bg: var(--primary-container);
       --option-fg: var(--on-primary-container);
 
       font-weight: var(--weight-strong);
     }
 
-    .select option::checkmark {
+    .select > option::checkmark {
       order: 1;
       margin-inline-start: auto;
       color: var(--primary);
@@ -350,8 +362,8 @@
    * (utils/press.ts): choosing closes the list.
    */
   @supports (appearance: base-select) and (corner-shape: bevel) {
-    .select:not([data-pointer]) option:not(:disabled):focus-visible,
-    .select option:not(:disabled):active {
+    .select:not([data-pointer]) > option:not(:disabled):focus-visible,
+    .select > option:not(:disabled):active {
       border-radius: var(--shape-bevel);
       corner-shape: bevel;
     }
