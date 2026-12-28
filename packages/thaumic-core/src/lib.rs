@@ -102,7 +102,7 @@ pub use capture::{
 };
 
 // Re-export stream types
-pub use stream::{AudioCodec, AudioFormat, StreamMetadata};
+pub use stream::{AudioCodec, AudioFormat, NowPlaying, StreamMetadata};
 
 // Re-export bootstrap types
 pub use bootstrap::{

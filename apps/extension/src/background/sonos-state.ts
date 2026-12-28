@@ -216,13 +216,18 @@ export function updateVolumeFixed(speakerIp: string, fixed: boolean): SonosState
  * earlier remote entry for the same speaker is replaced.
  * @param streamId - The aliased stream id the companion sent
  * @param speakerIp - The speaker now playing that stream
+ * @param app - The app this computer casts there, when the companion named it
  * @returns The updated state
  */
-export function addRemoteSession(streamId: string, speakerIp: string): SonosStateSnapshot {
+export function addRemoteSession(
+  streamId: string,
+  speakerIp: string,
+  app?: string,
+): SonosStateSnapshot {
   const others = (state.sessions ?? []).filter((session) => session.speakerIp !== speakerIp);
   state = {
     ...state,
-    sessions: [...others, { streamId, speakerIp, streamUrl: '', redacted: true }],
+    sessions: [...others, { streamId, speakerIp, streamUrl: '', redacted: true, app }],
   };
   storage.schedule();
   return state;

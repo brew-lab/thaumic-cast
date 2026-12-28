@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use parking_lot::Mutex;
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 use crate::capture::diagnostics::{tap_dir_from_env, ContentStats, WavTap};
 use crate::capture::{AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle};
@@ -34,7 +34,8 @@ use crate::sonos::SonosPlayback;
 use crate::state::{SonosState, StreamingConfig};
 use crate::stream::{
     apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
-    AudioCodec, AudioFormat, StreamMetadata, StreamRegistry, StreamState, TooManyStreams,
+    AudioCodec, AudioFormat, NowPlaying, StreamMetadata, StreamRegistry, StreamState,
+    TooManyStreams,
 };
 use crate::utils::now_millis;
 
@@ -575,6 +576,8 @@ pub struct StreamCoordinator {
     /// The look at the casts' groups under way, and whether the grouping was
     /// read again during it (see [`Self::follow_household`]).
     household_look: Mutex<Option<bool>>,
+    /// Marked when what a stream plays changed (see [`Self::now_playing`]).
+    now_playing: watch::Sender<()>,
 }
 
 impl StreamCoordinator {
@@ -626,6 +629,7 @@ impl StreamCoordinator {
             control_runtime: None,
             legacy_extras: Mutex::new(HashMap::new()),
             household_look: Mutex::new(None),
+            now_playing: watch::Sender::new(()),
         }
     }
 
@@ -1243,8 +1247,32 @@ impl StreamCoordinator {
     pub fn update_metadata(&self, stream_id: &str, metadata: StreamMetadata) {
         log::debug!("[Stream] Metadata of stream {stream_id}: {metadata:?}");
         if let Some(stream) = self.stream_registry.get_stream(stream_id) {
-            stream.update_metadata(metadata);
+            if stream.update_metadata(metadata) {
+                self.now_playing.send_replace(());
+            }
         }
+    }
+
+    /// Returns what each stream plays, by stream id. It names what people
+    /// listen to, so it is for this computer's own window: no client of the
+    /// API is sent another's.
+    #[must_use]
+    pub fn now_playing(&self) -> HashMap<String, NowPlaying> {
+        self.stream_registry
+            .list_stream_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let playing = self.stream_registry.get_stream(&id)?.now_playing();
+                Some((id, playing))
+            })
+            .collect()
+    }
+
+    /// Follows [`Self::now_playing`]: marked at every change of a title. A
+    /// stream's end is told by its own events.
+    #[must_use]
+    pub fn watch_now_playing(&self) -> watch::Receiver<()> {
+        self.now_playing.subscribe()
     }
 
     /// Sets each room's start level before a cast starts on `speaker_ips`
@@ -3093,6 +3121,40 @@ mod tests {
                 StreamingConfig::default(),
                 arbiter,
             )
+        }
+
+        /// A client sends its metadata again with every update of its own, so
+        /// only a change is told.
+        #[tokio::test]
+        async fn a_changed_title_is_told_once() {
+            let coord = create_coordinator_with(
+                Arc::new(TrackingSonosPlayback::new()),
+                create_sonos_state_with_members(&[]),
+                Arc::new(CollectingEventEmitter::new()),
+            );
+            let id = coord
+                .stream_registry
+                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 20)
+                .expect("a free place");
+            let mut changes = coord.watch_now_playing();
+            let song = StreamMetadata {
+                title: Some("Harvest Moon".into()),
+                ..Default::default()
+            };
+
+            coord.update_metadata(&id, song.clone());
+            assert!(changes.has_changed().unwrap());
+            changes.mark_unchanged();
+            assert_eq!(coord.now_playing()[&id].metadata, song);
+
+            coord.update_metadata(&id, song);
+            assert!(!changes.has_changed().unwrap(), "nothing changed");
+
+            // As the window reads it, beside the title of a tab.
+            coord.get_stream(&id).unwrap().mark_whole_browser();
+            let told = serde_json::to_value(&coord.now_playing()[&id]).unwrap();
+            assert_eq!(told["title"], "Harvest Moon");
+            assert_eq!(told["wholeBrowser"], true);
         }
 
         #[tokio::test]

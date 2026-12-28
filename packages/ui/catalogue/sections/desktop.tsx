@@ -14,6 +14,7 @@ import { CopyField } from '../../src/CopyField';
 import { DescriptionList } from '../../src/DescriptionList';
 import { DesktopShell } from '../../src/DesktopShell';
 import { Dialog } from '../../src/Dialog';
+import { MediaHeader } from '../../src/MediaHeader';
 import { EmptyState } from '../../src/EmptyState';
 import { PageHeader } from '../../src/PageHeader';
 import { Rail, type RailItem } from '../../src/Rail';
@@ -166,6 +167,15 @@ function RoomCards({ diagnostics = false }: { diagnostics?: boolean }): JSX.Elem
         name="Kitchen"
         sub="Grouped with Dining Room"
         badge={{ tone: 'casting', label: 'Casting' }}
+        media={
+          <MediaHeader
+            kind="tab"
+            title="Album title that is longer than the card is wide"
+            subtitle="Artist · music.youtube.com"
+            playing={false}
+            size="md"
+          />
+        }
         copy={<CastUrl />}
         meter={
           diagnostics
@@ -184,6 +194,7 @@ function RoomCards({ diagnostics = false }: { diagnostics?: boolean }): JSX.Elem
         name="Dining Room"
         sub="Grouped with Kitchen"
         badge={{ tone: 'casting', label: 'Casting' }}
+        media={<MediaHeader kind="tab" title="Spotify" playing={false} size="md" />}
         copy={<CastUrl />}
         meter={
           diagnostics

@@ -81,6 +81,11 @@ export const PlaybackSessionSchema = z.object({
    * it. Absent on your own sessions, and on companions predating redaction.
    */
   redacted: z.boolean().optional(),
+  /**
+   * The app the desktop app casts there. Sent only to a client on the same computer, and only
+   * by companions that know to.
+   */
+  app: z.string().optional(),
 });
 export type PlaybackSession = z.infer<typeof PlaybackSessionSchema>;
 
@@ -198,6 +203,15 @@ export function isRemoteSession(session: PlaybackSession): boolean {
  */
 function isLiveRemoteSession(session: PlaybackSession, state: SonosStateSnapshot): boolean {
   return isRemoteSession(session) && state.transportStates[session.speakerIp] !== 'Stopped';
+}
+
+/**
+ * The sessions other clients are still running, by the rule above.
+ * @param state - The current Sonos state snapshot
+ * @returns The sessions, one for each speaker
+ */
+export function liveRemoteSessions(state: SonosStateSnapshot): PlaybackSession[] {
+  return (state.sessions ?? []).filter((session) => isLiveRemoteSession(session, state));
 }
 
 /**

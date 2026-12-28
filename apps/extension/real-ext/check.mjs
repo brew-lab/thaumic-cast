@@ -1620,6 +1620,9 @@ try {
   // this one plays the bar must stay as pressed: Starting…, with nothing else to press.
   await pf.castThisTab();
   await chooseOnly(pf, 'Bedroom');
+  const endsLine = lib.t('hint_end_cast', { count: 1, names: 'Bedroom' });
+  const endsSaid = await until(async () => (await pf.text()).includes(endsLine));
+  check("taking a cast's only room says that the cast ends", endsSaid, await pf.text());
   await pf.eval(`window.__bar = []; const look = () => {
       const now = [...document.querySelectorAll('[data-sticky-bar] button')]
         .filter((b) => b.innerText.trim() && !b.disabled && b.getAttribute('aria-busy') !== 'true')
@@ -1780,6 +1783,36 @@ try {
   p.close();
   await focusTab.close();
   await tab.bringToFront();
+
+  // ── An app the desktop app casts, on this computer ────────────────────
+  p = await env.popup({ dark });
+  const study = async () => (await pickerRows(p)).find((row) => row.name === 'Study')?.text ?? '';
+  await until(study);
+  await lib.control('/app_cast?room=Study&app=Spotify:1');
+  const appNamed = await until(async () => {
+    const text = await study();
+    // The Badge is set in capitals.
+    return text.includes('Spotify') && /\bcasting\b/i.test(text);
+  });
+  await shot(p, '28-app-cast-named');
+  check('a room playing an app from this computer names the app', appNamed, await study());
+  await chooseOnly(p, 'Study');
+  const appEnds = lib.t('hint_end_cast', { count: 1, names: 'Study' });
+  const barLine = () => p.eval(`return document.querySelector('[data-sticky-bar] p')?.innerText`);
+  check(
+    'and taking the room says that its cast ends',
+    await until(async () => (await barLine())?.includes(appEnds)),
+    { want: appEnds, saw: await barLine() },
+  );
+  await lib.control('/stop_all');
+  check(
+    'once it stops the room is free again',
+    await until(async () => !(await study()).includes('Spotify') && !(await barLine())),
+    { row: await study(), line: await barLine() },
+  );
+  problems.push(...p.problems);
+  p.close();
+  await lib.sleep(1500);
 
   // ── Rooms joining and leaving casts, over and over (rooms.mjs) ────────
   problems.push(...(await roomsPass(env, { check, shot, dark })));

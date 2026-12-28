@@ -2,7 +2,7 @@ import type { Room } from '@thaumic-cast/protocol';
 import { roomLevel } from '@thaumic-cast/protocol';
 import type { PickerRoom } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
-import { availabilityOf, toggled } from '../../lib/cast-rooms';
+import { availabilityOf, castHolding, castName, toggled } from '../../lib/cast-rooms';
 import { limitNow, roomsNow, type StartLevels } from '../../state/cast';
 
 /** The start levels of the list a row is in. */
@@ -36,10 +36,13 @@ export function pickRow(
   const now = roomsNow.value;
   const doing = availabilityOf(room, now);
   const level = roomLevel(room, now.sonos, now.held.has(room.ip));
+  // As in the popup: a room in a cast names it. Its Sonos group is the cast's own rooms.
+  const heldBy = doing === 'casting' ? castName(castHolding(room, now.casts), t) : undefined;
   return {
     room: { id: room.id, name: room.name },
+    heldBy,
     grouped:
-      room.groupedWith.length > 0
+      !heldBy && room.groupedWith.length > 0
         ? t('device.grouped_with', { names: list(room.groupedWith) })
         : undefined,
     badge:

@@ -214,9 +214,13 @@ function PickRow(props: RoomRowPickProps): JSX.Element {
               <span class={styles.name}>{room.name}</span>
               {hasSub && (
                 <span class={styles.sub}>
-                  {heldBy && <span class={styles.held}>{heldBy}</span>}
                   {grouped && <span class={styles.phrase}>{grouped}</span>}
-                  {badge && <Badge tone={badge.tone} label={badge.label} />}
+                  {(heldBy || badge) && (
+                    <span class={styles.busy}>
+                      {heldBy && <span class={styles.title}>{heldBy}</span>}
+                      {badge && <Badge tone={badge.tone} label={badge.label} />}
+                    </span>
+                  )}
                   {sub && <span class={cx(styles.phrase, 'num')}>{sub}</span>}
                 </span>
               )}

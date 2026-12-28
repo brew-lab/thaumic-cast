@@ -8,6 +8,7 @@ import {
   choiceOnOpen,
   EMPTY_ROOM_SETS,
   EVERYWHERE_FROM,
+  holderOfRoom,
   planCast,
   roomAvailability,
   roomByIp,
@@ -17,7 +18,47 @@ import {
   type SonosStateSnapshot,
   type SpeakerAvailability,
 } from '@thaumic-cast/protocol';
+import type { NowPlaying } from '../state/store';
 import type { Words } from './words';
+
+/** A cast, by the rooms it holds. */
+export interface CastHere {
+  /** The IPs of its rooms, those on their way in too. */
+  ips: readonly string[];
+  /** The app's name, or the title of what a browser plays; none when it is not known. */
+  name?: string;
+  /** Who it is by and where it comes from: "Neil Young · YouTube". */
+  detail?: string;
+  /** The app's icon. */
+  art?: string;
+  /** It is a whole browser, which goes by that and not by one of its tabs. */
+  wholeBrowser?: boolean;
+}
+
+/**
+ * What a cast is called.
+ * @param cast - The cast, if there is one
+ * @param t - Translates a key
+ * @returns Its name, or undefined when it is not known
+ */
+export function castName(
+  cast: CastHere | undefined,
+  t: (key: string) => string,
+): string | undefined {
+  return cast?.wholeBrowser ? t('whole_browser') : cast?.name;
+}
+
+/**
+ * A browser's cast in words. A page that gives no title is named by its site.
+ * @param media - What it plays, if the client has said
+ * @returns Its name and detail, each only when there is one
+ */
+export function describeMedia(media?: NowPlaying): Omit<CastHere, 'ips'> {
+  if (media?.wholeBrowser) return { wholeBrowser: true };
+  if (!media?.title) return { name: media?.source || undefined };
+  const detail = [media.artist, media.source].filter(Boolean).join(' · ');
+  return { name: media.title, detail: detail || undefined };
+}
 
 /** What the rules read. */
 export interface RoomsNow {
@@ -32,6 +73,18 @@ export interface RoomsNow {
    * its old Sonos group, so it counts by its own IP and not by its coordinator's.
    */
   held: ReadonlySet<string>;
+  /** The casts there are, this window's and the browsers'. */
+  casts: readonly CastHere[];
+}
+
+/**
+ * The cast that holds a room.
+ * @param room - The room
+ * @param casts - The casts there are
+ * @returns The cast, or undefined for a room in none
+ */
+export function castHolding(room: Room, casts: readonly CastHere[]): CastHere | undefined {
+  return holderOfRoom(room, casts, (cast) => cast.ips);
 }
 
 /**
@@ -126,7 +179,13 @@ export function roomsLine(
 ): RoomsLine {
   const names = now.rooms.filter((room) => ids.includes(room.id)).map((room) => room.name);
   const plan = planCast(ids, now.rooms, { regroup: true, transport: now.sonos.transportStates });
-  const effects = castBarLines(plan, (room) => availabilityOf(room, now), list);
+  const effects = castBarLines(
+    plan,
+    now.rooms,
+    (room) => availabilityOf(room, now),
+    (room) => castHolding(room, now.casts),
+    list,
+  );
   if (names.length === 1 && effects.length > 0) return { rooms: [], effects };
   const every = names.length === now.rooms.length && names.length >= EVERYWHERE_FROM;
   return { rooms: every ? 'everywhere' : names, effects };

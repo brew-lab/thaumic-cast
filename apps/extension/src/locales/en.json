@@ -201,6 +201,8 @@
   "next_track": "Next track",
   "hint_replace_cast_one": "{{names}} leaves its cast.",
   "hint_replace_cast_other": "{{names}} leave their casts.",
+  "hint_end_cast_one": "The cast in {{names}} ends.",
+  "hint_end_cast_other": "The casts in {{names}} end.",
   "hint_replace_source_one": "{{names}} stops what it is playing.",
   "hint_replace_source_other": "{{names}} stop what they are playing.",
   "settings": "Settings",

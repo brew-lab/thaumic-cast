@@ -111,6 +111,8 @@ export const StreamEventSchema = z.discriminatedUnion('type', [
     streamId: z.string(),
     speakerIp: z.string(),
     streamUrl: z.string(),
+    /** The app the desktop app casts there, for a client on the same computer. */
+    app: z.string().optional(),
     timestamp: z.number(),
   }),
   z.object({

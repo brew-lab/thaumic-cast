@@ -74,6 +74,18 @@ export interface PlaybackSession {
 /** Set of speaker IPs that are currently casting our streams. */
 export type CastingSpeakers = Set<string>;
 
+/** What a stream plays. A part that the client did not give is null. */
+export interface NowPlaying {
+  /** The track's or the page's title. */
+  title: string | null;
+  /** Who it is by. */
+  artist: string | null;
+  /** The site or the app it comes from. */
+  source: string | null;
+  /** It is a whole browser, every tab of it, so the rest is at best one tab's. */
+  wholeBrowser: boolean;
+}
+
 /** Network health status. */
 export type NetworkHealthStatus = 'ok' | 'degraded';
 
@@ -92,6 +104,8 @@ export const castingSpeakers = signal<CastingSpeakers>(new Set());
 export const castingStreams = signal<SpeakerStreams>({});
 /** The cast each casting speaker plays, with its codec, by speaker IP. */
 export const castingCasts = signal<Record<string, SpeakerCast>>({});
+/** What each stream plays, by stream id, as the clients say it. */
+export const nowPlaying = signal<Record<string, NowPlaying>>({});
 export const serverPort = signal<number>(0);
 export const isLoading = signal<boolean>(false);
 export const stats = signal<AppStats | null>(null);
@@ -214,10 +228,12 @@ export const forgetStreams = (streamIds: readonly (string | null)[]): void =>
 export const fetchGroups = async (): Promise<void> => {
   try {
     isLoading.value = true;
-    const [fetchedGroups, states, sessions, health] = await Promise.all([
+    const titles = nowPlaying.peek();
+    const [fetchedGroups, states, sessions, playing, health] = await Promise.all([
       invoke<ZoneGroup[]>('get_groups'),
       invoke<TransportStates>('get_transport_states'),
       invoke<PlaybackSession[]>('get_playback_sessions'),
+      invoke<Record<string, NowPlaying>>('get_now_playing'),
       invoke<NetworkHealth>('get_network_health'),
     ]);
     // At once, so nothing is worked out from new rooms and old casts.
@@ -226,6 +242,8 @@ export const fetchGroups = async (): Promise<void> => {
       groups.value = [...fetchedGroups].sort((a, b) => a.name.localeCompare(b.name));
       transportStates.value = states;
       showSessions(sessions);
+      // A title told in the meantime is newer than the answer.
+      if (nowPlaying.peek() === titles) nowPlaying.value = playing;
       roomsSearched.value = searchEnded;
     });
 
@@ -284,6 +302,9 @@ export const startRoomListener = (() => {
         listen<TransportStatePayload>('transport-state-changed', ({ payload }) =>
           updateTransportState(payload.speakerIp, payload.state),
         ),
+        listen<Record<string, NowPlaying>>('now-playing-changed', ({ payload }) => {
+          nowPlaying.value = payload;
+        }),
         // Casts coming and going; one start or stop sends several.
         ...['stream-created', 'stream-ended', 'playback-started', 'playback-stopped'].map((name) =>
           listen(name, debouncedFetchGroups),

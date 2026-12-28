@@ -14,13 +14,15 @@ import {
   showDiagnostics,
   speakerNoticeReadings,
 } from '../state/store';
+import { castHolding, castName } from '../lib/cast-rooms';
 import { reserveMeter, roomCards } from '../lib/rooms';
 import { currentReadings } from '../lib/speaker-notices';
+import { castsHere } from '../state/cast';
 import { ListenUrl } from '../components/ListenUrl';
 import { NetworkNotice } from '../components/NetworkNotice';
 import { SpeakerNotices } from '../components/SpeakerNotices';
 import { StopAllDialog } from '../components/StopAllDialog';
-import { Button, Card, EmptyState, PageHeader, RoomCard } from '@thaumic-cast/ui';
+import { Button, Card, EmptyState, MediaHeader, PageHeader, RoomCard } from '@thaumic-cast/ui';
 import styles from './Speakers.module.css';
 
 /**
@@ -97,6 +99,8 @@ export function Speakers() {
         <div className={styles.grid}>
           {cards.map(({ room, model, casting, badge }) => {
             const cast = castingCasts.value[room.ip];
+            const plays = casting ? castHolding(room, castsHere.value) : undefined;
+            const title = castName(plays, t);
             const meter = showDiagnostics.value && casting ? reserveMeter(readings[room.ip]) : null;
             return (
               <RoomCard
@@ -108,6 +112,19 @@ export function Speakers() {
                     : [model, room.ip].filter(Boolean).join(' · ')
                 }
                 badge={badge && { tone: badge.tone, label: t(badge.key) }}
+                media={
+                  title && (
+                    <MediaHeader
+                      kind={plays?.wholeBrowser ? 'browser' : 'tab'}
+                      art={plays?.art}
+                      title={title}
+                      subtitle={plays?.detail}
+                      // The Badge says that it casts.
+                      playing={false}
+                      size="md"
+                    />
+                  )
+                }
                 copy={cast && <ListenUrl cast={cast} />}
                 meter={
                   meter && {

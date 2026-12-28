@@ -21,7 +21,9 @@
 //!   Tauri emitter maps them.
 //! - `POST /cast?rooms=Kitchen,Office&codec=pcm|aac` starts a cast to the
 //!   rooms as one Sonos group, as the extension's start does, and answers
-//!   its stream id. Nothing feeds it audio. With `blocked=<ms>` the rooms
+//!   its stream id. Nothing feeds it audio. `title=`, `artist=` and `source=`
+//!   are what it says it plays; `browser=whole` makes it a whole browser's.
+//!   With `blocked=<ms>` the rooms
 //!   cannot reach the companion, as behind a firewall, and give up after it.
 //! - `POST /health?room=&reserve=&floor=&target=` sends one speaker-health
 //!   reading for the room's cast. Injected: the fake speakers have no
@@ -68,7 +70,7 @@ use crate::capture::CaptureError;
 use crate::error::ErrorCode;
 use crate::events::{frontend_event, EventEmitter, NetworkEvent, SpeakerHealthState};
 use crate::services::DriftMode;
-use crate::stream::{AudioCodec, AudioFormat};
+use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 use crate::utils::now_millis;
 
 type Sys = State<Arc<TestSystem>>;
@@ -200,6 +202,7 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
             json!(states)
         }
         "get_playback_sessions" => json!(services.stream_coordinator.get_all_sessions()),
+        "get_now_playing" => json!(services.stream_coordinator.now_playing()),
         "get_network_health" => {
             let health = services
                 .discovery_service
@@ -378,7 +381,10 @@ async fn events(State(sys): Sys) -> Sse<impl Stream<Item = Result<Event, Infalli
     let offered = WatchStream::from_changes(OFFERED.subscribe())
         .filter(|offered| *offered)
         .map(move |_| event("app-casts-changed", json!(*computer().1.watch().borrow())));
-    let stream = core.merge(casts).merge(offered);
+    let coordinator = Arc::clone(sys.coordinator());
+    let titles = WatchStream::from_changes(coordinator.watch_now_playing())
+        .map(move |()| event("now-playing-changed", json!(coordinator.now_playing())));
+    let stream = core.merge(casts).merge(offered).merge(titles);
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
@@ -404,6 +410,19 @@ async fn cast(State(sys): Sys, Query(q): Params) -> Result<String, (StatusCode, 
         .coordinator()
         .create_stream(codec, AudioFormat::default(), 200, 20)
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    let given = |name: &str| Some(param(&q, name).to_string()).filter(|s| !s.is_empty());
+    sys.coordinator().update_metadata(
+        &stream_id,
+        StreamMetadata {
+            title: given("title"),
+            artist: given("artist"),
+            source: given("source"),
+        },
+    );
+    if param(&q, "browser") == "whole" {
+        let stream = sys.coordinator().get_stream(&stream_id);
+        stream.expect("just made").mark_whole_browser();
+    }
     let results = sys.start_rooms(&stream_id, &names, None).await;
     if let Some(failed) = results.iter().find(|r| !r.success) {
         return Err((StatusCode::BAD_REQUEST, format!("{failed:?}")));

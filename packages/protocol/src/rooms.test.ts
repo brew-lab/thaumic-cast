@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { roomAvailability, roomByIp, roomLevel, roomsOf } from './rooms.js';
+import { holderOfRoom, roomAvailability, roomByIp, roomLevel, roomsOf } from './rooms.js';
 import { createEmptySonosState, ZoneGroupSchema, type SonosStateSnapshot } from './sonos.js';
 
 interface Fixture {
@@ -132,6 +132,18 @@ describe('roomAvailability', () => {
     expect(roomAvailability(room('Patio'), s, [])).toBe('in_use');
     expect(roomAvailability(room('Patio'), s, ['192.168.1.10'])).toBe('casting');
     expect(roomAvailability(room('Study'), s, [])).toBe('available');
+  });
+});
+
+describe('holderOfRoom', () => {
+  it('should go by a room itself before its Sonos group, which it may still be leaving', () => {
+    const member = rooms.find(({ isCoordinator }) => !isCoordinator)!;
+    const group = [member.coordinatorIp];
+    const own = [member.ip];
+    const holding = (holders: string[][]) => holderOfRoom(member, holders, (ips) => ips);
+    expect(holding([group, own])).toBe(own);
+    expect(holding([group])).toBe(group);
+    expect(holding([])).toBeUndefined();
   });
 });
 
