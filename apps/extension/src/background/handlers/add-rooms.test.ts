@@ -8,6 +8,7 @@ import {
   brokerReplies,
   resetBrokerCalls,
 } from '../../test-support/offscreen-broker-mock';
+import { getAwayEvents } from '../away-log';
 import { clearConnectionState, setDesktopApp } from '../connection-state';
 import { clearAllSessions, getActiveCasts, getSession, registerSession } from '../session-manager';
 import { setSonosState } from '../sonos-state';
@@ -108,6 +109,22 @@ describe('handleAddRooms with an older companion', () => {
       rooms: [{ roomId: 'RINCON_STUDY', joined: false, error: 'error_playback_failed' }],
     });
     expect(getSession(1)?.speakerIps).toEqual([KITCHEN]);
+  });
+
+  it('should tell the away line that a room did not join', async () => {
+    brokerReplies.playbackResult = (speakerIp) => ({ speakerIp, success: false });
+
+    await add(['RINCON_STUDY']);
+
+    expect((await getAwayEvents()).map((event) => event.kind)).toEqual(['join_failed']);
+  });
+
+  it('should leave the away line to the end of the cast when that is why none joined', async () => {
+    brokerReplies.castEnded = true;
+
+    expect(await add(['RINCON_STUDY'])).toMatchObject({ success: false });
+
+    expect(await getAwayEvents()).toEqual([]);
   });
 
   it('should refuse a cast that is not running, or rooms that are not here', async () => {

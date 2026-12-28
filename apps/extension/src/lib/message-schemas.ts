@@ -276,6 +276,8 @@ export const StartPlaybackResponseSchema = z.object({
   error: z.string().optional(),
   /** Interpolation values, when `error` is a message key that prints some. */
   errorParams: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+  /** The cast itself ended meanwhile, so no speaker is to blame. */
+  ended: z.boolean().optional(),
 });
 export type StartPlaybackResponse = z.infer<typeof StartPlaybackResponseSchema>;
 

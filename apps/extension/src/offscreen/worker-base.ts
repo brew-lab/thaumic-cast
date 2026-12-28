@@ -700,6 +700,12 @@ function handleWsClose(s: WorkerState, event: CloseEvent): void {
   if (isExpectedClose(event.code)) s.log.info(message);
   else s.log.warn(message);
   stopHeartbeat(s);
+  // Silent for a while and then closed: the network, or the companion, gave up before the count
+  // was full. One heartbeat may be on its way when a companion quits.
+  if (s.unansweredHeartbeats > 1) {
+    postToMain({ type: 'COMPANION_SILENT' });
+    return;
+  }
   postToMain({
     type: 'DISCONNECTED',
     reason: event.reason || `Code ${event.code}`,

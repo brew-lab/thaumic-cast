@@ -408,6 +408,22 @@ describe('connectWebSocket handshake', () => {
       await clock.advance(5000);
       expect(posted).toHaveLength(1);
     });
+
+    it('should say so too when the connection closes with heartbeats unanswered', async () => {
+      await clock.advance(2 * HEARTBEAT_INTERVAL_MS);
+      opened.serverClose(1006);
+
+      expect(posted).toEqual([{ type: 'COMPANION_SILENT' }]);
+    });
+
+    it('should only disconnect when the connection closes just after an answer', async () => {
+      await clock.advance(2 * HEARTBEAT_INTERVAL_MS);
+      opened.receive({ type: 'HEARTBEAT_ACK' });
+      await clock.advance(HEARTBEAT_INTERVAL_MS);
+      opened.serverClose(1006);
+
+      expect(posted).toEqual([{ type: 'DISCONNECTED', reason: 'Code 1006' }]);
+    });
   });
 });
 

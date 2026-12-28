@@ -119,7 +119,7 @@ export function registerOffscreenRoutes(): void {
       const { tabId, error, reason: serverReason, params } = validated;
 
       if (hasSession(tabId)) {
-        log.warn(`Browser capture error for tab ${tabId}: ${error}`);
+        log.warn(`The cast of tab ${tabId} failed: ${error}`);
 
         // Use structured reason from server, fall back to generic
         const reason: CastAutoStopReason = serverReason ?? 'capture_error';
