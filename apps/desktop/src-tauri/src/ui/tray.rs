@@ -130,17 +130,13 @@ impl TrayState {
 
     /// Sets the tray icon, logging warnings on failure.
     ///
-    /// On macOS the icon must be re-marked as a template on every swap: tray-icon's
-    /// `set_icon` clears the template flag, which leaves the tinted PNG showing in
-    /// full colour instead of following the menu bar's light/dark appearance.
+    /// The icon is set as a template on every swap: `set_icon` would leave the tinted
+    /// PNG showing in full colour on macOS, instead of following the menu bar's
+    /// light/dark appearance. Elsewhere the two are the same.
     fn set_icon_or_warn(&self, icon: Result<Image<'static>, TrayError>) {
         match icon {
             Ok(img) => {
-                let is_template = cfg!(target_os = "macos");
-                if let Err(e) = self
-                    .tray_icon
-                    .set_icon_with_as_template(Some(img), is_template)
-                {
+                if let Err(e) = self.tray_icon.set_icon_templated(Some(img)) {
                     log::warn!("Failed to update tray icon: {}", e);
                 }
             }
@@ -452,22 +448,15 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), TrayError> {
         .build()
         .tray_err()?;
 
-    // Build tray icon with platform-specific settings
-    #[allow(unused_mut)] // mut needed for macOS icon_as_template
-    let mut builder = TrayIconBuilder::new()
-        .icon(icon)
+    // A template follows the menu bar's light/dark appearance on macOS; elsewhere it is a plain icon.
+    let tray_icon = TrayIconBuilder::new()
+        .icon_templated(icon)
         .menu(&menu)
         .tooltip(t!("tray.tooltip"))
         .on_menu_event(on_menu_event)
-        .on_tray_icon_event(on_tray_click);
-
-    // On macOS, mark the icon as a template for automatic light/dark mode adaptation
-    #[cfg(target_os = "macos")]
-    {
-        builder = builder.icon_as_template(true);
-    }
-
-    let tray_icon = builder.build(app).tray_err()?;
+        .on_tray_icon_event(on_tray_click)
+        .build(app)
+        .tray_err()?;
 
     // Store tray state for dynamic updates
     let tray_state = TrayState {
