@@ -60,6 +60,11 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          # Core's test doubles, compiled for tests only. Their alerts block pull requests, and
+          # a dismissed one comes back when the lines around it change.
+          config: |
+            paths-ignore:
+              - packages/thaumic-core/src/testing
 
       # Compiles the app's Kotlin and nothing more: the native library (cargo-ndk) is only
       # packaged into the APK, so this needs neither Rust nor the NDK. Gradle fetches the SDK
