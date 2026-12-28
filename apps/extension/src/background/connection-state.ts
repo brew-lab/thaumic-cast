@@ -210,7 +210,7 @@ export function setDesktopApp(
  * @param metadata.protocolVersion - Wire-protocol semver, or null when absent (pre-0.4.0)
  */
 export function setConnectionMetadata(metadata: {
-  appType: AppType | null | undefined;
+  appType?: AppType | null;
   appVersion: string | null;
   protocolVersion: string | null;
 }): void {

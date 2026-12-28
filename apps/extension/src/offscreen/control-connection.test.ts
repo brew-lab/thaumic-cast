@@ -162,6 +162,15 @@ describe('connectControlWebSocket', () => {
     expect(told('WS_DISCONNECTED')).toHaveLength(1);
   });
 
+  it("should pass on the speakers' health from the companion's first message", () => {
+    connectControlWebSocket(OLD_URL);
+    sockets[0]!.open();
+    const health = { networkHealth: 'degraded', networkHealthReason: 'speakers_not_responding' };
+    sockets[0]!.receive({ type: 'INITIAL_STATE', payload: health });
+
+    expect(told('WS_CONNECTED')).toEqual([expect.objectContaining(health)]);
+  });
+
   it('should end the attempts, and say nothing, when it is closed on purpose', async () => {
     connectControlWebSocket(OLD_URL);
     await waitRefused(5000);

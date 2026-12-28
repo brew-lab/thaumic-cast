@@ -206,19 +206,59 @@ describe('WS_CONNECTED route', () => {
     groupVolumeFixed: {},
   };
 
-  it('should record the companion audio settings from INITIAL_STATE', async () => {
-    const companionAudio = { headStartMs: 500, headStartFixed: true, speakerMonitor: true };
-    await dispatch(
+  /**
+   * The companion's first message comes in.
+   * @param fields - What it says beside the Sonos state, or in place of the versions
+   */
+  function connectWith(fields: Record<string, unknown>): Promise<unknown> {
+    return dispatch(
       {
         type: 'WS_CONNECTED',
         state,
         appType: 'desktop',
         appVersion: '1.0.0',
         protocolVersion: '0.5.0',
-        companionAudio,
+        ...fields,
       } as never,
       SENDER,
     );
+  }
+
+  it('should take over a problem the speakers had before connecting', async () => {
+    await connectWith({
+      networkHealth: 'degraded',
+      networkHealthReason: 'speakers_not_responding',
+    });
+
+    expect(getConnectionState()).toMatchObject({
+      networkHealth: 'degraded',
+      networkHealthReason: 'speakers_not_responding',
+    });
+  });
+
+  it.each([
+    ['reports ok', { networkHealth: 'ok' }],
+    ['does not report the health', {}],
+    ['reports a health this build does not know', { networkHealth: 'splendid' }],
+  ])('should clear an old warning when the companion %s', async (_, health) => {
+    await networkEvent({
+      type: 'healthChanged',
+      health: 'degraded',
+      reason: 'speakers_not_responding',
+      timestamp: NOW,
+    });
+
+    await connectWith(health);
+
+    expect(getConnectionState()).toMatchObject({
+      networkHealth: 'ok',
+      networkHealthReason: null,
+    });
+  });
+
+  it('should record the companion audio settings from INITIAL_STATE', async () => {
+    const companionAudio = { headStartMs: 500, headStartFixed: true, speakerMonitor: true };
+    await connectWith({ companionAudio });
 
     expect(getConnectionState().companionAudio).toEqual(companionAudio);
     expect(notifications).toContainEqual({
@@ -228,16 +268,7 @@ describe('WS_CONNECTED route', () => {
   });
 
   it('should clear stale settings when a companion does not report them', async () => {
-    await dispatch(
-      {
-        type: 'WS_CONNECTED',
-        state,
-        appType: 'server',
-        appVersion: null,
-        protocolVersion: null,
-      } as never,
-      SENDER,
-    );
+    await connectWith({ appType: 'server', appVersion: null, protocolVersion: null });
 
     expect(getConnectionState().companionAudio).toBeNull();
   });

@@ -7,7 +7,7 @@ import {
   type SonosStateSnapshot,
 } from '@thaumic-cast/protocol';
 
-import type { BackgroundToPopupMessage } from '../lib/messages';
+import type { BackgroundToPopupMessage, WsConnectedMessage } from '../lib/messages';
 import { resetChromeStub, tabMessages } from '../test-support/chrome-stub';
 import { installFakeClock, type FakeClock } from '../test-support/fake-clock';
 // The offscreen broker is mocked process-wide by the test preload; see
@@ -255,7 +255,20 @@ describe('stream events for other clients’ streams', () => {
 });
 
 describe('reconnecting the control socket', () => {
-  const METADATA = { appType: 'desktop', appVersion: null, protocolVersion: null } as const;
+  /**
+   * The companion's first message on a new connection.
+   * @param state - The Sonos state in it
+   */
+  function connectWith(state: WsConnectedMessage['state']): void {
+    handleWsConnected({
+      type: 'WS_CONNECTED',
+      state,
+      appVersion: null,
+      protocolVersion: null,
+      networkHealth: 'ok',
+      networkHealthReason: null,
+    });
+  }
 
   let leader = '';
   let office = '';
@@ -290,7 +303,7 @@ describe('reconnecting the control socket', () => {
 
   /** Reconnects to a companion that holds the cast's stream on `speakerIps`. */
   function reconnect(...speakerIps: string[]): void {
-    handleWsConnected({ ...kitchenGroup(), sessions: speakerIps.map(ownSession) }, METADATA);
+    connectWith({ ...kitchenGroup(), sessions: speakerIps.map(ownSession) });
   }
 
   /** The room at `speakerIp` stops from the Sonos side and leaves the cast here. */
@@ -316,17 +329,14 @@ describe('reconnecting the control socket', () => {
     const den = freshIp();
     registerOwnCast(1, 'own-stream', [leader]);
 
-    handleWsConnected(
-      {
-        ...kitchenGroup(den),
-        sessions: [
-          ownSession(leader),
-          ownSession(office),
-          { streamId: 'own-stream', speakerIp: den, streamUrl: '', redacted: true },
-        ],
-      },
-      METADATA,
-    );
+    connectWith({
+      ...kitchenGroup(den),
+      sessions: [
+        ownSession(leader),
+        ownSession(office),
+        { streamId: 'own-stream', speakerIp: den, streamUrl: '', redacted: true },
+      ],
+    });
 
     const session = getSession(1);
     expect(session?.speakerIps).toEqual([leader, office]);
@@ -339,13 +349,10 @@ describe('reconnecting the control socket', () => {
     const den = freshIp();
     registerOwnCast(1, 'own-stream', [leader]);
 
-    handleWsConnected(
-      {
-        ...kitchenGroup(den),
-        sessions: [ownSession(leader), ownSession(office), ownSession(den)],
-      },
-      METADATA,
-    );
+    connectWith({
+      ...kitchenGroup(den),
+      sessions: [ownSession(leader), ownSession(office), ownSession(den)],
+    });
 
     const session = getSession(1);
     expect(session?.speakerIps).toEqual([leader, office, den]);

@@ -121,6 +121,8 @@ export function connectControlWebSocket(url: string): void {
           protocolVersion?: unknown;
           appType?: unknown;
           companionAudio?: unknown;
+          networkHealth?: unknown;
+          networkHealthReason?: unknown;
         };
         // Malformed or absent settings become null rather than failing the
         // whole WS_CONNECTED message at the background's validation.
@@ -137,6 +139,8 @@ export function connectControlWebSocket(url: string): void {
                 ? payload.appType
                 : null,
             companionAudio: companionAudio.success ? companionAudio.data : null,
+            networkHealth: payload.networkHealth,
+            networkHealthReason: payload.networkHealthReason,
           })
           .catch(noop);
       }
