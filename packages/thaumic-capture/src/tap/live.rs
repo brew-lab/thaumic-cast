@@ -226,14 +226,25 @@ impl Loudspeaker {
     }
 
     /// All that plays now, muted or not, through a tap that no cast knows of.
-    fn before_any_mute() -> Self {
+    /// It has heard each of `tones`: what it lacks counts as the Mac's.
+    fn before_any_mute(tones: &[u32]) -> Self {
         let playing = audio_processes().unwrap().into_iter();
         let playing = playing.filter(|process| process.sounds);
         let playing: Vec<_> = playing.map(|process| process.object).collect();
-        Self::hearing(move || {
-            let tap = Tap::open(&playing, false).unwrap();
-            (Arc::clone(&tap.sound), tap)
-        })
+        let mut players = None;
+        until("a tap that hears all the players", || {
+            // On macOS 15 one in 1175 stayed deaf to one of its players, and
+            // the next on the same ones heard them all.
+            let playing = playing.clone();
+            let tap = Self::hearing(move || {
+                let tap = Tap::open(&playing, false).unwrap();
+                (Arc::clone(&tap.sound), tap)
+            });
+            let hears_all = (0..10).any(|_| tones.iter().all(|hz| tap.heard.holds(*hz)));
+            players = hears_all.then_some(tap);
+            players.is_some()
+        });
+        players.unwrap()
     }
 
     /// Listens to what `open` gives, for as long as the other thing it gives is
@@ -338,6 +349,10 @@ fn each_cast_hears_its_app_alone_until_that_quits() {
     let mac = mac();
     let (mut one, mut two) = (Cast::of(&mac, "One"), Cast::of(&mac, "Two"));
     let [first, second, all] = listen([&one.heard, &two.heard, &speaker.heard], 5);
+    assert!(
+        holds(&all, 1000) && holds(&all, 1700),
+        "a cast mutes its app"
+    );
     // The second cast also shows that the first could have heard its app.
     assert_whole("the first cast", &first, 1000, &all);
     assert_whole("the second cast", &second, 1700, &all);
@@ -506,10 +521,7 @@ fn casts_survive_apps_that_are_held_up() {
             one.heard.holds(1000) && two.heard.holds(1700)
         });
         // Only now, or its own tap could be lost too. It is not revived.
-        let players = Loudspeaker::before_any_mute();
-        // What it lacks counts as the Mac's, so it must have begun.
-        players.waits_for(1000);
-        players.waits_for(1700);
+        let players = Loudspeaker::before_any_mute(&[1000, 1700]);
         let [first, second, all] = listen([&one.heard, &two.heard, &players.heard], 5);
         assert_whole(&format!("the first, muted: {muted}"), &first, 1000, &all);
         assert_whole(&format!("the second, muted: {muted}"), &second, 1700, &all);
@@ -517,14 +529,13 @@ fn casts_survive_apps_that_are_held_up() {
     assert!(one.ended().is_none() && two.ended().is_none());
 }
 
-/// The tap of the one cast there is, by its UID.
-fn tap_uid() -> Option<String> {
+/// The taps of the one cast there is and of the players, by their UIDs.
+fn tap_uids() -> Option<[String; 2]> {
     let taps = objects(kAudioHardwarePropertyTapList).unwrap();
     let uids = taps.into_iter().map(|tap| text(tap, kAudioTapPropertyUID));
     // While one replaces another, there may be none, or one half gone.
     let uids: Vec<_> = uids.collect::<Result<_, _>>().ok()?;
-    let [uid] = <[String; 1]>::try_from(uids).ok()?;
-    Some(uid)
+    uids.try_into().ok()
 }
 
 /// The new output is another device around BlackHole, so what the Mac plays is
@@ -542,6 +553,9 @@ fn a_new_output_is_followed_and_stays_muted() {
     let mac = mac();
     let mut one = Cast::of(&mac, "One");
     mac.output.set(true, &CancellationToken::new()).unwrap();
+    // Tied to no output either, so it goes on and shows what a cast that is
+    // late on the new one misses.
+    let players = Loudspeaker::before_any_mute(&[1000, 1700]);
 
     let uid = text(stage.output, kAudioDevicePropertyDeviceUID).unwrap();
     let inner = dictionary(&[(kAudioSubDeviceUIDKey, &NSString::from_str(&uid))]);
@@ -558,14 +572,14 @@ fn a_new_output_is_followed_and_stays_muted() {
     ]);
     let another = create_device(&description).unwrap();
     for (what, output) in [("another", another), ("the first", stage.output)] {
-        let before = tap_uid().expect("the tap of the cast");
+        let before = tap_uids().expect("the taps of the cast and the players");
         set_default_output(output);
         until(&format!("a new tap for {what} output"), || {
-            tap_uid().is_some_and(|uid| uid != before)
+            tap_uids().is_some_and(|uids| uids.iter().any(|uid| !before.contains(uid)))
         });
-        let [cast, all] = listen([&one.heard, &speaker.heard], 3);
-        assert_holds(&format!("the cast, on {what} output"), &cast, &[1000]);
-        assert_holds(&format!("the Mac, on {what} output"), &all, &[1700]);
+        let [cast, all, played] = listen([&one.heard, &speaker.heard, &players.heard], 3);
+        assert_whole(&format!("the cast, on {what} output"), &cast, 1000, &played);
+        assert_whole(&format!("the Mac, on {what} output"), &all, 1700, &played);
     }
     // SAFETY: it is ours, and no longer in use.
     unsafe { AudioHardwareDestroyAggregateDevice(another) };
@@ -653,6 +667,7 @@ fn safaris_sound_is_found() {
     let mac = mac();
     let safari = Cast::of(&mac, "Safari");
     let [cast, all] = listen([&safari.heard, &speaker.heard], 3);
+    assert!(holds(&all, 1200), "Safari is not heard on the Mac");
     assert!(holds(&all, 1700), "the other app is not heard on the Mac");
     assert_whole("the cast", &cast, 1200, &all);
 }
@@ -673,6 +688,8 @@ fn a_refusal_is_told_at_once() {
         "{refused:?}"
     );
     assert!(asked.elapsed() < 5 * SECOND, "{:?}", asked.elapsed());
-    let [all] = listen([&speaker.heard], 2);
-    assert_holds("the Mac, after the refusal", &all, &[1000]);
+    // Without the permission there is no tap to tell a standstill by, so one is
+    // excused here. A mute left behind would last, and does not pass.
+    let [all] = listen([&speaker.heard], 5);
+    assert_whole("the Mac, after the refusal", &all, 1000, &all);
 }
