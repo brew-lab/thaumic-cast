@@ -19,7 +19,7 @@
     "test": "bun test"
   },
   "devDependencies": {
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "zod": "^4.6.7"
