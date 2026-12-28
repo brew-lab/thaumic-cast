@@ -27,20 +27,16 @@ interface Control {
 const KINDS = ['filled', 'filled-danger', 'tonal', 'tonal-danger', 'outline', 'quiet', 'link'];
 
 const CONTROLS: Control[] = [
-  ...KINDS.map(
-    (kind): Control => ({
-      name: `button-${kind}`,
-      find: (page) => section(page).locator(`button[data-kind="${kind}"]`).first(),
-      keys: ['Enter', 'Space'],
-    }),
-  ),
-  ...['icon-sm', 'icon-md', 'icon-tonal'].map(
-    (kind): Control => ({
-      name: kind,
-      find: (page) => section(page).locator(`button[data-kind="${kind}"]`),
-      keys: ['Enter', 'Space'],
-    }),
-  ),
+  ...KINDS.map((kind): Control => ({
+    name: `button-${kind}`,
+    find: (page) => section(page).locator(`button[data-kind="${kind}"]`).first(),
+    keys: ['Enter', 'Space'],
+  })),
+  ...['icon-sm', 'icon-md', 'icon-tonal'].map((kind): Control => ({
+    name: kind,
+    find: (page) => section(page).locator(`button[data-kind="${kind}"]`),
+    keys: ['Enter', 'Space'],
+  })),
   {
     name: 'chip-remove',
     find: (page) => section(page).getByRole('button', { name: 'Remove 192.168.1.47' }),

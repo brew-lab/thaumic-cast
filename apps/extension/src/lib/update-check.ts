@@ -14,9 +14,7 @@ export type UpdateChannel = 'store' | 'manual';
 
 /** What one update check found. */
 export type UpdateCheckResult =
-  | { kind: 'latest' }
-  | { kind: 'ready'; version?: string }
-  | { kind: 'throttled' };
+  { kind: 'latest' } | { kind: 'ready'; version?: string } | { kind: 'throttled' };
 
 /**
  * Says how this copy updates: from a store (an `update_url` in the installed manifest) or

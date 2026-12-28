@@ -201,9 +201,10 @@ export function setViews(
   const rank: Record<SetView['kind'], number> = { everywhere: 0, saved: 1, last: 2 };
   const winner = out
     .filter((view) => view.pressed)
-    .reduce<
-      SetView | undefined
-    >((best, view) => (best && rank[best.kind] <= rank[view.kind] ? best : view), undefined);
+    .reduce<SetView | undefined>(
+      (best, view) => (best && rank[best.kind] <= rank[view.kind] ? best : view),
+      undefined,
+    );
   return out.map((view) => (view.pressed && view !== winner ? { ...view, pressed: false } : view));
 }
 

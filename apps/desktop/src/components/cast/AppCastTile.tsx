@@ -109,22 +109,20 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
       ),
     };
   });
-  const failedRows = joinFailed.map(
-    (row): GroupVolumeRoom => ({
-      ...volumeOf(row.ip),
-      onRemove: () =>
-        patchTile(castId, (now) => ({
-          joinFailed: now.joinFailed.filter((other) => other.ip !== row.ip),
-        })),
-      outside: true,
-      ...failedRow(
-        'joinFailed',
-        row,
-        { badge: t('badge_did_not_join'), lead: t('room_join_failed', { name: roomName(row.ip) }) },
-        () => retryRoom(castId, idAt(row.ip)),
-      ),
-    }),
-  );
+  const failedRows = joinFailed.map((row): GroupVolumeRoom => ({
+    ...volumeOf(row.ip),
+    onRemove: () =>
+      patchTile(castId, (now) => ({
+        joinFailed: now.joinFailed.filter((other) => other.ip !== row.ip),
+      })),
+    outside: true,
+    ...failedRow(
+      'joinFailed',
+      row,
+      { badge: t('badge_did_not_join'), lead: t('room_join_failed', { name: roomName(row.ip) }) },
+      () => retryRoom(castId, idAt(row.ip)),
+    ),
+  }));
   const joiningRows = cast.joining.map((ip): GroupVolumeRoom => {
     const now = levelAt(ip).volume;
     const level = tile.joinLevels[idAt(ip)];

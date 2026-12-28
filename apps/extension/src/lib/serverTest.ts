@@ -11,10 +11,7 @@ import { loadExtensionSettings, saveExtensionSettings } from './settings';
  * Error types for connection failures. Each maps to the i18n key `error_<type>`.
  */
 export type ServerTestErrorType =
-  | 'network_failed'
-  | 'server_error'
-  | 'wrong_server'
-  | 'permission_denied';
+  'network_failed' | 'server_error' | 'wrong_server' | 'permission_denied';
 
 /**
  * Result of a server connection test.
@@ -132,8 +129,7 @@ export function isServerUrl(value: string): boolean {
 
 /** What the AddressField shows and says for a connection attempt (DESIGN.md M-address). */
 export type ServerAddressResult =
-  | { ok: true; message: string; detail?: string; said: string }
-  | { ok: false; error: string };
+  { ok: true; message: string; detail?: string; said: string } | { ok: false; error: string };
 
 /**
  * Words a connection attempt for the AddressField: the result line and what the Announcer

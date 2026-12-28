@@ -337,9 +337,7 @@ export type BackgroundToPopupType =
 
 /** Message types: Content → Background */
 export type ContentToBackgroundType =
-  | 'TAB_METADATA_UPDATE'
-  | 'TAB_OG_IMAGE'
-  | 'VIDEO_SYNC_HOOK_STATUS';
+  'TAB_METADATA_UPDATE' | 'TAB_OG_IMAGE' | 'VIDEO_SYNC_HOOK_STATUS';
 
 /** Message types: Background → Content */
 export type BackgroundToContentType = 'REQUEST_METADATA' | 'CONTROL_MEDIA' | 'VIDEO_SYNC_LEAD';
@@ -439,9 +437,7 @@ export type BackgroundToPopupMessage =
  * Used for metadata updates from web pages.
  */
 export type ContentToBackgroundMessage =
-  | TabMetadataUpdateMessage
-  | TabOgImageMessage
-  | VideoSyncHookStatusMessage;
+  TabMetadataUpdateMessage | TabOgImageMessage | VideoSyncHookStatusMessage;
 
 /**
  * Messages sent from background to content script.
@@ -449,9 +445,7 @@ export type ContentToBackgroundMessage =
  * Note: Uses ContentControlMediaMessage (no payload wrapper) for content.
  */
 export type BackgroundToContentMessage =
-  | RequestMetadataMessage
-  | ContentControlMediaMessage
-  | VideoSyncLeadMessage;
+  RequestMetadataMessage | ContentControlMediaMessage | VideoSyncLeadMessage;
 
 /**
  * Messages sent from background to offscreen document.
@@ -499,9 +493,7 @@ export type OffscreenToBackgroundMessage =
  * From popup, content scripts (including broadcasts), and offscreen document.
  */
 export type BackgroundInboundMessage =
-  | PopupToBackgroundMessage
-  | ContentToBackgroundMessage
-  | OffscreenToBackgroundMessage;
+  PopupToBackgroundMessage | ContentToBackgroundMessage | OffscreenToBackgroundMessage;
 
 /**
  * Messages that the offscreen document receives.
