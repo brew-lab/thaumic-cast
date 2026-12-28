@@ -13,13 +13,33 @@
  * same way.
  */
 import { existsSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openOnly } from './open';
 
 // The page's header (the title, the theme switch, the table of contents) is not part of any
 // section, and its height is fluid; without it the section starts at the page's padding and
 // its own margin, both whole pixels at the test viewport.
 const NO_HEADER = '.page-header { display: none; }';
+
+/**
+ * Brings each picture of a section into view, where a lazy one loads, and waits until it shows.
+ * Only the page scrolls: a list inside it keeps its place, and what that hides stays unloaded.
+ * @param section - The section
+ */
+async function showPictures(section: Locator): Promise<void> {
+  for (const picture of await section.locator('img').all()) {
+    const seen = await picture.evaluate((img) => {
+      scrollTo(0, img.getBoundingClientRect().top + scrollY - innerHeight / 2);
+      return new Promise<boolean>((resolve) => {
+        new IntersectionObserver(([entry], observer) => {
+          observer.disconnect();
+          resolve(entry.isIntersecting);
+        }).observe(img);
+      });
+    });
+    if (seen) await expect(picture).toHaveAttribute('data-loaded', '');
+  }
+}
 
 /**
  * Opens a page of the one section and compares it with its baseline, or, when it has none,
@@ -59,6 +79,7 @@ export async function matchesItsScreenshot(
       )
       .toBe(true);
   }
+  await showPictures(section);
   // Nothing shows focus in a picture. A specimen that focuses on load (an open Dialog's
   // Cancel) draws its focus ring or not as WebKit's focus-visible guess falls, and with two
   // windows only one of them holds focus; so each document lets go of it.
