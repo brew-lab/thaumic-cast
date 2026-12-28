@@ -60,21 +60,21 @@
     ]
   },
   "devDependencies": {
-    "@changesets/changelog-github": "^0.7.0",
-    "@changesets/cli": "^2.29.8",
-    "@commitlint/cli": "^21.2.1",
-    "@commitlint/config-conventional": "^21.2.0",
-    "@types/bun": "^1.2.14",
-    "eslint": "^10.0.0",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-jsdoc": "^63.0.13",
-    "eslint-plugin-prettier": "^5.5.5",
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.2.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/bun": "^1.5.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-jsdoc": "^65.10.0",
+    "eslint-plugin-prettier": "^5.5.7",
     "husky": "^9.1.7",
-    "lint-staged": "^17.0.8",
-    "prettier": "^3.7.4",
-    "stylelint": "^17.0.0",
-    "stylelint-config-standard": "^40.0.0",
-    "stylelint-use-logical": "^2.1.2",
-    "typescript-eslint": "^8.56.0"
+    "lint-staged": "^17.7.1",
+    "prettier": "^3.10.3",
+    "stylelint": "^18.3.0",
+    "stylelint-config-standard": "^41.1.0",
+    "stylelint-use-logical": "^3.0.0",
+    "typescript-eslint": "^8.77.0"
   }
 }
