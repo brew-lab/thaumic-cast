@@ -15,11 +15,12 @@
  */
 
 import { createLogger } from '@thaumic-cast/shared';
-import type { AppType, CompanionAudio, SonosStateSnapshot } from '@thaumic-cast/protocol';
+import type { SonosStateSnapshot } from '@thaumic-cast/protocol';
 import type {
   EnsureConnectionResponse,
   NetworkEventMessage,
   TopologyEventMessage,
+  WsConnectedMessage,
 } from '../../lib/messages';
 import { discoverDesktopApp, discoveryFailureError } from '../discovery';
 import {
@@ -112,25 +113,13 @@ export async function discoverAndCache(): Promise<DiscoverResult | null> {
 
 /**
  * Handles WebSocket connected event from offscreen.
- *
- * @param state - The initial Sonos state from desktop (may include network health)
- * @param metadata - Companion version metadata from `INITIAL_STATE`
- * @param metadata.appType - Companion type (`desktop` | `server`), or null when absent
- * @param metadata.appVersion - Companion app semver, or null when absent (pre-0.4.0)
- * @param metadata.protocolVersion - Wire-protocol semver, or null when absent (pre-0.4.0)
- * @param companionAudio - The companion's speaker-side audio settings, or null when absent
+ * @param msg - What the companion said first: the Sonos state, its versions, its audio
+ *   settings and the speakers' health
  */
-export function handleWsConnected(
-  state: SonosStateSnapshot,
-  metadata: {
-    appType: AppType | null;
-    appVersion: string | null;
-    protocolVersion: string | null;
-  },
-  companionAudio: CompanionAudio | null = null,
-): void {
+export function handleWsConnected(msg: WsConnectedMessage): void {
+  const { state, companionAudio = null, networkHealth, networkHealthReason } = msg;
   setConnected(true);
-  setConnectionMetadata(metadata);
+  setConnectionMetadata(msg);
   setCompanionAudio(companionAudio);
   notifyPopup({ type: 'COMPANION_AUDIO_CHANGED', audio: companionAudio });
   setSonosState(state);
@@ -138,20 +127,12 @@ export function handleWsConnected(
   void markConnectionRecovered();
   log.info('WebSocket connected');
 
-  // Extract network health from initial state if present
-  const stateWithHealth = state as SonosStateSnapshot & {
-    networkHealth?: 'ok' | 'degraded';
-    networkHealthReason?: string;
-  };
-  if (stateWithHealth.networkHealth) {
-    log.info(
-      `Initial network health: ${stateWithHealth.networkHealth}` +
-        (stateWithHealth.networkHealthReason ? ` (${stateWithHealth.networkHealthReason})` : ''),
-    );
-    setNetworkHealth(stateWithHealth.networkHealth, stateWithHealth.networkHealthReason ?? null);
-  }
+  // The companion reports the health again only when it changes, so what it says here also
+  // replaces what an earlier connection left behind.
+  log.info('Initial network health:', networkHealth, networkHealthReason);
+  setNetworkHealth(networkHealth, networkHealthReason);
 
-  // Notify popup of Sonos state update
+  // An open popup takes the Sonos state from this, and asks for the connection state again.
   notifyPopup({
     type: 'WS_STATE_CHANGED',
     state,

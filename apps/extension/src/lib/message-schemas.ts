@@ -58,6 +58,11 @@ export const TabIdSchema = z.number().int().positive();
 /** Volume level (0-100) */
 export const VolumeSchema = z.number().int().min(0).max(100);
 
+/** Whether the companion reaches the speakers as it should. */
+export const NetworkHealthStatusSchema = z.enum(['ok', 'degraded']);
+/** Whether the companion reaches the speakers as it should. */
+export type NetworkHealthStatus = z.infer<typeof NetworkHealthStatusSchema>;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Raw Media State (content script → background)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -428,6 +433,10 @@ export const WsConnectedMessageSchema = z.object({
   protocolVersion: z.string().nullable(),
   /** The companion's speaker-side audio settings; null from companions that predate them */
   companionAudio: CompanionAudioSchema.nullable().optional(),
+  /** The speakers' health; `ok` when the companion says nothing this build knows */
+  networkHealth: NetworkHealthStatusSchema.catch('ok'),
+  /** Why the health is not `ok`; null when the companion gives no reason */
+  networkHealthReason: z.string().nullable().catch(null),
 });
 export type WsConnectedMessage = z.infer<typeof WsConnectedMessageSchema>;
 
@@ -606,9 +615,6 @@ export const ConnectionAttemptFailedMessageSchema = z.object({
   canRetry: z.boolean(),
 });
 export type ConnectionAttemptFailedMessage = z.infer<typeof ConnectionAttemptFailedMessageSchema>;
-
-export const NetworkHealthStatusSchema = z.enum(['ok', 'degraded']);
-export type NetworkHealthStatus = z.infer<typeof NetworkHealthStatusSchema>;
 
 /** Network event types this extension build knows how to handle. */
 const KNOWN_NETWORK_EVENT_TYPES: ReadonlySet<string> = new Set(
