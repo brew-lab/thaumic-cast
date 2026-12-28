@@ -25,7 +25,7 @@ use crate::protocol_constants::{
     BROWSER_NOT_RUNNING, DEFAULT_JITTER_BUFFER_MS, DEFAULT_SAMPLE_RATE, MAX_FRAME_DURATION_MS,
     MAX_JITTER_BUFFER_MS, MIN_FRAME_DURATION_MS, MIN_JITTER_BUFFER_MS, SILENCE_FRAME_DURATION_MS,
     SOAP_TIMEOUT_SECS, SUPPORTED_SAMPLE_RATES, WS_HEARTBEAT_CHECK_INTERVAL_SECS,
-    WS_HEARTBEAT_TIMEOUT_SECS,
+    WS_HEARTBEAT_TIMEOUT_SECS, WS_MAX_MESSAGE_BYTES,
 };
 use crate::services::start_volume::StartVolumeRequest;
 use crate::services::stream_coordinator::{RoomsRequest, StartLevels};
@@ -2050,7 +2050,11 @@ pub async fn ws_handler(
         client_id.as_deref().unwrap_or("<none>")
     );
 
-    ws.on_upgrade(move |socket| handle_ws(socket, state, remote_addr, client_id))
+    // Both limits: a frame is read whole before the message it belongs to is
+    // measured.
+    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
+        .max_frame_size(WS_MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_ws(socket, state, remote_addr, client_id))
 }
 
 /// Main WebSocket connection handler.
@@ -2304,7 +2308,11 @@ async fn handle_ws(
                             }
                         }
                     }
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Err(e)) => {
+                        log::info!("[WS] Connection {} failed: {e}", conn_guard.id());
+                        break;
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
                     _ => {}
                 }
             }
@@ -4446,5 +4454,71 @@ mod tests {
 
         let later = now + RESYNC_MIN_INTERVAL * 3;
         assert_eq!(resync.on_lag(6, later), Some(6));
+    }
+
+    /// Proves: a message of the largest size allowed is answered; one a byte
+    /// larger, sent in fragments, ends the connection; and one frame that large
+    /// ends it by its header alone, before the server holds any of it.
+    #[tokio::test]
+    async fn a_message_over_the_size_limit_ends_the_connection() {
+        use crate::testing::harness::{within, TestSystem};
+        use futures::{SinkExt, StreamExt};
+        use tokio::io::AsyncWriteExt;
+        use tokio_tungstenite::connect_async;
+        use tokio_tungstenite::tungstenite::protocol::frame::{
+            coding::{Data, OpCode},
+            Frame,
+        };
+        use tokio_tungstenite::tungstenite::Message;
+
+        /// A heartbeat, padded with spaces to `len` bytes.
+        fn heartbeat(len: usize) -> String {
+            let message = r#"{"type":"HEARTBEAT"}"#;
+            message.to_string() + &" ".repeat(len - message.len())
+        }
+
+        /// Whether a heartbeat sent as `messages` on a new connection is
+        /// answered before the connection ends.
+        async fn answered(url: &str, messages: Vec<Message>) -> bool {
+            let (mut ws, _) = connect_async(url).await.unwrap();
+            for message in messages {
+                // The server may hang up before it has read it all.
+                let _ = ws.send(message).await;
+            }
+            while let Some(Ok(answer)) = ws.next().await {
+                if answer.to_string().contains("HEARTBEAT_ACK") {
+                    return true;
+                }
+            }
+            false
+        }
+
+        within("size limit", async {
+            let sys = TestSystem::builder().build().await;
+            let url = format!("ws://127.0.0.1:{}/ws", sys.services.network.get_port());
+
+            let largest = heartbeat(WS_MAX_MESSAGE_BYTES);
+            assert!(answered(&url, vec![Message::text(largest)]).await);
+
+            let mut start = heartbeat(WS_MAX_MESSAGE_BYTES + 1);
+            let end = start.split_off(WS_MAX_MESSAGE_BYTES / 2);
+            let fragment = |text: String, code, last| {
+                Message::Frame(Frame::message(text, OpCode::Data(code), last))
+            };
+            let fragments = vec![
+                fragment(start, Data::Text, false),
+                fragment(end, Data::Continue, true),
+            ];
+            assert!(!answered(&url, fragments).await);
+
+            // The header of a whole, masked text frame with a 64-bit length.
+            let (mut ws, _) = connect_async(&url).await.unwrap();
+            let mut frame_header = vec![0x81, 0xFF];
+            frame_header.extend((WS_MAX_MESSAGE_BYTES as u64 + 1).to_be_bytes());
+            frame_header.extend([0; 4]);
+            ws.get_mut().write_all(&frame_header).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        })
+        .await;
     }
 }

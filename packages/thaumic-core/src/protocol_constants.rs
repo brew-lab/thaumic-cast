@@ -184,6 +184,11 @@ pub const WS_HEARTBEAT_TIMEOUT_SECS: u64 = 30;
 /// Interval between WebSocket heartbeat checks (seconds).
 pub const WS_HEARTBEAT_CHECK_INTERVAL_SECS: u64 = 1;
 
+/// Largest WebSocket message taken from a client (bytes); a larger one closes
+/// the connection. Audio frames, the largest a client sends, stay under 64 KB.
+/// The cap bounds memory: parsed JSON takes many times its own size.
+pub const WS_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
 /// Default frame duration for injected silence (ms).
 /// Used as fallback when client doesn't specify frame_size_samples.
 /// At 48kHz this corresponds to 480 samples.
