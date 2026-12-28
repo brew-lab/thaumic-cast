@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createEncoderConfig } from '@thaumic-cast/protocol';
 
 import type { BackgroundToPopupMessage } from '../../lib/messages';
-import { resetChromeStub } from '../../test-support/chrome-stub';
+import { NO_REPLY_DISMISSED_KEY } from '../../lib/speaker-notices';
+import { chromeStorageData, resetChromeStub } from '../../test-support/chrome-stub';
 import { notificationService } from '../notification-service';
 import { dispatch } from '../router';
 import { clearAllSessions, registerSession } from '../session-manager';
@@ -234,6 +235,8 @@ describe('WS_CONNECTED route', () => {
       networkHealth: 'degraded',
       networkHealthReason: 'speakers_not_responding',
     });
+    // What makes an open popup ask for the connection state again.
+    expect(notifications.map((n) => n.type)).toContain('WS_STATE_CHANGED');
   });
 
   it.each([
@@ -267,7 +270,61 @@ describe('WS_CONNECTED route', () => {
     });
   });
 
+  describe('a dismissed "No reply"', () => {
+    const PLAYING = { ...state, transportStates: { [KITCHEN]: 'Playing' } };
+    const NO_REPLY = { networkHealth: 'degraded', networkHealthReason: 'speakers_not_responding' };
+    const isDismissed = (): boolean => NO_REPLY_DISMISSED_KEY in chromeStorageData.local;
+
+    beforeEach(() => {
+      chromeStorageData.local[NO_REPLY_DISMISSED_KEY] = true;
+    });
+
+    it('should stay so when the companion has just started and heard no speaker', async () => {
+      await connectWith({ networkHealth: 'ok' });
+      expect(isDismissed()).toBe(true);
+
+      await networkEvent({
+        type: 'healthChanged',
+        health: 'degraded',
+        reason: 'speakers_not_responding',
+        timestamp: NOW,
+      });
+      expect(isDismissed()).toBe(true);
+    });
+
+    it('should stay so while it lasts, whatever a speaker once said', async () => {
+      await connectWith({ ...NO_REPLY, state: PLAYING });
+      expect(isDismissed()).toBe(true);
+    });
+
+    it('should be over when the companion has heard a speaker', async () => {
+      await connectWith({ networkHealth: 'ok', state: PLAYING });
+      expect(isDismissed()).toBe(false);
+    });
+
+    it('should be over with the first word of a speaker after connecting', async () => {
+      await connectWith({ networkHealth: 'ok' });
+      await dispatch(
+        {
+          type: 'SONOS_EVENT',
+          payload: {
+            category: 'sonos',
+            type: 'transportState',
+            speakerIp: KITCHEN,
+            state: 'Playing',
+            timestamp: NOW,
+          },
+        } as never,
+        SENDER,
+      );
+      expect(isDismissed()).toBe(false);
+    });
+  });
+
   it('should clear stale settings when a companion does not report them', async () => {
+    await connectWith({
+      companionAudio: { headStartMs: 500, headStartFixed: true, speakerMonitor: true },
+    });
     await connectWith({ appType: 'server', appVersion: null, protocolVersion: null });
 
     expect(getConnectionState().companionAudio).toBeNull();

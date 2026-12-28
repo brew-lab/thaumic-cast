@@ -30,6 +30,7 @@ import {
   setConnectionMetadata,
   clearConnectionState,
   setNetworkHealth,
+  forgetNoReplyDismissal,
   setDesktopApp,
   setCompanionAudio,
 } from '../connection-state';
@@ -112,9 +113,10 @@ export async function discoverAndCache(): Promise<DiscoverResult | null> {
 }
 
 /**
- * Handles WebSocket connected event from offscreen.
- * @param msg - What the companion said first: the Sonos state, its versions, its audio
- *   settings and the speakers' health
+ * Handles WebSocket connected event from offscreen: it comes with every `INITIAL_STATE`, which
+ * the companion also sends again on a connection that fell behind.
+ * @param msg - The Sonos state, the companion's versions, its audio settings and the speakers'
+ *   health
  */
 export function handleWsConnected(msg: WsConnectedMessage): void {
   const { state, companionAudio = null, networkHealth, networkHealthReason } = msg;
@@ -131,6 +133,7 @@ export function handleWsConnected(msg: WsConnectedMessage): void {
   // replaces what an earlier connection left behind.
   log.info('Initial network health:', networkHealth, networkHealthReason);
   setNetworkHealth(networkHealth, networkHealthReason);
+  if (Object.keys(state.transportStates).length > 0) forgetNoReplyDismissal();
 
   // An open popup takes the Sonos state from this, and asks for the connection state again.
   notifyPopup({
@@ -363,6 +366,7 @@ export function handleNetworkEvent(payload: NetworkEventMessage['payload']): voi
     case 'healthChanged': {
       const reason = payload.reason ?? null;
       setNetworkHealth(payload.health, reason);
+      forgetNoReplyDismissal();
       notifyPopup({
         type: 'NETWORK_HEALTH_CHANGED',
         health: payload.health,
