@@ -232,7 +232,7 @@ export function RoomRowPickSpecimen(): JSX.Element {
           <Pick room={room('Study')} level={{ now: 18 }} checked data-force="press" />
         </div>
       </PopupColumn>
-      <PopupColumn label="grouped, held by a cast, status, unavailable, unknown, fixed, a long name">
+      <PopupColumn label="grouped, held, status, unavailable, fixed, a long name">
         <div class="pick-list">
           <Pick
             room={room('Attic')}
