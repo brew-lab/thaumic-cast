@@ -242,7 +242,10 @@ describe('WS_CONNECTED route', () => {
   it.each([
     ['reports ok', { networkHealth: 'ok' }],
     ['does not report the health', {}],
-    ['reports a health this build does not know', { networkHealth: 'splendid' }],
+    [
+      'reports a health this build does not know',
+      { networkHealth: 'splendid', networkHealthReason: 'speakers_not_responding' },
+    ],
   ])('should clear an old warning when the companion %s', async (_, health) => {
     await networkEvent({
       type: 'healthChanged',

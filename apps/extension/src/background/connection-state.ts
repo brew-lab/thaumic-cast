@@ -248,13 +248,13 @@ export function setConnectionError(error: string): void {
 /**
  * Updates network health status from the desktop app.
  * @param health - The network health status ('ok' or 'degraded')
- * @param reason - The reason for degraded health (null if healthy)
+ * @param reason - The reason for degraded health; dropped when the health is `ok`
  */
 export function setNetworkHealth(health: NetworkHealthStatus, reason: string | null): void {
   state = {
     ...state,
     networkHealth: health,
-    networkHealthReason: reason,
+    networkHealthReason: health === 'ok' ? null : reason,
   };
   storage.schedule();
 }
