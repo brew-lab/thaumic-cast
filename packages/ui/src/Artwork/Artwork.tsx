@@ -63,10 +63,11 @@ export function Artwork({ kind, size, src, glyph }: ArtworkProps): JSX.Element {
         <img
           ref={img}
           class={styles.picture}
-          src={src}
           alt=""
           loading="lazy"
           decoding="async"
+          // After `loading`, or WebKit fetches it at once, however far below the view.
+          src={src}
           data-loaded={loaded ? '' : undefined}
           onLoad={() => setSettled({ src, ok: true })}
           onError={() => setSettled({ src, ok: false })}
