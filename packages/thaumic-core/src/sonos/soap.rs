@@ -8,6 +8,7 @@ use std::time::Duration;
 use reqwest::{Client, StatusCode};
 use thiserror::Error;
 
+use super::reply::{read_reply, ReplyError};
 use super::utils::{build_sonos_url_with_port, escape_xml, extract_xml_text};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -39,7 +40,7 @@ pub enum SoapError {
         message: String,
     },
 
-    /// Failed to parse SOAP response XML.
+    /// Failed to parse SOAP response XML, or it was too large to read.
     #[error("Failed to parse SOAP response")]
     Parse,
 
@@ -72,6 +73,15 @@ pub(crate) fn is_upnp_refusal(status: StatusCode, server: Option<&str>, body: &s
     status == StatusCode::FORBIDDEN
         && server.is_some_and(|s| s.contains("Sonos/"))
         && body.trim().is_empty()
+}
+
+impl From<ReplyError> for SoapError {
+    fn from(error: ReplyError) -> Self {
+        match error {
+            ReplyError::Http(e) => Self::Http(e),
+            ReplyError::TooLarge => Self::Parse,
+        }
+    }
 }
 
 /// Convenient Result alias for SOAP operations.
@@ -311,7 +321,7 @@ pub async fn send_soap_request_with(
         .get(reqwest::header::SERVER)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let response_text = res.text().await?;
+    let response_text = read_reply(res).await?;
 
     // Check for SOAP fault in response (can occur even on 500 status)
     if response_text.contains("<s:Fault>") || response_text.contains("<soap:Fault>") {

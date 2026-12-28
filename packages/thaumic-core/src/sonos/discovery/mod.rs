@@ -40,6 +40,7 @@ use std::time::Duration;
 
 use self::mdns::MdnsConfig;
 use self::ssdp::SsdpConfig;
+use super::reply::{read_reply, ReplyError};
 
 /// Configuration for the discovery coordinator.
 #[derive(Debug, Clone)]
@@ -418,7 +419,7 @@ impl DiscoveryCoordinator {
 /// Extracts UDN (canonical UUID), friendlyName, modelName, and modelNumber.
 async fn fetch_device_description(client: &Client, url: &str) -> Option<DeviceInfo> {
     let response = client.get(url).send().await.ok()?;
-    let body = response.text().await.ok()?;
+    let body = read_reply(response).await.ok()?;
 
     parse_device_description(&body)
 }
@@ -533,11 +534,12 @@ async fn probe_url(client: &Client, url: &str) -> ProbeResult {
         return ProbeResult::NotSonos;
     }
 
-    // Part of an answer does not say what sent it: a speaker's breaks off too,
-    // while the network settles.
-    let body = match response.text().await {
+    let body = match read_reply(response).await {
         Ok(b) => b,
-        Err(e) => {
+        Err(ReplyError::TooLarge) => return ProbeResult::NotSonos,
+        // Part of an answer does not say what sent it: a speaker's breaks off
+        // too, while the network settles.
+        Err(ReplyError::Http(e)) => {
             log::info!("[Discovery] The answer from {} broke off: {}", url, e);
             return ProbeResult::Unreachable;
         }
@@ -610,9 +612,10 @@ pub(crate) async fn probe_ports(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol_constants::MAX_SPEAKER_REPLY_SIZE;
 
     /// Probes a server that sends `answer` and hangs up.
-    async fn probe_answer(answer: &'static str) -> ProbeResult {
+    async fn probe_answer(answer: &str) -> ProbeResult {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -633,6 +636,13 @@ mod tests {
 
         let whole = probe_answer("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<root>").await;
         assert!(matches!(whole, ProbeResult::NotSonos));
+    }
+
+    #[tokio::test]
+    async fn an_answer_too_large_to_read_is_no_speaker() {
+        let body = " ".repeat(MAX_SPEAKER_REPLY_SIZE + 1);
+        let answer = probe_answer(&format!("HTTP/1.1 200 OK\r\n\r\n{body}")).await;
+        assert!(matches!(answer, ProbeResult::NotSonos));
     }
 
     #[tokio::test]

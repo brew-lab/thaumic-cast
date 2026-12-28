@@ -26,6 +26,7 @@ use x509_parser::time::ASN1Time;
 
 use super::protocol::{websocket_url, SpeakerIdentity, API_KEY, INFO_PATH, PORT};
 use super::socket::{LanConnector, LanIo};
+use crate::sonos::reply::read_reply;
 
 /// The issuer every Sonos device certificate names.
 pub const SONOS_DEVICE_CA: &str = "Sonos Device Authentication Root CA";
@@ -112,7 +113,7 @@ pub(crate) async fn get_info(client: &reqwest::Client, url: &str) -> io::Result<
     if !status.is_success() {
         return Err(io::Error::other(format!("player info answered {status}")));
     }
-    response.text().await.map_err(io::Error::other)
+    read_reply(response).await.map_err(io::Error::other)
 }
 
 /// Checks that a certificate is a Sonos device certificate for `expect`.
