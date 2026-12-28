@@ -15,7 +15,7 @@
     min-inline-size: 0;
   }
 
-  .add {
+  .actions {
     display: flex;
     gap: var(--space-3);
   }

@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as lib from './lib.mjs';
 import { optionsPass } from './options.mjs';
-import { roomsPass } from './rooms.mjs';
+import { choose as chooseRooms, pickerRows, roomsPass } from './rooms.mjs';
 
 const scale = Number(process.env.SCALE ?? 1);
 const dark = process.env.SCHEME === 'dark';
@@ -69,6 +69,41 @@ const lineSpot = (target) =>
     const before = Boolean(ps[0].compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING);
     return { line: true, above: l.bottom <= c.top + 0.5 && before, before,
       l: [l.top, l.bottom], c: [c.top, c.bottom] }`);
+
+/**
+ * The buttons of the bar at the popup's end.
+ * @param {import('./lib.mjs').Target} page - The popup
+ * @returns {Promise<{name: string, off: boolean, busy: boolean}[]>} Each one's words and state
+ */
+const barOf = (page) =>
+  page.eval(`return [...document.querySelectorAll('[data-sticky-bar] button')]
+    .filter((b) => b.innerText.trim())
+    .map((b) => ({ name: b.innerText.trim().split('\\n')[0], off: b.disabled,
+      busy: b.getAttribute('aria-busy') === 'true' }))`);
+
+/**
+ * What has focus.
+ * @param {import('./lib.mjs').Target} page - The page
+ * @returns {Promise<object>} Its tag, name, ring, disclosure state, tile and the trail so far
+ */
+const focusNow = (page) =>
+  page.eval(`const a = document.activeElement;
+    return { tag: a.tagName, name: (a.getAttribute('aria-label') || a.innerText).trim(),
+      visible: a.matches(':focus-visible'), expanded: a.getAttribute('aria-expanded'), tile: a.closest('[id^="cast-"]')?.innerText ?? '',
+      trail: window.focusTrail }`);
+
+/**
+ * Waits until focus is on an element.
+ * @param {import('./lib.mjs').Target} page - The page
+ * @param {string} tag - Its tag
+ * @param {string} start - What its name starts with
+ * @returns {Promise<object|null>} What has focus, or null when it never got there
+ */
+const focusOn = (page, tag, start) =>
+  until(async () => {
+    const now = await focusNow(page);
+    return now.tag === tag && now.name.startsWith(start) ? now : null;
+  }, 8000);
 
 /**
  * Every cast row's Slider, its inline start and end, its state and whether it has Remove.
@@ -714,6 +749,87 @@ try {
     { goToTab: lib.t('go_to_tab') },
   );
   check("from another tab, the cast's tile has Go to tab", goThere === 1, goThere);
+  // The cast fills the popup; this tab is its card's head, and its rooms wait to be asked for.
+  const boxes = async () => ({
+    ...(await p2.eval(`const h = document.querySelector('[data-scroller]');
+      const rooms = [...document.querySelectorAll('label input[type=checkbox]')];
+      const bar = document.querySelector('[data-sticky-bar]');
+      const top = (el) => el && Math.round(el.getBoundingClientRect().top);
+      return { rooms: rooms.length, overflow: h.scrollHeight - h.clientHeight,
+        barTop: top(bar), cardTop: top(document.getElementById('this-tab')),
+        firstRoom: top(rooms[0]) }`)),
+    bar: (await barOf(p2)).map((button) => button.name),
+  });
+  const waiting = await boxes();
+  check(
+    'with another tab casting, this tab shows no rooms and the popup does not scroll',
+    waiting.rooms === 0 && waiting.overflow <= 1 && waiting.bar.join() === lib.t('cast_this_tab'),
+    waiting,
+  );
+  await p2.castThisTab();
+  const askedFocus = await focusOn(p2, 'H2', 'Test tone');
+  await lib.sleep(500);
+  const asked = await boxes();
+  await shot(p2, '08a-second-tab-rooms');
+  check(
+    "Cast this tab shows its rooms in view, and focus moves to the tab's title",
+    asked.rooms === 6 &&
+      asked.bar[0] === lib.t('cancel') &&
+      asked.cardTop >= 0 &&
+      asked.firstRoom < asked.barTop &&
+      Boolean(askedFocus),
+    { asked, askedFocus },
+  );
+  const tickedByDefault = (await pickerRows(p2)).filter((r) => r.checked).map((r) => r.name);
+  await p2.click('[data-sticky-bar] button', lib.t('cancel'));
+  const backFocus = await focusOn(p2, 'BUTTON', lib.t('cast_this_tab'));
+  const putAway = await boxes();
+  check(
+    'Cancel puts the rooms away, and focus comes back to Cast this tab',
+    putAway.rooms === 0 && Boolean(backFocus),
+    { putAway, backFocus },
+  );
+  // A double-click: its second click lands on whatever the first one put under the pointer.
+  const doubleClick = async (name) => {
+    const at = await p2.eval(
+      `const b = [...document.querySelectorAll('[data-sticky-bar] button')]
+        .find((b) => b.innerText.trim().startsWith(args.name));
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`,
+      { name },
+    );
+    await p2.clickAt(at);
+    await p2.clickAt(at, 2);
+    await lib.sleep(300);
+    const under = await p2.eval(
+      `const el = document.elementFromPoint(args.x, args.y);
+      return el?.closest('button, label')?.innerText ?? el?.tagName`,
+      at,
+    );
+    const ticked = (await pickerRows(p2)).filter((r) => r.checked).map((r) => r.name);
+    return { under, ticked, bar: await barOf(p2) };
+  };
+  const doubled = await doubleClick(lib.t('cast_this_tab'));
+  check(
+    'a double-click on Cast this tab shows the rooms, ticks none and starts nothing',
+    doubled.bar.length === 2 &&
+      doubled.bar.every((b) => !b.busy && !b.off) &&
+      doubled.ticked.join() === tickedByDefault.join(),
+    { doubled, tickedByDefault },
+  );
+  // The second click on Cast itself, as in a popup already at its full height.
+  await p2.click('[data-sticky-bar] button', lib.t('cancel'));
+  await p2.castThisTab();
+  await p2.click('[data-sticky-bar] button', lib.t('target_speaker'), 2);
+  const onCast = (await barOf(p2)).at(-1);
+  check('nor does its second click on Cast start one', !onCast.busy && !onCast.off, onCast);
+  const doubledBack = await doubleClick(lib.t('cancel'));
+  check(
+    'a double-click on Cancel puts the rooms away, and leaves them away',
+    doubledBack.bar.map((b) => b.name).join() === lib.t('cast_this_tab'),
+    doubledBack,
+  );
+  await p2.castThisTab();
   const chosen2 =
     await p2.eval(`return [...document.querySelectorAll('input[type=checkbox]:checked')]
     .map((c) => c.closest('label')?.innerText.split('\\n')[0].trim())`);
@@ -745,10 +861,50 @@ try {
     tabSpot?.line && tabSpot.above && Math.abs(castAfter - castBefore) <= 1,
     { tabSpot, castBefore, castAfter },
   );
-  await p2.clickRoom('Bathroom');
-  await lib.sleep(400);
+  // A room of the cast says which cast holds it, and the line says it leaves that cast: the
+  // cast plays on in the rooms it keeps, and its Sonos group is its own affair.
+  await chooseRooms(p2, ['Kitchen']);
+  await lib.sleep(700);
+  const taking = {
+    row: (await pickerRows(p2)).find((row) => row.name === 'Kitchen').text,
+    line: await p2.eval(`return document.querySelector('[data-sticky-bar] p')?.innerText`),
+  };
+  await shot(p2, '08c-second-tab-takes');
+  check(
+    'a room another tab casts to names that cast, and the line says it leaves it',
+    taking.row.includes('Test tone') &&
+      taking.line === lib.t('hint_replace_cast', { count: 1, names: 'Kitchen' }),
+    taking,
+  );
+  await p2.click('[data-sticky-bar] button', lib.t('cancel'));
+  await p2.castThisTab();
+  const afresh = await pickerRows(p2);
+  check(
+    'asked for again, the rooms are chosen afresh: never one another cast holds',
+    afresh.length === 6 && !afresh.find((row) => row.name === 'Kitchen').checked,
+    afresh,
+  );
   problems.push(...p2.problems);
   p2.close();
+  // Go to tab from another window brings the cast's window forward, not only its tab.
+  await env.sw.evaluate(async () => {
+    const [here] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    await chrome.windows.create({ tabId: here.id, focused: true });
+  });
+  await lib.sleep(800);
+  const lastWindow = () => env.sw.evaluate(async () => (await chrome.windows.getLastFocused()).id);
+  const away = await lastWindow();
+  const pw = await env.popup({ dark });
+  await pw.click('button', lib.t('go_to_tab')).catch(() => {});
+  const home = await until(async () => {
+    const now = await lastWindow();
+    return now !== away && now;
+  }, 3000);
+  check('Go to tab brings a tab in another window forward, window and all', Boolean(home), {
+    away,
+    home,
+  });
+  pw.close();
   await tab2.close();
   await tab.bringToFront();
 
@@ -1292,16 +1448,6 @@ try {
     );
     await page.key('Enter');
   };
-  const focusNow = (page) =>
-    page.eval(`const a = document.activeElement;
-      return { tag: a.tagName, name: (a.getAttribute('aria-label') || a.innerText).trim(),
-        visible: a.matches(':focus-visible'), expanded: a.getAttribute('aria-expanded'), tile: a.closest('[id^="cast-"]')?.innerText ?? '',
-        trail: window.focusTrail }`);
-  const focusOn = (page, tag, start) =>
-    until(async () => {
-      const now = await focusNow(page);
-      return now.tag === tag && now.name.startsWith(start) ? now : null;
-    }, 8000);
   /**
    * Chooses one room, unticking what the popup chose for itself (the last cast's rooms), then
    * waits for Cast to name it.
@@ -1373,6 +1519,7 @@ try {
 
   const focusTab = await env.audioTab(await env.ctx.newPage());
   const pf = await env.popup({ dark });
+  await pf.castThisTab();
   await chooseOnly(pf, 'Kitchen');
   await keyPress(pf, lib.t('target_speaker'));
   const secondCast = await until(async () => {
@@ -1384,25 +1531,48 @@ try {
     secondCast?.trail.length === 1,
     secondCast ?? (await focusNow(pf)),
   );
+  /**
+   * Makes the worker's sends of one kind to the offscreen document wait, fail, or both.
+   * @param {string} type - The message
+   * @param {object} how - What it does
+   * @param {boolean} [how.wait] - Held until letGo()
+   * @param {string} [how.error] - Answered with this failure, and never sent
+   * @returns {Promise<void>} Resolves once in place
+   */
+  const sendDoes = (type, how) =>
+    env.sw.evaluate(
+      ({ type, wait, error }) => {
+        globalThis.__realSend ??= chrome.runtime.sendMessage;
+        const send = globalThis.__realSend;
+        const gate = new Promise((resolve) => {
+          globalThis.__letGo = resolve;
+        });
+        chrome.runtime.sendMessage = async (m, ...rest) => {
+          if (m?.type === type) {
+            if (wait) await gate;
+            if (error) return { success: false, error };
+          }
+          return send.call(chrome.runtime, m, ...rest);
+        };
+      },
+      { type, ...how },
+    );
+  /**
+   * Lets a held send go on, and later ones through.
+   * @returns {Promise<void>} Resolves once done
+   */
+  const letGo = () =>
+    env.sw.evaluate(() => {
+      chrome.runtime.sendMessage = globalThis.__realSend;
+      globalThis.__letGo();
+    });
   // A Stop the offscreen document refuses, or never answers, says so and keeps focus; the cast
   // stays listed. The worker's send to the document is what fails.
-  const stopSessionDoes = (how) =>
-    env.sw.evaluate((how) => {
-      globalThis.__realSend ??= chrome.runtime.sendMessage;
-      const send = globalThis.__realSend;
-      chrome.runtime.sendMessage = (m, ...rest) => {
-        if (m?.type !== 'STOP_SESSION' || how === 'answer')
-          return send.call(chrome.runtime, m, ...rest);
-        return how === 'refuse'
-          ? Promise.resolve({ success: false, error: 'refused by the rig' })
-          : new Promise(() => {});
-      };
-    }, how);
-  for (const [how, ms] of [
-    ['refuse', 6000],
-    ['hang', 15000],
+  for (const [does, wait, ms] of [
+    ['refuses', false, 6000],
+    ['never answers', true, 15000],
   ]) {
-    await stopSessionDoes(how);
+    await sendDoes('STOP_SESSION', { wait, error: 'refused by the rig' });
     await keyPress(pf, lib.lead('stop_cast_named'), 'Kitchen');
     await lib.sleep(500);
     // Busy holds for a moment after the answer, and ignores a press until it clears.
@@ -1415,16 +1585,16 @@ try {
     }, ms);
     const listed = await pf.eval(`return chrome.runtime.sendMessage({ type: 'GET_ACTIVE_CASTS' })
       .then((r) => r.casts.length)`);
-    if (how === 'refuse') await shot(pf, '11c-stop-failed');
+    if (!wait) await shot(pf, '11c-stop-failed');
     check(
-      `a Stop the offscreen document ${how === 'refuse' ? 'refuses' : 'never answers'} says so, keeps the cast, and focus stays on it`,
+      `a Stop the offscreen document ${does} says so, keeps the cast, and focus stays on it`,
       stopFailed?.name.startsWith(lib.lead('stop_cast_named')) &&
         stopFailed.tile.includes('Kitchen') &&
         listed === 2,
       { stopFailed, listed, text: await pf.text() },
     );
+    await letGo();
   }
-  await stopSessionDoes('answer');
 
   await keyPress(pf, lib.lead('stop_cast_named'), 'Kitchen');
   const nextTitle = await until(async () => {
@@ -1446,11 +1616,165 @@ try {
     afterStopTwice === 1,
     afterStopTwice,
   );
+  // Bedroom is the other cast's only room, so that cast ends before this one is listed. Until
+  // this one plays the bar must stay as pressed: Starting…, with nothing else to press.
+  await pf.castThisTab();
+  await chooseOnly(pf, 'Bedroom');
+  await pf.eval(`window.__bar = []; const look = () => {
+      const now = [...document.querySelectorAll('[data-sticky-bar] button')]
+        .filter((b) => b.innerText.trim() && !b.disabled && b.getAttribute('aria-busy') !== 'true')
+        .map((b) => b.innerText.trim()).join('|');
+      const busy = Boolean(document.querySelector('[data-sticky-bar] [aria-busy=true]'));
+      if (window.__bar.at(-1)?.now !== now || window.__bar.at(-1)?.busy !== busy)
+        window.__bar.push({ now, busy });
+      window.__barLook = requestAnimationFrame(look); };
+    look();`);
+  await keyPress(pf, lib.t('target_speaker'));
+  const tookIt = await until(
+    () =>
+      pf.eval(`return !document.getElementById('this-tab')
+      && document.querySelector('[id^="cast-"]')?.innerText.includes('Bedroom')`),
+    8000,
+  );
+  const barSaid = await pf.eval(`cancelAnimationFrame(window.__barLook); return window.__bar`);
+  const pressedAt = barSaid.findIndex((said) => said.busy);
+  check(
+    "taking a cast's only room says Starting… until it plays, with nothing else to press",
+    tookIt && pressedAt >= 0 && barSaid.slice(pressedAt).every((said) => said.now === ''),
+    { tookIt, barSaid },
+  );
   await keyPress(pf, lib.lead('stop_cast_named'));
   const allStopped = await until(async () => !(await pf.text()).includes(lib.t('active_casts')));
   check('the focus pass leaves no cast running', allStopped, await pf.text());
   // As after every Stop in this walk: the rooms regroup before the next pass reads them.
   await lib.sleep(1500);
+
+  {
+    // Cast is pressed in one tab, and the popup opened on another before that cast is listed.
+    // (Switching tabs shuts a popup, so the first one is gone by then.)
+    pf.close();
+    await tab.bringToFront();
+    const po = await env.popup({ dark });
+    await chooseOnly(po, 'Kitchen');
+    await sendDoes('START_PLAYBACK', { wait: true });
+    await keyPress(po, lib.t('target_speaker'));
+    await lib.sleep(200);
+    problems.push(...po.problems);
+    po.close();
+    await focusTab.bringToFront();
+    let pn = await env.popup({ dark });
+    // Kitchen is being taken by that start, which no popup knows of yet.
+    await chooseRooms(pn, ['Bedroom', 'Kitchen']);
+    const ticked = async () => (await pickerRows(pn)).filter((r) => r.checked).map((r) => r.name);
+    const before = await barOf(pn);
+    await letGo();
+    await until(async () => (await barOf(pn)).length === 2, 9000);
+    const kept = { before, bar: await barOf(pn), ticked: await ticked() };
+    check(
+      'rooms being chosen stay when another tab starts to cast, less the one it took',
+      kept.before.length === 1 &&
+        kept.bar[0]?.name === lib.t('cancel') &&
+        kept.ticked.join() === 'Bedroom',
+      kept,
+    );
+
+    // A start that fails late, with "Add a room" opened meanwhile.
+    await sendDoes('START_CAPTURE', { wait: true, error: 'error_cast_failed' });
+    await keyPress(pn, lib.t('target_speaker'));
+    await pn.click('[id^="cast-"] button', lib.t('add_room'));
+    const whileStarting = await barOf(pn);
+    await letGo();
+    check(
+      'a start keeps its bar when Add a room is opened: Starting…, and Cancel off',
+      whileStarting.length === 2 && whileStarting[0].off && whileStarting[1].busy,
+      whileStarting,
+    );
+    const failedSaid = await until(
+      async () => (await pn.text()).includes(lib.part('castbar_lead_cast_failed')),
+      8000,
+    );
+    await shot(pn, '11d-start-failed');
+    check('and a start that then fails says so', failedSaid, await pn.text());
+
+    // A room on its way into a cast is that cast's.
+    await pn.clickRoom('Bathroom');
+    await keyPress(pn, lib.t('add_n_rooms', { count: 1 }));
+    await pn.click('[data-sticky-bar] button', lib.t('cancel'));
+    await pn.castThisTab();
+    const onItsWay = (await pickerRows(pn)).find((row) => row.name === 'Bathroom');
+    check(
+      'a room joining another cast is not chosen, and names that cast',
+      !onItsWay.checked && onItsWay.text.includes('Test tone'),
+      onItsWay,
+    );
+
+    // "Add a room" opened on the only cast while this tab's start runs, and the start works.
+    await chooseOnly(pn, 'Bedroom');
+    await sendDoes('START_PLAYBACK', { wait: true });
+    await keyPress(pn, lib.t('target_speaker'));
+    await pn.click('[id^="cast-"] button', lib.t('add_room'));
+    await letGo();
+    const tilesNow = () => pn.eval(`return document.querySelectorAll('[id^="cast-"]').length`);
+    await until(async () => (await tilesNow()) === 2 && (await barOf(pn))[1]?.busy === false);
+    const adding = { bar: await barOf(pn), rooms: (await pickerRows(pn)).map((r) => r.name) };
+    check(
+      'a list opened during a start is still there once the new cast is listed',
+      adding.bar[1]?.name === lib.t('add_room') && adding.rooms.length > 0,
+      adding,
+    );
+    const stopFromElsewhere = (own) =>
+      pn.eval(
+        `const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        const { casts } = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_CASTS' });
+        const { tabId } = casts.find((cast) => (cast.tabId === tab.id) === args.own);
+        await chrome.runtime.sendMessage({ type: 'STOP_CAST', payload: { tabId } });`,
+        { own },
+      );
+    await stopFromElsewhere(true);
+    await until(async () => (await tilesNow()) === 1);
+    await pn.click('[data-sticky-bar] button', lib.t('cancel'));
+    await pn.castThisTab();
+
+    // The other cast ends: the rooms stay, and there is nothing for Cancel to go back to.
+    const shown = (await pickerRows(pn)).length;
+    await keyPress(pn, lib.lead('stop_cast_named'));
+    const alone = await until(async () => {
+      const bar = await barOf(pn);
+      return bar.length === 1 && bar;
+    }, 8000);
+    const left = { shown, still: (await pickerRows(pn)).length, bar: await barOf(pn) };
+    check(
+      'when the last cast ends the rooms stay, and Cancel goes',
+      alone && shown > 0 && left.still === shown,
+      left,
+    );
+
+    // The last cast ends by itself while focus is on "Cast this tab", which goes with it.
+    problems.push(...pn.problems);
+    pn.close();
+    await tab.bringToFront();
+    const pl = await env.popup({ dark });
+    await chooseOnly(pl, 'Kitchen');
+    await keyPress(pl, lib.t('target_speaker'));
+    await until(async () => (await pl.text()).includes(lib.t('active_casts')), 9000);
+    problems.push(...pl.problems);
+    pl.close();
+    await focusTab.bringToFront();
+    pn = await env.popup({ dark });
+    await until(async () => (await barOf(pn))[0]?.name === lib.t('cast_this_tab'));
+    await pn.eval(`document.querySelector('[data-sticky-bar] button').focus()`);
+    await stopFromElsewhere(false);
+    const headFocus = await focusOn(pn, 'H2', '');
+    const cameBack = await until(async () => (await pickerRows(pn)).length > 0);
+    check(
+      "when the last cast ends by itself this tab's rooms come up, and focus goes to the tab's title",
+      Boolean(headFocus) && cameBack,
+      { headFocus, cameBack },
+    );
+    problems.push(...pn.problems);
+    pn.close();
+    await lib.sleep(1500);
+  }
   problems.push(...p.problems, ...pf.problems);
   pf.close();
   p.close();

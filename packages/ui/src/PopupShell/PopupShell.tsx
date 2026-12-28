@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useRef } from 'preact/hooks';
 import { cx } from '../utils/cx';
+import { keepClicksOnOneControl } from '../utils/double-click';
 import { useFocusKeeper } from '../utils/focus';
 import styles from './PopupShell.module.css';
 
@@ -54,7 +55,12 @@ export function PopupShell({
   const ref = useRef<HTMLDivElement>(null);
   useFocusKeeper(ref);
   return (
-    <div ref={ref} class={cx(styles.shell, fill && styles.fill)} data-scroller="">
+    <div
+      ref={ref}
+      class={cx(styles.shell, fill && styles.fill)}
+      data-scroller=""
+      onClickCapture={keepClicksOnOneControl}
+    >
       {header}
       {banner}
       {away}

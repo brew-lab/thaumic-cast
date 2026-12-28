@@ -16,8 +16,11 @@ export interface TabCardProps {
     MediaHeaderProps,
     'size' | 'level' | 'titleId' | 'disclosure' | 'transport' | 'band' | 'playing'
   >;
-  /** Where it can go. */
-  picker: RoomPickerProps;
+  /**
+   * Where it can go. Without it the card is its head alone: another tab casts, and this one's
+   * rooms have not been asked for (P-picker).
+   */
+  picker?: RoomPickerProps;
   /** The card's id. */
   id?: string;
 }
@@ -25,8 +28,9 @@ export interface TabCardProps {
 /**
  * This tab, when it is not casting (DESIGN.md C-tabcard): a Card (a `<section>` named by the
  * title, its heading an `h2` that P-stop can move focus to) holding the MediaHeader at `lg`
- * and the RoomPicker, with no live dot. The CastBar in the StickyActionBar acts on it. While this tab casts,
- * its CastTile is shown open instead.
+ * and the RoomPicker, with no live dot. The CastBar in the StickyActionBar acts on it. While
+ * other tabs cast it is its head alone until its rooms are asked for. While this tab casts, its
+ * CastTile is shown open instead.
  * @param props - Component props
  * @param props.media - What the tab plays
  * @param props.picker - Where it can go
@@ -41,7 +45,7 @@ export function TabCard({ media, picker, id }: TabCardProps): JSX.Element {
         <div class={styles.head}>
           <MediaHeader {...media} playing={false} size="lg" level={2} titleId={titleId} />
         </div>
-        <RoomPicker {...picker} />
+        {picker && <RoomPicker {...picker} />}
       </div>
     </Card>
   );

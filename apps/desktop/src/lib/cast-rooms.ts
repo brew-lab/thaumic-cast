@@ -125,26 +125,8 @@ export function roomsLine(
   list: (names: readonly string[]) => string,
 ): RoomsLine {
   const names = now.rooms.filter((room) => ids.includes(room.id)).map((room) => room.name);
-  const all = planCast(ids, now.rooms, { regroup: true, transport: now.sonos.transportStates });
-  // A cast's Sonos group is its own: "leaves its cast" says all there is to say of its rooms.
-  const uncast = (room: Room): boolean => availabilityOf(room, now) !== 'casting';
-  const plan = {
-    ...all,
-    leaving: all.leaving.filter(uncast),
-    restarting: all.restarting.filter(uncast),
-  };
-  const replaced = (key: string, ...kinds: SpeakerAvailability[]): Words[] => {
-    const busy = plan.rooms.filter((room) => kinds.includes(availabilityOf(room, now)));
-    return busy.length > 0
-      ? [{ key, params: { count: busy.length, names: busy.map((room) => room.name) } }]
-      : [];
-  };
-  const effects = [
-    ...castBarLines(plan, list),
-    ...replaced('hint_replace_cast', 'casting'),
-    // Beside "Music in Patio starts again from the top", "stops" would mean two things.
-    ...(plan.restarting.length > 0 ? [] : replaced('hint_replace_source', 'in_use')),
-  ];
+  const plan = planCast(ids, now.rooms, { regroup: true, transport: now.sonos.transportStates });
+  const effects = castBarLines(plan, (room) => availabilityOf(room, now), list);
   if (names.length === 1 && effects.length > 0) return { rooms: [], effects };
   const every = names.length === now.rooms.length && names.length >= EVERYWHERE_FROM;
   return { rooms: every ? 'everywhere' : names, effects };

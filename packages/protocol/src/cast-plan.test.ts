@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { castBarLines, planCast } from './cast-plan.js';
 import type { Room } from './rooms.js';
+import type { SpeakerAvailability } from './sonos.js';
 
 /**
  * A room in a Sonos group.
@@ -29,6 +30,8 @@ const DECK = room('Deck', '10.0.0.3', ['Kitchen', '10.0.0.1']);
 const STUDY = room('Study', '10.0.0.4');
 const ROOMS = [DECK, KITCHEN, PATIO, STUDY];
 const list = (names: string[]) => names.join(' and ');
+/** Every room is free. */
+const free = (): SpeakerAvailability => 'available';
 
 describe('planCast', () => {
   it('should cast a room alone in its group to itself, with nothing extra', () => {
@@ -41,7 +44,7 @@ describe('planCast', () => {
       leaving: [],
       restarting: [],
     });
-    expect(castBarLines(plan, list)).toEqual([]);
+    expect(castBarLines(plan, free, list)).toEqual([]);
   });
 
   it('should cast a grouped room to its whole group, through the coordinator', () => {
@@ -73,7 +76,7 @@ describe('planCast', () => {
 
 describe('castBarLines with an older companion', () => {
   it('should name one room that plays too, and the chosen rooms it is grouped with', () => {
-    expect(castBarLines(planCast([KITCHEN.id, DECK.id], ROOMS), list)).toEqual([
+    expect(castBarLines(planCast([KITCHEN.id, DECK.id], ROOMS), free, list)).toEqual([
       {
         key: 'cast_plays_too',
         params: { count: 1, name: 'Patio', with: 'Deck and Kitchen', names: 'Patio' },
@@ -82,7 +85,7 @@ describe('castBarLines with an older companion', () => {
   });
 
   it('should list every room that plays too', () => {
-    expect(castBarLines(planCast([PATIO.id], ROOMS), list)[0].params).toMatchObject({
+    expect(castBarLines(planCast([PATIO.id], ROOMS), free, list)[0].params).toMatchObject({
       count: 2,
       names: 'Deck and Kitchen',
     });
@@ -132,7 +135,7 @@ describe('planCast with a companion that regroups', () => {
     });
     expect(plan.leaving).toEqual([]);
     expect(plan.restarting).toEqual([]);
-    expect(castBarLines(plan, list)).toEqual([]);
+    expect(castBarLines(plan, free, list)).toEqual([]);
   });
 
   it('should measure added rooms against the rooms not in the cast', () => {
@@ -148,7 +151,7 @@ describe('castBarLines with a companion that regroups', () => {
 
   it('should say who leaves, then whose music starts again', () => {
     const plan = planCast([KITCHEN.id, STUDY.id], ROOMS, { regroup: true, transport: PLAYING });
-    expect(castBarLines(plan, list)).toEqual([
+    expect(castBarLines(plan, free, list)).toEqual([
       { key: 'cast_leaves_group', params: { count: 1, name: 'Kitchen', names: 'Kitchen' } },
       { key: 'cast_music_restarts', params: { names: 'Deck and Patio' } },
     ]);
@@ -156,8 +159,88 @@ describe('castBarLines with a companion that regroups', () => {
 
   it('should count every room that leaves, by name', () => {
     const plan = planCast([PATIO.id, DECK.id], ROOMS, { regroup: true, transport: PLAYING });
-    expect(castBarLines(plan, list)).toEqual([
+    expect(castBarLines(plan, free, list)).toEqual([
       { key: 'cast_leaves_group', params: { count: 2, name: 'Deck', names: 'Deck and Patio' } },
     ]);
+  });
+});
+
+describe('castBarLines with rooms that are busy', () => {
+  const PLAYING = { [KITCHEN.ip]: 'Playing' as const };
+  /** Says what each room named is doing; any other is free. */
+  const doing =
+    (now: Record<string, SpeakerAvailability>) =>
+    (room: Room): SpeakerAvailability =>
+      now[room.name] ?? 'available';
+  const effects = (chosen: Room[], now: Record<string, SpeakerAvailability>) =>
+    castBarLines(
+      planCast(
+        chosen.map((room) => room.id),
+        ROOMS,
+        { regroup: true, transport: PLAYING },
+      ),
+      doing(now),
+      list,
+    );
+  const leavesCast = (count: number, names: string) => ({
+    key: 'hint_replace_cast' as const,
+    params: { count, names },
+  });
+
+  it("should say only that a room leaves its cast, not the cast's own Sonos group", () => {
+    // Kitchen leads the cast's group, so its going restarts the rooms left: they are the cast's.
+    const cast = { Kitchen: 'casting', Patio: 'casting', Deck: 'casting' } as const;
+    expect(effects([KITCHEN], cast)).toEqual([leavesCast(1, 'Kitchen')]);
+    expect(effects([KITCHEN, PATIO], cast)).toEqual([leavesCast(2, 'Kitchen and Patio')]);
+  });
+
+  it("should say the same of another client's cast, which plays on too", () => {
+    const cast = { Kitchen: 'remote_cast', Patio: 'remote_cast', Deck: 'remote_cast' } as const;
+    expect(effects([KITCHEN], cast)).toEqual([leavesCast(1, 'Kitchen')]);
+  });
+
+  it('should name the rooms an older companion takes out of a cast unchosen', () => {
+    const cast = { Kitchen: 'casting', Patio: 'casting', Deck: 'casting' } as const;
+    const lines = castBarLines(planCast([PATIO.id], ROOMS), doing(cast), list);
+    expect(lines.map((line) => line.key)).toEqual(['cast_plays_too', 'hint_replace_cast']);
+    expect(lines[1]).toEqual(leavesCast(3, 'Deck and Kitchen and Patio'));
+  });
+
+  it('should name rooms in one order, however they were chosen', () => {
+    expect(effects([STUDY, PATIO], { Study: 'casting', Patio: 'casting' })).toEqual([
+      leavesCast(2, 'Patio and Study'),
+    ]);
+  });
+
+  it('should say both that a room leaves its cast and that another stops', () => {
+    expect(effects([PATIO, STUDY], { Patio: 'casting', Study: 'in_use' })).toEqual([
+      leavesCast(1, 'Patio'),
+      { key: 'hint_replace_source', params: { count: 1, names: 'Study' } },
+    ]);
+  });
+
+  it('should say which room stops what it plays', () => {
+    expect(effects([STUDY], { Study: 'in_use' })).toEqual([
+      { key: 'hint_replace_source', params: { count: 1, names: 'Study' } },
+    ]);
+  });
+
+  it('should not say a room stops beside music that starts again elsewhere', () => {
+    const keys = effects([KITCHEN], { Kitchen: 'in_use' }).map((line) => line.key);
+    expect(keys).toEqual(['cast_leaves_group', 'cast_music_restarts']);
+  });
+
+  it('should still say that an unrelated room stops', () => {
+    const lines = effects([KITCHEN, STUDY], { Kitchen: 'in_use', Study: 'in_use' });
+    expect(lines.map((line) => line.key)).toEqual([
+      'cast_leaves_group',
+      'cast_music_restarts',
+      'hint_replace_source',
+    ]);
+    expect(lines[2].params).toEqual({ count: 1, names: 'Study' });
+  });
+
+  it('should say nothing of a free room', () => {
+    expect(effects([STUDY], {})).toEqual([]);
   });
 });

@@ -32,14 +32,19 @@ export interface SaveSetForm {
   onCancel: () => void;
 }
 
+/** The save form, shut. */
+const SHUT_FORM: Pick<SaveSetForm, 'open' | 'name' | 'error'> = {
+  open: false,
+  name: '',
+  error: null,
+};
+
 /** What {@link useRoomChoice} returns. */
 export interface RoomChoice {
   /** The stored sets have been read (and the choice made). */
   ready: boolean;
   /** The chosen room ids, in the order chosen; a room no longer here is skipped. */
   choice: RoomId[];
-  /** The chosen rooms that are here, in the order chosen. */
-  chosen: Room[];
   /** Chooses or unchooses a room. */
   toggle: (id: RoomId, on: boolean) => void;
   /** The sets the picker offers. */
@@ -48,6 +53,8 @@ export interface RoomChoice {
   chooseSet: (id: string) => void;
   /** The save form. */
   save: SaveSetForm;
+  /** Chooses again, among these rooms, as when the popup opened, and shuts the save form. */
+  reopen: (among: readonly Room[]) => void;
 }
 
 /**
@@ -73,11 +80,7 @@ export function useRoomChoice(
   const [sets, setSets] = useState<RoomSets>(EMPTY_ROOM_SETS);
   const [choice, setChoice] = useState<RoomId[]>([]);
   const [ready, setReady] = useState(false);
-  const [form, setForm] = useState<{ open: boolean; name: string; error: SaveSetError | null }>({
-    open: false,
-    name: '',
-    error: null,
-  });
+  const [form, setForm] = useState(SHUT_FORM);
   const started = useRef(false);
   const mountedRef = useMountedRef();
 
@@ -111,6 +114,11 @@ export function useRoomChoice(
     );
   }, []);
 
+  const reopen = (among: readonly Room[]): void => {
+    setChoice(choiceOnOpen(sets, among, state, castingIps));
+    setForm(SHUT_FORM);
+  };
+
   const chooseSet = useCallback(
     (id: string) => {
       const view = views.find((v) => v.id === id);
@@ -135,7 +143,7 @@ export function useRoomChoice(
         // The sets as stored, not ours plus the new one: the storage listener
         // may already have shown it.
         setSets(result.sets);
-        setForm({ open: false, name: '', error: null });
+        setForm(SHUT_FORM);
       })
       .finally(() => {
         saving.current = false;
@@ -152,8 +160,8 @@ export function useRoomChoice(
     onName: (name) =>
       setForm((prev) => ({ ...prev, name, error: name.trim() ? null : prev.error })),
     onSave,
-    onCancel: () => setForm({ open: false, name: '', error: null }),
+    onCancel: () => setForm(SHUT_FORM),
   };
 
-  return { ready, choice: present, chosen, toggle, sets: views, chooseSet, save };
+  return { ready, choice: present, toggle, sets: views, chooseSet, save, reopen };
 }

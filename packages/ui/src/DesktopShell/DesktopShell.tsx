@@ -3,6 +3,7 @@ import { useRef } from 'preact/hooks';
 import { Divider } from '../Divider';
 import { useFocusKeeper } from '../utils/focus';
 import { cx } from '../utils/cx';
+import { keepClicksOnOneControl } from '../utils/double-click';
 import styles from './DesktopShell.module.css';
 
 /** Props for {@link DesktopShell}. */
@@ -54,7 +55,12 @@ export function DesktopShell({
   const ref = useRef<HTMLDivElement>(null);
   useFocusKeeper(ref);
   return (
-    <div ref={ref} class={styles.shell} data-density="desktop">
+    <div
+      ref={ref}
+      class={styles.shell}
+      data-density="desktop"
+      onClickCapture={keepClicksOnOneControl}
+    >
       <div class={styles.frame}>
         {rail}
         <div class={styles.column}>

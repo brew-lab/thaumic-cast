@@ -3,6 +3,7 @@ import { useCallback, useRef } from 'preact/hooks';
 import type { ActiveCast, MediaAction } from '@thaumic-cast/protocol';
 import { getDisplayImage, getDisplayTitle } from '@thaumic-cast/protocol';
 import { CastTile, artBand, type CastTileProps, type MediaTransport } from '@thaumic-cast/ui';
+import { noop } from '../../lib/noop';
 import { videoSyncAction } from '../../lib/video-sync-view';
 import { useDominantColor } from '../hooks/useDominantColor';
 import { useOptimisticOverlay } from '../hooks/useOptimisticOverlay';
@@ -111,7 +112,12 @@ export function CastTileView({
         onGoToTab: onItsTab
           ? undefined
           : () => {
-              chrome.tabs.update(cast.tabId, { active: true });
+              // Making a tab active leaves its window where it is, so a tab in another window
+              // would change out of sight.
+              chrome.tabs
+                .update(cast.tabId, { active: true })
+                .then((tab) => tab && chrome.windows.update(tab.windowId, { focused: true }))
+                .catch(noop);
             },
         strings: words.media,
       }}

@@ -43,6 +43,8 @@ export interface RoomRowPickProps extends DataAttributes {
   room: RoomRef;
   /** "Grouped with Patio": the room is in a Sonos group now. */
   grouped?: string;
+  /** The title of the cast that holds the room, cut to one line. */
+  heldBy?: string;
   /** In use, Casting, Casting from elsewhere, or No answer. */
   badge?: RoomBadge;
   /** The room does not answer: the row is disabled and shows no level. */
@@ -175,6 +177,7 @@ function PickRow(props: RoomRowPickProps): JSX.Element {
   const {
     room,
     grouped,
+    heldBy,
     badge,
     unavailable = false,
     level,
@@ -193,7 +196,7 @@ function PickRow(props: RoomRowPickProps): JSX.Element {
   // A chosen room takes the LevelButton, "…" included, so its start can be set by hand.
   const levelControl = checked && !unavailable && startSettable(shown);
   const sub = !unavailable ? words.sub : undefined;
-  const hasSub = Boolean(grouped || badge || sub);
+  const hasSub = Boolean(grouped || heldBy || badge || sub);
   return (
     <div
       class={cx(styles.pick, hasSub && styles.withSub)}
@@ -211,6 +214,7 @@ function PickRow(props: RoomRowPickProps): JSX.Element {
               <span class={styles.name}>{room.name}</span>
               {hasSub && (
                 <span class={styles.sub}>
+                  {heldBy && <span class={styles.held}>{heldBy}</span>}
                   {grouped && <span class={styles.phrase}>{grouped}</span>}
                   {badge && <Badge tone={badge.tone} label={badge.label} />}
                   {sub && <span class={cx(styles.phrase, 'num')}>{sub}</span>}

@@ -152,16 +152,8 @@ describe('roomsLine', () => {
   it('should name a lone room once, in what happens to it', () => {
     expect(roomsLine(['Patio'], house({ playing: ['Patio'] }), list)).toEqual({
       rooms: [],
-      effects: [{ key: 'hint_replace_source', params: { count: 1, names: ['Patio'] } }],
+      effects: [{ key: 'hint_replace_source', params: { count: 1, names: 'Patio' } }],
     });
-  });
-
-  it('should say both that a room leaves its cast and that another stops', () => {
-    const now = house({ held: ['Kitchen'], playing: ['Patio'] });
-    expect(roomsLine(['Kitchen', 'Patio'], now, list).effects).toEqual([
-      { key: 'hint_replace_cast', params: { count: 1, names: ['Kitchen'] } },
-      { key: 'hint_replace_source', params: { count: 1, names: ['Patio'] } },
-    ]);
   });
 
   it("should say only that a room leaves its cast, not the cast's own Sonos group", () => {
@@ -169,15 +161,7 @@ describe('roomsLine', () => {
     const now = house({ together: cast, casting: cast, held: cast, playing: ['Kitchen'] });
     expect(roomsLine(['Kitchen'], now, list)).toEqual({
       rooms: [],
-      effects: [{ key: 'hint_replace_cast', params: { count: 1, names: ['Kitchen'] } }],
+      effects: [{ key: 'hint_replace_cast', params: { count: 1, names: 'Kitchen' } }],
     });
-  });
-
-  it('should not say a room stops beside music that starts again elsewhere', () => {
-    // Taking the coordinator of a playing group restarts what the others hear.
-    const now = house({ together: ['Kitchen', 'Office'], playing: ['Kitchen'] });
-    const keys = roomsLine(['Kitchen'], now, list).effects.map((words) => words.key);
-    expect(keys).toContain('cast_music_restarts');
-    expect(keys).not.toContain('hint_replace_source');
   });
 });

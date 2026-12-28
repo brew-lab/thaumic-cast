@@ -210,8 +210,8 @@ const room = (name: string): { id: string; name: string } => ({
 });
 
 /**
- * RoomRow pick: rest, chosen (with its StartLevel), the grammar, unavailable, grouped,
- * every status Badge, unknown and fixed levels, a long name, and a disabled fieldset.
+ * RoomRow pick: rest, chosen (with its StartLevel), the grammar, unavailable, grouped, held by a
+ * cast with a long title, every status Badge, unknown and fixed levels, a long name, and a disabled fieldset.
  * @returns The specimen
  */
 export function RoomRowPickSpecimen(): JSX.Element {
@@ -232,8 +232,14 @@ export function RoomRowPickSpecimen(): JSX.Element {
           <Pick room={room('Study')} level={{ now: 18 }} checked data-force="press" />
         </div>
       </PopupColumn>
-      <PopupColumn label="grouped, status, unavailable, unknown, fixed, a long name">
+      <PopupColumn label="grouped, held by a cast, status, unavailable, unknown, fixed, a long name">
         <div class="pick-list">
+          <Pick
+            room={room('Attic')}
+            heldBy="a_very_long_recording_of_a_concert_2026_final_version.mp3"
+            badge={{ tone: 'casting', label: 'Casting' }}
+            level={{ now: 25 }}
+          />
           <Pick room={room('Kitchen')} grouped="Grouped with Patio" level={{ now: 25 }} checked />
           <Pick
             room={room('Office')}
@@ -1008,9 +1014,8 @@ function Bar(props: Partial<CastBarProps> & { label: string }): JSX.Element {
   const [failure, setFailure] = useState(props.failure);
   return (
     <CastBar
-      mode="cast"
       busyLabel="Starting…"
-      onCast={() => new Promise((resolve) => setTimeout(resolve, 1200))}
+      onAction={() => new Promise((resolve) => setTimeout(resolve, 1200))}
       dismissLabel="Dismiss"
       {...props}
       failure={failure && { ...failure, onDismiss: () => setFailure(undefined) }}
@@ -1019,36 +1024,36 @@ function Bar(props: Partial<CastBarProps> & { label: string }): JSX.Element {
 }
 
 /**
- * CastBar: nothing chosen, ready with no line, one line, and the three (leaves, restarts, the
- * replace hint), an older companion's "plays too", busy, failed, add mode, and not connected.
+ * CastBar: nothing chosen, ready with no line, one line, and the three (a group, music that
+ * restarts, a cast left), an older companion's "plays too", busy, failed, add mode, and not connected.
  * @returns The specimen
  */
 export function CastBarSpecimen(): JSX.Element {
   return (
     <div class="popup-specimens">
-      <PopupColumn label="nothing chosen; ready, no line and one line; leaves, restarts and the hint; an older companion">
+      <PopupColumn label="nothing chosen; ready, no line and one line; leaves, restarts and a cast left; an older companion">
         <Bar label="Cast" disabled lines={['Choose a room to cast to.']} />
         <Bar label="Cast to 1 room" />
-        <Bar label="Cast to 4 rooms" lines={['Whatever the room is playing will stop.']} />
+        <Bar label="Cast to 4 rooms" lines={['Kitchen stops what it is playing.']} />
         <Bar
           label="Cast to 2 rooms"
           lines={[
             'Kitchen leaves its Sonos group until you stop.',
             'Music in Patio starts again from the top.',
-            'Whatever the room is playing will stop.',
+            'Study leaves its cast.',
           ]}
         />
         <Bar
           label="Cast to 3 rooms"
           lines={[
             'Patio plays too, as it is grouped with Kitchen.',
-            'Whatever the room is playing will stop.',
+            'Kitchen stops what it is playing.',
           ]}
         />
       </PopupColumn>
       <PopupColumn label="busy; failed; add mode; not connected">
         <PressedOnMount>
-          <Bar label="Cast to 2 rooms" onCast={never} />
+          <Bar label="Cast to 2 rooms" onAction={never} />
         </PressedOnMount>
         <Bar
           label="Cast to 2 rooms"
@@ -1059,16 +1064,11 @@ export function CastBarSpecimen(): JSX.Element {
           }}
         />
         <Bar
-          label="Cast"
-          mode="add"
-          add={{
-            label: 'Add 2 rooms',
-            name: 'Add 2 rooms to Album title',
-            busyLabel: 'Adding…',
-            onAdd: never,
-            cancelLabel: 'Cancel',
-            onCancel: noop,
-          }}
+          label="Add 2 rooms"
+          name="Add 2 rooms to Album title"
+          busyLabel="Adding…"
+          onAction={never}
+          cancel={{ label: 'Cancel', onCancel: noop }}
         />
         <Bar label="Cast" disabled />
       </PopupColumn>
@@ -1366,7 +1366,7 @@ function Tab({ kind = 'tab' }: { kind?: 'tab' | 'browser' }): JSX.Element {
 }
 
 /**
- * TabCard: the tab's head over the picker, and the browser-wide kind.
+ * TabCard: the tab's head over the picker, the browser-wide kind, and the head alone.
  * @returns The specimen
  */
 export function TabCardSpecimen(): JSX.Element {
@@ -1379,6 +1379,18 @@ export function TabCardSpecimen(): JSX.Element {
       <div class="popup-specimen popup-ground">
         <p class="label">browser-wide capture</p>
         <Tab kind="browser" />
+      </div>
+      <div class="popup-specimen popup-ground">
+        <p class="label">while another tab casts: its head alone, until its rooms are asked for</p>
+        <TabCard
+          media={{
+            kind: 'tab',
+            art: poster(SEEDS.video),
+            title: 'Video title',
+            subtitle: 'youtube.com',
+            strings: MEDIA,
+          }}
+        />
       </div>
     </div>
   );

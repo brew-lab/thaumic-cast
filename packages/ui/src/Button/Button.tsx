@@ -225,7 +225,8 @@ export function Button({
     'data-status': status === 'idle' ? undefined : status,
     'data-size': size,
     'data-tone': isDanger || status === 'failed' ? 'danger' : undefined,
-    'aria-label': rest['aria-label'],
+    // Busy, done and failed words are the name while they show: a name for the idle words is not.
+    'aria-label': words === children ? rest['aria-label'] : undefined,
     'aria-describedby': rest['aria-describedby'],
     'aria-controls': rest['aria-controls'],
     'aria-busy': busy ? ('true' as const) : undefined,

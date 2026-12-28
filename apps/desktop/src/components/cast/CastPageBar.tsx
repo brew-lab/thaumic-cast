@@ -89,62 +89,43 @@ export function CastPageBar({ job, words }: CastPageBarProps): JSX.Element {
   }
   const common = {
     busyLabel: t('starting'),
-    onCast: startCast,
     dismissLabel: t('dismiss'),
+    failure: failure
+      ? {
+          lead: say(failure.lead),
+          text: failure.text && say(failure.text),
+          onDismiss: () => patchCast({ failure: null }),
+        }
+      : undefined,
   };
   if (job === 'add' && adding) {
     const cast = casts.find((c) => c.castId === adding.castId);
     const count = adding.choice.length;
-    const label = count > 0 ? t('add_n_rooms', { count }) : t('add_room');
     return (
       <CastBar
         {...common}
         key="add"
-        mode="add"
-        label={label}
+        label={count > 0 ? t('add_n_rooms', { count }) : t('add_room')}
+        name={count > 0 && cast ? t('add_n_rooms_to', { count, title: cast.name }) : undefined}
         lines={count > 0 ? [lineFor(adding.choice, words)] : []}
         disabled={count === 0}
-        add={{
-          label,
-          name: count > 0 && cast ? t('add_n_rooms_to', { count, title: cast.name }) : label,
-          busyLabel: t('starting'),
-          cancelLabel: t('cancel'),
-          onCancel: () => setAdding(null),
-          onAdd: addChosen,
-        }}
+        cancel={{ label: t('cancel'), onCancel: () => setAdding(null) }}
+        onAction={addChosen}
       />
     );
   }
   const count = chosenRooms.value.length;
-  const label = count > 0 ? t('cast_to_n_rooms', { count }) : t('start_casting');
   const { line, ready } = castLine(words);
-  // Under running casts the picker can be put away, so the bar has Cancel too.
-  const under = casts.length > 0;
   return (
     <CastBar
       {...common}
-      key={under ? 'picker' : 'cast'}
-      mode={under ? 'add' : 'cast'}
-      label={label}
+      key="cast"
+      label={count > 0 ? t('cast_to_n_rooms', { count }) : t('start_casting')}
       lines={line ? [line] : []}
       disabled={!ready}
-      failure={
-        failure
-          ? {
-              lead: say(failure.lead),
-              text: failure.text && say(failure.text),
-              onDismiss: () => patchCast({ failure: null }),
-            }
-          : undefined
-      }
-      add={{
-        label,
-        name: label,
-        busyLabel: t('starting'),
-        cancelLabel: t('cancel'),
-        onCancel: cancelPicker,
-        onAdd: startCast,
-      }}
+      // Under running casts the picker can be put away.
+      cancel={casts.length > 0 ? { label: t('cancel'), onCancel: cancelPicker } : undefined}
+      onAction={startCast}
     />
   );
 }

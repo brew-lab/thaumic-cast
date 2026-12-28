@@ -380,10 +380,9 @@ export function DesktopFrame(): JSX.Element {
         bar={
           params.get('bar') === '1' && (
             <CastBar
-              mode="cast"
               label="Cast to 2 rooms"
               busyLabel="Starting…"
-              onCast={async () => undefined}
+              onAction={async () => undefined}
               lines={['Kitchen and Study.']}
             />
           )

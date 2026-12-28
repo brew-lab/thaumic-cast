@@ -38,7 +38,7 @@ function casts(p) {
  * @param {import('./lib.mjs').Target} p - The popup
  * @returns {Promise<Array<{name: string, checked: boolean, badge: string}>>} One per room
  */
-function pickerRows(p) {
+export function pickerRows(p) {
   return p.eval(`return [...document.querySelectorAll('label')]
     .filter((l) => l.querySelector('input[type=checkbox]'))
     .map((l) => ({
@@ -86,7 +86,7 @@ async function inUseNow() {
  * @param {import('./lib.mjs').Target} p - The popup
  * @param {string[]} names - The rooms to tick
  */
-async function choose(p, names) {
+export async function choose(p, names) {
   for (const row of await pickerRows(p)) {
     if (row.checked !== names.includes(row.name)) await p.clickRoom(row.name);
   }
@@ -199,6 +199,7 @@ export async function roomsPass(env, { check, shot, dark }) {
   const tab2 = await env.audioTab(await env.ctx.newPage());
   p = await env.popup({ dark });
   const taken = inCast[0];
+  await p.castThisTab();
   await choose(p, [taken]);
   await p.click('button', lib.t('target_speaker'));
   const kept = inCast.filter((r) => r !== taken);

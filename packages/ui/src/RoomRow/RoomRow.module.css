@@ -98,6 +98,19 @@
     line-height: var(--leading-2);
   }
 
+  /* A cast's title can be any length, so it is cut and its Badge stays beside it. */
+  .held {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sub:has(> .held) {
+    flex-wrap: nowrap;
+  }
+
   /* Two phrases side by side read apart ("Grouped with Kitchen · at 41 now"); unspoken. */
   .sub > .phrase:not(:first-child)::before {
     content: '·' / '';
