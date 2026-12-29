@@ -64,7 +64,7 @@ sends, must still get the content scripts with nothing blocked or logged; the me
 state a page sets must reach the browser's own media session; one press of Next or Previous
 track in a cast's popup must send one command and run the page's handler once; a cast's
 companion quitting and coming back must log no warnings or errors (only Chromium's own line for each refused
-reconnect); a companion that comes back on another port must be found again with the popup shut; and reloading the extension in place (CDP `Extensions.loadUnpacked`, as an update
+reconnect), and a popup open as it quits must say that it is asking again, and nothing else; a companion that comes back on another port must be found again with the popup shut; and reloading the extension in place (CDP `Extensions.loadUnpacked`, as an update
 does) with a tab open must throw nothing when the tab's orphaned content scripts next hear from
 the page; and with a second copy of the extension loaded beside it (as a store install beside an
 unpacked build), one Next must still run the page's handler once; and with the offscreen document
