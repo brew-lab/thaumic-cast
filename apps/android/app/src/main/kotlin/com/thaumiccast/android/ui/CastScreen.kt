@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
@@ -275,7 +274,6 @@ fun CastScreen(
                     onCast = actions::cast,
                     enabled = ready || starting,
                     busy = starting,
-                    chosen = presentIds,
                     line = if (picker == PickerState.READY) barLine(presentIds, offered, words, locale) ?: words.errorNoSpeakersSelected else null,
                     notice = castLineOf(microphone, ended)?.let { it to named },
                     actions = actions,
@@ -520,7 +518,6 @@ private fun CastBar(
     onCast: () -> Unit,
     enabled: Boolean,
     busy: Boolean,
-    chosen: List<String>,
     line: String?,
     notice: Pair<CastLine, String>?,
     actions: CastActions,
@@ -529,7 +526,7 @@ private fun CastBar(
         DsAnnouncer(line.orEmpty())
         PresentColumn(DsSpace.s3) {
             Present(notice) { (line, named) -> CastBarNotice(line, named, actions) }
-            Present(line) { BarWords(it, chosen) }
+            BarWords(line)
             DsButton(
                 label,
                 onCast,
@@ -553,7 +550,7 @@ private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
     Box(modifier) {
         DsAnnouncer(add.line.orEmpty())
         PresentColumn(DsSpace.s3) {
-            Present(add.line) { BarWords(it, add.chosen) }
+            BarWords(add.line)
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
                 DsButton(words.cancel, { actions.openAdd(false) }, kind = ButtonKind.OUTLINE)
                 val n = add.chosen.size
@@ -601,26 +598,20 @@ private fun CastBarNotice(line: CastLine, named: String, actions: CastActions) {
 }
 
 /**
- * The line above Cast and Add, for the rooms with ids [chosen]. Its [text] says what other people
- * do, so it changes by itself, and the bar's height with its lines would move the rooms over it (a
- * list at its end). So it has two lines whatever it says, its words sitting on the end by the
- * button; and one that took more keeps them, laid out unseen, while the same rooms are chosen. A
- * taller place glides open (T-motion).
+ * The [line] above Cast and Add, while there is one ([Present]). It says what other people do, so
+ * it changes by itself, and how many rows it takes moves nothing: the bar keeps room for its last,
+ * and the others rise over the page ([risingWords]).
  */
 @Composable
-private fun BarWords(text: String, chosen: List<String>) {
-    val longest = remember(chosen) { arrayOf(text) }
-    if (text.length > longest[0].length) longest[0] = text
-    Box(Modifier.glides(rememberHeightGlide(longest[0])), contentAlignment = Alignment.BottomStart) {
-        BasicText(longest[0], Modifier.clearAndSetSemantics {}, style = body(DsType.text2, Color.Transparent), minLines = 2)
-        QuietLine(text)
-    }
+private fun BarWords(line: String?) {
+    val held = rememberPresent(line)
+    held.value?.let { Slot(held) { QuietLine(it, Modifier.risingWords(held.fold::p)) } }
 }
 
 /** A quiet line, `--text-2` in `--on-surface-variant`: the CastBar's polite line, a Card's subtitle, a tour step's note. */
 @Composable
-internal fun QuietLine(text: String) {
-    BasicText(text, style = body(DsType.text2, LocalDsColors.current.onSurfaceVariant))
+internal fun QuietLine(text: String, modifier: Modifier = Modifier) {
+    BasicText(text, modifier, style = body(DsType.text2, LocalDsColors.current.onSurfaceVariant))
 }
 
 /**
