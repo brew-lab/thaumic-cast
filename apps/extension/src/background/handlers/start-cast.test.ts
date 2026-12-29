@@ -17,7 +17,8 @@ import {
   setDesktopApp,
 } from '../connection-state';
 import { clearAllSessions, getActiveCasts, getSession } from '../session-manager';
-import { setSonosState } from '../sonos-state';
+import { handleSonosEvent } from '../sonos-event-handlers';
+import { getSonosState, setSonosState } from '../sonos-state';
 import { handleStartCast } from './cast';
 
 const KITCHEN = '192.168.1.10';
@@ -133,6 +134,27 @@ describe('handleStartCast with a companion that regroups', () => {
     expect(response).toEqual({ success: true, tabId: 1, notJoined: ['RINCON_PATIO'] });
     expect(getSession(1)?.speakerIps).toEqual([STUDY]);
     expect(getActiveCasts()[0].roomIds).toEqual(['RINCON_STUDY']);
+  });
+
+  it("should not take its own start for another client's cast", async () => {
+    // The companion tells every client that a room plays, before it answers the start.
+    brokerReplies.playbackResult = (speakerIp) => {
+      void handleSonosEvent({
+        category: 'stream',
+        type: 'playbackStarted',
+        streamId: 'stream-1',
+        streamUrl: '',
+        speakerIp,
+        timestamp: 0,
+      });
+      return { speakerIp, success: true };
+    };
+
+    await cast(['RINCON_STUDY']);
+
+    expect(getSession(1)?.speakerIps).toEqual([STUDY]);
+    // Kept, it would say "The cast in Study ends." the moment this one is stopped.
+    expect(getSonosState().sessions).toBeUndefined();
   });
 
   it('should stop the capture and fail when no room starts', async () => {

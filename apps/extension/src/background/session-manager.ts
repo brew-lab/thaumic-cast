@@ -11,6 +11,7 @@
  *
  * Dependencies:
  * - metadata-cache: for media states
+ * - transport-states: to start afresh with a speaker that a cast leaves
  */
 
 import type { ActiveCast, EncoderConfig, TabMediaState } from '@thaumic-cast/protocol';
@@ -21,11 +22,9 @@ import { persistenceManager } from './persistence-manager';
 import { captureHealthBroadcast, clearCaptureHealthForTab } from './capture-health-state';
 import { clearAllIngestGaps, clearIngestGaps, ingestGapsBroadcast } from './ingest-gaps-state';
 import { castMovedBroadcast, clearAllCastMoved, clearCastMoved } from './cast-moved-state';
-import {
-  clearAllSpeakerHealth,
-  clearSpeakerHealth,
-  speakerHealthBroadcast,
-} from './speaker-health-state';
+import { getSonosState } from './sonos-state';
+import { clearSpeakerHealth, speakerHealthBroadcast } from './speaker-health-state';
+import { leaveTransport } from './transport-states';
 
 const log = createLogger('SessionManager');
 
@@ -117,6 +116,9 @@ export interface SessionRooms {
 }
 
 const sessions = new Map<number, ActiveCastSession>();
+
+/** Every stream this client has started, from before a session lists it. */
+const ownStreams = new Set<string>();
 
 /**
  * Debounced storage for session persistence, registered with manager.
@@ -261,7 +263,7 @@ export function removeSession(tabId: number): void {
     if (clearCaptureHealthForTab(tabId)) {
       notifyPopup(captureHealthBroadcast());
     }
-    dropReadingsForSpeakers(session.speakerIps);
+    speakersLeft(session.speakerIps);
     if (clearIngestGaps(session.streamId)) {
       notifyPopup(ingestGapsBroadcast());
     }
@@ -294,11 +296,10 @@ export function clearAllSessions(): void {
   if (sessions.size === 0) return;
 
   log.info(`Clearing all ${sessions.size} session(s) - desktop unreachable`);
+  const speakerIps = getAllSessions().flatMap((session) => session.speakerIps);
   sessions.clear();
   releaseKeepAwake();
-  if (clearAllSpeakerHealth()) {
-    notifyPopup(speakerHealthBroadcast());
-  }
+  speakersLeft(speakerIps);
   if (clearAllIngestGaps()) {
     notifyPopup(ingestGapsBroadcast());
   }
@@ -310,19 +311,23 @@ export function clearAllSessions(): void {
 }
 
 /**
- * Drops speaker-health readings for speakers that no longer belong to any
- * active cast. The companion only reports on speakers playing a stream, so a
- * reading outlives its usefulness the moment the speaker leaves the cast.
- * @param speakerIps - Speakers that just left a session
+ * Forgets what was known of speakers that have just left a session, unless another one holds
+ * them. The companion reports a speaker's health only while it plays a stream, and its transport
+ * state was the cast's. To be called before the popup hears that the cast is gone, so it never
+ * sees a speaker in no cast with a cast's state.
+ * @param speakerIps - The speakers
  */
-function dropReadingsForSpeakers(speakerIps: readonly string[]): void {
-  let changed = false;
-  for (const speakerIp of speakerIps) {
-    if (getSessionBySpeakerIp(speakerIp)) continue;
-    if (clearSpeakerHealth(speakerIp)) changed = true;
+function speakersLeft(speakerIps: readonly string[]): void {
+  const free = speakerIps.filter((speakerIp) => !getSessionBySpeakerIp(speakerIp));
+  let healthChanged = false;
+  for (const speakerIp of free) {
+    if (clearSpeakerHealth(speakerIp)) healthChanged = true;
   }
-  if (changed) {
+  if (healthChanged) {
     notifyPopup(speakerHealthBroadcast());
+  }
+  if (leaveTransport(free)) {
+    notifyPopup({ type: 'WS_STATE_CHANGED', state: getSonosState() });
   }
 }
 
@@ -419,6 +424,13 @@ export function removeSpeakerFromSession(
   const index = session.speakerIps.indexOf(speakerIp);
   if (index === -1) return false;
 
+  // The last one takes the session with it
+  if (session.speakerIps.length === 1) {
+    removeSession(tabId);
+    log.info(`Removed last speaker from session, session ended for tab ${tabId}`);
+    return true;
+  }
+
   // Remove the speaker, its name and the rooms it played for
   session.speakerIps.splice(index, 1);
   session.speakerNames.splice(index, 1);
@@ -428,17 +440,10 @@ export function removeSpeakerFromSession(
     if (target === speakerIp) delete session.roomTargets[id];
   }
 
-  // If no speakers left, remove the entire session
-  if (session.speakerIps.length === 0) {
-    removeSession(tabId);
-    log.info(`Removed last speaker from session, session ended for tab ${tabId}`);
-    return true;
-  }
-
   if (stillHeld && !session.leftSpeakerIps.includes(speakerIp)) {
     session.leftSpeakerIps.push(speakerIp);
   }
-  dropReadingsForSpeakers([speakerIp]);
+  speakersLeft([speakerIp]);
   persistSessions();
   notifySessionsChanged();
   log.info(
@@ -477,6 +482,23 @@ export function setVideoSyncOn(tabId: number, on: boolean): boolean {
     persistSessions();
   }
   return true;
+}
+
+/**
+ * Records that a stream is this client's own. Its cast is only starting, so no session lists it.
+ * @param streamId - The stream ID from the server
+ */
+export function claimStream(streamId: string): void {
+  ownStreams.add(streamId);
+}
+
+/**
+ * Tells this client's own streams from other clients'.
+ * @param streamId - The stream ID from the server
+ * @returns True for a stream this client has started, its cast starting, running or over
+ */
+export function isOwnStream(streamId: string): boolean {
+  return ownStreams.has(streamId);
 }
 
 /**

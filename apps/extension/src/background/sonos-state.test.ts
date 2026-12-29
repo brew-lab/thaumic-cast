@@ -9,8 +9,7 @@ import { persistenceManager } from './persistence-manager';
 import {
   addRemoteSession,
   getSonosState,
-  removeRemoteSessionForSpeaker,
-  removeRemoteSessionsForStream,
+  removeRemoteSessions,
   setSonosState,
   updateGroups,
   updateMute,
@@ -79,12 +78,12 @@ describe('addRemoteSession', () => {
   });
 });
 
-describe('removeRemoteSessionForSpeaker', () => {
+describe('removeRemoteSessions', () => {
   it('should drop the remote entry for that speaker only', () => {
     addRemoteSession('alias-1', SPEAKER_A);
     addRemoteSession('alias-2', SPEAKER_B);
 
-    removeRemoteSessionForSpeaker(SPEAKER_A);
+    removeRemoteSessions(({ speakerIp }) => speakerIp === SPEAKER_A);
 
     expect(getSonosState().sessions).toEqual([remote(SPEAKER_B, 'alias-2')]);
   });
@@ -92,7 +91,7 @@ describe('removeRemoteSessionForSpeaker', () => {
   it('should never remove this client’s own session on that speaker', () => {
     setSonosState({ ...getSonosState(), sessions: [own(SPEAKER_A, 'mine')] });
 
-    removeRemoteSessionForSpeaker(SPEAKER_A);
+    removeRemoteSessions(({ speakerIp }) => speakerIp === SPEAKER_A);
 
     expect(getSonosState().sessions).toEqual([own(SPEAKER_A, 'mine')]);
   });
@@ -101,13 +100,11 @@ describe('removeRemoteSessionForSpeaker', () => {
     addRemoteSession('alias-1', SPEAKER_A);
     const before = getSonosState();
 
-    removeRemoteSessionForSpeaker(SPEAKER_B);
+    removeRemoteSessions(({ speakerIp }) => speakerIp === SPEAKER_B);
 
     expect(getSonosState()).toBe(before);
   });
-});
 
-describe('removeRemoteSessionsForStream', () => {
   it('should drop every speaker the aliased stream was playing on', () => {
     setSonosState({
       ...getSonosState(),
@@ -118,7 +115,7 @@ describe('removeRemoteSessionsForStream', () => {
       ],
     });
 
-    removeRemoteSessionsForStream('alias-1');
+    removeRemoteSessions(({ streamId }) => streamId === 'alias-1');
 
     expect(getSonosState().sessions).toEqual([remote('10.0.0.3', 'alias-2')]);
   });
@@ -129,7 +126,7 @@ describe('removeRemoteSessionsForStream', () => {
       sessions: [own(SPEAKER_A, 'shared-id'), remote(SPEAKER_B, 'shared-id')],
     });
 
-    removeRemoteSessionsForStream('shared-id');
+    removeRemoteSessions(({ streamId }) => streamId === 'shared-id');
 
     expect(getSonosState().sessions).toEqual([own(SPEAKER_A, 'shared-id')]);
   });

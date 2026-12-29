@@ -12,11 +12,13 @@
  * Dependencies:
  * - sonos-state: for state updates
  * - session-manager: for session lookups
+ * - transport-states: for the transport states that count
  */
 
 import { createLogger } from '@thaumic-cast/shared';
 import type {
   BroadcastEvent,
+  PlaybackSession,
   SonosStateSnapshot,
   TransportState,
   LatencyBroadcastEvent,
@@ -26,11 +28,9 @@ import {
   updateVolume,
   updateMute,
   updateVolumeFixed,
-  updateTransportState,
   getSonosState,
   addRemoteSession,
-  removeRemoteSessionForSpeaker,
-  removeRemoteSessionsForStream,
+  removeRemoteSessions,
 } from './sonos-state';
 import {
   addToSession,
@@ -38,6 +38,7 @@ import {
   getSession,
   getSessionBySpeakerIp,
   getSessionByStreamId,
+  isOwnStream,
   removeSession,
   removeSpeakerFromSession,
   hasSession,
@@ -66,20 +67,12 @@ import {
 import { applyIngestGapsEvent, ingestGapsBroadcast } from './ingest-gaps-state';
 import { applyCastMoved, castMovedBroadcast } from './cast-moved-state';
 import { forgetNoReplyDismissal, getConnectionState, setCompanionAudio } from './connection-state';
+import { hearTransport, leaveTransport, onTransportState } from './transport-states';
 import { handleVideoSyncLatency, resumeVideoSync, stopVideoSync } from './video-sync/service';
 
 const log = createLogger('SonosEvents');
 
-/** A transport state waiting out its debounce, and its timer. */
-interface PendingTransport {
-  timer: ReturnType<typeof setTimeout>;
-  state: TransportState;
-}
-
-/** Per-speaker debounce timers for transport state changes */
-const transportDebounceTimers = new Map<string, PendingTransport>();
-/** How long a transport state must hold before it counts. */
-export const TRANSPORT_DEBOUNCE_MS = 500;
+onTransportState((speakerIp, state) => void handleTransportState(speakerIp, state));
 
 /**
  * How long after a speaker joins a cast its `Stopped` does not count yet. A speaker can
@@ -107,7 +100,7 @@ export async function handleSonosEvent(event: BroadcastEvent): Promise<void> {
     switch (event.type) {
       case 'transportState':
         forgetNoReplyDismissal();
-        handleTransportState(eventData.speakerIp as string, eventData.state as TransportState);
+        hearTransport(eventData.speakerIp as string, eventData.state as TransportState);
         break;
 
       case 'sourceChanged':
@@ -241,67 +234,44 @@ export function clearTabMediaActionState(tabId: number): void {
 }
 
 /**
- * Handles transport state change events.
- * Debounces rapid changes per-speaker during transitions.
- * When casting, also controls the tab's media playback.
+ * Acts on a speaker's transport state that counts: while a cast plays there, it ends the cast on
+ * the speaker or controls the tab's media playback.
  * @param speakerIp - The speaker IP address
  * @param state - The new transport state
- * @param delayMs - How long the state must hold before it counts
  */
-function handleTransportState(
-  speakerIp: string,
-  state: TransportState,
-  delayMs = TRANSPORT_DEBOUNCE_MS,
-): void {
-  // Clear existing timer for this specific speaker
-  const existing = transportDebounceTimers.get(speakerIp);
-  if (existing) {
-    clearTimeout(existing.timer);
-  }
-
-  // Set new timer for this speaker (debounce per-speaker, not globally)
-  const timer = setTimeout(async () => {
-    transportDebounceTimers.delete(speakerIp);
-    recordTransportState(speakerIp, state);
-
-    // If Sonos stopped (e.g., stream killed due to underflow), remove speaker from session
-    if (state === 'Stopped') {
-      const session = getSessionBySpeakerIp(speakerIp);
-      if (session) {
-        const graceLeft = (session.joinedAt[speakerIp] ?? 0) + START_GRACE_MS - Date.now();
-        if (graceLeft > 0) {
-          log.info(`Speaker ${speakerIp} is stopped but has just joined; waiting ${graceLeft} ms`);
-          handleTransportState(speakerIp, state, graceLeft);
-          return;
-        }
-        log.warn(`Speaker ${speakerIp} stopped while casting - removing from session`);
-        await handleSpeakerRemoval(speakerIp, 'speaker_stopped');
+async function handleTransportState(speakerIp: string, state: TransportState): Promise<void> {
+  // If Sonos stopped (e.g., stream killed due to underflow), remove speaker from session
+  if (state === 'Stopped') {
+    const session = getSessionBySpeakerIp(speakerIp);
+    if (session) {
+      const graceLeft = (session.joinedAt[speakerIp] ?? 0) + START_GRACE_MS - Date.now();
+      if (graceLeft > 0) {
+        log.info(`Speaker ${speakerIp} is stopped but has just joined; waiting ${graceLeft} ms`);
+        hearTransport(speakerIp, state, graceLeft);
         return;
       }
+      log.warn(`Speaker ${speakerIp} stopped while casting - removing from session`);
+      await handleSpeakerRemoval(speakerIp, 'speaker_stopped');
+      return;
     }
+  }
 
-    // Control tab media when Sonos transport state changes
-    await handleTransportMediaControl(speakerIp, state);
-  }, delayMs);
-
-  transportDebounceTimers.set(speakerIp, { timer, state });
+  // Control tab media when Sonos transport state changes
+  await handleTransportMediaControl(speakerIp, state);
 }
 
 /**
- * Records a speaker's transport state and tells the popup.
- * @param speakerIp - The speaker IP address
- * @param state - Its transport state
+ * Forgets other clients' casts that have ended, and tells the popup once. An app this computer
+ * casts is the user's own cast too, whose room reads "Casting:", so its speakers start afresh.
+ * Any other client's reads "In use" as other music does, so what is left of it may go on saying
+ * so.
+ * @param ended - Which sessions have ended
  */
-function recordTransportState(speakerIp: string, state: TransportState): void {
-  updateTransportState(speakerIp, state);
-
-  notifyPopup({
-    type: 'TRANSPORT_STATE_UPDATE',
-    speakerIp,
-    state,
-  });
-
-  log.info(`Transport state: ${speakerIp} → ${state}`);
+function endRemoteSessions(ended: (session: PlaybackSession) => boolean): void {
+  const sessions = getSonosState().sessions ?? [];
+  const apps = sessions.filter((session) => session.app !== undefined && ended(session));
+  leaveTransport(apps.map(({ speakerIp }) => speakerIp));
+  notifyPopup({ type: 'WS_STATE_CHANGED', state: removeRemoteSessions(ended) });
 }
 
 /**
@@ -575,17 +545,6 @@ async function handleSpeakerRemoval(
   preResolvedSession?: { tabId: number; speakerIps: string[] },
   stillHeld = true,
 ): Promise<void> {
-  // A transport state still in its debounce is recorded now, without acting on it: the
-  // speaker is leaving the cast either way, and a later timer must not remove it from a cast
-  // it has joined since. Dropping it would leave the room's last state standing: a room
-  // removed while it stopped would read as playing, so as in use, with nothing on it.
-  const pending = transportDebounceTimers.get(speakerIp);
-  if (pending) {
-    clearTimeout(pending.timer);
-    transportDebounceTimers.delete(speakerIp);
-    recordTransportState(speakerIp, pending.state);
-  }
-
   // Dedupe rapid removals from multiple event sources (GENA + stream events)
   const lastRemoval = recentlyRemovedSpeakers.get(speakerIp);
   if (lastRemoval && Date.now() - lastRemoval < REMOVAL_DEDUPE_MS) {
@@ -640,7 +599,7 @@ async function handleStreamEnded(streamId: string): Promise<void> {
 
   if (!session) {
     // Another client's stream, named by its alias: its speakers are free now.
-    notifyPopup({ type: 'WS_STATE_CHANGED', state: removeRemoteSessionsForStream(streamId) });
+    endRemoteSessions((other) => other.streamId === streamId);
     return;
   }
 
@@ -666,11 +625,11 @@ async function handleStreamEnded(streamId: string): Promise<void> {
 /**
  * Handles playback started events.
  *
- * Our own starts are acknowledged on the streaming socket. A speaker of our
- * own stream that the session lacks is a room someone added to the cast's
- * group in the Sonos app, and joins the session. Any other stream is another
- * client's, sent under an opaque alias; recording it keeps the picker's "in
- * use by another client" state and the slot count current between snapshots.
+ * Our own starts are acknowledged on the streaming socket. This event comes before that, with no
+ * session yet to name the stream, so a stream this client has started is skipped. A speaker that
+ * our session lacks is a room someone added to the cast's group in the Sonos app, and joins it.
+ * Any other stream is another client's, under an opaque alias; recording it keeps what the picker
+ * says of the room and the slot count current between snapshots.
  * @param streamId - The stream id, aliased when the stream is another client's
  * @param speakerIp - The speaker that started playing it
  * @param app - The app this computer casts there, when the companion named it
@@ -681,6 +640,7 @@ function handlePlaybackStarted(streamId: string, speakerIp: string, app?: string
     if (!session.speakerIps.includes(speakerIp)) addJoinedRooms(session.tabId, [speakerIp]);
     return;
   }
+  if (isOwnStream(streamId)) return;
   log.info(`Speaker ${speakerIp} is now held by another client of the companion`);
   notifyPopup({ type: 'WS_STATE_CHANGED', state: addRemoteSession(streamId, speakerIp, app) });
 }
@@ -768,7 +728,7 @@ async function handlePlaybackStopped(
   const session = getSessionByStreamId(streamId);
   if (!session) {
     // Another client's cast left this speaker, so it is no longer held.
-    notifyPopup({ type: 'WS_STATE_CHANGED', state: removeRemoteSessionForSpeaker(speakerIp) });
+    endRemoteSessions((other) => other.speakerIp === speakerIp);
     return;
   }
   if (!session.speakerIps.includes(speakerIp)) {
