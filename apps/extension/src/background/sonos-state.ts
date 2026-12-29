@@ -193,6 +193,22 @@ export function updateTransportState(
 }
 
 /**
+ * Forgets what speakers' transports were last said to do.
+ * @param speakerIps - The speakers
+ * @returns The updated state
+ */
+export function forgetTransportStates(speakerIps: readonly string[]): SonosStateSnapshot {
+  const known = speakerIps.filter((ip) => ip in state.transportStates);
+  if (known.length > 0) {
+    const transportStates = { ...state.transportStates };
+    for (const ip of known) delete transportStates[ip];
+    state = { ...state, transportStates };
+    storage.schedule();
+  }
+  return state;
+}
+
+/**
  * Updates fixed volume state for a specific speaker.
  * @param speakerIp - The speaker IP address
  * @param fixed - Whether volume is fixed (line-level output)
@@ -234,36 +250,20 @@ export function addRemoteSession(
 }
 
 /**
- * Drops the remote sessions `keep` rejects. Sessions this client owns are never
+ * Forgets other clients' sessions that have ended. Sessions this client owns are never
  * touched; they are tracked by the session manager, not by this snapshot.
- * @param keep - Returns true for a remote session that should stay
+ * @param ended - Returns true for a remote session that has ended
  * @returns The updated state
  */
-function retainRemoteSessions(keep: (session: PlaybackSession) => boolean): SonosStateSnapshot {
+export function removeRemoteSessions(
+  ended: (session: PlaybackSession) => boolean,
+): SonosStateSnapshot {
   const sessions = (state.sessions ?? []).filter(
-    (session) => session.redacted !== true || keep(session),
+    (session) => session.redacted !== true || !ended(session),
   );
   if (sessions.length !== (state.sessions ?? []).length) {
     state = { ...state, sessions };
     storage.schedule();
   }
   return state;
-}
-
-/**
- * Forgets another client's session on a speaker that stopped playing it.
- * @param speakerIp - The speaker that stopped
- * @returns The updated state
- */
-export function removeRemoteSessionForSpeaker(speakerIp: string): SonosStateSnapshot {
-  return retainRemoteSessions((session) => session.speakerIp !== speakerIp);
-}
-
-/**
- * Forgets every session of another client's stream that has ended.
- * @param streamId - The aliased stream id the companion sent
- * @returns The updated state
- */
-export function removeRemoteSessionsForStream(streamId: string): SonosStateSnapshot {
-  return retainRemoteSessions((session) => session.streamId !== streamId);
 }

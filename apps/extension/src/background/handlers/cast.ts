@@ -51,6 +51,7 @@ import { getCachedState, updateCache } from '../metadata-cache';
 import {
   registerSession,
   addToSession,
+  claimStream,
   hasSession,
   getSession,
   getSessionCount,
@@ -263,6 +264,7 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
     // ─── Shared post-capture flow (playback, session registration) ─────────
 
     if (captureResponse.success && captureResponse.streamId) {
+      claimStream(captureResponse.streamId);
       const initialMetadata = metadataFor(tabId);
 
       // Each room starts no louder than the limit, or at the level set by

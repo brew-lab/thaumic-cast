@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   createEmptySonosState,
   createEncoderConfig,
+  TRANSPORT_SETTLE_MS,
   type BroadcastEvent,
   type PlaybackSession,
   type SonosStateSnapshot,
@@ -25,13 +26,13 @@ import {
   getSession,
   hasSession,
   registerSession,
+  removeAllSessions,
   removeSession,
 } from './session-manager';
 import {
   handleSonosEvent,
   onSourcePlaybackStarted,
   START_GRACE_MS,
-  TRANSPORT_DEBOUNCE_MS,
   stopCastForTab,
   stopCastOrThrow,
 } from './sonos-event-handlers';
@@ -73,8 +74,8 @@ function later(ms = START_GRACE_MS): Promise<void> {
   return clock.advance(ms);
 }
 
-/** Lets a transport state's debounce run out. */
-const pastDebounce = (): Promise<void> => later(TRANSPORT_DEBOUNCE_MS);
+/** Lets a transport state hold until it counts. */
+const pastSettling = (): Promise<void> => later(TRANSPORT_SETTLE_MS);
 
 const notifications: BackgroundToPopupMessage[] = [];
 let unsubscribe = (): void => {};
@@ -92,6 +93,8 @@ beforeEach(() => {
 afterEach(() => {
   unsubscribe();
   resetVideoSyncService();
+  // What a cast leaves behind waits on this test's clock, not on the next one's.
+  clearAllSessions();
   clock.restore();
 });
 
@@ -178,7 +181,7 @@ describe('stream events for other clients’ streams', () => {
 
     for (const state of ['PAUSED_PLAYBACK', 'Playing']) {
       await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp: leader, state }));
-      await pastDebounce();
+      await pastSettling();
     }
 
     expect(tabMessages.map(({ message }) => message)).toEqual([
@@ -310,7 +313,7 @@ describe('reconnecting the control socket', () => {
   async function leaveFromSonos(speakerIp: string): Promise<void> {
     await later();
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await pastDebounce();
+    await pastSettling();
   }
 
   /** The companion stops the room at `speakerIp` and tells this client. */
@@ -774,7 +777,7 @@ describe('sonos events', () => {
     expect(getSonosState().groupVolumes[patio]).toBeUndefined();
   });
 
-  it('should debounce transport state and keep only the last value per speaker', async () => {
+  it('should count a transport state once it has held, and only the last one per speaker', async () => {
     const speakerIp = freshIp();
 
     await handleSonosEvent(
@@ -783,7 +786,7 @@ describe('sonos events', () => {
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Playing' }));
     expect(getSonosState().transportStates[speakerIp]).toBeUndefined();
 
-    await pastDebounce();
+    await pastSettling();
 
     expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
     expect(notifications).toEqual([
@@ -816,12 +819,12 @@ describe('sonos events', () => {
     registerOwnCast(1, 'own-stream', [speakerIp]);
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await pastDebounce();
+    await pastSettling();
     expect(hasSession(1)).toBe(true);
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Playing' }));
     await later();
-    await pastDebounce();
+    await pastSettling();
     expect(hasSession(1)).toBe(true);
     expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
   });
@@ -849,7 +852,7 @@ describe('sonos events', () => {
     await handleSonosEvent(
       sonosEvent({ type: 'transportState', speakerIp: added, state: 'Stopped' }),
     );
-    await pastDebounce();
+    await pastSettling();
 
     expect(getSession(1)?.speakerIps).toEqual([leader, added]);
   });
@@ -861,7 +864,7 @@ describe('sonos events', () => {
     notifications.length = 0;
 
     await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
-    await pastDebounce();
+    await pastSettling();
 
     expect(hasSession(1)).toBe(false);
     expect(broker.stoppedTabs).toEqual([1]);
@@ -875,7 +878,7 @@ describe('sonos events', () => {
 
   it('should keep the Stopped a removed speaker reported just before its playbackStopped', async () => {
     // Remove stops the room (a Stopped transport) and then ends its session
-    // (playbackStopped) well inside the transport debounce. The room is no
+    // (playbackStopped) well before that state has held. The room is no
     // longer this cast's, so the picker reads its transport: a lost Stopped
     // leaves it Playing, and it reads as in use when nothing plays on it.
     const removed = freshIp();
@@ -884,7 +887,7 @@ describe('sonos events', () => {
     await handleSonosEvent(
       sonosEvent({ type: 'transportState', speakerIp: removed, state: 'Playing' }),
     );
-    await pastDebounce();
+    await pastSettling();
     notifications.length = 0;
 
     await handleSonosEvent(
@@ -898,7 +901,7 @@ describe('sonos events', () => {
         reason: 'user_removed',
       }),
     );
-    await pastDebounce();
+    await pastSettling();
 
     expect(getSession(1)?.speakerIps).toEqual([kept]);
     expect(getSonosState().transportStates[removed]).toBe('Stopped');
@@ -906,6 +909,144 @@ describe('sonos events', () => {
       type: 'TRANSPORT_STATE_UPDATE',
       speakerIp: removed,
       state: 'Stopped',
+    });
+  });
+
+  describe('when a cast leaves a speaker', () => {
+    /** Lets a speaker that plays a cast say so for long enough to count. */
+    async function plays(speakerIp: string): Promise<void> {
+      await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Playing' }));
+      await pastSettling();
+      expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
+      notifications.length = 0;
+    }
+    /** What the popup was told that `speakerIp` does, message by message. */
+    const toldOf = (speakerIp: string): unknown[] =>
+      notifications.flatMap((msg) =>
+        msg.type === 'WS_STATE_CHANGED'
+          ? [msg.state.transportStates[speakerIp]]
+          : msg.type === 'TRANSPORT_STATE_UPDATE' && msg.speakerIp === speakerIp
+            ? [msg.state]
+            : [],
+      );
+
+    it('should forget that it played before the popup hears that the cast is gone', async () => {
+      const speakerIp = freshIp();
+      registerOwnCast(1, 'own-stream', [speakerIp]);
+      await plays(speakerIp);
+
+      await stopCastForTab(1);
+      expect(notifications.map((msg) => msg.type)).toEqual([
+        'WS_STATE_CHANGED',
+        'ACTIVE_CASTS_CHANGED',
+      ]);
+      // The speaker says that it has stopped only a moment later, and that has to hold too.
+      await later(TRANSPORT_SETTLE_MS - 1);
+      await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state: 'Stopped' }));
+      await pastSettling();
+
+      expect(toldOf(speakerIp)).toEqual([undefined, 'Stopped']);
+    });
+
+    it('should count what it still plays once that has held', async () => {
+      const speakerIp = freshIp();
+      registerOwnCast(1, 'own-stream', [speakerIp]);
+      await plays(speakerIp);
+
+      await handleSonosEvent(
+        sonosEvent({ type: 'sourceChanged', speakerIp, currentUri: 'x-sonosapi:spotify' }),
+      );
+      expect(getSonosState().transportStates[speakerIp]).toBeUndefined();
+      await pastSettling();
+      expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
+    });
+
+    it('should do so when every cast ends at once', async () => {
+      // The offscreen document has gone, and the companion cannot be reached.
+      for (const endAll of [removeAllSessions, clearAllSessions]) {
+        const speakerIp = freshIp();
+        registerOwnCast(1, 'own-stream', [speakerIp]);
+        await plays(speakerIp);
+
+        endAll();
+        expect(notifications.map((msg) => msg.type)).toEqual([
+          'WS_STATE_CHANGED',
+          'ACTIVE_CASTS_CHANGED',
+        ]);
+        await pastSettling();
+        expect(toldOf(speakerIp)).toEqual([undefined, 'Playing']);
+      }
+    });
+
+    it('should keep what a speaker does that another cast has taken', async () => {
+      const speakerIp = freshIp();
+      registerOwnCast(1, 'own-stream', [speakerIp]);
+      await plays(speakerIp);
+      registerOwnCast(2, 'next-stream', [speakerIp]);
+
+      await stopCastForTab(1);
+      expect(getSonosState().transportStates[speakerIp]).toBe('Playing');
+    });
+
+    it('should believe the snapshot of a new connection over what is left of a cast', async () => {
+      const connect = (transportStates: SonosStateSnapshot['transportStates']): void =>
+        handleWsConnected({
+          type: 'WS_CONNECTED',
+          state: { ...createEmptySonosState(), transportStates },
+          appType: null,
+          appVersion: null,
+          protocolVersion: null,
+          networkHealth: 'ok',
+          networkHealthReason: null,
+        });
+      const speakerIp = freshIp();
+      connect({});
+      registerOwnCast(1, 'own-stream', [speakerIp]);
+      await plays(speakerIp);
+      await stopCastForTab(1);
+
+      connect({ [speakerIp]: 'Stopped' });
+      await pastSettling();
+      expect(getSonosState().transportStates[speakerIp]).toBe('Stopped');
+    });
+
+    it('should not act on what is left of one cast in the next', async () => {
+      const speakerIp = freshIp();
+      registerOwnCast(1, 'own-stream', [speakerIp]);
+      await handleSonosEvent(
+        sonosEvent({ type: 'transportState', speakerIp, state: 'PAUSED_PLAYBACK' }),
+      );
+      await pastSettling();
+      await stopCastForTab(1);
+      registerOwnCast(2, 'next-stream', [speakerIp]);
+      tabMessages.length = 0;
+      await pastSettling();
+
+      expect(tabMessages).toEqual([]);
+    });
+
+    it("should do the same for the desktop app's cast, and not for another client's", async () => {
+      const [app, other] = [freshIp(), freshIp()];
+      const started = { type: 'playbackStarted', streamUrl: '' };
+      await handleSonosEvent(
+        streamEvent({ ...started, streamId: 'alias-1', speakerIp: app, app: 'Spotify' }),
+      );
+      await handleSonosEvent(streamEvent({ ...started, streamId: 'alias-2', speakerIp: other }));
+      await plays(app);
+      await plays(other);
+
+      await handleSonosEvent(
+        streamEvent({ type: 'playbackStopped', streamId: 'alias-1', speakerIp: app }),
+      );
+      // One message: the app's cast and its state go together.
+      expect(notifications).toEqual([{ type: 'WS_STATE_CHANGED', state: getSonosState() }]);
+      await handleSonosEvent(
+        streamEvent({ type: 'playbackStopped', streamId: 'alias-2', speakerIp: other }),
+      );
+
+      // Both rooms read as something else playing: "Casting: Spotify" must not turn into that,
+      // while the other room said it all along.
+      expect(getSonosState().transportStates).toEqual({ [other]: 'Playing' });
     });
   });
 

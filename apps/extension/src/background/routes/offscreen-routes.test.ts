@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEncoderConfig } from '@thaumic-cast/protocol';
+import {
+  createEmptySonosState,
+  createEncoderConfig,
+  TRANSPORT_SETTLE_MS,
+} from '@thaumic-cast/protocol';
 
 import type { BackgroundToPopupMessage } from '../../lib/messages';
 import { NO_REPLY_DISMISSED_KEY } from '../../lib/speaker-notices';
 import { chromeStorageData, resetChromeStub } from '../../test-support/chrome-stub';
+import { installFakeClock, type FakeClock } from '../../test-support/fake-clock';
 import { notificationService } from '../notification-service';
 import { dispatch } from '../router';
 import { clearAllSessions, getSession, registerSession } from '../session-manager';
@@ -11,6 +16,7 @@ import { clearAllSpeakerHealth, getSpeakerHealth } from '../speaker-health-state
 import { clearAllIngestGaps, getIngestGaps } from '../ingest-gaps-state';
 import { clearConnectionState, getConnectionState } from '../connection-state';
 import { getAwayEvents } from '../away-log';
+import { getSonosState, setSonosState } from '../sonos-state';
 import { registerOffscreenRoutes } from './offscreen-routes';
 
 const ENCODER = createEncoderConfig({ codec: 'pcm' });
@@ -223,6 +229,59 @@ describe('BROWSER_CAPTURE_ERROR route', () => {
     expect(await getAwayEvents()).toMatchObject([
       { kind: 'cast_ended', sev: 'warning', key: 'auto_stop_companion_silent' },
     ]);
+  });
+});
+
+describe('SESSION_DISCONNECTED route', () => {
+  let clock: FakeClock;
+
+  /** The speaker reports a state, which holds until it counts. */
+  async function says(state: string): Promise<void> {
+    await dispatch(
+      {
+        type: 'SONOS_EVENT',
+        payload: { category: 'sonos', type: 'transportState', speakerIp: KITCHEN, state },
+      } as never,
+      SENDER,
+    );
+    await clock.advance(TRANSPORT_SETTLE_MS);
+  }
+  const kitchen = (): string | undefined => getSonosState().transportStates[KITCHEN];
+
+  // A cast plays, and its worker fails while the companion can still be reached.
+  beforeEach(async () => {
+    clock = installFakeClock();
+    setSonosState(createEmptySonosState());
+    registerSession(1, 'stream-1', [KITCHEN], ['Kitchen'], ENCODER, false, 'tab');
+    await says('Playing');
+    expect(kitchen()).toBe('Playing');
+    notifications.length = 0;
+    await dispatch({ type: 'SESSION_DISCONNECTED', tabId: 1 } as never, SENDER);
+  });
+
+  afterEach(() => {
+    setSonosState(createEmptySonosState());
+    clock.restore();
+  });
+
+  it("should not leave the room playing by the cast's own state", async () => {
+    expect(kitchen()).toBeUndefined();
+    // The popup hears of it before the cast is gone.
+    expect(notifications.map((msg) => msg.type)).toEqual([
+      'WS_STATE_CHANGED',
+      'ACTIVE_CASTS_CHANGED',
+    ]);
+    expect(notifications[0]).toMatchObject({ state: { transportStates: {} } });
+
+    await clock.advance(TRANSPORT_SETTLE_MS - 1);
+    expect(kitchen()).toBeUndefined();
+    await says('Stopped');
+    expect(kitchen()).toBe('Stopped');
+  });
+
+  it('should count the room as playing again if it goes on', async () => {
+    await clock.advance(TRANSPORT_SETTLE_MS);
+    expect(kitchen()).toBe('Playing');
   });
 });
 

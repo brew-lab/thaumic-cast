@@ -32,6 +32,9 @@ export * from './src/room-sets.js';
 // Cast plan: the speakers a choice of rooms is sent to, and what that does to Sonos groups
 export * from './src/cast-plan.js';
 
+// Transport states that count only once they have held
+export * from './src/transport-settle.js';
+
 // Event types (sonos, stream, latency and its playout estimate, broadcast)
 export * from './src/events.js';
 

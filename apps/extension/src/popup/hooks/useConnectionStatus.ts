@@ -80,7 +80,8 @@ type ConnectionAction =
   | { type: 'NETWORK_HEALTH_CHANGED'; health: NetworkHealthStatus; reason: string | null }
   | { type: 'COMPANION_AUDIO_CHANGED'; audio: CompanionAudio | null };
 
-const initialState: ConnectionState = {
+/** The connection as the popup opens, before the background has answered. */
+export const initialConnectionState: ConnectionState = {
   phase: 'checking',
   error: null,
   canRetry: false,
@@ -115,7 +116,10 @@ function derivePhase(connected: boolean, hasError: boolean): ConnectionPhase {
  * @param action - The dispatched action
  * @returns Updated connection state
  */
-function connectionReducer(state: ConnectionState, action: ConnectionAction): ConnectionState {
+export function connectionReducer(
+  state: ConnectionState,
+  action: ConnectionAction,
+): ConnectionState {
   switch (action.type) {
     case 'RETRY_STARTED':
       return { ...state, phase: 'checking', error: null, canRetry: false };
@@ -136,9 +140,12 @@ function connectionReducer(state: ConnectionState, action: ConnectionAction): Co
         companionAudio,
       } = action.payload;
       if (!desktopAppUrl) return state;
+      const phase = derivePhase(connected, !!lastError);
       return {
         ...state,
-        phase: derivePhase(connected, !!lastError),
+        // The background knows only that it is not connected, not that it was: its answer
+        // comes with any change of the speakers' state, so it does not end a reconnect.
+        phase: phase === 'checking' && state.phase === 'reconnecting' ? state.phase : phase,
         error: lastError ?? null,
         canRetry: !!lastError,
         desktopAppUrl,
@@ -198,7 +205,7 @@ function connectionReducer(state: ConnectionState, action: ConnectionAction): Co
  * @returns Current connection status including retry function
  */
 export function useConnectionStatus(): ConnectionStatus {
-  const [state, dispatch] = useReducer(connectionReducer, initialState);
+  const [state, dispatch] = useReducer(connectionReducer, initialConnectionState);
   const mountedRef = useMountedRef();
 
   /** Triggers a connection retry attempt. */

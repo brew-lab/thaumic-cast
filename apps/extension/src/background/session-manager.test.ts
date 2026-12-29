@@ -23,6 +23,7 @@ import {
   removeSpeakerFromSession,
   setVideoSyncOn,
 } from './session-manager';
+import { applySpeakerHealthEvent, getSpeakerHealth } from './speaker-health-state';
 
 const ENCODER: EncoderConfig = createEncoderConfig({ codec: 'pcm' });
 const KITCHEN = '192.168.1.10';
@@ -196,6 +197,28 @@ describe('removeSpeakerFromSession', () => {
     expect(removeSpeakerFromSession(1, KITCHEN)).toBe(true);
     expect(hasSession(1)).toBe(false);
     expect(getSessionCount()).toBe(0);
+  });
+
+  it('should forget the health of each speaker that leaves, the last one too', () => {
+    register(1, 'stream-1', [KITCHEN, OFFICE]);
+    for (const speakerIp of [KITCHEN, OFFICE]) {
+      applySpeakerHealthEvent({
+        type: 'speakerHealth',
+        streamId: 'stream-1',
+        speakerIp,
+        epochId: 1,
+        state: 'low',
+        reserveMs: 310,
+        reserveAcked: true,
+        targetMs: 520,
+        timestamp: 0,
+      });
+    }
+
+    removeSpeakerFromSession(1, KITCHEN);
+    expect(Object.keys(getSpeakerHealth())).toEqual([OFFICE]);
+    removeSpeakerFromSession(1, OFFICE);
+    expect(getSpeakerHealth()).toEqual({});
   });
 
   it('should report false when the tab or speaker is unknown', () => {
