@@ -54,6 +54,21 @@
     }
   }
 
+  /*
+   * What the bar rises over the page by (L-bar) can still be scrolled clear of it, as the page
+   * runs on by --bar-reach. The popup is no taller for that; before calc-size (Chrome 129, and WebKit,
+   * which draws no popup) it is.
+   */
+  .shell > [data-sticky-bar] {
+    margin-block-start: calc(var(--bar-reach, 0rem) - var(--bar-over, 0rem));
+  }
+
+  @supports (block-size: calc-size(max-content, size)) {
+    .shell:not(.fill) {
+      block-size: calc-size(max-content, size - var(--bar-reach, 0rem));
+    }
+  }
+
   .content {
     display: flex;
     flex-direction: column;

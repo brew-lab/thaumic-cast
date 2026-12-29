@@ -6,7 +6,7 @@
  * panel's scheme.
  */
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { AnnouncerProvider } from '../../src/Announcer';
 import { Button } from '../../src/Button';
 import { CastBar } from '../../src/CastBar';
@@ -355,6 +355,16 @@ function NotFoundView(): JSX.Element {
   );
 }
 
+/** What the pinned action's line says in turn, a press on it at a time: one row, then more. */
+const BAR_LINES = [
+  ['Plays in Kitchen and Study.'],
+  [
+    'Study stops what it is playing.',
+    'Kitchen leaves its Sonos group until you stop.',
+    'Music in Upstairs Bathroom and Landing starts again from the top.',
+  ],
+];
+
 /**
  * The desktop window, as the app draws it: `?frame=desktop&view=speakers|server|notfound`, with
  * `&toast=1` for a Toast in the toast row, `&bar=1` for a view's pinned action and `&long=1`
@@ -365,7 +375,21 @@ export function DesktopFrame(): JSX.Element {
   const params = new URLSearchParams(location.search);
   const view = params.get('view') ?? 'server';
   const [toast, setToast] = useState(params.get('toast') === '1');
+  const [said, setSaid] = useState(0);
   const long = params.get('long') === '1';
+  // As in the app, where the bar is drawn from signals: a Toast that comes or goes does not
+  // draw it again.
+  const castBar = useMemo(
+    () => (
+      <CastBar
+        label="Cast to 2 rooms"
+        busyLabel="Starting…"
+        onAction={async () => setSaid((n) => (n + 1) % BAR_LINES.length)}
+        lines={BAR_LINES[said]}
+      />
+    ),
+    [said],
+  );
   return (
     <AnnouncerProvider>
       <DesktopShell
@@ -388,16 +412,7 @@ export function DesktopFrame(): JSX.Element {
             />
           )
         }
-        bar={
-          params.get('bar') === '1' && (
-            <CastBar
-              label="Cast to 2 rooms"
-              busyLabel="Starting…"
-              onAction={async () => undefined}
-              lines={['Kitchen and Study.']}
-            />
-          )
-        }
+        bar={params.get('bar') === '1' && castBar}
       >
         {view === 'notfound' ? (
           <NotFoundView />

@@ -1809,21 +1809,27 @@ try {
   p = await env.popup({ dark });
   const study = async () => (await pickerRows(p)).find((row) => row.name === 'Study')?.text ?? '';
   await until(study);
-  // The popup from its first frame on: Cast and its line come together, each at its place.
+  // The popup from its first frame on: Cast and its line come together, each at its place. Only an
+  // opening whose rooms are there by then says so: with later ones it says it is loading first,
+  // and there is nothing for a line to say.
   await p.cdp.send('Page.addScriptToEvaluateOnNewDocument', {
     source: lib.everyFrame(`const bar = document.querySelector('[data-sticky-bar]');
       const cast = bar && [...bar.querySelectorAll('button')].at(-1);
       const line = bar?.querySelector('p');
-      if (cast) return [cast.getBoundingClientRect().top,
-        line?.getBoundingClientRect().height ?? 0].map(Math.round).join(' ')`),
+      const rooms = document.querySelector('label input[type=checkbox]') ? 'rooms' : 'loading';
+      if (cast) return [rooms, ...[cast.getBoundingClientRect().top,
+        line?.getBoundingClientRect().height ?? 0].map(Math.round)].join(' ')`),
   });
-  await p.cdp.send('Page.reload');
-  await until(study);
-  await lib.sleep(600);
-  const opening = await p.recorded();
+  let opening;
+  for (let i = 0; i < 5 && !opening?.[0]?.startsWith('rooms'); i++) {
+    await p.cdp.send('Page.reload');
+    await until(study);
+    await lib.sleep(600);
+    opening = await p.recorded();
+  }
   check(
     'as the popup opens Cast is at its place from the first frame, under its line',
-    opening.length > 10 && new Set(opening).size === 1 && !opening[0].endsWith(' 0'),
+    opening.length > 10 && new Set(opening).size === 1 && /^rooms .* [1-9]\d*$/.test(opening[0]),
     { frames: opening.length, seen: [...new Set(opening)] },
   );
   // Where every room's row and Cast are.
@@ -1868,8 +1874,8 @@ try {
   problems.push(...(await roomsPass(env, { check, shot, dark })));
 
   // ── What other people do, with the list at its end ────────────────────
-  // The bar is in the scroller, so were its height to follow the words of its line, a list at
-  // its end would move with them.
+  // The words of the bar's line take one row or more. Scrolled to its end once, the list must
+  // stay where it is through all of them.
   p = await env.popup({ dark });
   await until(async () => (await pickerRows(p)).length > 0);
   const groupUp = () => lib.control('/regroup?member=Bedroom&coordinator=Bathroom');
@@ -1885,18 +1891,29 @@ try {
     [() => lib.control('/standalone?room=Bedroom'), stops],
     [groupUp, `${leaves} ${restarts}`],
   ]) {
-    const scrolled =
-      await p.eval(`const s = document.querySelector('[data-scroller] [data-scroller]');
-      s.scrollTo({ top: s.scrollHeight, behavior: 'instant' }); return s.scrollTop > 0`);
     await act();
     const saw = await until(async () => (await barLine()) === line);
     await lib.sleep(300);
-    atEnd.push({ line, saw: saw || (await barLine()), scrolled, at: await places() });
+    if (atEnd.length === 0) {
+      await p.eval(`const s = document.querySelector('[data-scroller] [data-scroller]');
+        s.scrollTo({ top: s.scrollHeight, behavior: 'instant' })`);
+    }
+    const rows = await p.eval(`const words = document.querySelector('[data-sticky-bar] p > span');
+      return Math.round(words.getBoundingClientRect().height / parseFloat(getComputedStyle(words).lineHeight))`);
+    const scrolled = await p.eval(
+      `return document.querySelector('[data-scroller] [data-scroller]').scrollTop`,
+    );
+    atEnd.push({ line, saw: saw || (await barLine()), rows, scrolled, at: await places() });
   }
   await shot(p, '29-list-at-its-end');
   check(
     'with the list at its end neither a row nor Cast moves as the line above Cast changes',
-    atEnd.every(({ saw, scrolled, at }) => saw === true && scrolled && at === atEnd[0].at),
+    atEnd.every(({ saw, scrolled, at }) => saw === true && scrolled > 0 && at === atEnd[0].at),
+    atEnd,
+  );
+  check(
+    'and that line took one row and more',
+    Math.min(...atEnd.map((x) => x.rows)) === 1 && Math.max(...atEnd.map((x) => x.rows)) > 1,
     atEnd,
   );
   problems.push(...p.problems);

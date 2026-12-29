@@ -1737,7 +1737,8 @@ const LIVE_SHORT: LiveStep[] = [
 
 /**
  * A popup as other people use its rooms: a press on "Next" takes it a step on, and back to the
- * first after the last. Neither a row nor Cast moves (`tests/steady-rows.pw.ts`).
+ * first after the last. Neither a row nor Cast moves (`tests/steady-rows.pw.ts`). A press on Cast
+ * takes the bar away, as a tab that casts has none.
  * @param props - Component props
  * @param props.frame - The frame's name
  * @param props.names - The rooms
@@ -1760,6 +1761,7 @@ function LivePopup({
   header: JSX.Element;
 }): JSX.Element {
   const [at, setAt] = useState(0);
+  const [cast, setCast] = useState(false);
   const [inUse, lines] = steps[at];
   return (
     <>
@@ -1767,12 +1769,15 @@ function LivePopup({
         <PopupShell
           header={header}
           bar={
-            <StickyActionBar>
-              <Bar
-                label={chosen.length === 1 ? 'Cast to 1 room' : `Cast to ${chosen.length} rooms`}
-                lines={lines}
-              />
-            </StickyActionBar>
+            !cast && (
+              <StickyActionBar>
+                <Bar
+                  label={chosen.length === 1 ? 'Cast to 1 room' : `Cast to ${chosen.length} rooms`}
+                  lines={lines}
+                  onAction={async () => setCast(true)}
+                />
+              </StickyActionBar>
+            )
           }
         >
           <Tab names={names} chosen={chosen} inUse={inUse} />
@@ -1884,7 +1889,7 @@ export function PopupShellSpecimen(): JSX.Element {
         </div>
       </div>
       <div class="popup-specimen">
-        <p class="label">live, scrolling: a third row keeps its place while the choice stands</p>
+        <p class="label">live, scrolling: the rows of the line above Cast move nothing</p>
         <LivePopup
           frame="live-long"
           names={['Attic', 'Den', ...FOUR, 'Upstairs Bathroom and Landing']}

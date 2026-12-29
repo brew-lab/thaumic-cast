@@ -28,17 +28,16 @@
 
   /*
    * The line sits above Cast in every state (§11 call 90), so it is always in one place. What
-   * it says changes by itself, and the bar's height with its rows would move the rooms over it
-   * (a list at its end) or Cast (a short popup). So it has two rows whatever it says, which
-   * hold what a cast usually does to its rooms, its words sitting on the end by Cast; and a
-   * line that took more keeps them while the same rooms are chosen (.longest).
+   * it says changes by itself, so how many rows it takes may move nothing: in a bar it has the
+   * room of one (--line-room, L-bar), its last by Cast, and the others rise over the page.
+   * Under a failure, or in no bar (nothing sets --line-room), it takes the room it needs.
    */
   .line {
-    display: grid;
-    align-items: end;
-    min-block-size: calc(2lh);
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+    block-size: var(--line-room);
     margin: 0;
-    overflow: clip;
     color: var(--castbar-line);
     font-size: var(--text-2);
     line-height: var(--leading-2);
@@ -47,16 +46,11 @@
       opacity var(--dur-effects) var(--ease-effects),
       translate var(--dur-effects) var(--ease-effects),
       block-size var(--dur-change) var(--ease-effects),
-      min-block-size var(--dur-change) var(--ease-effects),
       margin-block-end var(--dur-change) var(--ease-effects);
   }
 
-  .line > * {
-    grid-area: 1 / 1;
-  }
-
-  .longest {
-    visibility: hidden;
+  .line:not(:first-child) {
+    --line-room: auto;
   }
 
   /*
@@ -79,7 +73,6 @@
       .opens {
         margin-block-end: calc(-1 * var(--space-3));
         block-size: 0;
-        min-block-size: 0;
       }
     }
   }

@@ -42,6 +42,7 @@
     container: content / inline-size;
     min-inline-size: 0;
     overflow-y: auto;
+    scroll-padding-block-end: calc(var(--bar-over, 0rem));
   }
 
   .view {
@@ -50,18 +51,34 @@
     gap: var(--space-5);
     max-inline-size: calc(var(--page-max) + 2 * var(--space-7));
     padding: var(--space-7);
+    padding-block-end: calc(var(--space-7) + var(--bar-reach, 0rem));
   }
 
   .wide {
     max-inline-size: none;
   }
 
-  /* The bar: the view's one action, on --surface with a Divider on its edge. */
+  /*
+   * The bar: the view's one action, on --surface with a Divider on its edge. It keeps room for
+   * one row of the action's line and rises over main by the others, as the popup's does
+   * (StickyActionBar), so main is always as tall.
+   */
   .bar {
     --ring-gap: var(--surface);
+    --line-room: 1lh;
 
+    position: relative;
     min-inline-size: 0;
+    margin-block-start: calc(-1 * var(--bar-over, 0rem));
     background-color: var(--surface);
+  }
+
+  .bar[data-toast] {
+    --line-room: auto;
+  }
+
+  .bar .edge-content {
+    padding-block-start: calc(var(--space-3) + var(--bar-over, 0rem));
   }
 
   /*

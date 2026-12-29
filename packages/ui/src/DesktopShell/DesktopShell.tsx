@@ -34,7 +34,8 @@ export interface DesktopShellProps {
  * `--space-7`; the view is a `--space-5` stack in it. The toast row sits under main, outside
  * the scroller, and is 0 tall until a Toast opens it, so a Toast never covers the focused
  * control. The bar sits under the toast row by the same rule, on --surface with a Divider on
- * its edge, its content on the view's inline edges. When the focused control goes away (Stop
+ * its edge, its content on the view's inline edges; it keeps room for one row of a CastBar's
+ * line, and rises over the view by the others (`useBarRise`). When the focused control goes away (Stop
  * all casts once nothing casts), focus moves to the next control rather than falling to the
  * page.
  * @param props - Component props
@@ -63,7 +64,7 @@ export function DesktopShell({
     >
       <div class={styles.frame}>
         {rail}
-        <div class={styles.column}>
+        <div class={styles.column} data-bar-room="">
           <main class={styles.main} data-scroller="">
             <div class={cx(styles.view, wide && styles.wide)}>{children}</div>
           </main>
@@ -75,7 +76,7 @@ export function DesktopShell({
             )}
           </div>
           {bar && (
-            <div class={styles.bar}>
+            <div class={styles.bar} data-toast={toast ? '' : undefined}>
               <Divider />
               <div class={styles.edge} data-scroller="">
                 <div class={styles.edgeContent}>{bar}</div>
