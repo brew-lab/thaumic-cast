@@ -4,6 +4,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -28,11 +30,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -42,6 +47,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
@@ -59,6 +69,8 @@ import com.thaumiccast.android.ui.theme.DsTextStep
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -72,7 +84,9 @@ import kotlin.math.roundToInt
  * at the end ([ActionBar]), outside the scroll, so the action it holds never scrolls out of reach;
  * [barShown] is how much of it shows (1 by default) while it slides away or back with the cast
  * change or the add list, fading in step, and the scroll gives up or takes back its room with it;
- * at 0 it is not placed.
+ * at 0 it is not placed. A bar whose words take more than one row ([risingWords]) takes room for
+ * the last alone and rises over the end of the page by the others ([barRise]), so what they say
+ * moves nothing; the page scrolls that much further ([barReach]), so nothing stays covered.
  *
  * The app draws edge to edge, under transparent system bars. The status bar's inset (and a
  * cutout's) is kept outside the scroll, so the page scrolls away below the status bar on the
@@ -106,6 +120,16 @@ fun Page(
     // bar slides away or back ([barShown]) the scroll takes it in step.
     val navigation = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
     val shown = { if (!pinned) 0f else barShown?.invoke() ?: 1f }
+    var over by remember { mutableIntStateOf(0) }
+    var reach by remember { mutableIntStateOf(0) }
+    val intoView = LocalBringIntoViewSpec.current
+    // What takes focus is scrolled clear of the bar's rise, not only into the scroll's own room.
+    val clearOfBar = remember(intoView) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
+                intoView.calculateScrollDistance(offset, size, containerSize - over)
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -119,35 +143,37 @@ fun Page(
     ) {
         Layout(
             content = {
-                PageColumn(
-                    Modifier
-                        .layoutId(SCROLL)
-                        .fillMaxWidth()
-                        .verticalScroll(scroll)
-                        .layout { measurable, constraints ->
-                            val inset = (navigation.getBottom(this) * (1 - shown())).roundToInt()
-                            val placeable = measurable.measure(constraints.offset(vertical = -inset))
-                            layout(placeable.width, placeable.height + inset) { placeable.place(0, 0) }
-                        }
-                        .padding(DsSpace.s5)
-                        .wrapContentWidth()
-                        .widthIn(max = DsSize.pageMax)
-                        .fillMaxWidth(),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
+                CompositionLocalProvider(LocalBringIntoViewSpec provides clearOfBar) {
+                    PageColumn(
+                        Modifier
+                            .layoutId(SCROLL)
+                            .fillMaxWidth()
+                            .verticalScroll(scroll)
+                            .layout { measurable, constraints ->
+                                val inset = (navigation.getBottom(this) * (1 - shown())).roundToInt() + reach
+                                val placeable = measurable.measure(constraints.offset(vertical = -inset))
+                                layout(placeable.width, placeable.height + inset) { placeable.place(0, 0) }
+                            }
+                            .padding(DsSpace.s5)
+                            .wrapContentWidth()
+                            .widthIn(max = DsSize.pageMax)
+                            .fillMaxWidth(),
                     ) {
-                        // The title takes focus on arrival until focus leaves it once.
-                        val titleFocus = Modifier.weight(1f).arrivalFocus(arrival?.takeIf { onSettings == null })
-                        heading?.invoke(titleFocus) ?: Heading(title, DsType.text6, titleFocus)
-                        onSettings?.let {
-                            val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
-                            DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus.testTag(SETTINGS_TAG), kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DsSpace.s3),
+                        ) {
+                            // The title takes focus on arrival until focus leaves it once.
+                            val titleFocus = Modifier.weight(1f).arrivalFocus(arrival?.takeIf { onSettings == null })
+                            heading?.invoke(titleFocus) ?: Heading(title, DsType.text6, titleFocus)
+                            onSettings?.let {
+                                val focus = arrival?.let(Modifier::focusRequester) ?: Modifier
+                                DsIconButton(DsGlyphs.settings, words.settingsTitle, it, focus.testTag(SETTINGS_TAG), kind = IconButtonKind.TONAL, header = true, ringGap = ground)
+                            }
                         }
+                        content()
                     }
-                    content()
                 }
                 if (pinned) {
                     // While the bar slides, what arrives in it rides with it.
@@ -170,7 +196,10 @@ fun Page(
             val loose = constraints.copy(minHeight = 0)
             val barPlaceable = measurables.firstOrNull { it.layoutId == BAR }?.measure(loose)
             val barHeight = barPlaceable?.height ?: 0
-            val taken = (barHeight * shown()).roundToInt()
+            over = barPlaceable?.let { barRise(it[WordsTop], it[LastRowTop], DsSpace.s3.roundToPx()) } ?: 0
+            // The scroll is only looked at: the page is not laid out again as it scrolls.
+            Snapshot.withoutReadObservation { reach = barReach(over, reach, scroll.value, scroll.maxValue) }
+            val taken = ((barHeight - over) * shown()).roundToInt()
             val page = measurables.first { it.layoutId == SCROLL }
                 .measure(constraints.copy(minHeight = constraints.maxHeight - taken, maxHeight = constraints.maxHeight - taken))
             layout(constraints.maxWidth, constraints.maxHeight) {
@@ -181,6 +210,34 @@ fun Page(
         }
     }
 }
+
+/** Where the words of a bar start, and where their last row does ([risingWords]). */
+private val WordsTop = HorizontalAlignmentLine(::min)
+private val LastRowTop = HorizontalAlignmentLine(::max)
+
+/** Words in a [Page]'s bar that rise over the page by every row but their last, as far as they are [shown]. */
+internal fun Modifier.risingWords(shown: () -> Float): Modifier = layout { measurable, constraints ->
+    val words = measurable.measure(constraints)
+    val rows = mapOf<AlignmentLine, Int>(WordsTop to 0, LastRowTop to ((words[LastBaseline] - words[FirstBaseline]) * shown()).roundToInt())
+    layout(words.width, words.height, rows) { words.place(0, 0) }
+}
+
+/**
+ * How far a bar rises over the page: from the [top] of its words to the top of their [last] row,
+ * both down from the bar's own top, [pad] of which is its padding. Under a Toast or a notice the
+ * words cannot rise over that, so the bar takes the room it needs, and rises as it goes.
+ */
+internal fun barRise(top: Int, last: Int, pad: Int): Int =
+    if (top == AlignmentLine.Unspecified) 0 else (last - top - (top - pad)).coerceAtLeast(0)
+
+/**
+ * How much further the page scrolls for a bar that rises [over] it, given how much it did
+ * ([had]), where its scroll is ([at]) and the [most] it goes to. It follows a taller bar at once,
+ * but gives back only what is out of view: a page scrolled into it would otherwise be moved as
+ * the words got shorter.
+ */
+internal fun barReach(over: Int, had: Int, at: Int, most: Int): Int =
+    if (at == 0) over else maxOf(over, minOf(had, at - (most - had)))
 
 /** The Settings button's test tag, which the Baseline Profile journey opens Settings by. */
 internal const val SETTINGS_TAG = "settings"
@@ -236,6 +293,8 @@ private fun ActionBar(under: () -> Boolean, toast: (@Composable () -> Unit)?, ba
         modifier
             .fillMaxWidth()
             .background(if (bar != null) c.surface else c.ground)
+            // The page runs on beneath its rise, and takes no touch through it.
+            .pointerInput(Unit) {}
             .drawBehind { if (under()) drawRect(rule, size = Size(size.width, DsShape.lineHair.toPx())) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(horizontal = DsSpace.s5, vertical = DsSpace.s3),
