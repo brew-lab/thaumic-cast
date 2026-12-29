@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { effect } from '@preact/signals';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import type { AppCast, AppCastEnded, AppCastsState, CastableApp } from '../lib/app-casts';
+import { availabilityOf } from '../lib/cast-rooms';
 import type { CastView } from './cast';
 import type { ToastMessage } from './store';
 
@@ -52,6 +54,10 @@ const HELD = ['start_app_cast', 'add_app_cast_rooms', 'remove_app_cast_room', 's
 const reads: string[] = [];
 const KNOWN = { volume: 20, muted: false, fixed: false };
 let readRoom = (): Promise<typeof KNOWN> => Promise.resolve(KNOWN);
+
+/** What the core last heard of the speakers, and the casts it has. */
+let transports: Record<string, string> = {};
+let sessions: { streamId: string; speakerIp: string }[] = [];
 
 /** What happens before the core says that apps cannot be cast. */
 let beforeCanCast = (): Promise<void> => Promise.resolve();
@@ -119,7 +125,8 @@ beforeAll(async () => {
         return readRoom();
       }
       if (command === 'get_groups') return GROUPS;
-      if (command === 'get_playback_sessions') return [];
+      if (command === 'get_transport_states') return transports;
+      if (command === 'get_playback_sessions') return sessions;
       if (command === 'get_stats') return { maxStreams: 5, port: 1, streamCount: 0 };
       if (command === 'get_network_health') return { health: 'ok', reason: null };
       return {};
@@ -598,6 +605,47 @@ describe('"Add a room"', () => {
     expect(cast.barJob.value).toBe('add');
     await state({ casts: [{ ...vlc, phase: 'stopping' }] });
     expect(cast.barJob.value).toBe('another');
+  });
+});
+
+describe('a room that plays something else', () => {
+  it('should not read as free between two tracks here, though the Rooms page says so', () => {
+    const kitchen = cast.rooms.value.find((room) => room.name === 'Kitchen')!;
+    const reads = () => availabilityOf(kitchen, cast.roomsNow.value);
+    main.updateTransportState('ip-Kitchen', 'Playing');
+    expect(reads()).toBe('in_use');
+    main.updateTransportState('ip-Kitchen', 'Transitioning');
+    expect(reads()).toBe('in_use');
+    expect(main.transportStates.value['ip-Kitchen']).toBe('Transitioning');
+  });
+
+  it('should not be chosen as the first rooms and what they do arrive together', async () => {
+    transports = { 'ip-Bedroom': 'Playing' };
+    main.groups.value = [];
+    cast.patchCast({ choice: null });
+    await main.fetchGroups();
+    expect(view().choice).toEqual(['Kitchen']);
+    transports = {};
+    await main.fetchGroups();
+  });
+});
+
+describe('a room whose cast has stopped', () => {
+  it('should read as free at once, though the speaker still says it plays', async () => {
+    const office = cast.rooms.value.find((room) => room.name === 'Office')!;
+    const seen: string[] = [];
+    const stop = effect(() => void seen.push(availabilityOf(office, cast.roomsNow.value)));
+    transports = { 'ip-Office': 'Playing' };
+    sessions = [{ streamId: 'tab-stream', speakerIp: 'ip-Office' }];
+    await main.fetchGroups();
+    main.forgetStreams(['tab-stream']);
+    sessions = [];
+    await main.fetchGroups();
+    stop();
+    expect(new Set(seen)).toEqual(new Set(['available', 'casting']));
+    expect(seen.at(-1)).toBe('available');
+    transports = {};
+    await main.fetchGroups();
   });
 });
 
