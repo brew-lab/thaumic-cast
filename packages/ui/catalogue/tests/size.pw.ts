@@ -4,7 +4,7 @@
  * every md instance is listed so an unmarked default flip shows up in review.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { openSections } from './open';
+import { openSections, untilReady } from './open';
 
 interface Hit {
   label: string;
@@ -102,8 +102,9 @@ test('sm is drawn 32 tall in a window, whatever the hit area', async ({ page }) 
 
 test('every md instance is listed', async ({ page }, testInfo) => {
   // The list covers every section, so this one reads the whole page.
+  test.setTimeout(120_000);
   await page.goto('/?theme=light');
-  await expect(page.locator('html[data-ready]')).toHaveCount(1);
+  await untilReady(page);
   const md = await page.locator('main [data-size="md"]').evaluateAll((els) =>
     els.map((el) => {
       const section = el.closest('section.section')?.id ?? '?';

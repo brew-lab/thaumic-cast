@@ -13,7 +13,7 @@
  */
 import { expect, test } from '@playwright/test';
 import { AXE_GROUPS, AXE_TEST_MS, expectNoViolations, nameOf, WHOLE_PAGE_RULES } from './axe';
-import { openOnly, SECTION_IDS } from './open';
+import { openOnly, SECTION_IDS, untilReady } from './open';
 import { matchesItsScreenshot } from './shots';
 
 for (const id of SECTION_IDS) {
@@ -27,7 +27,7 @@ for (const id of SECTION_IDS) {
 test('every section drawn has a screenshot test', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/?theme=light');
-  await expect(page.locator('html[data-ready]')).toHaveCount(1);
+  await untilReady(page);
   // The catalogue's own sections: a specimen's PopupShell draws a <main> of its own.
   const drawn = await page
     .locator('main > section.section[id]')
