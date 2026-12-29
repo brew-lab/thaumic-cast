@@ -37,7 +37,8 @@ export function scrollerOf(el: Element): HTMLElement {
  * control is never under it (WCAG 2.4.11). Its hairline shows only while content runs under
  * it (a scroll-state query); where those are missing it is always shown. With nothing in it
  * (the options page between Toasts) it stays mounted and is 0 tall, so the page's end padding
- * never comes and goes with it.
+ * never comes and goes with it. The CastBar's line may take more than one row and moves
+ * nothing: the bar keeps room for one, and rises over the page by the others (`useBarRise`).
  * @param props - Component props
  * @param props.toast - The Toast
  * @param props.children - The actions
@@ -55,7 +56,7 @@ export function StickyActionBar({ toast, children }: StickyActionBarProps): JSX.
     const observer = new ResizeObserver(([entry]) => {
       publish(entry.borderBoxSize?.[0]?.blockSize ?? el.getBoundingClientRect().height);
     });
-    observer.observe(el);
+    observer.observe(el, { box: 'border-box' });
     return () => {
       observer.disconnect();
       scroller.style.removeProperty(OVERLAY_END);
@@ -68,6 +69,7 @@ export function StickyActionBar({ toast, children }: StickyActionBarProps): JSX.
       data-sticky-bar=""
       data-toast-only={children ? undefined : ''}
       data-empty={toast || children ? undefined : ''}
+      data-toast={toast ? '' : undefined}
     >
       <span class={styles.rule}>
         <Divider />

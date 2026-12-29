@@ -184,7 +184,8 @@ export async function checkDesignSystem(): Promise<Finding[]> {
 
   // Component tokens must map to a token (a keyword such as flex-start is not a design value).
   // A registered property's resting value (`--layer: 0%`) and a tree-counting function
-  // (`sibling-index()`) are not design values either.
+  // (`sibling-index()`) are not design values either, nor is one row of the text it is set on
+  // (`1lh`), which follows that text's own --leading.
   const registered = new Set<string>();
   for (const m of (await read('packages/ui/src/tokens.css')).matchAll(/@property\s+(--[\w-]+)/g))
     registered.add(m[1]);
@@ -193,7 +194,7 @@ export async function checkDesignSystem(): Promise<Finding[]> {
     for (const m of css.matchAll(/(?:^|[;{\s])(--[\w-]+)\s*:\s*([^;]+);/g)) {
       const [, name, value] = m;
       const v = value.trim();
-      if (registered.has(name) || /^sibling-(index|count)\(\)$/.test(v)) continue;
+      if (registered.has(name) || /^(sibling-(index|count)\(\)|1lh)$/.test(v)) continue;
       if (!/var\(--[\w-]+/.test(value) && !/^[a-z-]+$/.test(v)) {
         add('component-token-raw', f, `${name}: ${value.trim()} does not map to a token`);
       }

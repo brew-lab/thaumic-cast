@@ -59,6 +59,7 @@ export function PopupShell({
       ref={ref}
       class={cx(styles.shell, fill && styles.fill)}
       data-scroller=""
+      data-bar-room=""
       onClickCapture={keepClicksOnOneControl}
     >
       {header}

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { useAnnouncer } from '../Announcer';
 import { Button } from '../Button';
 import { NoticeLine } from '../NoticeLine';
+import { useBarRise } from '../utils/bar-rise';
 import { cx } from '../utils/cx';
 import styles from './CastBar.module.css';
 
@@ -36,8 +37,8 @@ export interface CastBarProps {
   /**
    * The polite line, in sentences (`castBarLines` in `@thaumic-cast/protocol` picks them), or
    * why the button is disabled. What it says changes by itself, so give it something to say
-   * whenever the button can be pressed: its words then change in the place kept for them, and
-   * neither Cast nor the rooms move. Without one there is no line and no space kept for it.
+   * whenever the button can be pressed: its words then change in place, and neither Cast nor
+   * the rooms move, however many rows they take. Without one there is no line.
    */
   lines?: string[];
   /** A failure: a danger NoticeLine above the button, with X. */
@@ -80,13 +81,8 @@ export function CastBar(props: CastBarProps): JSX.Element {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  // The longest line said for this choice (the button counts its rooms) keeps its place, laid
-  // out unseen. The words say what other people do; were their place to shorten with them, a
-  // list at its end would drop under the pointer.
-  const longest = useRef({ label, line });
-  if (longest.current.label !== label || longest.current.line.length < line.length) {
-    longest.current = { label, line };
-  }
+  const lineRef = useRef<HTMLParagraphElement>(null);
+  useBarRise(lineRef, Boolean(line));
   const said = useRef(line);
   useEffect(() => {
     if (said.current === line) return;
@@ -116,11 +112,8 @@ export function CastBar(props: CastBarProps): JSX.Element {
         />
       )}
       {line && (
-        <p class={cx(styles.line, drawn.current && styles.opens)}>
+        <p ref={lineRef} class={cx(styles.line, drawn.current && styles.opens)}>
           <span id={lineId}>{line}</span>
-          <span class={styles.longest} aria-hidden="true">
-            {longest.current.line}
-          </span>
         </p>
       )}
       <div class={styles.actions}>

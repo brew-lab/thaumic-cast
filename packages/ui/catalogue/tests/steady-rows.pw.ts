@@ -4,8 +4,9 @@
  * every step, with the rooms chosen one way and then the other, in both densities and at three
  * text sizes, and every row, name and status is measured against the first reading.
  *
- * The line above Cast holds still with them (C-castbar): two live popups are taken through what
- * others do, one that scrolls, with its list at its end, and one that fits.
+ * However many rows the line above Cast takes, they and Cast stay where they are (L-bar): two
+ * live popups are taken through what others do, one that scrolls, with its list at its end, and
+ * one that fits; and so is a desktop window.
  */
 import { expect, test, type Locator } from '@playwright/test';
 import { openSections } from './open';
@@ -145,32 +146,171 @@ for (const [name, rooms] of [
 ] as const) {
   test(`what the line above Cast says moves neither the rooms nor Cast (${name})`, async ({
     page,
+    browserName,
   }) => {
+    // The popup is the extension's, in Chromium; WebKit has no calc-size to hold a short one.
+    test.skip(name === 'live-short' && browserName === 'webkit');
     const popup = page.locator(`#popup-shell [data-scheme="light"] [data-frame="${name}"]`);
     const next = page
       .locator('#popup-shell [data-scheme="light"]')
       .getByRole('button', { name: `Next: ${name}`, exact: true });
     const shell = popup.locator('[data-scroller]');
-    const line = popup.locator('[data-sticky-bar] p > :first-child');
+    const words = popup.locator('[data-sticky-bar] p > :first-child');
+    /**
+     * Scrolls to the end.
+     * @returns How far that is
+     */
     const toEnd = (): Promise<number> =>
       shell.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
         return el.scrollTop;
       });
-    expect((await toEnd()) > 0).toBe(name === 'live-long');
-    let still = await places(popup);
+    /**
+     * Reads the words and the bar as they are drawn.
+     * @returns How many rows the words take, whether the bar holds them all, and how much of
+     * the last card is under it
+     */
+    const drawn = (): Promise<{ rows: number; held: boolean; under: number }> =>
+      words.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const bar = el.closest('[data-sticky-bar]')!.getBoundingClientRect();
+        const card = el.closest('[data-scroller]')!.querySelector('main')!.lastElementChild!;
+        return {
+          rows: Math.round(box.height / parseFloat(getComputedStyle(el).lineHeight)),
+          held: Math.abs(box.top - bar.top - 8) < 0.5,
+          under: Math.round(card.getBoundingClientRect().bottom - bar.top),
+        };
+      });
+    const end = await toEnd();
+    expect(end > 0).toBe(name === 'live-long');
+    const still = await places(popup);
     const none = still.map(() => 0);
     expect(none).toHaveLength(rooms + 2);
+    const seen: number[] = [];
     for (let step = 1; step <= 6; step++) {
-      const before = await line.textContent();
+      const before = await words.textContent();
       await next.click();
-      await expect(line).not.toHaveText(before!);
+      await expect(words).not.toHaveText(before!);
       expect(moved(still, await places(popup)), `step ${step}`).toEqual(none);
-      // The end is further down once the line has had a third row; from there it holds too.
-      await toEnd();
-      if (step === 2) still = await places(popup);
-      expect(moved(still, await places(popup)), `step ${step}, at the end`).toEqual(none);
+      const { rows, held } = await drawn();
+      expect(held, `the bar holds its ${rows} rows, step ${step}`).toBe(true);
+      seen.push(rows);
     }
+    expect(seen).toEqual(name === 'live-long' ? [1, 3, 1, 1, 3, 1] : [1, 2, 1, 1, 2, 1]);
+
+    // What the words rise over can be scrolled clear of them, and stays there as they go.
+    await next.click();
+    await next.click();
+    const over = (seen[1] - 1) * 16;
+    expect(await toEnd()).toBeCloseTo(end + over, 0);
+    expect((await drawn()).under).toBeLessThanOrEqual(0);
+    const clear = await places(popup);
+    await next.click();
+    expect(await words.textContent()).toMatch(/^Plays in/);
+    expect(moved(clear, await places(popup)), 'scrolled clear').toEqual(none);
+    // Out of view, that room is given back.
+    await shell.evaluate((el) => (el.scrollTop = 0));
+    await next.click();
+    expect(await toEnd()).toBeCloseTo(end, 0);
+
+    // A tab that casts has no bar, and nothing of the bar's stays behind: not a popup cut short
+    // by its words, nor room to scroll for them.
+    await next.click();
+    await toEnd();
+    await popup.locator('[data-sticky-bar] button').last().click();
+    await expect(popup.locator('[data-sticky-bar]')).toHaveCount(0);
+    const left = await shell.evaluate((el) => ({
+      set: [el.style.getPropertyValue('--bar-over'), el.style.getPropertyValue('--bar-reach')],
+      short: Math.max(0, Math.min(600, el.scrollHeight) - el.clientHeight),
+    }));
+    expect(left).toEqual({ set: ['', ''], short: 0 });
+  });
+}
+
+test("the desktop's bar holds its words as a Toast above them goes", async ({ page }) => {
+  await page.setViewportSize({ width: 560, height: 480 });
+  await page.goto('/?theme=light&frame=desktop&view=server&long=1&bar=1&toast=1');
+  const bar = page.locator('[data-bar-room] > :last-child');
+  const words = bar.locator('p > :first-child');
+  /**
+   * Reads the words and the bar as they are drawn.
+   * @returns How far above the words the bar starts, and how far it rises over the page
+   */
+  const drawn = (): Promise<[number, string]> =>
+    words.evaluate((el) => {
+      const shell = el.closest<HTMLElement>('[data-bar-room]')!;
+      const top = shell.lastElementChild!.getBoundingClientRect().top;
+      return [
+        Math.round(el.getBoundingClientRect().top - top),
+        shell.style.getPropertyValue('--bar-over'),
+      ];
+    });
+  const [gap] = await drawn();
+  await bar.getByRole('button', { name: 'Cast to 2 rooms' }).click();
+  await expect(words).toContainText('starts again');
+  await expect.poll(drawn).toEqual([gap, '0px']);
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await expect.poll(async () => parseFloat((await drawn())[1])).toBeGreaterThan(10);
+  expect((await drawn())[0]).toBe(gap);
+});
+
+for (const text of [1, 2]) {
+  test(`what the line above Cast says moves nothing in the desktop's window, with text at ${text}x`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 560, height: 480 });
+    await page.goto('/?theme=light&frame=desktop&view=server&long=1&bar=1');
+    await page.evaluate((scale) => {
+      document.documentElement.style.fontSize = `${scale * 100}%`;
+    }, text);
+    const main = page.locator('main');
+    const cast = page.getByRole('button', { name: 'Cast to 2 rooms' });
+    await expect(cast).toBeVisible();
+    // Larger text may take the rail from wide to narrow, which slides.
+    await page.evaluate(() => Promise.all(document.getAnimations().map((each) => each.finished)));
+    const spots = (): Promise<number[]> =>
+      main.evaluate((el) => [
+        el.getBoundingClientRect().height,
+        el.querySelector('h1')!.getBoundingClientRect().top,
+        [...document.querySelectorAll('[data-bar-room] button')].at(-1)!.getBoundingClientRect()
+          .top,
+      ]);
+    const toEnd = (): Promise<number> =>
+      main.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollTop;
+      });
+    /**
+     * Reads the words and the bar as they are drawn.
+     * @returns How many rows the words take, and how far above them the bar starts
+     */
+    const rows = (): Promise<[number, number]> =>
+      page
+        .locator('p > :first-child', { hasText: 'Kitchen' })
+        .last()
+        .evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const bar = el.closest('[data-bar-room]')!.lastElementChild!.getBoundingClientRect();
+          return [
+            Math.round(box.height / parseFloat(getComputedStyle(el).lineHeight)),
+            Math.round(box.top - bar.top),
+          ];
+        });
+    const end = await toEnd();
+    const still = await spots();
+    const [one, gap] = await rows();
+    for (const more of [true, false, true]) {
+      await cast.click();
+      await expect.poll(async () => (await rows())[0] > one).toBe(more);
+      expect((await rows())[1], 'the bar holds the words').toBe(gap);
+      expect(moved(still, await spots())).toEqual([0, 0, 0]);
+    }
+    // What they rise over can be scrolled clear of them, and stays there as they go.
+    expect(await toEnd()).toBeGreaterThan(end + 10);
+    const clear = await spots();
+    await cast.click();
+    await expect.poll(async () => (await rows())[0]).toBe(one);
+    expect(moved(clear, await spots())).toEqual([0, 0, 0]);
   });
 }
 

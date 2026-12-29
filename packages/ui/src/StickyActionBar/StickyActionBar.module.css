@@ -4,11 +4,17 @@
    * bleeds to the scroller's inline edges by the page's padding. The hairline (a Divider on
    * its edge) shows only while content runs under it, where scroll-state queries exist; on
    * the floors (Chrome 125 to 132, all WebKit) it is always shown.
+   *
+   * Of a line that says what other people do it keeps room for one row (--line-room). It rises
+   * over the page by the others (--bar-over, utils/bar-rise.ts): its padding takes them in, and
+   * the shell's margin gives that back, so the page and the popup's end stay where they are. Under a Toast the line
+   * takes the room it needs, as it cannot rise over that.
    */
   .bar {
     --bar-bg: var(--surface);
     --bar-bleed: var(--popup-pad, var(--space-4));
     --ring-gap: var(--bar-bg);
+    --line-room: 1lh;
 
     position: sticky;
     inset-block-end: 0;
@@ -17,9 +23,13 @@
     flex-direction: column;
     gap: var(--space-2);
     margin-inline: calc(-1 * var(--bar-bleed));
-    padding-block: var(--space-3);
+    padding-block: calc(var(--space-3) + var(--bar-over, 0rem)) var(--space-3);
     padding-inline: var(--bar-bleed);
     background: var(--bar-bg);
+  }
+
+  .bar[data-toast] {
+    --line-room: auto;
   }
 
   /* Only a Toast, and no actions: no band of surface, the Toast on the page's ground. */
