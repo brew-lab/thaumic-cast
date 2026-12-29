@@ -652,8 +652,25 @@ try {
   await lib.sleep(2000);
   problems.take();
 
+  // The popup is open as it goes. The cast ends a moment after the connection, and the popup
+  // must not start looking for a companion as if it had never had one.
+  p = await env.popup();
+  const [again, looking] = [lib.t('reconnecting_status'), lib.t('connection_status_checking')];
+  await until(async () => (await p.text()).includes(lib.t('active_casts')), 10000);
+  await lib.sleep(500);
+  await p.record(
+    `const now = document.body.innerText; return args.words.find((x) => now.includes(x)) ?? ''`,
+    { words: [again, looking] },
+  );
   await stopCompanion(companion);
   await lib.sleep(4000);
+  const said = (await p.recorded()).filter((now, i, all) => now !== all[i - 1]);
+  check(
+    'as the companion goes, the open popup says that it is asking again, and nothing else',
+    JSON.stringify(said) === JSON.stringify(['', again]),
+    said,
+  );
+  p.close();
   companion = await startCompanion();
   await lib.sleep(8000);
   await problems.sweep();
