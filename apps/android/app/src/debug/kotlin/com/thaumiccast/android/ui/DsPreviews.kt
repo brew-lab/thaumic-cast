@@ -104,6 +104,10 @@ fun IconButtonPreview() = Surface {
         DsIconButton(DsGlyphs.stop, "Remove Kitchen", none, filled = true)
         DsIconButton(DsGlyphs.x, "Dismiss", none, small = true)
     }
+    Caption("a disclosure trigger, shut and open (a room's start level)")
+    Row(horizontalArrangement = Arrangement.spacedBy(gapTarget)) {
+        for (open in listOf(false, true)) DsIconButton(DsGlyphs.chevronDown, "Kitchen start level", none, expanded = open)
+    }
 }
 
 @LightDark
@@ -138,19 +142,6 @@ fun ClacksClockPreview() = Surface {
             ClacksFrame(small = true, ink, { step }, { false })
             if (ms >= 400) ClacksFrame(small = false, ink, { step }, { false })
         }
-    }
-}
-
-@LightDark
-@Composable
-fun BadgePreview() = Surface {
-    Caption("casting · neutral · warning · danger · busy")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(DsSpace.s2), verticalArrangement = Arrangement.spacedBy(DsSpace.s2)) {
-        DsBadge("Casting", BadgeTone.CASTING)
-        DsBadge("Partial", BadgeTone.NEUTRAL)
-        DsBadge("In use", BadgeTone.WARNING)
-        DsBadge("Cut out", BadgeTone.DANGER)
-        DsBadge("Joining…", BadgeTone.BUSY)
     }
 }
 

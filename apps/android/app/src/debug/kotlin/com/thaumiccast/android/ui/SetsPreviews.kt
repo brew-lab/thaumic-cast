@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.StartLevels
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.RemovedSet
 import com.thaumiccast.android.rooms.Room
@@ -65,7 +66,7 @@ private fun Sets(rooms: List<Room>, chosen: List<String>, sets: RoomSets) =
     val views = setViews(RoomSets(last(kitchen)), rooms, chosen)
     Page(words().targetSpeaker) {
         DsCard {
-            RoomPicker(rooms, chosen, 30, {}, sets = PickerSets(views, canSaveSet(chosen, views), {}, { true }), saveOpen = true)
+            RoomPicker(rooms, chosen, 30, StartLevels(), {}, sets = PickerSets(views, canSaveSet(chosen, views), {}, { true }), saveOpen = true)
         }
     }
 }

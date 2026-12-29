@@ -40,6 +40,9 @@ internal const val ROOMS_FOLD = "rooms-fold"
 /** The name debug and benchmark builds time the add list and its bar under (MotionTrace). */
 internal const val ADD_FOLD = "add-fold"
 
+/** The name debug and benchmark builds time a room's start level's slider under (MotionTrace). */
+internal const val START_FOLD = "start-fold"
+
 /** A fold's content's opacity at [p], 0 shut and 1 open, [opening] or shutting. */
 internal fun foldShown(p: Float, opening: Boolean): Float =
     if (opening) window(p, FOLD_IN, FOLD_IN_END) else window(p, FOLD_OUT, 1f)
@@ -50,7 +53,14 @@ internal fun foldHeight(full: Int, p: Float): Int = lerp(0, full, p.coerceIn(0f,
 /** A fold's chevron's turn at [p], in degrees: down shut, up open. */
 internal fun chevronTurn(p: Float): Float = 180f * p.coerceIn(0f, 1f)
 
-/** A still frame of the fold timed as [name] ([ROOMS_FOLD], [ADD_FOLD]), at [p], for previews. */
+/**
+ * Turns the chevron of a Button that opens a fold with it, [opened] of the way, read in the draw;
+ * without that, it shows [expanded] as it is.
+ */
+internal fun Modifier.chevronTurned(expanded: Boolean, opened: (() -> Float)?): Modifier =
+    graphicsLayer { rotationZ = chevronTurn(opened?.invoke() ?: if (expanded) 1f else 0f) }
+
+/** A still frame of the fold timed as [name] ([ROOMS_FOLD], [ADD_FOLD], [START_FOLD]), at [p], for previews. */
 internal class FoldStill(val name: String, val p: Float)
 
 /** Holds a fold at a frame (previews only). */
@@ -155,15 +165,16 @@ internal class FoldTrace(private val name: String, private val anchor: String? =
 }
 
 /**
- * A fold [open] or shut, moving when that changes ([Fold]); timed as [trace] in debug and
- * benchmark builds, and held at a preview's [LocalFoldStill] of that name.
+ * A fold [open] or shut, moving when that changes ([Fold]), or going there at once while [held]
+ * says what is around it moves it ([LocalArrivalsHeld]); timed as [trace] in debug and benchmark
+ * builds, and held at a preview's [LocalFoldStill] of that name.
  */
 @Composable
-internal fun rememberFold(open: Boolean, trace: String? = null): Fold {
+internal fun rememberFold(open: Boolean, trace: String? = null, held: () -> Boolean = { false }): Fold {
     val fold = remember { Fold(open, trace?.let(::FoldTrace)) }
     fold.still = LocalFoldStill.current?.takeIf { it.name == trace }?.p
     val scope = rememberCoroutineScope()
-    SideEffect { if (fold.ask(open)) scope.launch(start = CoroutineStart.UNDISPATCHED) { fold.run(ValueAnimator.areAnimatorsEnabled()) } }
+    SideEffect { if (fold.ask(open)) scope.launch(start = CoroutineStart.UNDISPATCHED) { fold.run(ValueAnimator.areAnimatorsEnabled() && !held()) } }
     return fold
 }
 

@@ -103,7 +103,7 @@ internal object ClacksClock {
  * [color] (the web's `currentcolor`). A shut shutter is dimmed to `--clack-dim` and, at md,
  * squashed about its middle to `--clack-shut`. [small] fits an icon slot (`--space-1 +
  * --line-hair` cells, `--line-hair` gaps: 15 × 7) and only fades, so its footprint holds still in
- * a Badge or a Button; md, at the desktop density (`--space-2 + --line-bold` cells, `--space-1`
+ * a Button or beside a room's name; md, at the desktop density (`--space-2 + --line-bold` cells, `--space-1`
  * gaps: 30 × 14), stands beside words.
  *
  * The web's walk is discrete (`step-end`), so the [ClacksClock]'s step drives it rather than an

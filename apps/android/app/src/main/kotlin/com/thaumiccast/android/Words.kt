@@ -17,8 +17,14 @@ class Words(private val res: Resources) {
     val startCasting: String get() = res.getString(R.string.start_casting)
     /** `cast_to_n_rooms`: "Cast to {{count}} room" / "Cast to {{count}} rooms". */
     fun castToNRooms(count: Int): String = res.getQuantityString(R.plurals.cast_to_n_rooms, count, count)
+    /** `cast_plays_in`: "Plays in {{names}}.". */
+    fun castPlaysIn(names: String): String = res.getString(R.string.cast_plays_in, names)
+    /** `cast_plays_everywhere`: "Plays everywhere.". */
+    val castPlaysEverywhere: String get() = res.getString(R.string.cast_plays_everywhere)
     /** `cast_leaves_group`: "{{name}} leaves its Sonos group until you stop." / "{{names}} leave their Sonos groups until you stop.". */
     fun castLeavesGroup(count: Int, name: String, names: String): String = res.getQuantityString(R.plurals.cast_leaves_group, count, count, name, names)
+    /** `cast_music_restarts`: "Music in {{names}} starts again from the top.". */
+    fun castMusicRestarts(names: String): String = res.getString(R.string.cast_music_restarts, names)
     /** `starting`: "Starting…". */
     val starting: String get() = res.getString(R.string.starting)
     /** `stop_cast`: "Stop". */
@@ -121,8 +127,14 @@ class Words(private val res: Resources) {
     val volumeFixed: String get() = res.getString(R.string.volume_fixed)
     /** `volume_fixed_hint`: "fixed level; turn the amplifier instead". */
     val volumeFixedHint: String get() = res.getString(R.string.volume_fixed_hint)
+    /** `start_level_speaker`: "{{name}} start level". */
+    fun startLevelSpeaker(name: String): String = res.getString(R.string.start_level_speaker, name)
     /** `start_level_unknown`: "not known yet; starts no louder than {{limit}}". */
     fun startLevelUnknown(limit: Int): String = res.getString(R.string.start_level_unknown, limit)
+    /** `start_level_capped_from`: "capped from {{now}}". */
+    fun startLevelCappedFrom(now: String): String = res.getString(R.string.start_level_capped_from, now)
+    /** `start_level_now_short`: "now {{now}}". */
+    fun startLevelNowShort(now: String): String = res.getString(R.string.start_level_now_short, now)
     /** `start_level_starts_at`: "starts at {{start}}". */
     fun startLevelStartsAt(start: Int): String = res.getString(R.string.start_level_starts_at, start)
     /** `notice_lead_unreachable`: "No speaker can be reached". */
@@ -143,6 +155,8 @@ class Words(private val res: Resources) {
     fun roomJoinFailed(name: String): String = res.getString(R.string.room_join_failed, name)
     /** `remove_speaker`: "Remove {{name}}". */
     fun removeSpeaker(name: String): String = res.getString(R.string.remove_speaker, name)
+    /** `hint_replace_source`: "{{names}} stops what it is playing." / "{{names}} stop what they are playing.". */
+    fun hintReplaceSource(count: Int, names: String): String = res.getQuantityString(R.plurals.hint_replace_source, count, count, names)
     /** `settings_title`: "Settings". */
     val settingsTitle: String get() = res.getString(R.string.settings_title)
     /** `audio_option_ms`: "{{value}} ms". */

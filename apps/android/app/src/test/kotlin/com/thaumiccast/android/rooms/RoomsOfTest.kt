@@ -36,6 +36,8 @@ class RoomsOfTest {
         assertEquals(listOf("Study"), rooms[0].groupedWith)
         assertNull(rooms[0].volume)
         assertEquals(12, rooms[1].volume)
+        // The group is told by the room that leads it.
+        assertEquals(listOf("L", "L"), rooms.map { it.coordinatorId })
     }
 
     @Test
@@ -55,30 +57,5 @@ class RoomsOfTest {
     @Test
     fun `no groups make no rooms`() {
         assertEquals(emptyList<Room>(), roomsOf(null, Levels()))
-    }
-}
-
-class LeavingRoomsTest {
-    private val kitchen = Room("K", "Kitchen", "10.0.0.2", groupedWith = listOf("Patio"))
-    private val patio = Room("P", "Patio", "10.0.0.3", groupedWith = listOf("Kitchen"))
-    private val study = Room("S", "Study", "10.0.0.4")
-    private val rooms = listOf(kitchen, patio, study)
-
-    @Test
-    fun `a chosen room grouped with a room not chosen leaves its group`() {
-        assertEquals(listOf(kitchen), leavingRooms(listOf("K", "S"), rooms))
-    }
-
-    @Test
-    fun `a whole group chosen, or a room alone, leaves nothing`() {
-        assertEquals(emptyList<Room>(), leavingRooms(listOf("K", "P"), rooms))
-        assertEquals(emptyList<Room>(), leavingRooms(listOf("S"), rooms))
-        assertEquals(emptyList<Room>(), leavingRooms(emptyList(), rooms))
-    }
-
-    @Test
-    fun `the rooms that leave are sorted by name`() {
-        val a = Room("A", "Attic", "10.0.0.5", groupedWith = listOf("Study"))
-        assertEquals(listOf(a, kitchen), leavingRooms(listOf("K", "A"), rooms + a))
     }
 }

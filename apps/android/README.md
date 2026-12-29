@@ -10,8 +10,11 @@ itself, over JNI, and the speakers fetch the stream from the phone.
 - **Cast:** the app sends 20 ms PCM frames to core's `/ws` on loopback (`cast/StreamSender.kt`),
   locked to the app by a per-launch token.
 - **UI:** one Compose screen (`ui/`) and a Quick Settings tile. Before a cast, the room picker
-  chooses any number of rooms (as the extension's checkbox rows do), says which leave a Sonos
-  group, and Cast reads "Cast to 2 rooms". During a cast, the cast's rooms as the extension's
+  chooses any number of rooms (as the extension's checkbox rows do), each with a slider for the
+  level it starts at, kept for that cast only (`cast/StartLevels.kt`). The line above Cast says
+  what the cast does to its rooms (`rooms/CastPlan.kt`), and Cast reads "Cast to 2 rooms". A room
+  is "In use" while something other than this phone's cast plays there, once that has held for half a
+  second (`rooms/TransportStates.kt`). During a cast, the cast's rooms as the extension's
   open cast tile shows them (`ui/GroupVolume.kt`): one room is its volume line (mute, slider and
   level); two or more are a master line for the whole cast, then a fold of the rooms, each with
   its own line and Remove (with Undo). "Add a room" adds the other rooms, which show "Joining…"

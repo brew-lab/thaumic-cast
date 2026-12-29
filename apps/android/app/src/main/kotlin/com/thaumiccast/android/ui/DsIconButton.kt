@@ -107,6 +107,10 @@ internal val gapTarget: Dp = maxOf(DsSpace.s3, DsSize.hitMin - DsSize.controlXs)
  * draws a glyph packages/ui fills. The state layer mixes the ink into the box; focus and press
  * take the bevel. Its hit area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label]
  * as a button. [ringGap] is what it sits on, which the gap of its focus ring shows.
+ *
+ * With [expanded] it is a disclosure trigger, as a Button is ("Add a room"): TalkBack hears it
+ * expanded or collapsed, and its glyph, a chevron, turns with the fold it opens, [opened] of the
+ * way, read in the draw ([Fold]); without that it shows [expanded] as it is.
  */
 @Composable
 fun DsIconButton(
@@ -118,6 +122,8 @@ fun DsIconButton(
     kind: IconButtonKind = IconButtonKind.QUIET,
     small: Boolean = false,
     header: Boolean = false,
+    expanded: Boolean? = null,
+    opened: (() -> Float)? = null,
     onInk: Color? = null,
     ringGap: Color = LocalDsColors.current.surface,
 ) {
@@ -133,9 +139,13 @@ fun DsIconButton(
             .controlSurface(state, DsShape.radiusControl, bevel, { mixOklch(ink, state.layer, bg) }, ringGap, c.focus)
             .pressFeedback(state)
             .clickable(source, indication = null, role = Role.Button, onClick = onPress)
-            .semantics { contentDescription = label },
+            .semantics {
+                contentDescription = label
+                expanded?.let { disclosure(it) { onPress() } }
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Glyph(glyph, ink, if (header) DsSize.iconLg else if (small) DsSize.iconSm else DsSize.iconMd, filled = filled)
+        val turn = if (expanded == null) Modifier else Modifier.chevronTurned(expanded, opened)
+        Glyph(glyph, ink, if (header) DsSize.iconLg else if (small) DsSize.iconSm else DsSize.iconMd, turn, filled = filled)
     }
 }

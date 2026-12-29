@@ -19,6 +19,7 @@ import com.thaumiccast.android.cast.CastLevels
 import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.StartLevels
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
@@ -152,7 +153,7 @@ private fun AddFold(p: Float, open: Boolean = true) = DsTheme {
         CastScreen(
             more, listOf("K"), CastState(CastPhase.PLAYING, listOf(kitchen), heard = true),
             CastLevels(listOf(CastLevel("10.0.0.2", 12)), CastLevel("10.0.0.2", 12)),
-            Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, AddRooms(open, more.drop(1), if (open) listOf("O") else emptyList(), null), None,
+            Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, if (open) adding(more.drop(1), "O") else AddRooms(false, more.drop(1), emptyList(), null), None,
         )
     }
 }
@@ -184,6 +185,28 @@ private fun RoomsFold(p: Float, open: Boolean = true) = DsTheme {
 @Still @Composable fun RoomsOpen100() = RoomsFold(1f)
 @Still @Composable fun RoomsShut85() = RoomsFold(0.85f, open = false)
 @Still @Composable fun RoomsShut50() = RoomsFold(0.5f, open = false)
+
+/**
+ * A room's start level [p] of the way open ([open]) or shut: the slider's room, its fade and the
+ * arrow move on the one progress. One room, as the frame holds every row's fold.
+ */
+@Composable
+private fun StartFold(p: Float, open: Boolean = true) = DsTheme {
+    CompositionLocalProvider(LocalFoldStill provides FoldStill(START_FOLD, p)) {
+        CastScreen(
+            rooms.takeLast(1), listOf("L"), CastState(), CastLevels(), Permit.ALLOWED, Permit.ALLOWED, null, false, 30, false, null, None,
+            starts = StartLevels(open = if (open) listOf("L") else emptyList()),
+        )
+    }
+}
+
+@Still @Composable fun StartOpen00() = StartFold(0f)
+@Still @Composable fun StartOpen25() = StartFold(0.25f)
+@Still @Composable fun StartOpen50() = StartFold(0.5f)
+@Still @Composable fun StartOpen75() = StartFold(0.75f)
+@Still @Composable fun StartOpen100() = StartFold(1f)
+@Still @Composable fun StartShut85() = StartFold(0.85f, open = false)
+@Still @Composable fun StartShut50() = StartFold(0.5f, open = false)
 
 /** How far a critically damped spring of [stiffness] has come [ms] after it starts, from rest. */
 private fun springAt(stiffness: Float, ms: Int): Float {

@@ -69,7 +69,7 @@ private fun Live() = CastScreen(
     false,
     30,
     true,
-    AddRooms(true, many.drop(3).take(3), listOf("R0"), null),
+    adding(many.drop(3).take(3), "R0"),
     None,
 )
 
@@ -79,24 +79,11 @@ private fun Live() = CastScreen(
     SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {})
 }
 
-/** Pick rows with an "In use" Badge and a level sub line, at 200 %. */
+/** Pick rows, one in use, at 200 %. */
 @Huge @Composable fun HugeIdle() = DsTheme { Idle() }
 
-/** Cast rows with the "Joining…" Badge, and the add list's pick rows, at 200 %. */
+/** Cast rows, one joining, and the add list's pick rows, at 200 %. */
 @Huge @Composable fun HugeLive() = DsTheme { Live() }
-
-/** Each Badge tone at 200 %, on a Card's surface. */
-@Preview(name = "light", widthDp = 412, fontScale = 2f)
-@Preview(name = "dark", widthDp = 412, fontScale = 2f, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-fun HugeBadges() = DsTheme {
-    Column(
-        Modifier.fillMaxWidth().background(LocalDsColors.current.surface).padding(DsSpace.s4),
-        verticalArrangement = Arrangement.spacedBy(DsSpace.s3),
-    ) {
-        for (tone in BadgeTone.entries) DsBadge(if (tone == BadgeTone.BUSY) "Joining…" else tone.name.lowercase(), tone)
-    }
-}
 
 /** Right to left. */
 @Composable

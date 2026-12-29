@@ -53,7 +53,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
-import org.json.JSONObject
 
 /**
  * The cast: a foreground service that captures the whole phone's playback and sends it to the
@@ -89,6 +88,9 @@ class CaptureService : Service() {
 
     /** The rooms asked for before core is ready, which the sender starts with. */
     private var chosen: List<ChosenRoom> = emptyList()
+
+    /** The level each of them starts at, by player UUID, when one was given (a level set by hand). */
+    private var startLevels: Map<String, Int> = emptyMap()
     private var holdsCore = false
     private var media: CastMediaSession? = null
 
@@ -130,8 +132,7 @@ class CaptureService : Service() {
         val token = CastMediaSession(this) { stop("stopped from the media card", null) }.also { media = it }.token
         if (consent != null) {
             live = true
-            chosen = rooms
-            CastState.starting(rooms)
+            take(rooms, intent.levels())
         }
         steps.start { gen ->
             // Android 14 and up need the foreground service before getMediaProjection.
@@ -191,7 +192,7 @@ class CaptureService : Service() {
                     return@post
                 }
                 if (!live) return@post
-                val next = StreamSender(core, chosen, ::roomAt, { Settings.flow(this).value.limit }, senderEvents(gen)).also { it.start() }
+                val next = StreamSender(core, chosen, startLevels, ::roomAt, { Settings.flow(this).value.limit }, senderEvents(gen)).also { it.start() }
                 sender = next
                 CastVolume.attach(next)
             }
@@ -266,7 +267,7 @@ class CaptureService : Service() {
             if (rooms.isEmpty()) return
             Log.i(TAG, "cast: add ${rooms.joinToString { it.name }} from the ${intent.from()}")
             RoomChoice.set(this, chosen + rooms)
-            choose(chosen + rooms)
+            choose(chosen + rooms, startLevels + intent.levels())
             return
         }
         Log.i(TAG, "cast: add ${asked.joinToString { it.name }} from the ${intent.from()}")
@@ -303,18 +304,24 @@ class CaptureService : Service() {
         val now = sender
         if (now == null) {
             RoomChoice.set(this, listOf(room))
-            choose(listOf(room))
+            choose(listOf(room), startLevels)
         } else {
             now.only(room)
         }
     }
 
-    /** Before core is ready: the cast will start in [rooms]. */
-    private fun choose(rooms: List<ChosenRoom>) {
+    /** Before core is ready: the cast will start in [rooms] instead, each at its level in [levels]. */
+    private fun choose(rooms: List<ChosenRoom>, levels: Map<String, Int>) {
         if (rooms.isEmpty()) return
-        chosen = rooms
-        CastState.starting(rooms)
+        take(rooms, levels)
         updateNotification()
+    }
+
+    /** The cast starts in [rooms], each at its level in [levels] if it has one; no other's is kept. */
+    private fun take(rooms: List<ChosenRoom>, levels: Map<String, Int>) {
+        chosen = rooms
+        startLevels = levels.filterKeys { id -> rooms.any { it.id == id } }
+        CastState.starting(rooms, startLevels)
     }
 
     @SuppressLint("MissingPermission") // ConsentActivity has RECORD_AUDIO before this starts.
@@ -441,6 +448,7 @@ class CaptureService : Service() {
         }
         live = false
         chosen = emptyList()
+        startLevels = emptyMap()
         // A stop with no cast (a repeat, or a start that never began) leaves the state alone.
         if (wasLive || problem != null) CastState.ended(problem, named)
         capturing = false
@@ -562,18 +570,22 @@ class CaptureService : Service() {
          */
         private val CONTROL = Executors.newSingleThreadExecutor { Thread(it, "capture-control") }
 
-        /** Starts a cast to [rooms] with the consent dialog's [resultCode] and [consent]. */
-        fun startIntent(context: Context, rooms: List<ChosenRoom>, resultCode: Int, consent: Intent): Intent =
+        /**
+         * Starts a cast to [rooms], each at its level in [levels] (by player UUID) if it has one
+         * set by hand, with the consent dialog's [resultCode] and [consent].
+         */
+        fun startIntent(context: Context, rooms: List<ChosenRoom>, levels: Map<String, Int>, resultCode: Int, consent: Intent): Intent =
             Intent(context, CaptureService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_ROOMS, encode(rooms))
+                .putLevels(levels)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_CONSENT, consent)
 
         /**
          * Adds [rooms] to the live cast, asked [from] the place named (for the log), each at its
-         * level in [levels] (by player UUID) if it has one, as Undo does; nothing if no cast is
-         * live.
+         * level in [levels] (by player UUID) if it has one, set by hand or as Undo gives it back;
+         * nothing if no cast is live.
          */
         fun addIntent(
             context: Context,
@@ -584,7 +596,7 @@ class CaptureService : Service() {
             Intent(context, CaptureService::class.java)
                 .setAction(ACTION_ADD)
                 .putExtra(EXTRA_ROOMS, encode(rooms))
-                .putExtra(EXTRA_LEVELS, JSONObject(levels.toMap()).toString())
+                .putLevels(levels)
                 .putExtra(EXTRA_FROM, from)
 
         /** Takes [room] out of the live cast, asked [from] the place named; never its last room. */
@@ -613,10 +625,11 @@ class CaptureService : Service() {
 
         private fun Intent.from(): String = getStringExtra(EXTRA_FROM) ?: "app"
 
-        private fun Intent.levels(): Map<String, Int> {
-            val o = runCatching { JSONObject(getStringExtra(EXTRA_LEVELS) ?: "{}") }.getOrNull() ?: return emptyMap()
-            return o.keys().asSequence().associateWith { o.optInt(it, -1) }.filterValues { it in 0..CastVolume.MAX }
-        }
+        /** Puts the start [levels] of a cast's rooms, by player UUID, in this intent ([levels]). */
+        private fun Intent.putLevels(levels: Map<String, Int>): Intent = putExtra(EXTRA_LEVELS, encodeLevels(levels))
+
+        /** The start levels in this intent ([putLevels]); empty when it has none. */
+        private fun Intent.levels(): Map<String, Int> = decodeLevels(getStringExtra(EXTRA_LEVELS))
 
         private fun Intent.consent(): Intent? = if (Build.VERSION.SDK_INT >= 33) {
             getParcelableExtra(EXTRA_CONSENT, Intent::class.java)

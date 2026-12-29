@@ -219,7 +219,7 @@ internal fun decodeSets(text: String?): RoomSets? {
 }
 
 /** The objects in the array at [key]; anything else in it is skipped. */
-private fun JSONObject.objects(key: String): List<JSONObject> {
+internal fun JSONObject.objects(key: String): List<JSONObject> {
     val array = optJSONArray(key) ?: return emptyList()
     return (0 until array.length()).mapNotNull(array::optJSONObject)
 }

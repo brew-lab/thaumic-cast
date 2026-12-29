@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
 import com.thaumiccast.android.cast.CastLevel
@@ -24,6 +25,7 @@ import com.thaumiccast.android.settings.AppSettings
 import com.thaumiccast.android.ui.theme.DsShape
 import com.thaumiccast.android.ui.theme.DsTheme
 import com.thaumiccast.android.ui.theme.MorphShape
+import com.thaumiccast.android.words
 
 // The main screen in each of its states, and the settings, light and dark, with made-up rooms and
 // casts, for review without a phone: `android preview render` in apps/android/app.
@@ -40,7 +42,7 @@ annotation class ShortScreen
 
 /**
  * The narrowest common phone, 360 dp, light and dark, and with Android's font size at 1.3: where
- * room rows with Badges, the fold's summary, notices and the bar's actions first run short of room.
+ * room rows, the fold's summary, notices and the bar's actions first run short of room.
  */
 @Preview(name = "narrow light", widthDp = 360, heightDp = 800)
 @Preview(name = "narrow dark", widthDp = 360, heightDp = 800, uiMode = Configuration.UI_MODE_NIGHT_YES)
@@ -72,6 +74,11 @@ internal object None : CastActions {
     override fun toggleAdd(room: Room) = Unit
     override fun addChosen() = Unit
 }
+
+/** The add list open on [rooms] with those [chosen] ticked, and the line that says what adding them does. */
+@Composable
+internal fun adding(rooms: List<Room>, vararg chosen: String): AddRooms =
+    AddRooms(true, rooms, chosen.toList(), barLine(chosen.toList(), rooms, words(), LocalLocale.current.platformLocale))
 
 private val three = listOf(
     Room("K", "Kitchen", "10.0.0.2", volume = 12),
@@ -111,7 +118,7 @@ private fun Show(
     cast = CastState(CastPhase.PLAYING, listOf(k, o), joining = listOf(l), heard = true),
     levels = two,
     expanded = true,
-    add = AddRooms(true, ten.drop(3).take(3), listOf("R0"), null),
+    add = adding(ten.drop(3).take(3), "R0"),
 )
 // A room added to a one-room cast: while it joins, then once it has joined, shut and open.
 private val joinOne = CastState(CastPhase.PLAYING, listOf(k), joining = listOf(o), heard = true)

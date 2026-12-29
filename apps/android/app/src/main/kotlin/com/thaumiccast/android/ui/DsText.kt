@@ -34,7 +34,7 @@ internal fun body(step: DsTextStep, color: Color, strong: Boolean = false, tabul
     fontFeatureSettings = if (tabular) "tnum" else null,
 )
 
-/** A heading (`--font-head`, Geist 600) at [step], in `--title-ink`: a page's, a card's, an empty state's (a Badge re-inks it). */
+/** A heading (`--font-head`, Geist 600) at [step], in `--title-ink`: a page's, a card's, an empty state's. */
 @Composable
 internal fun heading(step: DsTextStep) = heading(step, LocalDsColors.current.titleInk)
 
