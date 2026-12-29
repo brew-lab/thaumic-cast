@@ -7,8 +7,7 @@ import { Divider } from '../Divider';
 import { EmptyState } from '../EmptyState';
 import { Field } from '../Field';
 import type { GlyphName } from '../Icon/glyphs';
-import { RoomRow, type RoomRowPickProps } from '../RoomRow';
-import type { StartLevelStrings } from '../StartLevel/start';
+import { RoomRow, type RoomRowPickProps, type RoomRowPickStrings } from '../RoomRow';
 import { TextInput } from '../TextInput';
 import { SEARCH_SETTLE_MS } from '../tokens';
 import { filterRooms } from './filter';
@@ -83,8 +82,8 @@ export interface RoomPickerStrings {
   empty: string;
   /** `loading_speakers`: "Asking for rooms…". */
   loading: string;
-  /** The rows' start levels. */
-  start: StartLevelStrings;
+  /** The rows' words. */
+  pick: RoomRowPickStrings;
 }
 
 /** Props for {@link RoomPicker}. */
@@ -188,7 +187,7 @@ export function RoomPicker({
   const list = (items: PickerRoom[]): JSX.Element => (
     <div class={styles.rooms}>
       {items.map((r, i) => (
-        <RoomRow key={r.room.id} mode="pick" {...r} strings={strings.start} index={i + 1} />
+        <RoomRow key={r.room.id} mode="pick" {...r} strings={strings.pick} index={i + 1} />
       ))}
     </div>
   );

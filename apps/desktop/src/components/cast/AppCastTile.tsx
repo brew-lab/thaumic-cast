@@ -57,7 +57,7 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
   // One that is tried again is joining, or plays, before the command answers.
   const joinFailed = tile.joinFailed.filter(({ ip }) => !cast.rooms.includes(ip));
 
-  const volumeOf = (ip: string): Omit<GroupVolumeRoom, 'badge' | 'failure'> => ({
+  const volumeOf = (ip: string): Omit<GroupVolumeRoom, 'status' | 'failure'> => ({
     room: { id: ip, name: roomName(ip) },
     volume: levelAt(ip).volume,
     muted: levelAt(ip).muted === true,
@@ -66,11 +66,11 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
     onMute: (muted) => void setMuted(ip, muted),
   });
   /**
-   * The Badge and the line of a room that failed; the Badge stays when the line is dismissed.
+   * What a failed room's row says: the line, or the word beside its name once that is dismissed.
    * @param list - The list its failure is kept in
    * @param row - Its failure, if it has one
    * @param words - What is said of it
-   * @param words.badge - The Badge
+   * @param words.word - The word beside its name
    * @param words.lead - The line
    * @param onRetry - Tries again
    * @returns The row's part
@@ -78,14 +78,14 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
   const failedRow = (
     list: 'joinFailed' | 'stopFailed',
     row: RowFailure | undefined,
-    { badge, lead }: { badge: string; lead: string },
+    { word, lead }: { word: string; lead: string },
     onRetry: () => Promise<void>,
-  ): Pick<GroupVolumeRoom, 'badge' | 'failure'> => {
+  ): Pick<GroupVolumeRoom, 'status' | 'failure'> => {
     if (!row) return {};
     const dismiss = (other: RowFailure): RowFailure =>
       other.ip === row.ip ? { ...other, dismissed: true } : other;
     return {
-      badge: { tone: 'danger', label: badge },
+      status: { tone: 'danger', label: word },
       failure: row.dismissed
         ? undefined
         : {
@@ -104,7 +104,7 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
       ...failedRow(
         'stopFailed',
         failed,
-        { badge: t('badge_still_playing'), lead: t('room_still_playing', { name: roomName(ip) }) },
+        { word: t('badge_still_playing'), lead: t('room_still_playing', { name: roomName(ip) }) },
         () => removeRoom(castId, ip),
       ),
     };
@@ -119,7 +119,7 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
     ...failedRow(
       'joinFailed',
       row,
-      { badge: t('badge_did_not_join'), lead: t('room_join_failed', { name: roomName(row.ip) }) },
+      { word: t('badge_did_not_join'), lead: t('room_join_failed', { name: roomName(row.ip) }) },
       () => retryRoom(castId, idAt(row.ip)),
     ),
   }));
@@ -132,7 +132,7 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
       onVolume: () => undefined,
       onMute: () => undefined,
       joining: { level: plannedStartLevel(now, limitNow.value ?? undefined, level) },
-      badge: { tone: 'busy', label: t('badge_joining') },
+      status: { tone: 'busy', label: t('badge_joining') },
     };
   });
 

@@ -7,11 +7,11 @@ import {
   castBarLines,
   choiceOnOpen,
   EMPTY_ROOM_SETS,
-  EVERYWHERE_FROM,
   holderOfRoom,
   planCast,
   roomAvailability,
   roomByIp,
+  type CastLine,
   type Room,
   type RoomId,
   type RoomRef,
@@ -19,7 +19,6 @@ import {
   type SpeakerAvailability,
 } from '@thaumic-cast/protocol';
 import type { NowPlaying } from '../state/store';
-import type { Words } from './words';
 
 /** A cast, by the rooms it holds. */
 export interface CastHere {
@@ -156,37 +155,25 @@ export function toggled(ids: readonly RoomId[], id: RoomId, on: boolean): RoomId
   return [...ids.filter((x) => x !== id), ...(on ? [id] : [])];
 }
 
-/** The line above Cast, before its words are translated. */
-export interface RoomsLine {
-  /** The rooms to begin with, or 'everywhere'; empty when what follows names the only one. */
-  rooms: string[] | 'everywhere';
-  /** What the cast does to them, naming the rooms it does it to. */
-  effects: Words[];
-}
-
 /**
- * The line above Cast: the rooms, always, because their list may be out of view, then what a cast
- * to them does.
+ * The line above Cast: what a cast to the rooms does. It names each of them, because their list
+ * may be out of view.
  * @param ids - The rooms chosen
  * @param now - The rooms now
  * @param list - Joins names into a list
- * @returns The line
+ * @returns The line's sentences; none with no room chosen
  */
 export function roomsLine(
   ids: readonly RoomId[],
   now: RoomsNow,
   list: (names: readonly string[]) => string,
-): RoomsLine {
-  const names = now.rooms.filter((room) => ids.includes(room.id)).map((room) => room.name);
-  const plan = planCast(ids, now.rooms, { regroup: true, transport: now.sonos.transportStates });
-  const effects = castBarLines(
-    plan,
+): CastLine[] {
+  return castBarLines(
+    planCast(ids, now.rooms, { regroup: true, transport: now.sonos.transportStates }),
     now.rooms,
     (room) => availabilityOf(room, now),
     (room) => castHolding(room, now.casts),
     list,
+    { nameAll: true },
   );
-  if (names.length === 1 && effects.length > 0) return { rooms: [], effects };
-  const every = names.length === now.rooms.length && names.length >= EVERYWHERE_FROM;
-  return { rooms: every ? 'everywhere' : names, effects };
 }

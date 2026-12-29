@@ -24,7 +24,9 @@ It builds the extension and the thaumic-core test binary, then for each run (`RU
 `1:light 1.25:dark`, a device scale and a scheme) starts a fresh companion and walks the popup:
 onboarding on every step and state (the companion found, not found, given by hand: one block
 size, and the main popup's header row, card edges, text edge and bar), the main popup's layout, a
-room row's octagon on press and focus, the CastBar's line above Cast in every state, saving a set,
+room row's octagon on press and focus, the CastBar's line above Cast in every state (Cast staying put
+as its words change, and from the popup's first frame), a row's status taking the place kept for it
+(no row moves, nor with the list at its end as other people regroup and play), saving a set,
 the toolbar icon (idle and lit, in the light and the dark ink as the offscreen document's scheme
 is emulated: the rig watches the worker's `chrome.action.setIcon` calls, since Chrome has no getter
 and the toolbar is not in a screenshot), casting (the band bleeding to the card, no Go

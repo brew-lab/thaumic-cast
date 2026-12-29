@@ -17,6 +17,7 @@
   "speakers.stop_all": "Stop all casts",
 
   "device.streaming": "Casting",
+  "device.streaming_lead": "Casting:",
   "device.grouped_with": "Grouped with {{names}}",
   "device.reserve": "Reserve",
   "device.reserve_label": "{{name}} reserve",
@@ -227,6 +228,8 @@
   "cast_to_n_rooms_other": "Cast to {{count}} rooms",
   "starting": "Starting…",
   "error_no_speakers_selected": "Choose a room to cast to.",
+  "cast_plays_in": "Plays in {{names}}.",
+  "cast_plays_everywhere": "Plays everywhere.",
   "cast_leaves_group_one": "{{name}} leaves its Sonos group until you stop.",
   "cast_leaves_group_other": "{{names}} leave their Sonos groups until you stop.",
   "cast_music_restarts": "Music in {{names}} starts again from the top.",
@@ -275,8 +278,6 @@
 
   "room_level_now": "at {{level}} now",
   "start_level_speaker": "{{name}} start level",
-  "start_level_caption": "Now {{now}}; starts at {{start}}",
-  "start_level_capped": "Now {{now}}; starts at your limit of {{limit}}",
   "start_level_capped_from": "capped from {{now}}",
   "start_level_now_short": "now {{now}}",
   "start_level_starts_at": "starts at {{start}}",

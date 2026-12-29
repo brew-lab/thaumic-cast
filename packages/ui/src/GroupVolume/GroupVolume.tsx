@@ -10,8 +10,8 @@ import {
   type RoomRowCastProps,
   type RoomRowCastStrings,
   type RoomRowPickProps,
+  type RoomRowPickStrings,
 } from '../RoomRow';
-import type { StartLevelStrings } from '../StartLevel/start';
 import { allMuted, masterName, meanVolume, volumeSummary, type SummaryStrings } from './summary';
 import styles from './GroupVolume.module.css';
 
@@ -35,8 +35,8 @@ export interface GroupVolumeStrings extends RoomRowCastStrings, SummaryStrings {
   addRoom: string;
   /** `add_to_cast`: "Add to this cast", the add list's legend. */
   addLegend: string;
-  /** The add list's start levels. */
-  start: StartLevelStrings;
+  /** The words of the add list's rows. */
+  pick: RoomRowPickStrings;
 }
 
 /** Props for {@link GroupVolume}. */
@@ -63,7 +63,7 @@ export interface GroupVolumeProps {
   expanded: boolean;
   /** Opens or shuts the rooms fold. */
   onExpandedChange: (open: boolean) => void;
-  /** The fold's summary; by default every room's level, conditions first. */
+  /** The shut fold's summary; by default every room's level, conditions first. */
   summary?: string;
   /** The compact tile: one volume line (the master, or the only room's), nothing else. */
   compact?: boolean;
@@ -82,10 +82,11 @@ export interface GroupVolumeProps {
 
 /**
  * The volume of one cast (DESIGN.md M-groupvol). One room: its row and "Add a room". Two or
- * more: a master (showing the mean), then the "{{count}} rooms" fold whose summary lists the
- * levels, holding the rows and "Add a room" last, which opens the add list (a fieldset of
- * RoomRow `pick`), scrolled into view above the bar it brings in; shutting it gives focus back
- * to "Add a room". The last room has no Remove; Stop ends the cast.
+ * more: a master (showing the mean), then the "{{count}} rooms" fold, whose summary lists the
+ * levels while it is shut (open, the rows say them), holding the rows and "Add a room" last,
+ * which opens the add list (a fieldset of RoomRow `pick`), scrolled into view above the bar it
+ * brings in; shutting it gives focus back to "Add a room". The last room has no Remove; Stop
+ * ends the cast.
  * @param props - Component props
  * @param props.rooms - The cast's rooms
  * @param props.master - The master, from two rooms
@@ -147,9 +148,7 @@ export function GroupVolume({
     joining: r.joining,
     outside: r.outside,
     condition:
-      r.badge && (r.badge.tone === 'warning' || r.badge.tone === 'danger')
-        ? r.badge.label
-        : undefined,
+      r.status?.tone === 'warning' || r.status?.tone === 'danger' ? r.status.label : undefined,
   }));
   const playing = rooms.filter((r) => !r.joining).length;
   const several = rooms.length > 1 && master;
@@ -220,7 +219,7 @@ export function GroupVolume({
         <fieldset id={addId} class={styles.addList}>
           <legend class={styles.legend}>{strings.addLegend}</legend>
           {add.rooms.map((r, i) => (
-            <RoomRow key={r.room.id} mode="pick" {...r} strings={strings.start} index={i + 1} />
+            <RoomRow key={r.room.id} mode="pick" {...r} strings={strings.pick} index={i + 1} />
           ))}
         </fieldset>
       )}
@@ -243,7 +242,7 @@ export function GroupVolume({
       <Disclosure
         size="md"
         label={strings.roomsCount(rooms.length)}
-        summary={summary ?? volumeSummary(summaryRooms, strings)}
+        summary={expanded ? undefined : (summary ?? volumeSummary(summaryRooms, strings))}
         open={expanded}
         onOpenChange={onExpandedChange}
       >

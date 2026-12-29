@@ -242,6 +242,16 @@ test('an IconButton exposes pressed and busy', async ({ page }) => {
   await expect(section.locator('button[aria-busy="true"]').first()).toBeVisible();
 });
 
+test('an IconButton that opens something says whether it is open, and its glyph turns', async ({
+  page,
+}) => {
+  const section = light(page, 'icon-button');
+  const shut = section.getByRole('button', { name: 'Kitchen start level', expanded: false });
+  const open = section.getByRole('button', { name: 'Study start level', expanded: true });
+  await expect(shut.locator('svg')).toHaveCSS('rotate', 'none');
+  await expect(open.locator('svg')).toHaveCSS('rotate', '180deg');
+});
+
 test('a marked IconButton draws its dot at the corner, unclipped, in every state', async ({
   page,
 }) => {

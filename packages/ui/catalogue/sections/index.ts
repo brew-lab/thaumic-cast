@@ -475,7 +475,7 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'StartLevel',
     tier: 'Tier 2 · M-startlevel, P-start',
     summary:
-      'Pending until Cast: start = min(now, limit); a level set by hand wins with no warning; “…” while unknown, “Fixed” for a fixed output.',
+      'An arrow that opens the slider, with a tick at the level now. Pending until Cast: start = min(now, limit); a level set by hand wins with no warning.',
     Specimen: StartLevelSpecimen,
   },
   {
@@ -484,7 +484,7 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'RoomRow pick',
     tier: 'Tier 2 · M-roomrow',
     summary:
-      'The Checkbox is the row; StartLevel sits outside its label once chosen. The row never tints or reshapes.',
+      'The Checkbox is the row: the name whole, and under it one line of what the room is doing now. That line always has its place, so nothing but the name, the width and the text size moves a row. StartLevel sits outside the label once chosen.',
     Specimen: RoomRowPickSpecimen,
   },
   {
@@ -493,7 +493,7 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'RoomRow cast',
     tier: 'Tier 2 · M-roomrow',
     summary:
-      'Mute, the Slider, its value and Remove; joining is inert; a failure adds a row line; the last room has no Remove.',
+      'The name whole, its status a plain word beside it; mute, the Slider, its value and Remove; joining is inert; a failure adds a row line, which says it instead of the word; the last room has no Remove.',
     Specimen: RoomRowCastSpecimen,
   },
   {
@@ -520,7 +520,7 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'GroupVolume',
     tier: 'Tier 2 · M-groupvol, P-addroom',
     summary:
-      'One room: its row and Add a room. From two: the master (the mean), then the rooms fold with Add a room last; the last room has no Remove.',
+      'One room: its row and Add a room. From two: the master (the mean), then the rooms fold with Add a room last; shut, it lists the levels. The last room has no Remove.',
     Specimen: GroupVolumeSpecimen,
   },
   {
@@ -565,7 +565,7 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'CastBar',
     tier: 'Tier 3 · C-castbar',
     summary:
-      'Cast counts rooms; busy reads “Starting…”; a failure line above with X; one reserved polite line; add mode is Cancel and Add.',
+      'Cast counts rooms; busy reads “Starting…”; a failure line above with X; one polite line whenever it can be pressed; add mode is Cancel and Add.',
     Specimen: CastBarSpecimen,
   },
   {

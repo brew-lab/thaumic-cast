@@ -21,6 +21,8 @@ export interface IconButtonProps extends DataAttributes {
   pressed?: boolean;
   /** The glyph while pressed, e.g. `volume-off` for mute. */
   pressedGlyph?: GlyphName;
+  /** Opens something in place (a room's start level): `aria-expanded`, and the glyph turns. */
+  expanded?: boolean;
   /** Busy: the Clacks replace the glyph; focus stays. */
   busy?: boolean;
   /** Disabled. */
@@ -47,6 +49,7 @@ export interface IconButtonProps extends DataAttributes {
  * The icon-only action (DESIGN.md A-iconbtn). Quiet or tonal, never filled. The box is
  * 28 or 32 on every surface, and an `::after` hit area grows it to `--hit-min` (44 in a
  * window and under touch). Mute keeps one name; `aria-pressed` carries its state and the glyph swaps.
+ * A disclosure (`expanded`, with the `chevron-down` glyph) keeps one name too, and its chevron turns.
  * A `mark` dot sits at the corner, outside the shape the focus and the press draw, so neither
  * clips it and nothing moves.
  * @param props - Component props
@@ -56,6 +59,7 @@ export interface IconButtonProps extends DataAttributes {
  * @param props.size - sm or md
  * @param props.pressed - On, for a state that stays down
  * @param props.pressedGlyph - The glyph while pressed
+ * @param props.expanded - Open, for a button that opens something in place
  * @param props.busy - Busy
  * @param props.disabled - Disabled
  * @param props.tooltip - Show the name in a Tooltip
@@ -71,6 +75,7 @@ export function IconButton({
   size = 'md',
   pressed,
   pressedGlyph,
+  expanded,
   busy = false,
   disabled = false,
   tooltip = false,
@@ -88,6 +93,7 @@ export function IconButton({
       data-size={size}
       aria-label={label}
       aria-pressed={pressed === undefined ? undefined : pressed}
+      aria-expanded={expanded}
       aria-busy={busy ? 'true' : undefined}
       aria-disabled={busy ? 'true' : undefined}
       aria-describedby={rest['aria-describedby']}

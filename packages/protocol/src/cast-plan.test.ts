@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { castBarLines, planCast } from './cast-plan.js';
+import { castBarLines, castPlaysIn, planCast } from './cast-plan.js';
 import type { Room } from './rooms.js';
 import type { SpeakerAvailability } from './sonos.js';
 
@@ -46,7 +46,6 @@ describe('planCast', () => {
       leaving: [],
       restarting: [],
     });
-    expect(castBarLines(plan, ROOMS, free, none, list)).toEqual([]);
   });
 
   it('should cast a grouped room to its whole group, through the coordinator', () => {
@@ -139,7 +138,6 @@ describe('planCast with a companion that regroups', () => {
     });
     expect(plan.leaving).toEqual([]);
     expect(plan.restarting).toEqual([]);
-    expect(castBarLines(plan, ROOMS, free, none, list)).toEqual([]);
   });
 
   it('should measure added rooms against the rooms not in the cast', () => {
@@ -285,8 +283,95 @@ describe('castBarLines with rooms that are busy', () => {
     ]);
     expect(lines[0].params).toEqual({ count: 1, names: 'Study' });
   });
+});
 
-  it('should say nothing of a free room', () => {
-    expect(effects([STUDY], {})).toEqual([]);
+describe('castBarLines with nothing else to say', () => {
+  const doing = (busy: Room[]) => (room: Room) =>
+    busy.includes(room) ? ('in_use' as const) : ('available' as const);
+  const lines = (chosen: Room[], busy: Room[] = [], nameAll?: boolean, rooms = ROOMS) =>
+    castBarLines(
+      planCast(
+        chosen.map((room) => room.id),
+        rooms,
+        { regroup: true },
+      ),
+      rooms,
+      doing(busy),
+      none,
+      list,
+      { nameAll },
+    );
+  const playsIn = (names: string) => ({ key: 'cast_plays_in' as const, params: { names } });
+  const stops = (names: string) => ({
+    key: 'hint_replace_source' as const,
+    params: { count: 1, names },
+  });
+  const everywhere = { key: 'cast_plays_everywhere' as const, params: {} };
+
+  it('should say where the cast plays, by name, however the rooms were chosen', () => {
+    expect(lines([STUDY])).toEqual([playsIn('Study')]);
+    expect(lines([PATIO, KITCHEN, DECK])).toEqual([playsIn('Deck and Kitchen and Patio')]);
+  });
+
+  it('should say everywhere for every room, from three', () => {
+    expect(lines([STUDY, KITCHEN, PATIO, DECK])).toEqual([everywhere]);
+    const two = [STUDY, room('Attic', '10.0.0.5')];
+    expect(lines(two, [], false, two)).toEqual([playsIn('Attic and Study')]);
+  });
+
+  it('should say where a cast plays without knowing what the rooms are doing', () => {
+    // Kitchen is grouped with rooms that are not chosen, which is not said either.
+    expect(castPlaysIn([STUDY, KITCHEN], ROOMS, list)).toEqual(playsIn('Kitchen and Study'));
+  });
+
+  it('should say nothing with no room chosen, or none that is here', () => {
+    expect(lines([])).toEqual([]);
+    expect(lines([room('Gone', '10.0.0.9')], [], true)).toEqual([]);
+  });
+
+  it('should give way to what the cast does', () => {
+    expect(lines([STUDY, KITCHEN, PATIO, DECK], [STUDY])).toEqual([stops('Study')]);
+  });
+
+  it('should name every room first where the list may be out of view', () => {
+    const chosen = [KITCHEN, PATIO, DECK];
+    expect(lines([...chosen, STUDY], [STUDY], true)).toEqual([everywhere, stops('Study')]);
+    const rooms = [...ROOMS, room('Attic', '10.0.0.5')];
+    expect(lines([...chosen, STUDY], [STUDY], true, rooms)).toEqual([
+      playsIn('Deck and Kitchen and Patio and Study'),
+      stops('Study'),
+    ]);
+    // Each is named by what happens to it, so there is nothing to add.
+    expect(lines([STUDY], [STUDY], true)).toEqual([stops('Study')]);
+    expect(lines([STUDY], [], true)).toEqual([playsIn('Study')]);
+  });
+
+  it('should count a room whose sentence was the fourth as not named', () => {
+    // Patio leaves its cast, Attic's ends and Study stops, so three sentences are said before
+    // Kitchen leaving its Sonos group.
+    const attic = room('Attic', '10.0.0.5');
+    const rooms = [attic, ...ROOMS];
+    const now: Record<string, SpeakerAvailability> = {
+      Attic: 'casting',
+      Deck: 'casting',
+      Patio: 'casting',
+      Study: 'in_use',
+    };
+    const casts = [[attic], [DECK, PATIO]];
+    const chosen = [attic, KITCHEN, PATIO, STUDY].map((r) => r.id);
+    const said = castBarLines(
+      planCast(chosen, rooms, { regroup: true }),
+      rooms,
+      ({ name }) => now[name] ?? 'available',
+      (r) => casts.find((cast) => cast.includes(r)),
+      list,
+      { nameAll: true },
+    );
+    expect(said.map((line) => line.key)).toEqual([
+      'cast_plays_in',
+      'hint_replace_cast',
+      'hint_end_cast',
+      'hint_replace_source',
+    ]);
   });
 });

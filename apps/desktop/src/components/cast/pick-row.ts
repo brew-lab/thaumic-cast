@@ -1,6 +1,6 @@
 import type { Room } from '@thaumic-cast/protocol';
 import { roomLevel } from '@thaumic-cast/protocol';
-import type { PickerRoom } from '@thaumic-cast/ui';
+import type { PickerRoom, RoomUse } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
 import { availabilityOf, castHolding, castName, toggled } from '../../lib/cast-rooms';
 import { limitNow, roomsNow, type StartLevels } from '../../state/cast';
@@ -36,21 +36,16 @@ export function pickRow(
   const now = roomsNow.value;
   const doing = availabilityOf(room, now);
   const level = roomLevel(room, now.sonos, now.held.has(room.ip));
-  // As in the popup: a room in a cast names it. Its Sonos group is the cast's own rooms.
-  const heldBy = doing === 'casting' ? castName(castHolding(room, now.casts), t) : undefined;
+  let use: RoomUse | undefined;
+  if (doing === 'casting') use = { by: 'cast', title: castName(castHolding(room, now.casts), t) };
+  else if (doing !== 'available') use = { by: 'other' };
   return {
     room: { id: room.id, name: room.name },
-    heldBy,
     grouped:
-      !heldBy && room.groupedWith.length > 0
+      room.groupedWith.length > 0
         ? t('device.grouped_with', { names: list(room.groupedWith) })
         : undefined,
-    badge:
-      doing === 'casting'
-        ? { tone: 'casting', label: t('device.streaming') }
-        : doing === 'in_use'
-          ? { tone: 'warning', label: t('transport.in_use') }
-          : undefined,
+    use,
     level: { now: level.now, fixed: level.fixed, set: startLevels[room.id] },
     limit: limitNow.value,
     checked,

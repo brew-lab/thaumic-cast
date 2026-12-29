@@ -4,7 +4,6 @@ import { Button, CastBar } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
 import { ANOTHER_ID } from '../../lib/cast-focus';
 import { roomsLine } from '../../lib/cast-rooms';
-import { joinSentences } from '../../lib/words';
 import {
   addChosen,
   appProblem,
@@ -21,36 +20,31 @@ import {
 import { appCasts } from '../../state/store';
 
 /**
- * The rooms of a cast, always named because their list may be out of view, and what it does.
+ * What a cast to rooms does, for the line above Cast and Add.
  * @param ids - The rooms
  * @param words - The words
- * @returns The line
+ * @returns The line's sentences
  */
-function lineFor(ids: readonly RoomId[], words: CastWords): string {
-  const { t, say, list } = words;
-  const { rooms, effects } = roomsLine(ids, roomsNow.value, list);
-  const lead = rooms === 'everywhere' ? t('everywhere') : list(rooms);
-  const sentences = [...(lead ? [lead] : []), ...effects.map(say)];
-  return sentences.length === 1 && lead ? `${lead}.` : joinSentences(sentences);
-}
+const linesFor = (ids: readonly RoomId[], words: CastWords): string[] =>
+  roomsLine(ids, roomsNow.value, words.list).map(words.say);
 
 /**
  * The line above Cast in the picker, and whether Cast can be pressed: the app is asked for first.
  * @param words - The words
- * @returns The line, if there is one, and whether Cast is ready
+ * @returns The line's sentences, if there are any, and whether Cast is ready
  */
-function castLine(words: CastWords): { line?: string; ready: boolean } {
+function castLine(words: CastWords): { lines: string[]; ready: boolean } {
   const { t } = words;
   const problem = appProblem.value;
   // With no rooms, or no list of apps, the page has said why.
   if (roomsNow.value.rooms.length === 0 || problem === 'asking' || problem === 'failed') {
-    return { ready: false };
+    return { lines: [], ready: false };
   }
-  if (!appToCast.value || problem) return { line: t('cast.line_choose_app'), ready: false };
+  if (!appToCast.value || problem) return { lines: [t('cast.line_choose_app')], ready: false };
   if (chosenRooms.value.length === 0) {
-    return { line: t('error_no_speakers_selected'), ready: false };
+    return { lines: [t('error_no_speakers_selected')], ready: false };
   }
-  return { line: lineFor(chosenRooms.value, words), ready: true };
+  return { lines: linesFor(chosenRooms.value, words), ready: true };
 }
 
 interface CastPageBarProps {
@@ -107,7 +101,7 @@ export function CastPageBar({ job, words }: CastPageBarProps): JSX.Element {
         key="add"
         label={count > 0 ? t('add_n_rooms', { count }) : t('add_room')}
         name={count > 0 && cast ? t('add_n_rooms_to', { count, title: cast.name }) : undefined}
-        lines={count > 0 ? [lineFor(adding.choice, words)] : []}
+        lines={linesFor(adding.choice, words)}
         disabled={count === 0}
         cancel={{ label: t('cancel'), onCancel: () => setAdding(null) }}
         onAction={addChosen}
@@ -115,13 +109,13 @@ export function CastPageBar({ job, words }: CastPageBarProps): JSX.Element {
     );
   }
   const count = chosenRooms.value.length;
-  const { line, ready } = castLine(words);
+  const { lines, ready } = castLine(words);
   return (
     <CastBar
       {...common}
       key="cast"
       label={count > 0 ? t('cast_to_n_rooms', { count }) : t('start_casting')}
-      lines={line ? [line] : []}
+      lines={lines}
       disabled={!ready}
       // Under running casts the picker can be put away.
       cancel={casts.length > 0 ? { label: t('cancel'), onCancel: cancelPicker } : undefined}

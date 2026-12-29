@@ -25,104 +25,160 @@ test.beforeEach(async ({ page }) => {
 
 /* -------------------------------------------------------------- StartLevel */
 
-test('the LevelButton opens the StartLine in place and keeps focus', async ({ page }) => {
+test('the arrow opens the start slider in place, turns and keeps focus', async ({ page }) => {
   const section = light(page, 'start-level');
-  const button = section.getByRole('button', {
-    name: 'Living Room start level, 30, capped from 72',
-  });
-  await expect(button.first()).toHaveAttribute('aria-expanded', 'false');
-  await button.first().focus();
+  const arrow = section.getByRole('button', { name: 'Living Room start level' }).first();
+  await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+  await arrow.focus();
   await page.keyboard.press('Enter');
-  await expect(button.first()).toHaveAttribute('aria-expanded', 'true');
-  await expect(button.first()).toBeFocused();
+  await expect(arrow).toHaveAttribute('aria-expanded', 'true');
+  await expect(arrow).toBeFocused();
+  await expect(arrow.locator('svg')).toHaveCSS('rotate', '180deg');
   const slider = section.getByRole('slider', { name: 'Living Room start level' }).first();
   await expect(slider).toHaveAttribute('aria-valuetext', '30, capped from 72');
-  await expect(slider).toHaveAccessibleDescription('Now 72; starts at your limit of 30');
+  const line = slider.locator(
+    `xpath=ancestor::*[@id="${await arrow.getAttribute('aria-controls')}"]`,
+  );
+  await expect(line).toHaveCount(1);
 });
 
-test('a level set by hand wins and the caption says the level now', async ({ page }) => {
+test('a level set by hand wins, and the slider says the level now', async ({ page }) => {
   const section = light(page, 'start-level');
   const slider = section.getByRole('slider', { name: 'Study start level' }).last();
   await slider.focus();
   await page.keyboard.press('ArrowDown');
   await expect(slider).toHaveAttribute('aria-valuetext', '17, now 18');
-  await expect(slider).toHaveAccessibleDescription('Now 18; starts at 17');
 });
 
-test('"…" is a LevelButton that says why and opens at the limit; "Fixed" is text', async ({
+test('while the level is not known the slider starts at the limit, or waits with none', async ({
   page,
 }) => {
   const section = light(page, 'start-level');
-  const bedroom = section.getByRole('button', {
-    name: 'Bedroom start level, not known yet; starts no louder than 30',
-  });
-  await expect(bedroom).toHaveCount(1);
-  await expect(bedroom).toHaveText('…');
-  await bedroom.click();
-  await expect(section.getByRole('slider', { name: 'Bedroom start level' })).toHaveValue('30');
-  await expect(section.getByRole('button', { name: /^Port start level/ })).toHaveCount(0);
-  await expect(section.getByText('Port, fixed level; turn the amplifier instead')).toHaveCount(1);
+  const limited = section.getByRole('slider', { name: 'Bedroom start level' });
+  await expect(limited).toHaveValue('30');
+  await expect(limited).toBeEnabled();
+  await expect(limited).toHaveAttribute(
+    'aria-valuetext',
+    'not known yet; starts no louder than 30',
+  );
+  const free = section.getByRole('slider', { name: 'Attic start level' });
+  await expect(free).toBeDisabled();
+  await expect(free).toHaveAttribute('aria-valuetext', 'not known yet');
 });
 
 /* ------------------------------------------------------------ RoomRow pick */
 
-test('the whole pick row is one checkbox named by its lines', async ({ page }) => {
-  const section = light(page, 'room-row-pick');
-  const row = section.locator('[data-room="RINCON_STUDY"]').first();
-  const study = row.getByRole('checkbox');
-  await expect(study).toHaveAccessibleName('Study , starts at 18');
-  await expect(study).not.toBeChecked();
-  // A press on the start number at the row's end toggles the row too.
-  await row.getByText('18', { exact: true }).click();
-  await expect(study).toBeChecked();
-  const kitchen = section.getByRole('checkbox', { name: /^Kitchen Grouped with Patio/ });
-  await expect(kitchen).toBeChecked();
-  const garden = section.getByRole('checkbox', { name: 'Garden No answer' });
-  await expect(garden).toBeDisabled();
-});
+/**
+ * One row of the pick section's table of states.
+ * @param page - The page
+ * @param column - rest (not chosen), chosen, or open (with the start level open)
+ * @param name - The room, named after what it shows
+ * @returns The row
+ */
+const picked = (page: Page, column: 'rest' | 'chosen' | 'open', name: string): Locator =>
+  light(page, 'room-row-pick')
+    .locator(`[data-states="${column}"] [data-room]`)
+    .filter({ has: page.getByText(name, { exact: true }) });
 
-test('a chosen room takes its StartLevel outside the label, and opening it moves nothing above', async ({
+test('the whole pick row is one checkbox: name, level, start, status, then its group', async ({
   page,
 }) => {
-  const row = light(page, 'room-row-pick').locator('[data-room="RINCON_LIVINGROOM"]').first();
-  const name = row.getByText('Living Room', { exact: true });
-  const button = row.getByRole('button', { name: /^Living Room start level/ });
+  const quiet = picked(page, 'rest', 'Quiet').getByRole('checkbox');
+  await expect(quiet).toHaveAccessibleName(/^Quiet ?, at 14 now$/);
+  await expect(quiet).not.toBeChecked();
+  // The words under the name are the checkbox's too: a press on them chooses the room.
+  await picked(page, 'rest', 'Busy').getByText('In use').click();
+  await expect(picked(page, 'rest', 'Busy').getByRole('checkbox')).toBeChecked();
+
+  const named = async (column: 'rest' | 'chosen', name: string, words: RegExp): Promise<void> =>
+    expect(picked(page, column, name).getByRole('checkbox')).toHaveAccessibleName(words);
+  await named('rest', 'Busy and loud', /^Busy and loud ?, at 62 now, ?In use$/);
+  await named('chosen', 'Busy and loud', /^Busy and loud ?, at 62 now, starts at 30, ?In use$/);
+  await named(
+    'rest',
+    'Busy, and leading its group',
+    /^Busy, and leading its group ?, not known yet, ?In use ?, Grouped with Kitchen$/,
+  );
+  // A cast's Sonos group is its own rooms, so it is left out, whether or not there is a title.
+  await named('chosen', 'In our cast, and loud', /starts at 30, ?Casting: Radio 4$/);
+  await named('chosen', 'In our cast, with no title', /at 14 now, ?Casting$/);
+  await named(
+    'chosen',
+    'Fixed volume',
+    /^Fixed volume ?, fixed level; turn the amplifier instead$/,
+  );
+});
+
+test('only a chosen room shows where it starts, and only when that is another level', async ({
+  page,
+}) => {
+  const level = (column: 'rest' | 'chosen', name: string): Locator =>
+    picked(page, column, name).locator('[class*="_level_"] > :last-child');
+  await expect(level('rest', 'Louder than the limit')).toHaveText('62');
+  await expect(level('chosen', 'Louder than the limit')).toHaveText('62 → 30');
+  await expect(level('rest', 'Start level set by hand')).toHaveText('14');
+  await expect(level('chosen', 'Start level set by hand')).toHaveText('14 → 40');
+  await expect(level('chosen', 'Quiet')).toHaveText('14');
+  await expect(level('chosen', 'Volume not known yet')).toHaveText('…');
+  await expect(level('chosen', 'Fixed volume')).toHaveText('Fixed');
+});
+
+test('a Sonos group is heard on a pick row, never drawn', async ({ page }) => {
+  const row = picked(page, 'rest', 'Grouped, nothing playing');
+  await expect(row.getByRole('checkbox')).toHaveAccessibleName(/Grouped with Kitchen$/);
+  const group = await box(row.getByText('Grouped with Kitchen'));
+  expect(Math.max(group.width, group.height)).toBeLessThanOrEqual(1);
+});
+
+test('a chosen room has its start level outside the label, and a fixed one has none', async ({
+  page,
+}) => {
+  const row = picked(page, 'chosen', 'Louder than the limit');
+  const arrow = row.getByRole('button', { name: 'Louder than the limit start level' });
   // Measured against the row, as the press may scroll the page.
   const at = async (el: Locator): Promise<number[]> => {
     const [b, r] = [await box(el), await box(row)];
     return [b.x - r.x, b.y - r.y, b.width, b.height];
   };
-  await button.scrollIntoViewIfNeeded();
-  const before = { name: await at(name), button: await at(button) };
-  await button.click();
-  await expect(row.getByRole('slider')).toBeVisible();
+  const name = row.getByText('Louder than the limit', { exact: true });
+  await arrow.scrollIntoViewIfNeeded();
+  const before = { name: await at(name), arrow: await at(arrow) };
+  await arrow.click();
+  const slider = row.getByRole('slider');
+  await expect(slider).toBeVisible();
+  // Opening it moves nothing above, and is no press on the row under the arrow.
   expect(await at(name)).toEqual(before.name);
-  expect(await at(button)).toEqual(before.button);
-  // The checkbox's name does not include the StartLevel button's words.
-  await expect(row.getByRole('checkbox')).toHaveAccessibleName('Living Room at 72 now');
+  expect(await at(arrow)).toEqual(before.arrow);
+  await expect(row.getByRole('checkbox')).toBeChecked();
+  // The slider lines up with the name.
+  expect(Math.abs((await box(slider)).x - (await box(name)).x)).toBeLessThan(1);
+  await expect(picked(page, 'chosen', 'Fixed volume').getByRole('button')).toHaveCount(0);
+  await expect(picked(page, 'rest', 'Louder than the limit').getByRole('button')).toHaveCount(0);
 });
 
-test('a long title of the cast that holds a room is cut, and its Badge stays beside it', async ({
+test("a cast's title is cut to the line, after its word; a long name wraps to three lines", async ({
   page,
 }) => {
-  const row = light(page, 'room-row-pick').locator('[data-room="RINCON_ATTIC"]');
-  const title = row.getByText('a_very_long_recording_of_a_concert_2026_final_version.mp3');
-  expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  const [r, t, b] = [
-    await box(row),
-    await box(title),
-    await box(row.getByText('Casting', { exact: true })),
+  const row = picked(page, 'chosen', 'In our cast');
+  const status = row.locator('[class*="_status_"]');
+  expect(await status.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const [place, word, arrow] = [
+    await box(status),
+    await box(status.getByText('Casting:', { exact: true })),
+    await box(row.getByRole('button')),
   ];
-  expect(b.x).toBeGreaterThanOrEqual(t.x + t.width);
-  expect(b.x + b.width).toBeLessThan(r.x + r.width);
-  expect(Math.abs(b.y + b.height / 2 - (t.y + t.height / 2))).toBeLessThan(2);
-});
-
-test('the start line indents to the room name', async ({ page }) => {
-  const row = light(page, 'room-row-pick').locator('[data-room="RINCON_KITCHEN"]').first();
-  const name = await box(row.getByText('Kitchen', { exact: true }));
-  const slider = await box(row.getByRole('slider'));
-  expect(Math.abs(slider.x - name.x)).toBeLessThan(1);
+  expect(word.x).toBeCloseTo(place.x, 0);
+  expect(place.x + place.width).toBeLessThanOrEqual(arrow.x + 0.5);
+  const lines = (name: string | RegExp): Promise<number> =>
+    light(page, 'room-row-pick')
+      .locator('[data-states="chosen"] [class*="_name_"]')
+      .filter({ hasText: name })
+      .evaluate((el) =>
+        Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
+      );
+  expect(await lines('Quiet')).toBe(1);
+  expect(await lines(/Back of the House$/)).toBe(2);
+  expect(await lines(/as You Go In$/)).toBe(3);
 });
 
 /* ------------------------------------------------------------ RoomRow cast */
@@ -157,13 +213,34 @@ test('a joining row is inert, busy and named so', async ({ page }) => {
   expect(await group.locator('[inert]').count()).toBe(1);
 });
 
-test('a failed room shows a row line with Try again and X, and keeps its Badge', async ({
+test('a failed room says so once: in its line, or by its name once that is dismissed', async ({
   page,
 }) => {
   const section = light(page, 'room-row-cast');
-  await expect(section.getByText('Bedroom did not join')).toBeVisible();
-  await expect(section.getByText('Did not join', { exact: true })).toBeVisible();
-  await expect(section.getByRole('button', { name: 'Try again' })).toHaveCount(2);
+  const row = (name: string): Locator => section.locator(`[data-room="RINCON_${name}"]`);
+  const failed = row('BEDROOM').last();
+  await expect(failed.getByText('Bedroom did not join')).toBeVisible();
+  await expect(failed.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(failed.getByText('Did not join', { exact: true })).toHaveCount(0);
+  await expect(row('PATIO').getByText('Did not join', { exact: true })).toBeVisible();
+  await expect(row('PATIO').getByRole('button', { name: 'Try again' })).toHaveCount(0);
+});
+
+test("a status coming and going moves no cast row, whatever its room's name", async ({ page }) => {
+  const heights = await light(page, 'room-row-cast')
+    .locator('[data-room]')
+    .evaluateAll((rows) =>
+      rows
+        .map((row) => ({ row, place: row.querySelector('[class*="_status_"]')! }))
+        .filter(({ place }) => place.childNodes.length > 0)
+        .map(({ row, place }) => {
+          const before = row.getBoundingClientRect().height;
+          place.replaceChildren();
+          return [before, row.getBoundingClientRect().height];
+        }),
+    );
+  expect(heights.length).toBeGreaterThanOrEqual(5);
+  for (const [before, after] of heights) expect(after).toBe(before);
 });
 
 /* ------------------------------------------------------------ RoomRow list */
@@ -240,6 +317,24 @@ test('the master shows the mean and the fold summary lists the levels', async ({
     section.getByText('Kitchen 30 · Living Room muted · TV Room 25').first(),
   ).toBeAttached();
   await expect(section.getByText('Kitchen may cut out · Patio 46')).toBeVisible();
+});
+
+test('the levels are in the heading only while the fold is shut, and it stays put', async ({
+  page,
+}) => {
+  const heading = light(page, 'group-volume')
+    .locator('summary')
+    .filter({ hasText: /^2 rooms/ })
+    .first();
+  await expect(heading).toHaveText('2 roomsKitchen may cut out · Patio 46');
+  const label = heading.getByText('2 rooms', { exact: true });
+  await heading.scrollIntoViewIfNeeded();
+  const before = [await box(heading), await box(label)];
+  await heading.click();
+  await expect(heading).toHaveText('2 rooms');
+  expect([await box(heading), await box(label)]).toEqual(before);
+  await heading.click();
+  await expect(heading).toContainText('Patio 46');
 });
 
 test("the open master runs the full width: it starts with the rows' sliders and ends past them", async ({
@@ -392,9 +487,9 @@ test('the header is the h1, its status beside a dot, and Settings', async ({ pag
   await expect(section.locator('[aria-live], [role="alert"], [role="status"]')).toHaveCount(0);
 });
 
-test('the CastBar keeps no empty line: with nothing to say it ends at Cast', async ({ page }) => {
+test('the CastBar keeps no empty line: with no line it ends at Cast', async ({ page }) => {
   const section = light(page, 'cast-bar');
-  const empty = section.getByRole('button', { name: 'Cast to 1 room' });
+  const empty = section.getByRole('button', { name: 'Cast', exact: true }).last();
   const full = section.getByRole('button', { name: 'Cast to 4 rooms' });
   // The button, its place in the row, the row, the bar.
   const barOf = (button: typeof empty) => button.locator('xpath=../../..');

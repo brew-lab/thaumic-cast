@@ -174,35 +174,29 @@ describe('toggled', () => {
 
 describe('roomsLine', () => {
   it('should name the rooms when a cast to them does nothing else', () => {
-    expect(roomsLine(['Kitchen', 'Office'], house(), list)).toEqual({
-      rooms: ['Kitchen', 'Office'],
-      effects: [],
-    });
+    expect(roomsLine(['Kitchen', 'Office'], house(), list)).toEqual([
+      { key: 'cast_plays_in', params: { names: 'Kitchen and Office' } },
+    ]);
   });
 
-  it('should say everywhere when every room is chosen', () => {
-    expect(roomsLine(NAMES, house(), list).rooms).toBe('everywhere');
-  });
-
-  it('should name a lone room once, in what happens to it', () => {
-    expect(roomsLine(['Patio'], house({ playing: ['Patio'] }), list)).toEqual({
-      rooms: [],
-      effects: [{ key: 'hint_replace_source', params: { count: 1, names: 'Patio' } }],
-    });
+  it('should name them all before what happens to one, as their list may be out of view', () => {
+    expect(roomsLine(['Kitchen', 'Patio'], house({ playing: ['Patio'] }), list)).toEqual([
+      { key: 'cast_plays_in', params: { names: 'Kitchen and Patio' } },
+      { key: 'hint_replace_source', params: { count: 1, names: 'Patio' } },
+    ]);
   });
 
   it("should say only that a room leaves its cast, not the cast's own Sonos group", () => {
     const cast = ['Kitchen', 'Office'];
     const now = house({ together: cast, casting: cast, held: cast, playing: ['Kitchen'] });
-    expect(roomsLine(['Kitchen'], now, list)).toEqual({
-      rooms: [],
-      effects: [{ key: 'hint_replace_cast', params: { count: 1, names: 'Kitchen' } }],
-    });
+    expect(roomsLine(['Kitchen'], now, list)).toEqual([
+      { key: 'hint_replace_cast', params: { count: 1, names: 'Kitchen' } },
+    ]);
   });
 
   it('should say that a cast ends when it keeps no room', () => {
     const now = house({ casting: ['Office'], casts: [['Office']] });
-    expect(roomsLine(['Office'], now, list).effects).toEqual([
+    expect(roomsLine(['Office'], now, list)).toEqual([
       { key: 'hint_end_cast', params: { count: 1, names: 'Office' } },
     ]);
   });

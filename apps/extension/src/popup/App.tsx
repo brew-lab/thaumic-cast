@@ -3,11 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ActiveCast, PlaybackSession, Room, RoomId } from '@thaumic-cast/protocol';
 import {
   castBarLines,
+  castPlaysIn,
   holderOfRoom,
   liveRemoteSessions,
   getDisplaySubtitle,
   getDisplayTitle,
   planCast,
+  plannedStartLevel,
   roomAvailability,
   roomLevel,
 } from '@thaumic-cast/protocol';
@@ -25,13 +27,13 @@ import {
   TabCard,
   Toast,
   useAnnouncer,
-  type BadgeTone,
   type GroupVolumeAddRoom,
   type GroupVolumeRoom,
   type NoticeSlotItem,
   type PickerRoom,
   type PopupConnection,
   type RoomPickerProps,
+  type RoomUse,
 } from '@thaumic-cast/ui';
 import type {
   AddRoomsMessage,
@@ -121,7 +123,7 @@ interface JoinFailed {
   roomId: RoomId;
   /** Its name. */
   name: string;
-  /** Its row line was dismissed (the Badge stays). */
+  /** Its row line was dismissed (the status beside its name stays). */
   dismissed: boolean;
 }
 
@@ -473,7 +475,15 @@ function MainPopup(): JSX.Element {
           ...adding.map((room) => ({
             roomId: room.id,
             name: room.name,
-            level: levels[room.id] ?? joinLevel(room),
+            // Until the companion reads it: where the picker says it starts, else the limit.
+            level:
+              plannedStartLevel(
+                roomLevel(room, sonos.state).now,
+                limit ?? undefined,
+                levels[room.id],
+              ) ??
+              limit ??
+              undefined,
           })),
         ],
       }));
@@ -510,18 +520,6 @@ function MainPopup(): JSX.Element {
     },
     [rooms, sonos.state, limit],
   );
-
-  /**
-   * The level a room joins at before the companion reads it: its start level
-   * as the picker shows it, else the limit, else not known ("…").
-   * @param room - The room
-   * @returns The level
-   */
-  function joinLevel(room: Room): number | undefined {
-    const now = roomLevel(room, sonos.state).now;
-    if (now === undefined) return limit ?? undefined;
-    return limit === null ? now : Math.min(now, limit);
-  }
 
   const handleCast = useCallback(async (): Promise<void> => {
     setToast(null);
@@ -717,32 +715,26 @@ function MainPopup(): JSX.Element {
 
   const pickRow = (room: Room, checked: boolean, onChecked: (on: boolean) => void): PickerRoom => {
     const availability = doing(room);
-    // A room of a cast says which one holds it. Its Sonos group is the cast's own rooms.
+    // A room of a cast says which one holds it.
     const holder = holderOf(room);
-    // Or, for a cast of the desktop app on this computer, which app it is.
+    // The desktop app's casts on this computer are the user's own too, and say which app it is.
     const app = availability === 'remote_cast' ? sessionIn(room)?.app : undefined;
-    const heldBy = holder ? castTitle(holder) : app;
+    const title = holder ? castTitle(holder) : app;
     // A room in one of this browser's casts has its own level followed: read
     // that, so it says what its CastTile row says.
     const level = roomLevel(room, sonos.state, holder !== undefined && inCast(holder, room));
-    // Not connected, who plays or casts where is last known, not now: no Badge says it.
-    const badge: { tone: BadgeTone; key: string } | null = !connected
-      ? null
-      : availability === 'in_use'
-        ? { tone: 'warning', key: 'speaker_availability_in_use' }
-        : availability === 'casting' || app
-          ? { tone: 'casting', key: 'speaker_availability_casting' }
-          : availability === 'remote_cast'
-            ? { tone: 'neutral', key: 'speaker_availability_remote_cast' }
-            : null;
+    let use: RoomUse | undefined;
+    // Not connected, who plays or casts where is last known, not now: the row does not say it.
+    if (connected && availability !== 'available') {
+      use = availability === 'casting' || app ? { by: 'cast', title } : { by: 'other' };
+    }
     return {
       room: { id: room.id, name: room.name },
-      heldBy,
       grouped:
-        !heldBy && room.groupedWith.length > 0
+        room.groupedWith.length > 0
           ? t('room_grouped_with', { names: list(room.groupedWith) })
           : undefined,
-      badge: badge ? { tone: badge.tone, label: t(badge.key) } : undefined,
+      use,
       level: { now: level.now, fixed: level.fixed, set: start.levels[room.id] },
       limit,
       checked,
@@ -766,13 +758,18 @@ function MainPopup(): JSX.Element {
           ? 'ready'
           : 'loading';
 
-  // With nothing to choose (no rooms, still asking, not connected) the picker says why.
+  const chosenRooms = rooms.filter((room) => choice.choice.includes(room.id));
+  // With nothing to choose (no rooms, still asking, not connected) the picker says why. The rooms
+  // can be there a moment before the companion has answered, as the popup opens: then the line
+  // says where the cast plays, and no more, as the rows give no status.
   const castLines =
-    !connected || pickerState !== 'ready'
+    pickerState !== 'ready'
       ? []
       : choice.choice.length === 0
         ? [t('error_no_speakers_selected')]
-        : linesFor(choice.choice, regroup);
+        : connected
+          ? linesFor(choice.choice, regroup)
+          : [sayWords(castPlaysIn(chosenRooms, rooms, list))];
 
   const tabMedia = browserMode
     ? {
@@ -850,7 +847,7 @@ function MainPopup(): JSX.Element {
         onVolume: (volume) => void sonos.setVolume(row.ip, volume),
         onMute: (muted) => void sonos.setMuted(row.ip, muted),
         onRemove: () => handleRemove(cast, row),
-        badge: failed
+        status: failed
           ? { tone: 'danger', label: t('badge_still_playing') }
           : condition
             ? { tone: 'warning', label: sayWords(condition.label) }
@@ -880,7 +877,7 @@ function MainPopup(): JSX.Element {
         onVolume: () => {},
         onMute: () => {},
         joining: { level: j.level },
-        badge: { tone: 'busy', label: t('badge_joining') },
+        status: { tone: 'busy', label: t('badge_joining') },
       }));
     const failedRows: GroupVolumeRoom[] = (joinFailed[tabId] ?? []).flatMap((f) => {
       const room = rooms.find((r) => r.id === f.roomId);
@@ -900,7 +897,7 @@ function MainPopup(): JSX.Element {
           onMute: (muted) => void sonos.setMuted(room.coordinatorIp, muted),
           onRemove: forget,
           outside: true,
-          badge: { tone: 'danger', label: t('badge_did_not_join') },
+          status: { tone: 'danger', label: t('badge_did_not_join') },
           failure: f.dismissed
             ? undefined
             : {

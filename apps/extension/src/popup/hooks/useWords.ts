@@ -4,7 +4,7 @@ import type {
   GroupVolumeStrings,
   MediaHeaderStrings,
   RoomPickerStrings,
-  StartLevelStrings,
+  RoomRowPickStrings,
   VideoSyncStrings,
 } from '@thaumic-cast/ui';
 import type { VideoSyncReason } from '@thaumic-cast/protocol';
@@ -31,8 +31,6 @@ export interface PopupWords {
   say: (words: Words) => string;
   /** Joins names into a list: "Kitchen", "Kitchen and Patio", "Kitchen, Patio and Study". */
   list: (names: readonly string[]) => string;
-  /** The start level's words. */
-  start: StartLevelStrings;
   /** The picker's words. */
   picker: RoomPickerStrings;
   /** A cast's volume words. */
@@ -57,10 +55,8 @@ export function useWords(): PopupWords {
       style: 'long',
       type: 'conjunction',
     });
-    const start: StartLevelStrings = {
+    const pick: RoomRowPickStrings = {
       label: (name) => t('start_level_speaker', { name }),
-      caption: (now, level) => t('start_level_caption', { now, start: level }),
-      capped: (now, limit) => t('start_level_capped', { now, limit }),
       cappedFrom: (now) => t('start_level_capped_from', { now }),
       nowShort: (now) => t('start_level_now_short', { now }),
       levelNow: (level) => t('room_level_now', { level }),
@@ -69,13 +65,15 @@ export function useWords(): PopupWords {
         limit === null ? t('volume_not_known') : t('start_level_unknown', { limit }),
       fixed: t('volume_fixed'),
       fixedSpoken: t('volume_fixed_hint'),
+      castingLead: t('speaker_availability_casting_lead'),
+      casting: t('speaker_availability_casting'),
+      inUse: t('speaker_availability_in_use'),
     };
     const roomsCount = (count: number): string => t('rooms_count', { count });
     return {
       t,
       say: (words) => t(words.key, words.params),
       list: (names) => listFormat.format(names),
-      start,
       picker: {
         legend: t('target_speaker'),
         rooms: t('rooms_label'),
@@ -91,7 +89,7 @@ export function useWords(): PopupWords {
         waiting: t('picker_waiting'),
         empty: t('no_speakers_found'),
         loading: t('loading_speakers'),
-        start,
+        pick,
       },
       group: {
         mute: (name) => t('mute_speaker', { name }),
@@ -106,7 +104,7 @@ export function useWords(): PopupWords {
         roomsCount,
         addRoom: t('add_room'),
         addLegend: t('add_to_cast'),
-        start,
+        pick,
       },
       media: {
         previous: t('previous_track'),
