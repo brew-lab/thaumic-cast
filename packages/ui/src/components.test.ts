@@ -8,107 +8,88 @@ import {
 } from './GroupVolume/summary';
 import { filterRooms } from './RoomPicker/filter';
 import { artBand, GREY_SEED } from './MediaHeader/band';
-import { startSettable, startShown, startWords, type StartLevelStrings } from './StartLevel/start';
+import { levelWords, startValueText, type StartLevelStrings } from './StartLevel/start';
 
 // The pure parts of the popup's components (DESIGN.md §5–§8, Phase 3); their behaviour in
 // a browser is in catalogue/tests/components.pw.ts.
 
 const START: StartLevelStrings = {
   label: (name) => `${name} start level`,
-  caption: (now, start) => `Now ${now}; starts at ${start}`,
-  capped: (now, limit) => `Now ${now}; starts at your limit of ${limit}`,
-  cappedFrom: (now) => `capped from ${now}`,
-  nowShort: (now) => `now ${now}`,
   levelNow: (now) => `at ${now} now`,
   startsAt: (start) => `starts at ${start}`,
+  cappedFrom: (now) => `capped from ${now}`,
+  nowShort: (now) => `now ${now}`,
   unknown: (limit) =>
     limit === null ? 'not known yet' : `not known yet; starts no louder than ${limit}`,
   fixed: 'Fixed',
   fixedSpoken: 'fixed level; turn the amplifier instead',
 };
 
-describe('the start level (P-start, annex 2 §4)', () => {
-  it('should start at the level now when it is at or under the limit', () => {
-    const shown = startShown({ now: 18 }, 30);
-    expect(shown).toEqual({ kind: 'level', start: 18, now: 18, why: 'plain' });
-    const words = startWords(shown, 'Study', START);
-    expect(words.text).toBe('18');
-    expect(words.sub).toBeUndefined();
-    expect(words.caption).toBeUndefined();
-    expect(words.name).toBe('Study start level, 18');
+describe("the level on a picker's row (P-start)", () => {
+  it('should show only the level now on a room that is not chosen', () => {
+    expect(levelWords({ now: 72 }, 30, false, START)).toEqual({ now: '72', spoken: 'at 72 now' });
+    // A level left from when it was chosen is not where it starts: it does not start.
+    expect(levelWords({ now: 72, set: 40 }, 30, false, START).start).toBeUndefined();
   });
 
-  it('should start at the limit when the room is above it, and say it was capped', () => {
-    const shown = startShown({ now: 72 }, 30);
-    expect(shown).toEqual({ kind: 'level', start: 30, now: 72, why: 'capped' });
-    const words = startWords(shown, 'Living Room', START);
-    expect(words.text).toBe('30');
-    expect(words.sub).toBe('at 72 now');
-    expect(words.caption).toBe('Now 72; starts at your limit of 30');
-    expect(words.name).toBe('Living Room start level, 30, capped from 72');
-    expect(words.valueText).toBe('30, capped from 72');
+  it('should show where a chosen room starts when the limit turns it down', () => {
+    expect(levelWords({ now: 72 }, 30, true, START)).toEqual({
+      now: '72',
+      start: '30',
+      spoken: 'at 72 now, starts at 30',
+    });
   });
 
-  it('should let a level set lower by hand win, and say the level now', () => {
-    const words = startWords(startShown({ now: 41, set: 12 }, 30), 'Kitchen', START);
-    expect(words.text).toBe('12');
-    expect(words.sub).toBe('at 41 now');
-    expect(words.caption).toBe('Now 41; starts at 12');
-    expect(words.name).toBe('Kitchen start level, 12, now 41');
+  it('should let a level set by hand win, lower or higher than the limit', () => {
+    expect(levelWords({ now: 41, set: 12 }, 30, true, START).start).toBe('12');
+    expect(levelWords({ now: 14, set: 40 }, 30, true, START).start).toBe('40');
   });
 
-  it('should let a level set higher by hand win, with no warning', () => {
-    const words = startWords(startShown({ now: 30, set: 45 }, 30), 'Study', START);
-    expect(words.text).toBe('45');
-    expect(words.caption).toBe('Now 30; starts at 45');
-    expect(words.name).toBe('Study start level, 45, now 30');
-    expect(JSON.stringify(words)).not.toMatch(/limit|warn/i);
+  it('should show one level when a chosen room starts at the level it is at', () => {
+    const plain = { now: '18', spoken: 'at 18 now' };
+    expect(levelWords({ now: 18 }, 30, true, START)).toEqual(plain);
+    expect(levelWords({ now: 18, set: 18 }, 30, true, START)).toEqual(plain);
+    expect(levelWords({ now: 18 }, null, true, START)).toEqual(plain);
   });
 
-  it('should show "…" while the level is not known, and say the limit', () => {
-    const shown = startShown({}, 30);
-    expect(shown).toEqual({ kind: 'unknown', limit: 30 });
-    const words = startWords(shown, 'Bedroom', START);
-    expect(words.text).toBe('…');
-    expect(words.spoken).toBe(', not known yet; starts no louder than 30');
-    expect(words.name).toBeUndefined();
+  it('should show "…" while the level is not known, and say the limit only where it applies', () => {
+    const limited = 'not known yet; starts no louder than 30';
+    expect(levelWords({}, 30, true, START)).toEqual({ now: '…', spoken: limited });
+    expect(levelWords({}, 30, false, START)).toEqual({ now: '…', spoken: 'not known yet' });
+    expect(levelWords({}, null, true, START).spoken).toBe('not known yet');
   });
 
-  it('should let "…" be set by hand only while the limit is on', () => {
-    expect(startSettable(startShown({}, 30))).toBe(true);
-    expect(startSettable(startShown({}, null))).toBe(false);
-    expect(startSettable(startShown({ now: 40, fixed: true }, 30))).toBe(false);
-    expect(startSettable(startShown({ now: 40 }, null))).toBe(true);
+  it('should show a level set by hand while the level now is not known', () => {
+    expect(levelWords({ set: 20 }, 30, true, START)).toEqual({
+      now: '…',
+      start: '20',
+      spoken: 'not known yet, starts at 20',
+    });
   });
 
   it('should show "Fixed" for a fixed output, whatever else is known', () => {
-    const words = startWords(startShown({ now: 75, set: 20, fixed: true }, 30), 'Port', START);
-    expect(words.text).toBe('Fixed');
-    expect(words.spoken).toBe(', fixed level; turn the amplifier instead');
-    expect(words.name).toBeUndefined();
+    expect(levelWords({ now: 75, set: 20, fixed: true }, 30, true, START)).toEqual({
+      now: 'Fixed',
+      spoken: 'fixed level; turn the amplifier instead',
+    });
+  });
+});
+
+describe("the start slider's words (P-start)", () => {
+  it('should say why the start is not the level now', () => {
+    expect(startValueText({ now: 72 }, 30, START)).toBe('30, capped from 72');
+    expect(startValueText({ now: 41, set: 12 }, 30, START)).toBe('12, now 41');
   });
 
-  it('should start at the level now when the limit is off', () => {
-    const words = startWords(startShown({ now: 52 }, null), 'Study', START);
-    expect(words.text).toBe('52');
-    expect(words.caption).toBeUndefined();
-    expect(startWords(startShown({}, null), 'Study', START).spoken).toBe(', not known yet');
+  it('should say the level alone when there is nothing to explain', () => {
+    expect(startValueText({ now: 18 }, 30, START)).toBe('18');
+    expect(startValueText({ now: 41, set: 41 }, 30, START)).toBe('41');
+    expect(startValueText({ set: 20 }, 30, START)).toBe('20');
   });
 
-  it('should say nothing more when a hand-set level equals the level now', () => {
-    const words = startWords(startShown({ now: 41, set: 41 }, 30), 'Kitchen', START);
-    expect(words.sub).toBeUndefined();
-    expect(words.caption).toBeUndefined();
-  });
-
-  it('should keep a hand-set level while the level now is still unknown', () => {
-    expect(startShown({ set: 20 }, 30)).toEqual({ kind: 'level', start: 20, why: 'plain' });
-  });
-
-  it('should say only the start after an unchosen room, as its sub line says the rest', () => {
-    expect(startWords(startShown({ now: 72 }, 30), 'Living Room', START).spoken).toBe(
-      ', starts at 30',
-    );
+  it('should say that the level is not known yet', () => {
+    expect(startValueText({}, 30, START)).toBe('not known yet; starts no louder than 30');
+    expect(startValueText({}, null, START)).toBe('not known yet');
   });
 });
 

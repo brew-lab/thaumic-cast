@@ -1,7 +1,7 @@
 // The rooms pass of the real-extension check: rooms joining and leaving running casts, over and
 // over, with the first event of every new subscription lost as the subscribe race loses it on real
 // speakers. After each step every room of a cast must show its level within about a second, and
-// every room's badge in the picker must say what the household is doing: "In use" only for a room
+// every room's status in the picker must say what the household is doing: "In use" only for a room
 // playing something that is not a cast. Run from check.mjs.
 import * as lib from './lib.mjs';
 
@@ -34,9 +34,9 @@ function casts(p) {
 }
 
 /**
- * The picker's rows: name, whether it is ticked, and its badge's text.
+ * The picker's rows: name, whether it is ticked, and all it says.
  * @param {import('./lib.mjs').Target} p - The popup
- * @returns {Promise<Array<{name: string, checked: boolean, badge: string}>>} One per room
+ * @returns {Promise<Array<{name: string, checked: boolean, text: string}>>} One per room
  */
 export function pickerRows(p) {
   return p.eval(`return [...document.querySelectorAll('label')]
@@ -44,7 +44,6 @@ export function pickerRows(p) {
     .map((l) => ({
       name: l.innerText.split('\\n')[0].trim(),
       checked: l.querySelector('input[type=checkbox]').checked,
-      badge: [...l.querySelectorAll('[data-tone], [class*=badge]')].map((b) => b.innerText).join(' '),
       text: l.innerText,
     }))`);
 }
@@ -103,7 +102,7 @@ export async function choose(p, names) {
  */
 export async function roomsPass(env, { check, shot, dark }) {
   const problems = [];
-  const failures = { levels: [], badges: [] };
+  const failures = { levels: [], inUse: [] };
 
   /**
    * Waits for the casts to hold `want` (room names per cast, any order), then checks that every
@@ -143,20 +142,20 @@ export async function roomsPass(env, { check, shot, dark }) {
   }
 
   /**
-   * Checks that the picker's "In use" badges match the household.
+   * Checks that the rooms the picker says are "In use" match the household.
    * @param {import('./lib.mjs').Target} p - The popup, its picker showing
    * @param {string} step - What was done
    */
-  async function badges(p, step) {
-    // Events settle within a pump tick and the extension's debounce.
+  async function inUse(p, step) {
+    // Events settle within a pump tick and the time a transport state must hold.
     await lib.sleep(1500);
     const busy = await inUseNow();
     const rows = await pickerRows(p);
     const wrong = rows
       .filter((r) => /in use/i.test(r.text) !== busy.has(r.name))
       .map((r) => `${r.name}: ${/in use/i.test(r.text) ? 'says in use' : 'misses in use'}`);
-    if (rows.length === 0) failures.badges.push({ step, wrong: ['no picker rows'] });
-    else if (wrong.length) failures.badges.push({ step, wrong });
+    if (rows.length === 0) failures.inUse.push({ step, wrong: ['no picker rows'] });
+    else if (wrong.length) failures.inUse.push({ step, wrong });
   }
 
   const groupingNow = async () =>
@@ -185,7 +184,7 @@ export async function roomsPass(env, { check, shot, dark }) {
     await levels(p, `round ${round}: remove ${gone}`, [inCast]);
     await p.click('button', lib.t('add_room'));
     await lib.sleep(500);
-    await badges(p, `round ${round}: after ${gone} left`);
+    await inUse(p, `round ${round}: after ${gone} left`);
     await p.clickRoom(gone);
     await p.click('button', lib.t('add_n_rooms', { count: 1 }));
     inCast = [...inCast, gone];
@@ -220,7 +219,7 @@ export async function roomsPass(env, { check, shot, dark }) {
     await p.click('button[aria-label^="Stop"]').catch(() => {});
     await lib.sleep(1200);
   }
-  await badges(p, 'after Stop');
+  await inUse(p, 'after Stop');
   const after = await groupingNow();
   check('after Stop every room is back in the Sonos group it was in', after === before, {
     before,
@@ -261,12 +260,12 @@ export async function roomsPass(env, { check, shot, dark }) {
   await levels(p, 'the lead of a music group cast alone', [['Kitchen']]);
   await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
-  await badges(p, 'the room left with the music');
+  await inUse(p, 'the room left with the music');
   await shot(p, '15-rooms-inherited');
   await p.click('button', lib.t('cancel')).catch(() => {});
   await p.click('button[aria-label^="Stop"]').catch(() => {});
   await lib.sleep(1200);
-  await badges(p, 'after Stop, back with the music');
+  await inUse(p, 'after Stop, back with the music');
   problems.push(...p.problems);
   p.close();
   await tab2.close();
@@ -280,8 +279,8 @@ export async function roomsPass(env, { check, shot, dark }) {
   );
   check(
     'every room says "In use" exactly when it plays something else, after Remove, Undo and Stop',
-    failures.badges.length === 0,
-    failures.badges,
+    failures.inUse.length === 0,
+    failures.inUse,
   );
   return problems;
 }

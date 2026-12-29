@@ -20,11 +20,17 @@ import { BrandBlock } from '../../src/BrandBlock';
 import { IconButton } from '../../src/IconButton';
 import { StatusDot } from '../../src/StatusDot';
 import { MediaHeader, artBand, type MediaHeaderProps } from '../../src/MediaHeader';
-import { RoomList, RoomRow, type RoomRowCastProps, type RoomRowPickProps } from '../../src/RoomRow';
+import {
+  RoomList,
+  RoomRow,
+  type RoomRowCastProps,
+  type RoomRowPickProps,
+  type RoomUse,
+} from '../../src/RoomRow';
 import { StartLevel } from '../../src/StartLevel';
 import type { StartLevelLevel } from '../../src/StartLevel/start';
 import { Frames } from './containers';
-import { CAST_ROW, GROUP, MEDIA, PICKER, START, SYNC, SYNC_EXTRA } from './popup-strings';
+import { CAST_ROW, GROUP, MEDIA, PICK_ROW, PICKER, START, SYNC, SYNC_EXTRA } from './popup-strings';
 
 const noop = (): void => {};
 const never = (): Promise<void> => new Promise(() => {});
@@ -75,7 +81,7 @@ export function PopupColumn({
  * @param props.level - What is known about its level
  * @param props.limit - The start limit
  * @param props.open - Open at first
- * @param props.force - A forced grammar state for the LevelButton
+ * @param props.force - A forced grammar state for the arrow
  * @returns The start level
  */
 function Start({
@@ -112,21 +118,17 @@ function Start({
 }
 
 /**
- * StartLevel: every row of annex 2 §4's table, the LevelButton's grammar and the StartLine
- * open.
+ * StartLevel: the arrow shut and in the grammar, and its slider open for every kind of start.
  * @returns The specimen
  */
 export function StartLevelSpecimen(): JSX.Element {
   return (
     <div class="popup-specimens">
-      <PopupColumn label="shut: the table's rows">
-        <Start name="Study" level={{ now: 18 }} />
+      <PopupColumn label="shut; hover, focus-visible, press">
         <Start name="Living Room" level={{ now: 72 }} />
-        <Start name="Kitchen" level={{ now: 41, set: 12 }} />
-        <Start name="Study" level={{ now: 30, set: 45 }} />
-        <Start name="Bedroom" level={{}} />
-        <Start name="Port" level={{ fixed: true }} />
-        <Start name="Study" level={{ now: 52 }} limit={null} />
+        <Start name="Study" level={{ now: 18 }} force="hover" />
+        <Start name="Study" level={{ now: 18 }} force="focus" />
+        <Start name="Study" level={{ now: 18 }} force="press" />
       </PopupColumn>
       <PopupColumn label="open: capped, set lower, set higher, at the level">
         <Start name="Living Room" level={{ now: 72 }} open />
@@ -134,10 +136,9 @@ export function StartLevelSpecimen(): JSX.Element {
         <Start name="Study" level={{ now: 30, set: 45 }} open />
         <Start name="Study" level={{ now: 18 }} open />
       </PopupColumn>
-      <PopupColumn label="hover, focus-visible, press">
-        <Start name="Study" level={{ now: 18 }} force="hover" />
-        <Start name="Study" level={{ now: 18 }} force="focus" />
-        <Start name="Study" level={{ now: 18 }} force="press" />
+      <PopupColumn label="open, the level not known: with a limit, and with the limit off">
+        <Start name="Bedroom" level={{}} open />
+        <Start name="Attic" level={{}} limit={null} open />
       </PopupColumn>
     </div>
   );
@@ -155,7 +156,7 @@ type PickSpec = Omit<
 };
 
 /**
- * A pick row that holds its own choice, start level and StartLine.
+ * A pick row that holds its own choice, start level and open slider.
  * @param props - The row, as RoomRow takes it, with a starting choice
  * @returns The row
  */
@@ -174,7 +175,7 @@ export function Pick(props: PickSpec): JSX.Element {
       startOpen={open}
       onStartOpenChange={setOpen}
       onStartSet={setSet}
-      strings={START}
+      strings={PICK_ROW}
     />
   );
 }
@@ -209,67 +210,152 @@ const room = (name: string): { id: string; name: string } => ({
   name,
 });
 
+/** A cast's title that is longer than any row. */
+const LONG_TITLE =
+  'Lofi beats to relax and study to, all night long (Official Audio) [4K Remaster]';
+const IN_USE: RoomUse = { by: 'other' };
+const casting = (title?: string): RoomUse => ({ by: 'cast', title });
+
+/** Everything a pick row can have to say; each room is named after what it shows. */
+const PICK_STATES: Pick<RoomRowPickProps, 'room' | 'grouped' | 'use' | 'level'>[] = [
+  { room: room('Quiet'), level: { now: 14 } },
+  { room: room('Louder than the limit'), level: { now: 62 } },
+  { room: room('Start level set by hand'), level: { now: 14, set: 40 } },
+  { room: room('Volume not known yet'), level: {} },
+  { room: room('Fixed volume'), level: { fixed: true } },
+  { room: room('Busy'), use: IN_USE, level: { now: 14 } },
+  { room: room('Busy and loud'), use: IN_USE, level: { now: 62 } },
+  {
+    room: room('Busy, and leading its group'),
+    use: IN_USE,
+    grouped: 'Grouped with Kitchen',
+    level: {},
+  },
+  { room: room('In our cast'), use: casting(LONG_TITLE), level: { now: 14 } },
+  {
+    room: room('In our cast, and loud'),
+    use: casting('Radio 4'),
+    grouped: 'Grouped with Kitchen',
+    level: { now: 100 },
+  },
+  {
+    room: room('In our cast, with no title'),
+    use: casting(),
+    grouped: 'Grouped with Kitchen',
+    level: { now: 14 },
+  },
+  { room: room('Grouped, nothing playing'), grouped: 'Grouped with Kitchen', level: { now: 14 } },
+  {
+    room: room('The Old Conservatory at the Back of the House'),
+    use: IN_USE,
+    level: { now: 14 },
+  },
+  {
+    room: room(
+      'The Old Conservatory at the Back of the House, Past the Kitchen and Down the Three Steps, on the Left as You Go In',
+    ),
+    level: { now: 62 },
+  },
+  { room: room('Donaudampfschifffahrtselektrizitätenhauptbetriebswerk'), level: { now: 14 } },
+];
+
+/** The rooms of the live list: ordinary names, two of them long, one with a fixed output. */
+const LIVE_ROOMS: [name: string, level: StartLevelLevel][] = [
+  ['Bathroom Upstairs Left', { now: 14 }],
+  ['Den', { now: 2 }],
+  ['Kinderzimmerobergeschoss', { now: 22 }],
+  ['Living Room', { now: 6 }],
+  ['Record Player', { fixed: true }],
+  ['Upstairs Bathroom and Landing', { now: 18 }],
+];
+
+/** What other people do to those rooms, step by step; the last step leads back to the first. */
+const LIVE_STEPS: [what: string, now: Record<string, Partial<RoomRowPickProps>>][] = [
+  ['all quiet', {}],
+  ['one in use', { 'Living Room': { use: IN_USE } }],
+  [
+    'a group plays',
+    {
+      'Living Room': { use: IN_USE, grouped: 'Grouped with Den', level: { now: 6 } },
+      Den: { use: IN_USE, grouped: 'Grouped with Living Room', level: {} },
+      'Record Player': { use: IN_USE },
+    },
+  ],
+  [
+    'turned up',
+    {
+      'Bathroom Upstairs Left': { use: IN_USE, level: { now: 62 } },
+      'Living Room': { use: IN_USE, level: { now: 100 } },
+      'Upstairs Bathroom and Landing': { level: { now: 100 } },
+    },
+  ],
+  [
+    'two cast to',
+    {
+      'Bathroom Upstairs Left': { use: casting(LONG_TITLE), level: { now: 100 } },
+      'Living Room': { use: casting(LONG_TITLE) },
+      Kinderzimmerobergeschoss: { use: casting() },
+    },
+  ],
+  ['levels not known', { 'Living Room': { level: {} }, Den: { use: IN_USE, level: {} } }],
+];
+
 /**
- * RoomRow pick: rest, chosen (with its StartLevel), the grammar, unavailable, grouped, held by a
- * cast with a long title, every status Badge, unknown and fixed levels, a long name, and a disabled fieldset.
+ * A list of rooms as other people use them: a press on "Next" takes it a step on. Whatever
+ * changes, no row and no name moves (`tests/steady-rows.pw.ts` measures it).
+ * @returns The list
+ */
+function LiveRows(): JSX.Element {
+  const [at, setAt] = useState(0);
+  const [what, now] = LIVE_STEPS[at];
+  return (
+    <div class="stack" data-specimen="live-rows" data-step={what}>
+      <div class="pick-list">
+        {LIVE_ROOMS.map(([name, level], i) => (
+          <Pick key={name} room={room(name)} level={level} {...now[name]} checked={i % 3 === 0} />
+        ))}
+      </div>
+      <Button kind="outline" onClick={() => setAt((at + 1) % LIVE_STEPS.length)}>
+        Next
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * RoomRow pick: every state not chosen, chosen and with its start level open; the grammar; a
+ * disabled fieldset; and a live list in both densities.
  * @returns The specimen
  */
 export function RoomRowPickSpecimen(): JSX.Element {
   return (
     <div class="popup-specimens">
-      <PopupColumn label="rest, chosen, chosen with the StartLine open">
-        <div class="pick-list">
-          <Pick room={room('Study')} level={{ now: 18 }} />
-          <Pick room={room('Living Room')} level={{ now: 72 }} checked />
-          <Pick room={room('Kitchen')} level={{ now: 41 }} checked startOpen />
-          <Pick room={room('Bedroom')} level={{ now: 72 }} />
+      <PopupColumn label="not chosen">
+        <div class="pick-list" data-states="rest">
+          {PICK_STATES.map((state) => (
+            <Pick key={state.room.id} {...state} />
+          ))}
         </div>
       </PopupColumn>
-      <PopupColumn label="hover, focus-visible, press: the layer on the row, no shape">
+      <PopupColumn label="chosen">
+        <div class="pick-list" data-states="chosen">
+          {PICK_STATES.map((state) => (
+            <Pick key={state.room.id} {...state} checked />
+          ))}
+        </div>
+      </PopupColumn>
+      <PopupColumn label="chosen, the start level open">
+        <div class="pick-list" data-states="open">
+          {PICK_STATES.map((state) => (
+            <Pick key={state.room.id} {...state} checked startOpen />
+          ))}
+        </div>
+      </PopupColumn>
+      <PopupColumn label="hover, focus-visible, press: the layer, and the bevel on the last two">
         <div class="pick-list">
           <Pick room={room('Study')} level={{ now: 18 }} data-force="hover" />
           <Pick room={room('Study')} level={{ now: 18 }} data-force="focus" />
           <Pick room={room('Study')} level={{ now: 18 }} checked data-force="press" />
-        </div>
-      </PopupColumn>
-      <PopupColumn label="grouped, held, status, unavailable, fixed, a long name">
-        <div class="pick-list">
-          <Pick
-            room={room('Attic')}
-            heldBy="a_very_long_recording_of_a_concert_2026_final_version.mp3"
-            badge={{ tone: 'casting', label: 'Casting' }}
-            level={{ now: 25 }}
-          />
-          <Pick room={room('Kitchen')} grouped="Grouped with Patio" level={{ now: 25 }} checked />
-          <Pick
-            room={room('Office')}
-            badge={{ tone: 'warning', label: 'In use' }}
-            level={{ now: 20 }}
-            checked
-          />
-          <Pick
-            room={room('Den')}
-            badge={{ tone: 'casting', label: 'Casting' }}
-            level={{ now: 15 }}
-          />
-          <Pick
-            room={room('Landing')}
-            badge={{ tone: 'neutral', label: 'Casting from elsewhere' }}
-            level={{ now: 22 }}
-          />
-          <Pick
-            room={room('Garden')}
-            badge={{ tone: 'warning', label: 'No answer' }}
-            unavailable
-            level={{}}
-          />
-          <Pick room={room('Bedroom')} level={{}} checked />
-          <Pick room={room('Port')} level={{ fixed: true }} checked />
-          <Pick
-            room={room('The Very Long Room Name Upstairs')}
-            grouped="Grouped with Landing and Bathroom"
-            level={{ now: 72 }}
-          />
         </div>
       </PopupColumn>
       <PopupColumn label="in a disabled fieldset (not connected)">
@@ -281,13 +367,23 @@ export function RoomRowPickSpecimen(): JSX.Element {
           </div>
         </fieldset>
       </PopupColumn>
+      <PopupColumn label="live, as other people use the rooms: nothing moves">
+        <LiveRows />
+      </PopupColumn>
+      <div class="popup-specimen" data-density="desktop">
+        <p class="label">desktop density, live</p>
+        <div class="popup-card">
+          <LiveRows />
+        </div>
+      </div>
     </div>
   );
 }
 
 /**
- * RoomRow cast: rest, muted, a condition, joining, did not join, still playing, the last
- * room, a fixed output and a level not known yet.
+ * RoomRow cast: rest, muted, a condition, the last room; joining, a room that did not join
+ * with its line and once that is dismissed, still playing; a fixed output, a level not known yet
+ * and long names.
  * @returns The specimen
  */
 export function RoomRowCastSpecimen(): JSX.Element {
@@ -301,45 +397,66 @@ export function RoomRowCastSpecimen(): JSX.Element {
           <Cast
             room={room('TV Room')}
             volume={25}
-            badge={{ tone: 'warning', label: 'May cut out' }}
+            status={{ tone: 'warning', label: 'May cut out' }}
             removable
             onRemove={noop}
           />
           <Cast room={room('Study')} volume={18} removable={false} />
         </div>
       </PopupColumn>
-      <PopupColumn label="joining, did not join, still playing">
+      <PopupColumn label="joining; did not join, and with its line dismissed; still playing">
         <div class="cast-list">
           <Cast
             room={room('Bedroom')}
             volume={30}
             joining={{ level: 30 }}
-            badge={{ tone: 'busy', label: 'Joining…' }}
+            status={{ tone: 'busy', label: 'Joining…' }}
             removable
             onRemove={noop}
           />
           <Cast
             room={room('Bedroom')}
             volume={30}
-            badge={{ tone: 'danger', label: 'Did not join' }}
+            status={{ tone: 'danger', label: 'Did not join' }}
             failure={{ lead: 'Bedroom did not join', retry, onDismiss: noop }}
+            removable
+            onRemove={noop}
+          />
+          <Cast
+            room={room('Patio')}
+            volume={30}
+            status={{ tone: 'danger', label: 'Did not join' }}
             removable
             onRemove={noop}
           />
           <Cast
             room={room('Study')}
             volume={18}
-            badge={{ tone: 'danger', label: 'Still playing' }}
+            status={{ tone: 'danger', label: 'Still playing' }}
             failure={{ lead: 'Study is still playing', retry, onDismiss: noop }}
             removable
             onRemove={noop}
           />
         </div>
       </PopupColumn>
-      <PopupColumn label="a fixed output, a level not known yet">
+      <PopupColumn label="a fixed output, a level not known yet, long names">
         <div class="cast-list">
           <Cast room={room('Port')} volume={75} fixed removable onRemove={noop} />
           <Cast room={room('Garden')} removable onRemove={noop} />
+          <Cast
+            room={room('Upstairs Bathroom and Landing')}
+            volume={30}
+            status={{ tone: 'warning', label: 'May cut out' }}
+            removable
+            onRemove={noop}
+          />
+          <Cast
+            room={room('The Old Conservatory at the Back of the House')}
+            volume={30}
+            status={{ tone: 'warning', label: 'May cut out' }}
+            removable
+            onRemove={noop}
+          />
         </div>
       </PopupColumn>
     </div>
@@ -729,7 +846,7 @@ export function GroupVolumeSpecimen(): JSX.Element {
           <Group rooms={three()} master={master} addRooms={addable} />
           <Group
             rooms={castRooms([
-              { name: 'Kitchen', volume: 30, badge: { tone: 'warning', label: 'May cut out' } },
+              { name: 'Kitchen', volume: 30, status: { tone: 'warning', label: 'May cut out' } },
               { name: 'Patio', volume: 46 },
             ])}
             master={{ ...master, name: 'Kitchen + Patio' }}
@@ -752,7 +869,7 @@ export function GroupVolumeSpecimen(): JSX.Element {
                 name: 'Bedroom',
                 volume: 30,
                 joining: { level: 30 },
-                badge: { tone: 'busy', label: 'Joining…' },
+                status: { tone: 'busy', label: 'Joining…' },
               },
             ])}
             master={{ ...master, name: 'Kitchen + TV Room' }}
@@ -964,7 +1081,7 @@ export function UpdateAvailableSpecimen(): JSX.Element {
         header={header}
         bar={
           <StickyActionBar>
-            <Bar label="Cast to 1 room" />
+            <Bar label="Cast to 1 room" lines={['Plays in Kitchen.']} />
           </StickyActionBar>
         }
       >
@@ -1024,16 +1141,17 @@ function Bar(props: Partial<CastBarProps> & { label: string }): JSX.Element {
 }
 
 /**
- * CastBar: nothing chosen, ready with no line, one line, and the three (a group, music that
- * restarts, a cast left), an older companion's "plays too", busy, failed, add mode, and not connected.
+ * CastBar: nothing chosen, ready (one line, whatever there is to say), and the three (a group,
+ * music that restarts, a cast left), an older companion's "plays too", busy, failed, add mode,
+ * and not connected, which has no line.
  * @returns The specimen
  */
 export function CastBarSpecimen(): JSX.Element {
   return (
     <div class="popup-specimens">
-      <PopupColumn label="nothing chosen; ready, no line and one line; leaves, restarts and a cast left; an older companion">
+      <PopupColumn label="nothing chosen; ready, free and in use; leaves, restarts and a cast left; an older companion">
         <Bar label="Cast" disabled lines={['Choose a room to cast to.']} />
-        <Bar label="Cast to 1 room" />
+        <Bar label="Cast to 1 room" lines={['Plays in Kitchen.']} />
         <Bar label="Cast to 4 rooms" lines={['Kitchen stops what it is playing.']} />
         <Bar
           label="Cast to 2 rooms"
@@ -1053,10 +1171,11 @@ export function CastBarSpecimen(): JSX.Element {
       </PopupColumn>
       <PopupColumn label="busy; failed; add mode; not connected">
         <PressedOnMount>
-          <Bar label="Cast to 2 rooms" onAction={never} />
+          <Bar label="Cast to 2 rooms" lines={['Plays in Kitchen and Patio.']} onAction={never} />
         </PressedOnMount>
         <Bar
           label="Cast to 2 rooms"
+          lines={['Plays in Kitchen and Patio.']}
           failure={{
             lead: 'The cast did not start',
             text: 'Trying again costs nothing and sometimes works.',
@@ -1067,6 +1186,7 @@ export function CastBarSpecimen(): JSX.Element {
           label="Add 2 rooms"
           name="Add 2 rooms to Album title"
           busyLabel="Adding…"
+          lines={['Plays in Bedroom and Study.']}
           onAction={never}
           cancel={{ label: 'Cancel', onCancel: noop }}
         />
@@ -1231,8 +1351,7 @@ function Picker({
       rooms={names.map((n) => ({
         room: room(n),
         grouped: n === 'Patio' ? 'Grouped with Kitchen' : undefined,
-        badge: n === 'Garage' ? { tone: 'warning', label: 'No answer' } : undefined,
-        unavailable: n === 'Garage',
+        use: n === 'Garage' ? IN_USE : undefined,
         level: { now: n in LEVELS ? LEVELS[n] : 30 },
         limit: 30,
         checked: chosen.includes(n),
@@ -1304,10 +1423,23 @@ export function RoomPickerSpecimen(): JSX.Element {
  * The TabCard's picker, holding its own state (four rooms, Last cast chosen).
  * @param props - Component props
  * @param props.kind - tab, or browser for browser-wide capture
+ * @param props.names - The rooms
+ * @param props.chosen - Chosen at first
+ * @param props.inUse - The rooms where something plays
  * @returns The card
  */
-function Tab({ kind = 'tab' }: { kind?: 'tab' | 'browser' }): JSX.Element {
-  const [chosen, setChosen] = useState(['Kitchen']);
+function Tab({
+  kind = 'tab',
+  names = FOUR,
+  chosen: startChosen = ['Kitchen'],
+  inUse = [],
+}: {
+  kind?: 'tab' | 'browser';
+  names?: string[];
+  chosen?: string[];
+  inUse?: string[];
+}): JSX.Element {
+  const [chosen, setChosen] = useState(startChosen);
   const [open, setOpen] = useState<string | null>(null);
   return (
     <TabCard
@@ -1328,9 +1460,10 @@ function Tab({ kind = 'tab' }: { kind?: 'tab' | 'browser' }): JSX.Element {
             }
       }
       picker={{
-        rooms: FOUR.map((n) => ({
+        rooms: names.map((n) => ({
           room: room(n),
-          level: { now: LEVELS[n] },
+          use: inUse.includes(n) ? IN_USE : undefined,
+          level: { now: n in LEVELS ? LEVELS[n] : 30 },
           limit: 30,
           checked: chosen.includes(n),
           onCheckedChange: (on) => setChosen((c) => (on ? [...c, n] : c.filter((x) => x !== n))),
@@ -1349,11 +1482,11 @@ function Tab({ kind = 'tab' }: { kind?: 'tab' | 'browser' }): JSX.Element {
             id: 'everywhere',
             name: 'Everywhere',
             kind: 'everywhere',
-            trail: '4 rooms',
-            pressed: chosen.length === 4,
+            trail: `${names.length} rooms`,
+            pressed: chosen.length === names.length,
           },
         ],
-        onSet: (id) => setChosen(id === 'last' ? ['Kitchen'] : FOUR),
+        onSet: (id) => setChosen(id === 'last' ? ['Kitchen'] : names),
         foldOpen: false,
         onFoldChange: noop,
         query: '',
@@ -1575,10 +1708,92 @@ export function CastTileSpecimen(): JSX.Element {
 
 /* --------------------------------------------- PopupShell, StickyActionBar */
 
+/** What other people do to the live popups' rooms, step by step: the rooms in use, and the line. */
+type LiveStep = [inUse: string[], lines: string[]];
+
+/** Seven rooms, which scroll; Kitchen and Study are chosen. */
+const LIVE_LONG: LiveStep[] = [
+  [[], ['Plays in Kitchen and Study.']],
+  [['Kitchen', 'Study'], ['Kitchen and Study stop what they are playing.']],
+  [
+    ['Kitchen', 'Study', 'Upstairs Bathroom and Landing'],
+    [
+      'Study stops what it is playing.',
+      'Kitchen leaves its Sonos group until you stop.',
+      'Music in Upstairs Bathroom and Landing starts again from the top.',
+    ],
+  ],
+];
+
+/** Two rooms, which fit; Kitchen is chosen. */
+const LIVE_SHORT: LiveStep[] = [
+  [[], ['Plays in Kitchen.']],
+  [[], ['Kitchen leaves its Sonos group until you stop.']],
+  [
+    ['Kitchen', 'Den'],
+    ['Kitchen leaves its Sonos group until you stop.', 'Music in Den starts again from the top.'],
+  ],
+];
+
+/**
+ * A popup as other people use its rooms: a press on "Next" takes it a step on, and back to the
+ * first after the last. Neither a row nor Cast moves (`tests/steady-rows.pw.ts`).
+ * @param props - Component props
+ * @param props.frame - The frame's name
+ * @param props.names - The rooms
+ * @param props.chosen - The chosen rooms
+ * @param props.steps - The steps
+ * @param props.header - The popup's header
+ * @returns The popup in its frame
+ */
+function LivePopup({
+  frame,
+  names,
+  chosen,
+  steps,
+  header,
+}: {
+  frame: string;
+  names: string[];
+  chosen: string[];
+  steps: LiveStep[];
+  header: JSX.Element;
+}): JSX.Element {
+  const [at, setAt] = useState(0);
+  const [inUse, lines] = steps[at];
+  return (
+    <>
+      <div class="popup-frame" data-frame={frame}>
+        <PopupShell
+          header={header}
+          bar={
+            <StickyActionBar>
+              <Bar
+                label={chosen.length === 1 ? 'Cast to 1 room' : `Cast to ${chosen.length} rooms`}
+                lines={lines}
+              />
+            </StickyActionBar>
+          }
+        >
+          <Tab names={names} chosen={chosen} inUse={inUse} />
+        </PopupShell>
+      </div>
+      <Button
+        kind="outline"
+        onClick={() => setAt((at + 1) % steps.length)}
+        aria-label={`Next: ${frame}`}
+      >
+        Next
+      </Button>
+    </>
+  );
+}
+
 /**
  * PopupShell and StickyActionBar: an idle popup that fits, and a long one that scrolls with
  * the banner, the away line, two casts, the TabCard and a Toast in the bar, with an update
- * marked on Settings. Each frame is the real popup size (22rem by at most 37.5rem).
+ * marked on Settings; and two live ones, where nothing moves as other people use the rooms.
+ * Each frame is the real popup size (22rem by at most 37.5rem).
  * @returns The specimen
  */
 export function PopupShellSpecimen(): JSX.Element {
@@ -1603,7 +1818,7 @@ export function PopupShellSpecimen(): JSX.Element {
             header={header(false)}
             bar={
               <StickyActionBar>
-                <Bar label="Cast to 1 room" />
+                <Bar label="Cast to 1 room" lines={['Plays in Kitchen.']} />
               </StickyActionBar>
             }
           >
@@ -1667,6 +1882,26 @@ export function PopupShellSpecimen(): JSX.Element {
             <Tab />
           </PopupShell>
         </div>
+      </div>
+      <div class="popup-specimen">
+        <p class="label">live, scrolling: a third row keeps its place while the choice stands</p>
+        <LivePopup
+          frame="live-long"
+          names={['Attic', 'Den', ...FOUR, 'Upstairs Bathroom and Landing']}
+          chosen={['Kitchen', 'Study']}
+          steps={LIVE_LONG}
+          header={header(false)}
+        />
+      </div>
+      <div class="popup-specimen">
+        <p class="label">live, and it fits</p>
+        <LivePopup
+          frame="live-short"
+          names={['Den', 'Kitchen']}
+          chosen={['Kitchen']}
+          steps={LIVE_SHORT}
+          header={header(false)}
+        />
       </div>
     </div>
   );

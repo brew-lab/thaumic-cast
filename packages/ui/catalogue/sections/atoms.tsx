@@ -371,7 +371,8 @@ const ICON_KINDS: { title: string; props: IconButtonProps }[] = [
 ];
 
 /**
- * IconButton: quiet and tonal, every state, the mark, both densities, the desktop Tooltip.
+ * IconButton: quiet and tonal, every state, the mark, a disclosure's arrow, both densities, the
+ * desktop Tooltip.
  * @returns The specimen
  */
 export function IconButtonSpecimen(): JSX.Element {
@@ -429,6 +430,11 @@ export function IconButtonSpecimen(): JSX.Element {
           />
         ))}
         <IconButton glyph="settings" label="Settings, update available" kind="tonal" mark tooltip />
+      </Cluster>
+      <p class="label">Opening something in place: shut and open. The glyph turns.</p>
+      <Cluster>
+        <IconButton glyph="chevron-down" label="Kitchen start level" size="sm" expanded={false} />
+        <IconButton glyph="chevron-down" label="Study start level" size="sm" expanded />
       </Cluster>
       <p class="label">
         Desktop density: the same sm 1.75rem and md 2rem boxes, hit areas to 2.75rem, with the
@@ -967,7 +973,7 @@ export function SliderSpecimen(): JSX.Element {
 
 const BADGES: [BadgeTone, string[]][] = [
   ['casting', ['Casting']],
-  ['neutral', ['Not playing', 'Paused', 'Casting from elsewhere', 'In step']],
+  ['neutral', ['Not playing', 'Paused', 'In step']],
   ['warning', ['In use', 'Out of step', 'No answer']],
   ['danger', ['Still playing', 'Did not join']],
   ['busy', ['Joining…', 'Measuring…']],

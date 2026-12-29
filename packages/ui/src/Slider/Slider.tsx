@@ -22,7 +22,7 @@ export interface SliderProps extends DataAttributes {
   /** Words for the value, read as `aria-valuetext` and shown in the readout: "30", "+120 ms". */
   format?: (value: number) => string;
   /**
-   * Words read as `aria-valuetext` when they say more than the readout shows: StartLine
+   * Words read as `aria-valuetext` when they say more than the readout shows: StartLevel
    * reads "30, capped from 72" while its readout shows "30". Defaults to `format`.
    */
   valueText?: (value: number) => string;
@@ -31,8 +31,8 @@ export interface SliderProps extends DataAttributes {
   /** A centre value (trim: 0): the fill runs from it, and a mark shows it. */
   centre?: number;
   /**
-   * A ghost tick at a value that is not the slider's own (StartLine: the room's level now).
-   * It is drawn only; say its value in the caption or the row's words.
+   * A ghost tick at a value that is not the slider's own (StartLevel: the room's level now).
+   * It is drawn only; say its value in the row's words.
    */
   mark?: number;
   /**

@@ -45,6 +45,15 @@
     --icon-size: var(--ib-icon);
   }
 
+  /* A disclosure: its chevron turns when open, as a Button's and a fold's do. */
+  .icon-button[aria-expanded] > svg {
+    transition: rotate var(--dur-change) var(--ease-effects);
+  }
+
+  .icon-button[aria-expanded='true'] > svg {
+    rotate: 180deg;
+  }
+
   .sm {
     --ib-size: var(--control-xs);
     --ib-icon: var(--icon-sm);

@@ -12,9 +12,9 @@ export interface StartLevels {
   levelsFor: (ids: readonly RoomId[]) => Record<RoomId, number>;
   /** Forgets these rooms' levels once they were sent. */
   clear: (ids: readonly RoomId[]) => void;
-  /** Whether a room's StartLine is open. */
+  /** Whether a room's start-level slider is open. */
   isOpen: (id: RoomId) => boolean;
-  /** Opens or shuts a room's StartLine. */
+  /** Opens or shuts a room's start-level slider. */
   setOpen: (id: RoomId, open: boolean) => void;
 }
 
@@ -22,7 +22,7 @@ export interface StartLevels {
  * The start levels set by hand before Cast (P-start). They stay in the popup:
  * nothing is sent to a speaker until Cast (or Add), and each is for that cast
  * only. Nothing is remembered per room.
- * @returns The levels and their StartLines
+ * @returns The levels, and which sliders are open
  */
 export function useStartLevels(): StartLevels {
   const [levels, setLevels] = useState<Record<RoomId, number>>({});

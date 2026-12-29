@@ -44,6 +44,15 @@ async function until(probe, ms = 6000) {
 }
 
 /**
+ * What was seen, without what is the same as the one before it.
+ * @template T
+ * @param {T[]} seen - What was seen, in order
+ * @returns {T[]} The first, and each change
+ */
+const changes = (seen) =>
+  seen.filter((now, i) => JSON.stringify(now) !== JSON.stringify(seen[i - 1]));
+
+/**
  * Saves a screenshot named for this step and this run's scale and scheme.
  * @param {import('./lib.mjs').Target} target - The page
  * @param {string} step - The step's name
@@ -378,7 +387,8 @@ try {
     { header: m.header, main: m.main },
   );
   // The main popup's reference: its header, its first card and that card's content edge
-  // (where the TabCard's MediaHeader starts), its bar and Cast.
+  // (where the TabCard's MediaHeader starts), its bar, without the line above Cast that no
+  // onboarding step has, and Cast.
   const ref = await p.eval(
     `const box = (e) => { const b = e.getBoundingClientRect();
       return { l: b.left, r: b.right, t: b.top, b: b.bottom, h: b.height }; };
@@ -388,7 +398,8 @@ try {
     const cast = [...bar.querySelectorAll('button')].find((b) => b.innerText.includes(args.cast));
     return { head: box(document.querySelector('header')), card: box(card),
       cin: { l: media.l, r: media.r },
-      bar: { ...box(bar), pt: bs.paddingTop, pb: bs.paddingBottom, bg: bs.backgroundColor },
+      bar: { ...box(bar), pt: bs.paddingTop, pb: bs.paddingBottom, bg: bs.backgroundColor,
+        h: parseFloat(bs.paddingTop) + box(cast).h + parseFloat(bs.paddingBottom) },
       cast: box(cast) }`,
     { cast: lib.t('start_casting') },
   );
@@ -551,16 +562,36 @@ try {
   // far as its tallest.
   // The press let go off the row above left a text selection: clear it for the shots.
   const shortH = await p.eval(`getSelection().removeAllRanges(); return innerHeight`);
-  // Each frame's Cast top from the click on: the line and the save offer open in place, so
-  // Cast eases down with the popup rather than dropping in one frame.
-  await p.eval(
-    `window.__castY = []; const t0 = performance.now();
-    const f = () => { const b = [...document.querySelectorAll('[data-sticky-bar] button')]
-        .find((x) => x.innerText.includes(args.cast));
-      window.__castY.push(b.getBoundingClientRect().top);
-      if (performance.now() - t0 < 1200) requestAnimationFrame(f); };
-    requestAnimationFrame(f);`,
+  // From the first room to none to another, each frame's Cast top and every line shown: there
+  // is always one, so its words change in place and Cast never moves.
+  await p.record(
+    `const bar = document.querySelector('[data-sticky-bar]');
+    const b = [...bar.querySelectorAll('button')].find((x) => x.innerText.includes(args.cast));
+    return { y: b.getBoundingClientRect().top, line: bar.querySelector('p')?.innerText ?? '' }`,
     { cast: lib.t('start_casting') },
+  );
+  await lib.sleep(200);
+  for (const room of ['Bedroom', 'Living Room', 'Living Room', 'Bedroom']) {
+    await p.clickRoom(room);
+    await lib.sleep(200);
+  }
+  await lib.sleep(500);
+  const barSeen = await p.recorded();
+  const barLines = changes(barSeen.map((seen) => seen.line));
+  const castY = barSeen.map((seen) => seen.y);
+  const playsIn = (names) => lib.t('cast_plays_in', { names });
+  const chooseOne = lib.t('error_no_speakers_selected');
+  check(
+    'whatever is chosen there is a line above Cast, and Cast stays put as its words change',
+    barLines.join() ===
+      [
+        playsIn('Bedroom'),
+        chooseOne,
+        playsIn('Living Room'),
+        chooseOne,
+        playsIn('Bedroom'),
+      ].join() && Math.max(...castY) - Math.min(...castY) <= 0.5,
+    { lines: barLines, y: [Math.min(...castY), Math.max(...castY)] },
   );
   await p.clickRoom('Office');
   const shortLine = await until(async () => {
@@ -569,14 +600,6 @@ try {
   }, 3000);
   await lib.sleep(600);
   await shot(p, '03c-castbar-line-short');
-  const castY = await p.eval(`return window.__castY`);
-  const castMoved = castY.at(-1) - castY[0];
-  const castStep = Math.max(...castY.slice(1).map((y, i) => Math.abs(y - castY[i])));
-  check(
-    'in a short popup Cast eases down as the line opens, never dropping in one frame',
-    castMoved > 8 && castStep <= castMoved * 0.4,
-    { castMoved, castStep, frames: castY.length },
-  );
   check(
     'in a short popup the CastBar line sits above Cast',
     shortH < 600 && shortLine?.line && shortLine.above,
@@ -602,8 +625,8 @@ try {
   check('exactly one set row is selected', sets.filter((s) => s.endsWith('*')).length === 1, sets);
 
   // ── The CastBar's line sits above Cast, in every state ────────────────
-  // It opens in place above Cast. A popup at its tallest grows the bar upward, so Cast
-  // stays put; a shorter popup grows downward, Cast easing down with the line.
+  // A popup at its tallest grows the bar upward when the line needs a second row, so Cast
+  // stays put; a shorter popup grows downward.
   const barNow = () =>
     p.eval(
       `const b = [...document.querySelectorAll('[data-sticky-bar] button')]
@@ -611,30 +634,14 @@ try {
     const s = document.querySelector('[data-scroller]');
     return { y: Math.round(b.getBoundingClientRect().top), h: innerHeight,
       max: s.scrollHeight > s.clientHeight || innerHeight >= 600,
-      line: document.querySelectorAll('[data-sticky-bar] p').length }`,
+      line: document.querySelector('[data-sticky-bar] p')?.innerText ?? '' }`,
       { cast: lib.t('start_casting') },
     );
   const before = await barNow();
-  // Each frame's line height from the click on: it must open from 0, not snap to its words.
-  await p.eval(`window.__lineH = []; const t0 = performance.now();
-    const f = () => { const l = document.querySelector('[data-sticky-bar] p');
-      window.__lineH.push(l ? l.getBoundingClientRect().height : 0);
-      if (performance.now() - t0 < 1500) requestAnimationFrame(f); };
-    requestAnimationFrame(f);`);
   await p.clickRoom('Office');
-  await until(async () => (await barNow()).line > 0, 3000);
-  await lib.sleep(1000);
+  await until(async () => (await barNow()).line.includes('Office'), 3000);
+  await lib.sleep(600);
   const withLine = await barNow();
-  const lineH = await p.eval(`return window.__lineH`);
-  const opened = lineH.filter((h) => h > 0);
-  const fullH = Math.max(...lineH);
-  check(
-    'the CastBar line eases open from 0 rather than snapping',
-    opened.length >= 4 &&
-      opened[0] < fullH / 2 &&
-      opened.filter((h) => h < fullH - 0.5).length >= 3,
-    { first: opened.slice(0, 8).map((h) => Math.round(h * 10) / 10), fullH },
-  );
   const shortSpot = await lineSpot(p);
   await shot(p, '04b-castbar-line');
   await p.clickRoom('Office');
@@ -646,8 +653,9 @@ try {
     shortSpot,
   );
   check(
-    'Cast stays put at full height as the line comes, and goes back when it goes',
-    withLine.line > 0 &&
+    'Cast stays put at full height as the line says more, and comes back as it says less',
+    withLine.line.includes('Office') &&
+      after.line === before.line &&
       (!before.max || Math.abs(withLine.y - before.y) <= 1) &&
       Math.abs(after.y - before.y) <= 1,
     { before, withLine, after },
@@ -717,14 +725,30 @@ try {
   );
   check('Add a room is whole at its start edge', addEdge === true, addEdge);
   await shot(p, '06-add-mode');
+  // With no room ticked the add bar has no line. Each frame's line height from the click on:
+  // it must open from 0, not snap to its words.
+  await p.record(
+    `return document.querySelector('[data-sticky-bar] p')?.getBoundingClientRect().height ?? 0`,
+  );
   await p.clickRoom('Office');
   const addSpot = await until(async () => {
     const spot = await lineSpot(p);
     return spot.line && spot;
   }, 3000);
-  await lib.sleep(400);
+  await lib.sleep(1000);
   await shot(p, '06b-add-mode-line');
   check('in add mode the line sits above Add', addSpot?.line && addSpot.above, addSpot);
+  const lineH = await p.recorded();
+  const opened = lineH.filter((h) => h > 0);
+  const fullH = Math.max(...lineH);
+  check(
+    'the first line of add mode eases open from 0 rather than snapping',
+    lineH[0] === 0 &&
+      opened.length >= 4 &&
+      opened[0] < fullH / 2 &&
+      opened.filter((h) => h < fullH - 0.5).length >= 3,
+    { first: opened.slice(0, 8).map((h) => Math.round(h * 10) / 10), fullH },
+  );
   await p.click('button', lib.t('add_n_rooms', { count: 1 }));
   const office = await until(async () => {
     const r = (await p.ranges()).find((x) =>
@@ -1623,15 +1647,12 @@ try {
   const endsLine = lib.t('hint_end_cast', { count: 1, names: 'Bedroom' });
   const endsSaid = await until(async () => (await pf.text()).includes(endsLine));
   check("taking a cast's only room says that the cast ends", endsSaid, await pf.text());
-  await pf.eval(`window.__bar = []; const look = () => {
-      const now = [...document.querySelectorAll('[data-sticky-bar] button')]
+  await pf.record(`return {
+      now: [...document.querySelectorAll('[data-sticky-bar] button')]
         .filter((b) => b.innerText.trim() && !b.disabled && b.getAttribute('aria-busy') !== 'true')
-        .map((b) => b.innerText.trim()).join('|');
-      const busy = Boolean(document.querySelector('[data-sticky-bar] [aria-busy=true]'));
-      if (window.__bar.at(-1)?.now !== now || window.__bar.at(-1)?.busy !== busy)
-        window.__bar.push({ now, busy });
-      window.__barLook = requestAnimationFrame(look); };
-    look();`);
+        .map((b) => b.innerText.trim()).join('|'),
+      busy: Boolean(document.querySelector('[data-sticky-bar] [aria-busy=true]')),
+    }`);
   await keyPress(pf, lib.t('target_speaker'));
   const tookIt = await until(
     () =>
@@ -1639,7 +1660,7 @@ try {
       && document.querySelector('[id^="cast-"]')?.innerText.includes('Bedroom')`),
     8000,
   );
-  const barSaid = await pf.eval(`cancelAnimationFrame(window.__barLook); return window.__bar`);
+  const barSaid = changes(await pf.recorded());
   const pressedAt = barSaid.findIndex((said) => said.busy);
   check(
     "taking a cast's only room says Starting… until it plays, with nothing else to press",
@@ -1788,14 +1809,43 @@ try {
   p = await env.popup({ dark });
   const study = async () => (await pickerRows(p)).find((row) => row.name === 'Study')?.text ?? '';
   await until(study);
-  await lib.control('/app_cast?room=Study&app=Spotify:1');
-  const appNamed = await until(async () => {
-    const text = await study();
-    // The Badge is set in capitals.
-    return text.includes('Spotify') && /\bcasting\b/i.test(text);
+  // The popup from its first frame on: Cast and its line come together, each at its place.
+  await p.cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: lib.everyFrame(`const bar = document.querySelector('[data-sticky-bar]');
+      const cast = bar && [...bar.querySelectorAll('button')].at(-1);
+      const line = bar?.querySelector('p');
+      if (cast) return [cast.getBoundingClientRect().top,
+        line?.getBoundingClientRect().height ?? 0].map(Math.round).join(' ')`),
   });
+  await p.cdp.send('Page.reload');
+  await until(study);
+  await lib.sleep(600);
+  const opening = await p.recorded();
+  check(
+    'as the popup opens Cast is at its place from the first frame, under its line',
+    opening.length > 10 && new Set(opening).size === 1 && !opening[0].endsWith(' 0'),
+    { frames: opening.length, seen: [...new Set(opening)] },
+  );
+  // Where every room's row and Cast are.
+  const places = () =>
+    p.eval(`return [...document.querySelectorAll('label:has(input[type=checkbox])'),
+        ...document.querySelectorAll('[data-sticky-bar] button')]
+      .map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.height]; }).join(' ')`);
+  const placesFree = await places();
+  await lib.control('/app_cast?room=Study&app=Spotify:1');
+  const appCasting = `${lib.t('speaker_availability_casting_lead')} Spotify`;
+  const appNamed = await until(async () => (await study()).includes(appCasting));
   await shot(p, '28-app-cast-named');
   check('a room playing an app from this computer names the app', appNamed, await study());
+  const placesCasting = await places();
+  check(
+    'its status takes the place kept for it: no row moves, nor Cast',
+    placesCasting === placesFree,
+    {
+      free: placesFree,
+      casting: placesCasting,
+    },
+  );
   await chooseOnly(p, 'Study');
   const appEnds = lib.t('hint_end_cast', { count: 1, names: 'Study' });
   const barLine = () => p.eval(`return document.querySelector('[data-sticky-bar] p')?.innerText`);
@@ -1807,7 +1857,7 @@ try {
   await lib.control('/stop_all');
   check(
     'once it stops the room is free again',
-    await until(async () => !(await study()).includes('Spotify') && !(await barLine())),
+    await until(async () => (await barLine()) === playsIn('Study')),
     { row: await study(), line: await barLine() },
   );
   problems.push(...p.problems);
@@ -1816,6 +1866,41 @@ try {
 
   // ── Rooms joining and leaving casts, over and over (rooms.mjs) ────────
   problems.push(...(await roomsPass(env, { check, shot, dark })));
+
+  // ── What other people do, with the list at its end ────────────────────
+  // The bar is in the scroller, so were its height to follow the words of its line, a list at
+  // its end would move with them.
+  p = await env.popup({ dark });
+  await until(async () => (await pickerRows(p)).length > 0);
+  const groupUp = () => lib.control('/regroup?member=Bedroom&coordinator=Bathroom');
+  await groupUp();
+  await chooseOnly(p, 'Bathroom');
+  const leaves = lib.t('cast_leaves_group', { count: 1, name: 'Bathroom' });
+  const restarts = lib.t('cast_music_restarts', { names: 'Bedroom' });
+  const stops = lib.t('hint_replace_source', { count: 1, names: 'Bathroom' });
+  const atEnd = [];
+  for (const [act, line] of [
+    [groupUp, leaves],
+    [() => lib.control('/play_music?room=Bathroom'), `${leaves} ${restarts}`],
+    [() => lib.control('/standalone?room=Bedroom'), stops],
+    [groupUp, `${leaves} ${restarts}`],
+  ]) {
+    const scrolled =
+      await p.eval(`const s = document.querySelector('[data-scroller] [data-scroller]');
+      s.scrollTo({ top: s.scrollHeight, behavior: 'instant' }); return s.scrollTop > 0`);
+    await act();
+    const saw = await until(async () => (await barLine()) === line);
+    await lib.sleep(300);
+    atEnd.push({ line, saw: saw || (await barLine()), scrolled, at: await places() });
+  }
+  await shot(p, '29-list-at-its-end');
+  check(
+    'with the list at its end neither a row nor Cast moves as the line above Cast changes',
+    atEnd.every(({ saw, scrolled, at }) => saw === true && scrolled && at === atEnd[0].at),
+    atEnd,
+  );
+  problems.push(...p.problems);
+  p.close();
 
   // ── The options page's layout at three windows (options.mjs) ──────────
   // Last: after it closes its tab, the toolbar popup finds no active window to open over.

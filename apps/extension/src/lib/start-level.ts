@@ -3,8 +3,8 @@
  *
  * The level a cast starts each speaker at. Before Cast the popup only keeps a
  * pending value; nothing reaches a speaker until Cast, when the companion
- * applies the rule in `plannedStartLevel` (protocol) to every room. What a
- * row shows before Cast is StartLevel's own rule (`@thaumic-cast/ui`), and
+ * applies the rule in `plannedStartLevel` (protocol) to every room. A row
+ * shows the same rule before Cast (RoomRow in `@thaumic-cast/ui`), and
  * START_PLAYBACK's `startVolume` is built by `startVolumeOf` (protocol).
  *
  * Responsibilities:

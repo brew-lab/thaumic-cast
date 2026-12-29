@@ -149,6 +149,26 @@ export function serveTone() {
   return server;
 }
 
+/**
+ * The source that reads a page on every frame, from the next one until {@link Target.recorded}
+ * takes what it read. {@link Target.record} runs it in the page as it is; a page can also be
+ * given it as it loads.
+ * @param {string} body - The body of the function that reads it; what it returns is kept,
+ *   unless that is undefined
+ * @returns {string} The source
+ */
+export const everyFrame = (body) => `{
+  const seen = (window.__seen = []);
+  const read = () => { ${body} };
+  const frame = () => {
+    if (window.__seen !== seen) return;
+    const now = read();
+    if (now !== undefined) seen.push(now);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}`;
+
 /** A CDP session on one target, over its WebSocket. */
 class Cdp {
   /**
@@ -262,6 +282,24 @@ export class Target {
       );
     }
     return r.result.value;
+  }
+
+  /**
+   * Reads the page on every frame from here on, until {@link Target.recorded}.
+   * @param {string} body - The function body that reads it; `return` keeps a value
+   * @param {Record<string, unknown>} [args] - Values the body reads as `args.<name>`
+   * @returns {Promise<void>} Resolves once recording
+   */
+  async record(body, args) {
+    await this.eval(everyFrame(body), args);
+  }
+
+  /**
+   * Ends the recording.
+   * @returns {Promise<any[]>} What each frame read, in order
+   */
+  recorded() {
+    return this.eval(`const seen = window.__seen; window.__seen = null; return seen`);
   }
 
   /**

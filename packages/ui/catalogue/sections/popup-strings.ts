@@ -7,21 +7,27 @@ import type { StartLevelStrings } from '../../src/StartLevel/start';
 import type { GroupVolumeStrings } from '../../src/GroupVolume';
 import type { MediaHeaderStrings } from '../../src/MediaHeader';
 import type { VideoSyncStrings } from '../../src/VideoSync';
-import type { RoomRowCastStrings } from '../../src/RoomRow';
+import type { RoomRowCastStrings, RoomRowPickStrings } from '../../src/RoomRow';
 
 /** The start level's words (P-start). */
 export const START: StartLevelStrings = {
   label: (name) => `${name} start level`,
-  caption: (now, start) => `Now ${now}; starts at ${start}`,
-  capped: (now, limit) => `Now ${now}; starts at your limit of ${limit}`,
-  cappedFrom: (now) => `capped from ${now}`,
-  nowShort: (now) => `now ${now}`,
   levelNow: (now) => `at ${now} now`,
   startsAt: (start) => `starts at ${start}`,
+  cappedFrom: (now) => `capped from ${now}`,
+  nowShort: (now) => `now ${now}`,
   unknown: (limit) =>
     limit === null ? 'not known yet' : `not known yet; starts no louder than ${limit}`,
   fixed: 'Fixed',
   fixedSpoken: 'fixed level; turn the amplifier instead',
+};
+
+/** A pick row's words. */
+export const PICK_ROW: RoomRowPickStrings = {
+  ...START,
+  castingLead: 'Casting:',
+  casting: 'Casting',
+  inUse: 'In use',
 };
 
 /** A cast row's words. */
@@ -52,7 +58,7 @@ export const GROUP: GroupVolumeStrings = {
   roomsCount: (count) => (count === 1 ? '1 room' : `${count} rooms`),
   addRoom: 'Add a room',
   addLegend: 'Add to this cast',
-  start: START,
+  pick: PICK_ROW,
 };
 
 /** Video sync's words (main's locale), with Fine-tune for the specimen's first room. */
@@ -105,5 +111,5 @@ export const PICKER: RoomPickerStrings = {
   empty:
     'No speaker answered. Check they are switched on, and on the same network as the companion.',
   loading: 'Asking for rooms…',
-  start: START,
+  pick: PICK_ROW,
 };

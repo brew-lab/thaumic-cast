@@ -1,26 +1,21 @@
 import type { JSX } from 'preact';
-import { useId } from 'preact/hooks';
-import { Button } from '../Button';
+import { useId, useLayoutEffect, useRef } from 'preact/hooks';
+import { plannedStartLevel } from '@thaumic-cast/protocol';
+import { IconButton } from '../IconButton';
 import { Slider } from '../Slider';
-import { cx, dataAttributes, type DataAttributes } from '../utils/cx';
-import {
-  startSettable,
-  startShown,
-  startWords,
-  type StartLevelLevel,
-  type StartLevelStrings,
-} from './start';
+import { dataAttributes, type DataAttributes } from '../utils/cx';
+import { startValueText, type StartLevelLevel, type StartLevelStrings } from './start';
 import styles from './StartLevel.module.css';
 
 /** Props for {@link StartLevel}. */
-export interface StartLevelProps extends StartLevelLevel, DataAttributes {
-  /** The room's name: it names the button and the slider. */
+export interface StartLevelProps extends Omit<StartLevelLevel, 'fixed'>, DataAttributes {
+  /** The room's name: it names the arrow and the slider. */
   roomName: string;
   /** "Start no louder than", on at 30 by default; null when it is off. */
   limit: number | null;
-  /** The StartLine is open. */
+  /** The slider is open. */
   open: boolean;
-  /** Called with the new state when the LevelButton is pressed. */
+  /** Called with the new state when the arrow is pressed. */
   onOpenChange: (open: boolean) => void;
   /** Called as the level is set by hand; it is pending until Cast. */
   onSet: (level: number) => void;
@@ -29,33 +24,30 @@ export interface StartLevelProps extends StartLevelLevel, DataAttributes {
 }
 
 /**
- * The level a chosen room starts at (DESIGN.md M-startlevel, P-start). It is pending: nothing
- * is sent to the speaker before Cast. The LevelButton shows the start and opens the StartLine
- * in place: a Slider with a ghost tick where the room is now, its value, and a caption that
- * describes it. While the level is unknown the LevelButton shows "…" and its StartLine starts
- * at the limit, so the level can still be set by hand (with the limit off, "…" is text); a
- * fixed output shows "Fixed" as text with no button. A level set by hand wins for this cast only, with no warning.
+ * The control for the level a chosen room starts at (DESIGN.md M-startlevel, P-start): an
+ * arrow that opens a Slider in place, with its value beside it and a tick where the room is
+ * now. It is pending: nothing is sent to the speaker before Cast. The row says both levels, so
+ * there is no caption here. While the level is not known the slider starts at the limit; with
+ * the limit off it has no level to start from, so it waits, inert, for the room's own. A fixed
+ * output has no start level: do not draw one.
  *
- * It renders two parts side by side in its parent's flow, the LevelButton (`grid-area:
- * level`) and the StartLine (`grid-area: line`), so a RoomRow places them at the row's end and
- * under the row; on its own they simply stack.
+ * It renders two parts in its parent's grid, the arrow (`grid-area: arrow`) and the slider's
+ * line (`grid-area: line`), so a RoomRow places them at the row's end and under the name.
  * @param props - Component props
  * @param props.roomName - The room's name
  * @param props.now - The room's level now, if known
  * @param props.set - A level set by hand
- * @param props.fixed - A fixed output
  * @param props.limit - The start limit, or null
- * @param props.open - The StartLine is open
- * @param props.onOpenChange - Opens or shuts the StartLine
+ * @param props.open - The slider is open
+ * @param props.onOpenChange - Opens or shuts the slider
  * @param props.onSet - Sets the level by hand
  * @param props.strings - The words
- * @returns The LevelButton and the StartLine
+ * @returns The arrow, and the slider while it is open
  */
 export function StartLevel({
   roomName,
   now,
   set,
-  fixed,
   limit,
   open,
   onOpenChange,
@@ -63,59 +55,40 @@ export function StartLevel({
   strings,
   ...rest
 }: StartLevelProps): JSX.Element {
-  const id = useId();
-  const shown = startShown({ now, set, fixed }, limit);
-  const words = startWords(shown, roomName, strings);
-
-  if (shown.kind === 'fixed' || !startSettable(shown)) {
-    return (
-      <span class={cx(styles.level, styles.text)}>
-        <span aria-hidden="true">{words.text}</span>
-        <span class="visually-hidden">
-          {roomName}
-          {words.spoken}
-        </span>
-      </span>
-    );
-  }
-
-  const lineId = `${id}-line`;
-  const captionId = `${id}-caption`;
-  const unknown = shown.kind === 'unknown';
-  const label = unknown ? `${strings.label(roomName)}${words.spoken}` : words.name;
-  const start = shown.kind === 'unknown' ? (shown.limit ?? undefined) : shown.start;
-  const mark = shown.kind === 'level' && shown.why !== 'plain' ? shown.now : undefined;
+  const lineId = useId();
+  const lineRef = useRef<HTMLSpanElement>(null);
+  const wasOpen = useRef(open);
+  // The slider opens under the row, which near the end of a list is under the bar.
+  useLayoutEffect(() => {
+    if (open && !wasOpen.current) lineRef.current?.scrollIntoView({ block: 'nearest' });
+    wasOpen.current = open;
+  }, [open]);
+  const label = strings.label(roomName);
+  const said = startValueText({ now, set }, limit, strings);
   return (
     <>
-      <span class={cx(styles.level, open && styles.open)}>
-        <Button
-          kind="quiet"
+      <span class={styles.arrow}>
+        <IconButton
+          glyph="chevron-down"
+          size="sm"
+          label={label}
           expanded={open}
-          aria-label={label}
           aria-controls={open ? lineId : undefined}
-          onClick={() => onOpenChange(!open)}
+          onPress={() => onOpenChange(!open)}
           {...dataAttributes(rest)}
-        >
-          {words.text}
-        </Button>
+        />
       </span>
       {open && (
-        <span id={lineId} class={styles.line}>
+        <span ref={lineRef} id={lineId} class={styles.line}>
           <Slider
-            label={strings.label(roomName)}
-            value={start}
-            mark={mark}
+            label={label}
+            value={plannedStartLevel(now, limit ?? undefined, set) ?? limit ?? undefined}
+            mark={now}
             readout={3}
-            unknownText={strings.unknown(null)}
-            valueText={() => words.valueText ?? words.text}
+            valueText={() => said}
+            unknownText={said}
             onChange={onSet}
-            aria-describedby={words.caption ? captionId : undefined}
           />
-          {words.caption && (
-            <span id={captionId} class={styles.caption}>
-              {words.caption}
-            </span>
-          )}
         </span>
       )}
     </>

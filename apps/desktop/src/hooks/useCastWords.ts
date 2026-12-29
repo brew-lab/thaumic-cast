@@ -1,6 +1,6 @@
 import { useMemo } from 'preact/hooks';
 import { useTranslation } from 'react-i18next';
-import type { GroupVolumeStrings, RoomPickerStrings, StartLevelStrings } from '@thaumic-cast/ui';
+import type { GroupVolumeStrings, RoomPickerStrings, RoomRowPickStrings } from '@thaumic-cast/ui';
 import { platform } from '../state/store';
 import { listFormat, sayWords, type Translate, type Words } from '../lib/words';
 
@@ -29,10 +29,8 @@ export function useCastWords(): CastWords {
   return useMemo(() => {
     const t: Translate = (key, params) => translate(key, { ...params, context });
     const list = listFormat(i18n.language);
-    const start: StartLevelStrings = {
+    const pick: RoomRowPickStrings = {
       label: (name) => t('start_level_speaker', { name }),
-      caption: (now, level) => t('start_level_caption', { now, start: level }),
-      capped: (now, limit) => t('start_level_capped', { now, limit }),
       cappedFrom: (now) => t('start_level_capped_from', { now }),
       nowShort: (now) => t('start_level_now_short', { now }),
       levelNow: (level) => t('room_level_now', { level }),
@@ -41,6 +39,9 @@ export function useCastWords(): CastWords {
         limit === null ? t('volume_not_known') : t('start_level_unknown', { limit }),
       fixed: t('volume_fixed'),
       fixedSpoken: t('volume_fixed_hint'),
+      castingLead: t('device.streaming_lead'),
+      casting: t('device.streaming'),
+      inUse: t('transport.in_use'),
     };
     const roomsCount = (count: number): string => t('rooms_count', { count });
     return {
@@ -63,7 +64,7 @@ export function useCastWords(): CastWords {
         waiting: '',
         empty: `${t('speakers.none')} ${t('speakers.scan_hint')}`,
         loading: t('loading_speakers'),
-        start,
+        pick,
       },
       group: {
         mute: (name) => t('mute_speaker', { name }),
@@ -78,7 +79,7 @@ export function useCastWords(): CastWords {
         roomsCount,
         addRoom: t('add_room'),
         addLegend: t('add_to_cast'),
-        start,
+        pick,
       },
     };
   }, [translate, i18n.language, context]);

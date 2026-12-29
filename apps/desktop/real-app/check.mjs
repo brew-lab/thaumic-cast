@@ -1266,10 +1266,11 @@ try {
         'Living Room': await says('Living Room'),
         Study: await says('Study'),
       };
-      return rows.Kitchen.includes('Spotify') &&
-        rows.Office.includes('VLC') &&
-        rows['Living Room'].includes(title) &&
-        rows.Study.includes(lib.t('whole_browser'))
+      const casting = (what) => `${lib.t('device.streaming_lead')} ${what}`;
+      return rows.Kitchen.includes(casting('Spotify')) &&
+        rows.Office.includes(casting('VLC')) &&
+        rows['Living Room'].includes(casting(title)) &&
+        rows.Study.includes(casting(lib.t('whole_browser')))
         ? rows
         : null;
     });

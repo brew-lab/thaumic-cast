@@ -45,14 +45,14 @@ const SERVER_TEST_ERRORS: Record<ServerTestErrorType, true> = {
 };
 
 /**
- * Whether each availability shows a Badge on a room in the picker; a new one fails to
- * compile here. An available room shows none.
+ * Whether each availability has a status word of its own on a room in the picker; a new one
+ * fails to compile here. An available room shows none, and another client's cast reads "In use".
  */
 const SPEAKER_AVAILABILITIES: Record<SpeakerAvailability, boolean> = {
   available: false,
   in_use: true,
   casting: true,
-  remote_cast: true,
+  remote_cast: false,
 };
 
 describe('extension en.json', () => {
@@ -90,7 +90,7 @@ describe('extension en.json', () => {
     }
   });
 
-  it('should have a Badge word for every speaker availability that shows one', () => {
+  it('should have a status word for every speaker availability that has its own', () => {
     for (const [availability, shown] of Object.entries(SPEAKER_AVAILABILITIES)) {
       expect(typeof strings[`speaker_availability_${availability}`]).toBe(
         shown ? 'string' : 'undefined',
