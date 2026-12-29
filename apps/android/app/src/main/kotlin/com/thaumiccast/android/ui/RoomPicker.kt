@@ -222,10 +222,13 @@ fun RoomPicker(
  *
  * The row is the target, a checkbox, at least `--control-md` tall (44, `--hit-min`), so rows
  * `--space-1` apart (C-picker) never share one (T-target); it takes the layer, and the bevel on
- * focus and press. A chosen room whose output is not fixed has a control of its own at the end:
- * the arrow, which opens the [StartSlider] under the name. Its place is kept on every row, so
- * choosing a room moves nothing, and while it is there the checkbox ends before it, so a touch
- * beside the arrow never lets the room go.
+ * focus and press. Two lines nearly fill that height, so `--space-3` over and under them keeps
+ * each room apart from the next.
+ *
+ * A chosen room whose output is not fixed has a control of its own at the end: the arrow, which
+ * opens the [StartSlider] under the name. Its place is kept on every row, so choosing a room
+ * moves nothing, and while it is there the checkbox ends before it, so a touch beside the arrow
+ * never lets the room go.
  *
  * TalkBack hears the row as one checkbox: the name, the level now, where the cast starts it if
  * that is another level, "In use", and the Sonos group it is in, which is not drawn.
@@ -287,7 +290,7 @@ private fun PickRow(
                         toggleableState = ToggleableState(selected)
                         if (!enabled) disabled()
                     }
-                    .padding(start = DsSpace.s3, end = if (settable) 0.dp else arrow, top = DsSpace.s2, bottom = DsSpace.s2),
+                    .padding(start = DsSpace.s3, end = if (settable) 0.dp else arrow, top = DsSpace.s3, bottom = DsSpace.s3),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DsSpace.s3_5),
             ) {
