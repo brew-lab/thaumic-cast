@@ -26,12 +26,13 @@ import java.util.concurrent.TimeUnit
  * 16-bit samples, and a `HEARTBEAT` every [HEARTBEAT_MS].
  *
  * Once core has the first frame (`STREAM_READY`) it plays the stream in [rooms] with one
- * `START_PLAYBACK` naming them as the extension does ([startPlaybackPayload]), each no louder
- * than [startLimit]. Core plays the rooms as one Sonos group of their own, out of any group
- * they were in, and puts each back when it leaves the cast. [add] asks for more rooms the same
- * way, as the extension's ADD_ROOMS does, and [remove] stops one, as its Remove does; [only]
- * adds a room and, once it plays, stops every other (the switcher's move). Which rooms play,
- * which are joining and which did not join is kept by a [RoomSet], from each call's own answer.
+ * `START_PLAYBACK` naming them as the extension does ([startPlaybackPayload]), each at its level
+ * in [startLevels] (by player UUID) if it has one, else no louder than [startLimit]. Core plays
+ * the rooms as one Sonos group of their own, out of any group they were in, and puts each back
+ * when it leaves the cast. [add] asks for more rooms the same way, as the extension's ADD_ROOMS
+ * does, and [remove] stops one, as its Remove does; [only] adds a room and, once it plays, stops
+ * every other (the switcher's move). Which rooms play, which are joining and which did not join
+ * is kept by a [RoomSet], from each call's own answer.
  * Moving the cast off the room that leads it is not gapless: core hands the cast to another
  * room, which starts the stream afresh and buffers before it plays.
  *
@@ -48,6 +49,7 @@ import java.util.concurrent.TimeUnit
 internal class StreamSender(
     private val core: CoreAddress,
     rooms: List<ChosenRoom>,
+    startLevels: Map<String, Int>,
     private val roomAt: (ip: String) -> ChosenRoom?,
     private val startLimit: () -> Int?,
     private val events: Events,
@@ -95,7 +97,7 @@ internal class StreamSender(
     private var stopped = false // Under lock, as are all below.
     private var streamId = ""
     private var streamReady = false
-    private val set = RoomSet().apply { add(rooms) }
+    private val set = RoomSet().apply { add(rooms, startLevels) }
     private var calls = 0
     private val volumes = VolumeQueue()
     private val resyncs = mutableMapOf<VolumeCommand, ScheduledFuture<*>>()
@@ -673,8 +675,8 @@ internal const val TRANSPORT_STOPPED = "Stopped"
 internal const val TRANSPORT_PAUSED = "PAUSED_PLAYBACK"
 
 /**
- * How long a room's transport state must hold before it counts, in ms: the extension's
- * `TRANSPORT_DEBOUNCE_MS`. Each new state for the room starts the wait again.
+ * How long a room's transport state must hold before it counts, in ms: packages/protocol's
+ * `TRANSPORT_SETTLE_MS`. Each new state for the room starts the wait again.
  */
 internal const val TRANSPORT_SETTLE_MS = 500L
 

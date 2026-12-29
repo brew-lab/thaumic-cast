@@ -178,7 +178,7 @@ class CastScreenRulesTest {
     @Test
     fun `while the add list shuts the card keeps its rooms and the list it showed`() {
         val office = ChosenRoom("O", "Office", "10.0.0.3")
-        val list = AddRooms(open = true, rooms = listOf(Room("O", "Office", "10.0.0.3")), chosen = listOf("O"), leaving = null)
+        val list = AddRooms(open = true, rooms = listOf(Room("O", "Office", "10.0.0.3")), chosen = listOf("O"), line = null)
         val open = live(listOf(kitchen), add = list)
         // "Add 1 room": the list shuts, Office starts joining and nothing is left to add.
         val now = live(listOf(kitchen), joining = listOf(office), add = null, expanded = true)
@@ -196,7 +196,7 @@ class CastScreenRulesTest {
 
     @Test
     fun `the cast's phase and line are never held`() {
-        val list = AddRooms(open = true, rooms = emptyList(), chosen = emptyList(), leaving = null)
+        val list = AddRooms(open = true, rooms = emptyList(), chosen = emptyList(), line = null)
         val open = live(listOf(kitchen), add = list)
         val now = LiveInputs(CastState(CastPhase.PLAYING, listOf(kitchen), note = CastNote.StillPlaying(kitchen)), CastLevels(), false, list.copy(open = false))
         assertEquals(CastNote.StillPlaying(kitchen), liveWhileAddShuts(open, now, shutting = true).cast.note)

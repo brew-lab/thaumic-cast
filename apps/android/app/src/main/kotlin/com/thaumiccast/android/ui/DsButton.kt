@@ -221,7 +221,7 @@ fun DsButton(
             }
         }
         expanded?.let { open ->
-            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.graphicsLayer { rotationZ = chevronTurn(opened?.invoke() ?: if (open) 1f else 0f) })
+            Glyph(DsGlyphs.chevronDown, ink, iconSize, Modifier.chevronTurned(open, opened))
         }
     }
 }

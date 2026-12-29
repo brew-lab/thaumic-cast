@@ -224,7 +224,7 @@ internal fun endsInToast(problem: CastProblem): Boolean = castLineOf(Permit.ALLO
 
 /**
  * The tone of the line about a room of the live cast: danger for a room that did not join or
- * still plays (the popup's row line and "Still playing" Badge), warning for one that went
+ * still plays (the popup's row line and "Still playing"), warning for one that went
  * without anyone asking (it stopped, stopped answering, or could not move off UPnP), else info,
  * as the popup's tile note. A cast that moved off UPnP is a warning, as in the popup.
  */

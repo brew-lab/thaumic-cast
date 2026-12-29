@@ -1,6 +1,5 @@
 package com.thaumiccast.android.ui
 
-import androidx.compose.ui.graphics.Color
 import com.thaumiccast.android.ui.theme.DarkDsColors
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.LightDsColors
@@ -45,21 +44,5 @@ class ToneTest {
     fun `a lead that ends in another script's closing mark takes no Latin stop`() {
         assertEquals("准备好了？ 开始。", noticeSaid("准备好了？", "开始。"))
         assertEquals("جاهز؟ ابدأ", noticeSaid("جاهز؟", "ابدأ"))
-    }
-
-    @Test
-    fun `a badge's tone is never colour alone`() {
-        val c = LightDsColors
-        assertEquals(BadgePaint(Color.Transparent, c.onSurfaceVariant, c.outline, null), badgePaint(BadgeTone.NEUTRAL, c))
-        assertEquals(badgePaint(BadgeTone.NEUTRAL, c), badgePaint(BadgeTone.BUSY, c))
-        assertEquals(BadgePaint(c.castBadge, c.onCastBadge, Color.Transparent, null), badgePaint(BadgeTone.CASTING, c))
-        assertEquals(
-            BadgePaint(c.warningContainer, c.onWarningContainer, Color.Transparent, DsGlyphs.warning to c.warningGlyph),
-            badgePaint(BadgeTone.WARNING, c),
-        )
-        assertEquals(
-            BadgePaint(c.dangerContainer, c.onDangerContainer, Color.Transparent, DsGlyphs.danger to c.dangerGlyph),
-            badgePaint(BadgeTone.DANGER, c),
-        )
     }
 }

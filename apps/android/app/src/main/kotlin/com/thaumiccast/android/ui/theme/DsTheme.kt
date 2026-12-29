@@ -99,7 +99,7 @@ import kotlin.math.sqrt
 /** The colour roles of the current theme, set by [DsTheme]. */
 val LocalDsColors = staticCompositionLocalOf { LightDsColors }
 
-/** Geist 600, the heading and Badge face (DESIGN.md T-type), from packages/ui's woff2 as TTF. */
+/** Geist 600, the heading face (DESIGN.md T-type), from packages/ui's woff2 as TTF. */
 val Geist = FontFamily(Font(R.font.geist_semibold, FontWeight.SemiBold))
 
 /**

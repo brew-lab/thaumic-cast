@@ -13,12 +13,12 @@ import com.thaumiccast.android.ui.MainActivity
 /**
  * The Quick Settings tile: on while a cast is live, named by the chosen rooms (the last cast's,
  * or the ones chosen on the screen since), joined as a list in the phone's language. Tapping it
- * stops a live cast, or starts one to those rooms through [ConsentActivity], which works even
- * from a killed process. With no room chosen yet it opens the app to choose, and with a
- * permission a cast needs still missing it opens the app too, whose words say why before
- * Android asks. A long press opens the app (the manifest names its screen for the tile), to
- * choose other rooms. Whether it is in the user's tiles is kept ([Asks]), so the app does not
- * offer to add it once it is there.
+ * stops a live cast, or starts one to those rooms through [ConsentActivity], each at its level
+ * set by hand on the screen if it has one, as Cast there does. That works even from a killed
+ * process. With no room chosen yet it opens the app to choose, and with a permission a cast needs
+ * still missing it opens the app too, whose words say why before Android asks. A long press opens
+ * the app (the manifest names its screen for the tile), to choose other rooms. Whether it is in
+ * the user's tiles is kept ([Asks]), so the app does not offer to add it once it is there.
  */
 class CastTileService : TileService() {
     override fun onTileRemoved() {

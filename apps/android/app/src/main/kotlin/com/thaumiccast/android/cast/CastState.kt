@@ -121,7 +121,8 @@ sealed interface CastNote {
  *   ended with a [problem] that names them, else empty.
  * @property joining the rooms asked to play it that have not answered yet.
  * @property joinLevels the level each joining room was asked to start at, by player UUID, when
- *   one was given (Undo); a room not in it starts at its own level, no louder than the limit.
+ *   one was given (set by hand, or Undo); a room not in it starts at its own level, no louder
+ *   than the limit.
  * @property problem why the last cast ended early, until the next one starts or it is dismissed.
  * @property heard whether any sound has been captured since the cast began, as the desktop app's
  *   casts have it: until then the screen says there is none.
@@ -163,9 +164,12 @@ data class CastState(
          */
         val joinFailures: SharedFlow<List<ChosenRoom>> = failedJoins
 
-        /** A cast to [rooms] started capturing; they join once core is ready. */
-        internal fun starting(rooms: List<ChosenRoom>) {
-            current.value = CastState(CastPhase.STARTING, joining = rooms)
+        /**
+         * A cast to [rooms] started capturing; they join once core is ready, each at its level in
+         * [joinLevels] if it has one.
+         */
+        internal fun starting(rooms: List<ChosenRoom>, joinLevels: Map<String, Int> = emptyMap()) {
+            current.value = CastState(CastPhase.STARTING, joining = rooms, joinLevels = joinLevels)
         }
 
         /**
@@ -246,7 +250,7 @@ data class CastState(
          * just published with a problem keeps its problem for the screen to say.
          */
         fun stopped() {
-            current.update { if (it.live) CastState() else it }
+            if (current.value.live) over(CastState())
         }
 
         /**
@@ -254,7 +258,17 @@ data class CastState(
          * rooms that stopped playing it, are kept only with a problem, for the screen to name.
          */
         internal fun ended(problem: CastProblem?, rooms: List<ChosenRoom>) {
-            current.value = CastState(rooms = if (problem != null) rooms else emptyList(), problem = problem)
+            over(CastState(rooms = if (problem != null) rooms else emptyList(), problem = problem))
+        }
+
+        /**
+         * The cast is over, and leaves [state]. A start level set by hand is for one cast (P-start),
+         * so one that played has used them up; one that never played leaves them for Cast again. Not
+         * as it begins to play: the picker shows them still as it leaves.
+         */
+        private fun over(state: CastState) {
+            if (current.value.phase == CastPhase.PLAYING) StartLevels.next.clear()
+            current.value = state
         }
     }
 }

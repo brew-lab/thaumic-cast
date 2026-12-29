@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
@@ -32,14 +33,17 @@ import com.thaumiccast.android.cast.CastNote
 import com.thaumiccast.android.cast.CastPhase
 import com.thaumiccast.android.cast.CastProblem
 import com.thaumiccast.android.cast.CastState
+import com.thaumiccast.android.cast.StartLevels
 import com.thaumiccast.android.cast.leftText
 import com.thaumiccast.android.core.ConnectionProblem
 import com.thaumiccast.android.motion.MotionTrace
+import com.thaumiccast.android.rooms.BarSays
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.RoomSets
 import com.thaumiccast.android.rooms.SetView
 import com.thaumiccast.android.rooms.canSaveSet
-import com.thaumiccast.android.rooms.leavingRooms
+import com.thaumiccast.android.rooms.castBarLines
+import com.thaumiccast.android.rooms.planCast
 import com.thaumiccast.android.rooms.setViews
 import com.thaumiccast.android.rooms.listOfNames
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -124,12 +128,13 @@ interface CastActions : GroupActions {
  * ([PageFill], §11 call 109). The bar holds one NoticeLine ([castLineOf]): while the microphone
  * is missing, what Android is about to ask and why, or that it was refused; else why the last
  * cast failed, or that the capture consent was called off. Or it holds the Toast saying why a
- * cast ended. Then the line about Sonos groups (or that no room is chosen), and Cast, which reads
+ * cast ended. Then the line that says what the cast does to its rooms, or where it plays
+ * ([barLine]), or that no room is chosen, and Cast, which reads
  * "Cast to {{count}} rooms" ("Allow and cast" while the microphone is missing, [castLabelOf])
  * and is disabled until it can start a cast (C-castbar). While a cast starts, all of that stays
  * and Cast is busy, reading "Starting…" with the Clacks, so nothing on the screen moves until a
- * room plays (F-shift); the picker, whose rooms the cast has taken, takes no touch, and the rooms
- * joining are said. As in the popup, Stop arrives with the live card; until then the media card
+ * room plays (F-shift); the picker, whose rooms the cast has taken, takes no touch and shows them
+ * as they were when Cast was pressed, and the rooms joining are said. As in the popup, Stop arrives with the live card; until then the media card
  * and the tile can stop it.
  *
  * Once a room plays the Card holds Stop (tonal danger with the
@@ -137,7 +142,7 @@ interface CastActions : GroupActions {
  * right under Stop so it is seen above the open room lines, and the cast's [GroupVolume],
  * `--space-2` below Stop, as the extension's open CastTile puts its GroupVolume after the head
  * row that holds Stop. The bar holds the Toast after a removal, with Undo (M-toast), and, while
- * the add list is open, the CastBar's add mode: Cancel and "Add {{count}} rooms", which slides in
+ * the add list is open, the CastBar's add mode: its line, Cancel and "Add {{count}} rooms", which slides in
  * and out with the list. The rooms added show once the list has shut, so the list and the bar
  * slide away as they were and the card then changes shape once ([liveWhileAddShuts]). Once the
  * first cast that plays has settled, and while the [tileOffer] stands, the Toast offers the Quick
@@ -159,6 +164,7 @@ interface CastActions : GroupActions {
  * @param arrival takes focus to Settings when the screen comes back from it ([Page]).
  * @param roomSets Last cast and the saved sets, which the picker offers above its rooms.
  * @param tileOffer the Quick Settings tile is still to be offered ([offersTile]).
+ * @param starts the levels rooms are set by hand to start at, in the picker and the add list.
  */
 @Composable
 fun CastScreen(
@@ -177,11 +183,9 @@ fun CastScreen(
     arrival: FocusRequester? = null,
     roomSets: RoomSets = RoomSets(),
     tileOffer: Boolean = false,
+    starts: StartLevels = remember { StartLevels() },
 ) {
     val words = words()
-    val present = rooms.filter { it.id in chosen }
-    val presentIds = present.map { it.id }
-    val views = remember(roomSets, rooms, presentIds) { setViews(roomSets, rooms, presentIds) }
     val picker = pickerState(network == Permit.ALLOWED, problem, rooms.size)
     val locale = LocalLocale.current.platformLocale
     val view = castView(cast.phase)
@@ -201,6 +205,13 @@ fun CastScreen(
     val addShutting = playing && add?.open != true && addSeen
     if (cast.live) held.live = liveWhileAddShuts(held.live, LiveInputs(cast, levels, expanded, add), addShutting)
     if (!playing) held.barView = view
+    // From the press on, the picker and the line above Cast stay as pressed (C-castbar): the
+    // cast changes its rooms' levels and what they play, which is no news about them.
+    if (view == CastView.PICKER) held.rooms = rooms
+    val offered = held.rooms ?: rooms
+    val present = offered.filter { it.id in chosen }
+    val presentIds = present.map { it.id }
+    val views = remember(roomSets, offered, presentIds) { setViews(roomSets, offered, presentIds) }
     val shown = held.live
     // The rooms the live card names, and those the ended cast's Toast names.
     val liveNamed = listOfNames((shown.cast.rooms + shown.cast.joining).map { it.name }, locale)
@@ -264,11 +275,8 @@ fun CastScreen(
                     onCast = actions::cast,
                     enabled = ready || starting,
                     busy = starting,
-                    line = when {
-                        picker != PickerState.READY -> null
-                        present.isEmpty() -> words.errorNoSpeakersSelected
-                        else -> leavingLine(present.map { it.id }, rooms, words, locale)
-                    },
+                    chosen = presentIds,
+                    line = if (picker == PickerState.READY) barLine(presentIds, offered, words, locale) ?: words.errorNoSpeakersSelected else null,
                     notice = castLineOf(microphone, ended)?.let { it to named },
                     actions = actions,
                 )
@@ -327,9 +335,10 @@ fun CastScreen(
                 // The cast starting has taken its rooms, so the picker holds still until it plays.
                 idle = {
                     RoomPicker(
-                        rooms,
+                        offered,
                         chosen,
                         limit,
+                        starts,
                         actions::toggle,
                         enabled = view == CastView.PICKER,
                         wait = waitOf(picker, problem, words),
@@ -339,7 +348,7 @@ fun CastScreen(
                 },
                 // Composed during "Starting…", so the frame a room plays only starts the change.
                 live = if (liveWanted) {
-                    { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, addFold, settledLive, actions, stopFocus) }
+                    { LiveCast(shown.cast, liveNamed, shown.levels, limit, rooms, shown.expanded, shown.add, addFold, settledLive, starts, actions, stopFocus) }
                 } else {
                     null
                 },
@@ -351,8 +360,11 @@ fun CastScreen(
 /** What the Toast says: its [text], what its X does, and its [action], if any. */
 private class ToastSays(val text: String, val onDismiss: () -> Unit, val action: NoticeAction? = null)
 
-/** The live card's inputs and the CastBar's view as they last were on their side of the change. */
-private class HeldFaces(var live: LiveInputs, var barView: CastView)
+/**
+ * The live card's inputs, the CastBar's view and the picker's rooms as they last were on their
+ * side of the change; no rooms until the picker has shown, on a screen opened during a cast.
+ */
+private class HeldFaces(var live: LiveInputs, var barView: CastView, var rooms: List<Room>? = null)
 
 /**
  * The main screen's title (DESIGN.md P-cast-change): [idle] ("Cast to") over the picker, and
@@ -436,7 +448,7 @@ internal fun changeAnchor(playing: Boolean): Pair<String, Long> =
  * `--space-2` apart, as the open CastTile spaces its head row and its GroupVolume inside the
  * card's `--space-4` rhythm: Stop, the line about a room (only while there is one, as an empty
  * slot would add a gap) and the [GroupVolume], with its add list's [addFold], built once the
- * change has settled ([settled]). [named] names the cast's rooms for Stop.
+ * change has settled ([settled]) and starting its rooms at [starts]. [named] names the cast's rooms for Stop.
  */
 @Composable
 private fun LiveCast(
@@ -449,6 +461,7 @@ private fun LiveCast(
     add: AddRooms?,
     addFold: Fold,
     settled: Boolean,
+    starts: StartLevels,
     actions: CastActions,
     stopFocus: FocusRequester,
 ) {
@@ -466,7 +479,7 @@ private fun LiveCast(
         )
         Present(cast.note?.takeIf { it !is CastNote.Removed }) { RoomLine(it, words, actions) }
         Present(Unit.takeIf { showsNoSound(cast) }) { DsNoticeLine(Tone.INFO, words.noSoundLead, text = words.noSoundText) }
-        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, addFold, settled, actions)
+        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, addFold, settled, starts, actions)
     }
 }
 
@@ -496,8 +509,8 @@ private fun noteLead(note: CastNote, words: Words, locale: Locale): String = whe
 }
 
 /**
- * The CastBar (C-castbar): its [notice] line ([CastBarNotice]), the polite [line] while it has
- * something to say, said once when it changes, then Cast, full width, `--space-3` apart, so each
+ * The CastBar (C-castbar): its [notice] line ([CastBarNotice]), the polite [line] ([BarWords])
+ * while there are rooms to choose from, said once when it changes, then Cast, full width, `--space-3` apart, so each
  * line is read just before the Cast it is about. [busy] while a cast starts: Cast keeps its
  * place and size and shows the Clacks, and a press does nothing (A-button busy, not said).
  */
@@ -507,6 +520,7 @@ private fun CastBar(
     onCast: () -> Unit,
     enabled: Boolean,
     busy: Boolean,
+    chosen: List<String>,
     line: String?,
     notice: Pair<CastLine, String>?,
     actions: CastActions,
@@ -515,7 +529,7 @@ private fun CastBar(
         DsAnnouncer(line.orEmpty())
         PresentColumn(DsSpace.s3) {
             Present(notice) { (line, named) -> CastBarNotice(line, named, actions) }
-            Present(line) { QuietLine(it) }
+            Present(line) { BarWords(it, chosen) }
             DsButton(
                 label,
                 onCast,
@@ -529,7 +543,7 @@ private fun CastBar(
 }
 
 /**
- * The CastBar's add mode: the line about Sonos groups the rooms to add leave, then Cancel
+ * The CastBar's add mode: the line that says what adding the chosen rooms does, then Cancel
  * (outline, which shuts the add list) and "Add {{count}} rooms" (filled, the plus glyph), which
  * is "Add a room" and disabled until a room is chosen.
  */
@@ -537,9 +551,9 @@ private fun CastBar(
 private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
     val words = words()
     Box(modifier) {
-        DsAnnouncer(add.leaving.orEmpty())
+        DsAnnouncer(add.line.orEmpty())
         PresentColumn(DsSpace.s3) {
-            Present(add.leaving) { QuietLine(it) }
+            Present(add.line) { BarWords(it, add.chosen) }
             Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
                 DsButton(words.cancel, { actions.openAdd(false) }, kind = ButtonKind.OUTLINE)
                 val n = add.chosen.size
@@ -583,6 +597,23 @@ private fun CastBarNotice(line: CastLine, named: String, actions: CastActions) {
             DsNoticeLine(Tone.DANGER, lead, text = text, onDismiss = actions::dismissEnded, urgent = true)
         }
         CastLine.CALLED_OFF -> DsNoticeLine(Tone.INFO, words.castLeadCalledOff, text = words.castCalledOff, onDismiss = actions::dismissEnded)
+    }
+}
+
+/**
+ * The line above Cast and Add, for the rooms with ids [chosen]. Its [text] says what other people
+ * do, so it changes by itself, and the bar's height with its lines would move the rooms over it (a
+ * list at its end). So it has two lines whatever it says, its words sitting on the end by the
+ * button; and one that took more keeps them, laid out unseen, while the same rooms are chosen. A
+ * taller place glides open (T-motion).
+ */
+@Composable
+private fun BarWords(text: String, chosen: List<String>) {
+    val longest = remember(chosen) { arrayOf(text) }
+    if (text.length > longest[0].length) longest[0] = text
+    Box(Modifier.glides(rememberHeightGlide(longest[0])), contentAlignment = Alignment.BottomStart) {
+        BasicText(longest[0], Modifier.clearAndSetSemantics {}, style = body(DsType.text2, Color.Transparent), minLines = 2)
+        QuietLine(text)
     }
 }
 
@@ -658,16 +689,21 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
 }
 
 /**
- * The extension's cast bar line about Sonos groups (protocol's cast-plan `castBarLines`
- * `cast_leaves_group`): which of the rooms with ids [chosen] leave a Sonos group they share with
- * rooms not chosen, until the cast stops; null when none do.
+ * The line above Cast, or above Add, for the rooms with ids [chosen]: what the cast does to its
+ * rooms and their Sonos groups, or where it plays when it does nothing to any ([castBarLines]);
+ * null with no room chosen.
  */
-internal fun leavingLine(chosen: List<String>, rooms: List<Room>, words: Words, locale: Locale): String? {
-    val leaving = leavingRooms(chosen, rooms)
-    if (leaving.isEmpty()) return null
-    val names = listOfNames(leaving.map { it.name }, locale)
-    return words.castLeavesGroup(count = leaving.size, name = leaving.first().name, names = names)
-}
+internal fun barLine(chosen: List<String>, rooms: List<Room>, words: Words, locale: Locale): String? =
+    castBarLines(planCast(chosen, rooms), rooms).map { line ->
+        val names = listOfNames(line.names, locale)
+        when (line.says) {
+            BarSays.STOPS -> words.hintReplaceSource(count = line.names.size, names = names)
+            BarSays.LEAVES -> words.castLeavesGroup(count = line.names.size, name = line.names.first(), names = names)
+            BarSays.RESTARTS -> words.castMusicRestarts(names = names)
+            BarSays.PLAYS_IN -> words.castPlaysIn(names = names)
+            BarSays.PLAYS_EVERYWHERE -> words.castPlaysEverywhere
+        }
+    }.joinToString(" ").ifEmpty { null }
 
 /**
  * A line of text in the card, with the warning glyph when it says something went wrong. [inset]

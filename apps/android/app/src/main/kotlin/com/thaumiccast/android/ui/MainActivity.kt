@@ -42,6 +42,7 @@ import com.thaumiccast.android.cast.CastVolume
 import com.thaumiccast.android.cast.ConsentActivity
 import com.thaumiccast.android.cast.PhoneMute
 import com.thaumiccast.android.cast.RoomLeftNotice
+import com.thaumiccast.android.cast.StartLevels
 import com.thaumiccast.android.core.AddedSpeakers
 import com.thaumiccast.android.core.Connection
 import com.thaumiccast.android.core.ConnectionProblem
@@ -115,6 +116,9 @@ class MainActivity : ComponentActivity() {
     private var networkRefused = false
     private var microphoneRefused = false
     private var settingsOpen by mutableStateOf(false)
+
+    // The start levels set by hand, for the picker and the add list.
+    private val starts = StartLevels.next
 
     private val version: String by lazy {
         MotionTrace.section("getPackageInfo") { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
@@ -212,7 +216,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(addable.isEmpty()) { if (addable.isEmpty()) addOpen = false }
                 val add = addable.takeIf { cast.live && it.isNotEmpty() }?.let { list ->
                     val picked = toAdd.filter { id -> list.any { it.id == id } }
-                    AddRooms(addOpen, list, picked, leavingLine(picked, rooms, words(), LocalLocale.current.platformLocale))
+                    AddRooms(addOpen, list, picked, barLine(picked, rooms, words(), LocalLocale.current.platformLocale))
                 }
                 // One object for the screen's life: it reads the state above when called, so
                 // nothing under it recomposes for a new one.
@@ -308,6 +312,8 @@ class MainActivity : ComponentActivity() {
                             CastState.dismissRemoved()
                             addOpen = open
                             toAdd = emptyList()
+                            // As it opens, not as it shuts: the list slides away as it was.
+                            if (open) starts.clear()
                         }
 
                         override fun toggleAdd(room: Room) {
@@ -322,7 +328,7 @@ class MainActivity : ComponentActivity() {
                             if (picked.isEmpty()) return
                             // The new rows show in the fold, as the extension opens it on Add.
                             expanded = true
-                            startService(CaptureService.addIntent(this@MainActivity, picked, "app"))
+                            startService(CaptureService.addIntent(this@MainActivity, picked, "app", starts.levelsFor(picked.map { it.id })))
                         }
 
                         /** The app's control at [ip], for the log: the cast's line, or a room's. */
@@ -458,6 +464,7 @@ class MainActivity : ComponentActivity() {
                                     arrival = settingsFocus,
                                     roomSets = roomSets,
                                     tileOffer = tileOffer,
+                                    starts = starts,
                                 )
                                 MotionTrace.endSection()
                         },
@@ -535,6 +542,13 @@ class MainActivity : ComponentActivity() {
         InSight.stopped()
         CoreHost.screenHidden()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        // Closed for good, not made again: the choice is put away, and the levels set by hand with
+        // it (P-start), or the tile would start a room at one that no screen shows any more.
+        if (isFinishing) starts.clear()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

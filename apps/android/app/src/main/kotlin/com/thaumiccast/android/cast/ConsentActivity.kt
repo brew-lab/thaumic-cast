@@ -19,7 +19,8 @@ import com.thaumiccast.android.rooms.RoomChoice
 import com.thaumiccast.android.ui.MainActivity
 
 /**
- * An invisible trampoline, from the screen or the tile, that starts a cast to the chosen rooms.
+ * An invisible trampoline, from the screen or the tile, that starts a cast to the chosen rooms,
+ * each at its level set by hand on the screen, if it has one ([StartLevels.next]).
  *
  * It shows the system's capture consent and hands the consent to [CaptureService]. The service
  * must start while this activity is in the foreground: Android 14 and up refuse a media
@@ -37,7 +38,8 @@ class ConsentActivity : ComponentActivity() {
             Log.i(TAG, "consent: given for ${rooms.joinToString { it.name }}")
             // Debug and benchmark builds time "Starting…" and the cast's start from here (MotionTrace).
             MotionTrace.anchor("consent")
-            startForegroundService(CaptureService.startIntent(this, rooms, result.resultCode, data))
+            val levels = StartLevels.next.levelsFor(rooms.map { it.id })
+            startForegroundService(CaptureService.startIntent(this, rooms, levels, result.resultCode, data))
         } else {
             Log.i(TAG, "consent: not given for ${rooms.joinToString { it.name }}")
             // Said on the screen, now or when it next opens, as a cancel from the tile has no screen.

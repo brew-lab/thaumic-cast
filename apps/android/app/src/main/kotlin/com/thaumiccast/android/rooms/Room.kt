@@ -1,13 +1,15 @@
 package com.thaumiccast.android.rooms
 
 import android.icu.text.ListFormatter
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * One room, folded from core's Sonos groups the way `packages/protocol` `roomsOf` does it, with
- * what a room row shows: its level and whether it is busy.
+ * what a room row shows: its level and whether it is busy. Marked immutable, as its list of names
+ * never changes, so a row whose room is the same is not composed again when another's level comes.
  *
  * @property id the primary's player UUID (`RINCON_…`).
  * @property name the room's name (Sonos `zoneName`).
@@ -15,8 +17,11 @@ import org.json.JSONObject
  * @property groupedWith the other rooms in its Sonos group, by name, sorted; empty when alone.
  * @property volume its level before casting (0-100), or null while not known.
  * @property fixed a fixed (line level) output, whose level is never set.
- * @property playing its group is playing something now.
+ * @property playing its group is playing something now, other than this phone's cast.
+ * @property coordinatorId the player UUID of the room that leads its Sonos group: its own when it
+ *   is alone or leads. It is what tells two groups apart.
  */
+@Immutable
 data class Room(
     val id: String,
     val name: String,
@@ -25,6 +30,7 @@ data class Room(
     val volume: Int? = null,
     val fixed: Boolean = false,
     val playing: Boolean = false,
+    val coordinatorId: String = id,
 )
 
 /**
@@ -99,19 +105,9 @@ fun roomsOf(groups: JSONArray?, levels: Levels): List<Room> {
                 volume = if (known) levels.volumes[levelIp] else null,
                 fixed = known && levels.fixed[levelIp] == true,
                 playing = levels.transport[coordinatorIp] == "Playing",
+                coordinatorId = coordinatorUuid,
             )
         }
     }
     return rooms.sortedWith(compareBy(Room::name, Room::id))
-}
-
-/**
- * The rooms with ids in [chosen] that leave a Sonos group for a cast to them, sorted by name, as
- * the extension's cast plan works out `leaving`: each shares its group with a room not chosen.
- * Core plays exactly the chosen rooms, so such a room leaves its group until the cast stops.
- */
-fun leavingRooms(chosen: Collection<String>, rooms: List<Room>): List<Room> {
-    val picked = rooms.filter { it.id in chosen }
-    val names = picked.map { it.name }.toSet()
-    return picked.filter { room -> room.groupedWith.any { it !in names } }.sortedBy { it.name }
 }

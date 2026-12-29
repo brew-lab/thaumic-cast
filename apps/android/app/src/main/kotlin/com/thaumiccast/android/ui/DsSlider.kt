@@ -94,6 +94,8 @@ import kotlin.math.roundToInt
  * @param enabled false draws it disabled, its inks changing on `SPRING_EFFECTS`, and ignores
  *   input; the value stays readable.
  * @param readout the readout box's width in `ch`, or null for none.
+ * @param mark a value that is not the slider's own, ticked on the track (a start level's slider:
+ *   the room's level now); null draws none. The handle covers it where the two agree.
  * @param onPointerDown called when a finger goes down on it.
  * @param onPointerUp called when that finger lifts or the gesture is cancelled.
  */
@@ -113,6 +115,7 @@ fun DsSlider(
     onPointerDown: () -> Unit = {},
     onPointerUp: () -> Unit = {},
     description: String? = null,
+    mark: Int? = null,
 ) {
     val c = LocalDsColors.current
     val known = value != null
@@ -239,6 +242,8 @@ fun DsSlider(
                         drawSlider(
                             fraction = if (known) SliderGeometry.fractionOf(shown, min, max) else null,
                             shownBy = arrived.value,
+                            mark = mark?.let { SliderGeometry.fractionOf(it, min, max) },
+                            markInk = c.outline,
                             handleW = handleW,
                             fillInk = fillInk,
                             trackInk = trackInk,
@@ -264,12 +269,15 @@ fun DsSlider(
 }
 
 /**
- * Paints the track, its fill and dot, and the handle with its gaps and halo, left to right.
- * [fraction] null hides the fill and the handle; [shownBy] fades them, as a level arrives.
+ * Paints the track, its fill, the tick at [mark] and the dot, and the handle with its gaps and
+ * halo, left to right. [fraction] null hides the fill and the handle; [shownBy] fades them, as a
+ * level arrives.
  */
 private fun DrawScope.drawSlider(
     fraction: Float?,
     shownBy: Float,
+    mark: Float?,
+    markInk: Color,
     handleW: Dp,
     fillInk: Color,
     trackInk: Color,
@@ -287,6 +295,11 @@ private fun DrawScope.drawSlider(
     val end = fraction?.let { SliderGeometry.centreAt(it, w, restW) }
     if (end != null) {
         clipRect(right = end) { drawRoundRect(fillInk, Offset(0f, trackTop), Size(w, trackH), corner, alpha = shownBy) }
+    }
+    if (mark != null) {
+        // As the web's: two hairlines wide, the track's height.
+        val hair = DsShape.lineHair.toPx()
+        drawRect(markInk, Offset(SliderGeometry.centreAt(mark, w, restW) - hair, trackTop), Size(2 * hair, trackH))
     }
     drawCircle(fillInk, DsSpace.s1.toPx(), Offset(w - DsSpace.s3.toPx(), cy))
     if (end == null) return

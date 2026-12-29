@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,14 +21,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevel
 import com.thaumiccast.android.cast.CastLevels
+import com.thaumiccast.android.cast.StartLevels
+import com.thaumiccast.android.cast.plannedStartLevel
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -46,13 +51,13 @@ import com.thaumiccast.android.words
  * @property open the add list shows.
  * @property rooms the rooms that can be added.
  * @property chosen the ids of the rooms chosen to add, in the order chosen.
- * @property leaving the line saying which chosen rooms leave their Sonos groups, if any.
+ * @property line what adding the chosen rooms does ([barLine]); null with none chosen.
  */
 data class AddRooms(
     val open: Boolean,
     val rooms: List<Room>,
     val chosen: List<String>,
-    val leaving: String?,
+    val line: String?,
 )
 
 /** What the cast's volume group does when touched. */
@@ -88,8 +93,8 @@ interface GroupActions {
  * Remove, as Stop ends the cast), then "Add a room". Two or more, joining ones counted
  * ([GroupShape]): a master volume line named by the playing rooms' names joined with " + "
  * ([CastLevels.cast], the mean of their levels, set as one Sonos group), a Divider, then the
- * "{{count}} rooms" fold, whose summary lists the levels, holding the rows, each playing one
- * with Remove while another plays, and "Add a room" last.
+ * "{{count}} rooms" fold, whose summary lists the levels while it is shut, holding the rows, each
+ * playing one with Remove while another plays, and "Add a room" last.
  *
  * A room that starts joining is said once, by a polite live region (the extension's Announcer).
  * When the add list shuts after "Add {{count}} rooms", focus goes back to "Add a room", or to
@@ -107,6 +112,7 @@ interface GroupActions {
  * @param add "Add a room" and its list; null when no room is left to add.
  * @param addFold the add list's fold, which the screen's bar moves with.
  * @param addReady the cast's change has settled: the add list is built, hidden, from then on.
+ * @param starts the levels the add list's rooms are set by hand to start at.
  */
 @Composable
 fun GroupVolume(
@@ -120,6 +126,7 @@ fun GroupVolume(
     add: AddRooms?,
     addFold: Fold,
     addReady: Boolean,
+    starts: StartLevels,
     actions: GroupActions,
 ) {
     val words = words()
@@ -175,7 +182,7 @@ fun GroupVolume(
     // Over the group, so it takes no room of its own.
     Box(Modifier.fillMaxWidth().onFocusChanged { focusIn[0] = it.hasFocus }) {
         DsAnnouncer(joining.joinToString(" ") { words.roomJoining(name = it.name) })
-        val addPart = @Composable { it: AddRooms -> moveAdd { AddPart(it, limit, actions, addFocus, addFold, addReady) } }
+        val addPart = @Composable { it: AddRooms -> moveAdd { AddPart(it, limit, starts, actions, addFocus, addFold, addReady) } }
         // A room joining or leaving changes the group's shape, often after the live card has
         // arrived (a second room's answer lands late): its height glides to the new one. A room
         // that has joined changes none, as it was counted while it joined.
@@ -238,9 +245,12 @@ private fun Parts(
             onMute = { actions.mute(null, it) },
         )
         DsDivider()
+        // Open, the summary has faded and TalkBack does not hear it (DsDisclosure): it holds the
+        // levels it had when it opened, so a drag, which moves them, does not lay it out again.
+        val atOpening = remember(expanded) { levels }
         DsDisclosure(
             words.roomsCount(count = count),
-            summaryOf(playing, joining, levels, words),
+            summaryOf(playing, joining, if (expanded) atOpening else levels, words),
             expanded,
             actions::fold,
             Modifier.focusRequester(foldFocus),
@@ -257,11 +267,11 @@ private fun Parts(
 
 /**
  * The level a joining [room] shows (the extension's `joinLevel`): the level it was asked to start
- * at ([joinLevels], after Undo), else its level now no louder than [limit], else the limit; null
+ * at ([joinLevels]), else its level now no louder than [limit], else the limit; null
  * when neither is known.
  */
 internal fun joinLevelOf(room: ChosenRoom, joinLevels: Map<String, Int>, limit: Int?, rooms: List<Room>): Int? =
-    joinLevels[room.id] ?: listOfNotNull(rooms.firstOrNull { it.id == room.id }?.volume, limit).minOrNull()
+    plannedStartLevel(rooms.firstOrNull { it.id == room.id }?.volume, limit, joinLevels[room.id]) ?: limit
 
 /**
  * The fold's summary (packages/ui GroupVolume `volumeSummary`): each playing room's level
@@ -278,9 +288,9 @@ private fun summaryOf(playing: List<ChosenRoom>, joining: List<ChosenRoom>, leve
 }
 
 /**
- * RoomRow `cast` (M-roomrow): the room's name over its volume line, with the Remove slot when
- * [aligned] with other rows, holding Remove when [remove] is the room to take out. Joining, the
- * name carries the "Joining…" Badge and the line is inert at [level].
+ * RoomRow `cast` (M-roomrow): the room's name and its status ([CastRowHead]) over its volume line,
+ * with the Remove slot when [aligned] with other rows, holding Remove when [remove] is the room
+ * to take out. [joining], the line is inert at [level].
  */
 @Composable
 private fun CastRow(
@@ -291,26 +301,9 @@ private fun CastRow(
     actions: GroupActions,
     remove: ChosenRoom?,
 ) {
-    val c = LocalDsColors.current
     val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
-        // The row's name, read with its state: "Kitchen, Joining…" while it joins (aria-busy).
-        Row(
-            Modifier
-                .heightIn(min = DsSize.iconMd)
-                .semantics(mergeDescendants = true) { if (joining) stateDescription = words.badgeJoining },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DsSpace.s2),
-        ) {
-            BasicText(
-                name,
-                Modifier.weight(1f, fill = false),
-                style = body(DsType.text3, c.onSurface),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (joining) Box(Modifier.clearAndSetSemantics {}) { DsBadge(words.badgeJoining, BadgeTone.BUSY) }
-        }
+        CastRowHead(name, joining)
         VolumeLine(
             name = name,
             volume = level.volume,
@@ -330,6 +323,48 @@ private fun CastRow(
 }
 
 /**
+ * What a cast's row says over its volume line: the room's [name], whole, on as many as three
+ * lines, and "Joining…" with the small Clacks while it is [joining]. The status has its place on
+ * the row whether it shows or not: beside the name where the two fit on one line, else on a line
+ * of its own under it. So it never cuts the name, and a room that starts to play moves nothing.
+ */
+@Composable
+private fun CastRowHead(name: String, joining: Boolean) {
+    val c = LocalDsColors.current
+    val words = words()
+    val ink = if (joining) c.onSurfaceVariant else Color.Transparent
+    Layout(
+        {
+            BasicText(name, style = body(DsType.text3, c.onSurface, strong = true), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier.clearAndSetSemantics {},
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DsSpace.s2_5),
+            ) {
+                // One frame, unseen, while the room plays: a Clacks there would keep the clock running.
+                if (joining) Clacks(small = true, ink) else ClacksFrame(small = true, ink, { 0 }, { false })
+                BasicText(words.badgeJoining, style = body(DsType.text2, ink), maxLines = 1)
+            }
+        },
+        // The row's name, read with its state: "Kitchen, Joining…" while it joins (aria-busy).
+        Modifier
+            .heightIn(min = DsSize.iconMd)
+            .semantics(mergeDescendants = true) { if (joining) stateDescription = words.badgeJoining },
+    ) { (named, state), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val status = state.measure(loose)
+        val at = named.maxIntrinsicWidth(Constraints.Infinity) + DsSpace.s2.roundToPx()
+        val beside = at + status.width <= constraints.maxWidth
+        val text = named.measure(loose)
+        val top = if (beside) text[FirstBaseline] - status[FirstBaseline] else text.height
+        layout(constraints.maxWidth, maxOf(text.height, top + status.height, constraints.minHeight)) {
+            text.placeRelative(0, 0)
+            status.placeRelative(if (beside) at else 0, top)
+        }
+    }
+}
+
+/**
  * "Add a room" (A-button quiet md, the plus glyph, `expanded` with its chevron, and `flush`, so
  * its glyph lines up with the room rows' text), which opens the add list: the rooms to add, as
  * the picker's checkbox rows under "Add to this cast". The bar at the end of the screen holds the
@@ -341,7 +376,15 @@ private fun CastRow(
  * draws it.
  */
 @Composable
-private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: FocusRequester, fold: Fold, ready: Boolean) {
+private fun AddPart(
+    add: AddRooms,
+    limit: Int?,
+    starts: StartLevels,
+    actions: GroupActions,
+    focus: FocusRequester,
+    fold: Fold,
+    ready: Boolean,
+) {
     val words = words()
     var built by remember { mutableStateOf(false) }
     // After the frame that settles, so building it adds to no frame of the change.
@@ -365,6 +408,7 @@ private fun AddPart(add: AddRooms, limit: Int?, actions: GroupActions, focus: Fo
                     add.rooms,
                     add.chosen,
                     limit,
+                    starts,
                     actions::toggleAdd,
                     Modifier.folded(fold, add.open).padding(top = DsSpace.s1),
                     legend = words.addToCast,

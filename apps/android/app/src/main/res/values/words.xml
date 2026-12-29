@@ -7,10 +7,13 @@
         <item quantity="one">Cast to %1$d room</item>
         <item quantity="other">Cast to %1$d rooms</item>
     </plurals>
+    <string name="cast_plays_in">Plays in %1$s.</string>
+    <string name="cast_plays_everywhere">Plays everywhere.</string>
     <plurals name="cast_leaves_group">
         <item quantity="one">%2$s leaves its Sonos group until you stop.</item>
         <item quantity="other">%3$s leave their Sonos groups until you stop.</item>
     </plurals>
+    <string name="cast_music_restarts">Music in %1$s starts again from the top.</string>
     <string name="starting">Starting…</string>
     <string name="stop_cast">Stop</string>
     <string name="stop_cast_named">Stop casting %1$s</string>
@@ -74,7 +77,10 @@
     <string name="volume_not_known">Not known yet</string>
     <string name="volume_fixed">Fixed</string>
     <string name="volume_fixed_hint">fixed level; turn the amplifier instead</string>
+    <string name="start_level_speaker">%1$s start level</string>
     <string name="start_level_unknown" tools:ignore="PluralsCandidate">not known yet; starts no louder than %1$d</string>
+    <string name="start_level_capped_from">capped from %1$s</string>
+    <string name="start_level_now_short">now %1$s</string>
     <string name="start_level_starts_at" tools:ignore="PluralsCandidate">starts at %1$d</string>
     <string name="notice_lead_unreachable">No speaker can be reached</string>
     <string name="notice_lead_no_reply">No reply from the speakers</string>
@@ -85,6 +91,10 @@
     <string name="room_still_playing">%1$s is still playing</string>
     <string name="room_join_failed">%1$s did not join</string>
     <string name="remove_speaker">Remove %1$s</string>
+    <plurals name="hint_replace_source">
+        <item quantity="one">%2$s stops what it is playing.</item>
+        <item quantity="other">%2$s stop what they are playing.</item>
+    </plurals>
     <string name="settings_title">Settings</string>
     <string name="audio_option_ms" tools:ignore="PluralsCandidate">%1$d ms</string>
     <string name="audio_head_start">Speaker head start</string>
