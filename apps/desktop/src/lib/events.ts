@@ -1,4 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
+import type { TransportState } from '@thaumic-cast/protocol';
 
 /**
  * Payload from the discovery-complete Tauri event.
@@ -23,7 +24,7 @@ export interface NetworkHealthPayload {
  */
 export interface TransportStatePayload {
   speakerIp: string;
-  state: string;
+  state: TransportState;
 }
 
 /**

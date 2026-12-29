@@ -1,4 +1,4 @@
-import { batch, computed, signal } from '@preact/signals';
+import { batch, computed, effect, signal } from '@preact/signals';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -6,6 +6,7 @@ import {
   SERVER_NO_PORT,
   SPEAKER_NEVER_FETCHED,
   SPEAKERS_UPNP_DISABLED,
+  type TransportState,
 } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import {
@@ -25,6 +26,7 @@ import type {
 } from '../lib/events';
 import { castsBySpeaker, type CastCodec, type SpeakerCast } from '../lib/listen-url';
 import type { SpeakerSettingDefaults } from '../lib/settings-reset';
+import { settledTransport, type TransportStates } from '../lib/settled-transport';
 import type { Words } from '../lib/words';
 
 const log = createLogger('Store');
@@ -51,9 +53,6 @@ export interface ZoneGroup {
   coordinatorIp: string;
   members: ZoneGroupMember[];
 }
-
-/** Map of speaker IP to transport state (Playing, Stopped, etc.). */
-export type TransportStates = Record<string, string>;
 
 /** Active playback session linking a stream to a speaker. */
 export interface PlaybackSession {
@@ -100,6 +99,10 @@ export const speakers = signal<Speaker[]>([]);
 export const groups = signal<ZoneGroup[]>([]);
 export const transportStates = signal<TransportStates>({});
 export const castingSpeakers = signal<CastingSpeakers>(new Set());
+/** The transport states that have held, for the Cast page's "In use" (`settledTransport`). */
+export const settledTransportStates = signal<TransportStates>({});
+const settle = settledTransport(settledTransportStates);
+effect(() => settle(transportStates.value, castingSpeakers.value));
 /** The stream each casting speaker plays, by speaker IP. */
 export const castingStreams = signal<SpeakerStreams>({});
 /** The cast each casting speaker plays, with its codec, by speaker IP. */
@@ -154,15 +157,6 @@ export const fetchStats = async (): Promise<void> => {
 };
 
 /**
- * Fetches transport states from the backend.
- * Updates the transportStates signal.
- */
-export const fetchTransportStates = async (): Promise<void> => {
-  const states = await invoke<TransportStates>('get_transport_states');
-  transportStates.value = states;
-};
-
-/**
  * Fetches the current network health status.
  * Updates the networkHealth signal.
  */
@@ -177,7 +171,7 @@ export const fetchNetworkHealth = async (): Promise<void> => {
  * @param speakerIp - The speaker IP address
  * @param state - The new transport state
  */
-export const updateTransportState = (speakerIp: string, state: string): void => {
+export const updateTransportState = (speakerIp: string, state: TransportState): void => {
   transportStates.value = {
     ...transportStates.value,
     [speakerIp]: state,
@@ -240,6 +234,8 @@ export const fetchGroups = async (): Promise<void> => {
     batch(() => {
       // Sort groups alphabetically by name for consistent UI ordering
       groups.value = [...fetchedGroups].sort((a, b) => a.name.localeCompare(b.name));
+      // After the rooms: the effect told last runs first, so what counts of these is known when
+      // the first rooms are chosen for the user.
       transportStates.value = states;
       showSessions(sessions);
       // A title told in the meantime is newer than the answer.

@@ -15,7 +15,6 @@ import {
   type RoomId,
   type RoomRef,
   type SonosStateSnapshot,
-  type TransportState,
 } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import {
@@ -96,9 +95,9 @@ import {
   groups,
   noteNeverFetched,
   nowPlaying,
+  settledTransportStates,
   stats,
   toast,
-  transportStates,
 } from './store';
 
 const log = createLogger('Cast');
@@ -107,7 +106,7 @@ const log = createLogger('Cast');
 export interface RowFailure {
   /** The room. */
   ip: string;
-  /** Its line was dismissed (the Badge stays). */
+  /** Its line was dismissed (the status beside its name stays). */
   dismissed: boolean;
 }
 
@@ -319,8 +318,7 @@ export const roomsNow = computed<RoomsNow>(() => {
     );
   const sonos: SonosStateSnapshot = {
     groups: groups.value,
-    // The core sends the same words the protocol names.
-    transportStates: transportStates.value as Record<string, TransportState>,
+    transportStates: settledTransportStates.value,
     groupVolumes: known('volume'),
     groupMutes: known('muted'),
     groupVolumeFixed: known('fixed'),
