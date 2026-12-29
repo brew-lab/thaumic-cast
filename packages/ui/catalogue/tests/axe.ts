@@ -6,7 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
-import { finishAnimations, SECTION_IDS } from './open';
+import { finishAnimations, READY_MS, SECTION_IDS, untilReady } from './open';
 
 /** How many sections axe reads on one page. */
 const GROUP = 8;
@@ -20,11 +20,11 @@ export const AXE_GROUPS: string[][] = Array.from(
 /** The rules that compare one part of a page with another, however far apart. */
 export const WHOLE_PAGE_RULES = ['duplicate-id-aria', 'frame-title-unique'];
 
-/** How long a page's windows may take to load, all at once, in ms: axe allows as long to read. */
-const WINDOWS_MS = 60_000;
-
-/** The time limit of an axe test, set before it opens its page: opening, windows and reading. */
-export const AXE_TEST_MS = 3 * WINDOWS_MS;
+/**
+ * The time limit of an axe test, set before it opens its page: the page and then its windows, all
+ * at once, get READY_MS each, and axe allows as long to read.
+ */
+export const AXE_TEST_MS = 3 * READY_MS;
 
 /** A rule that reports elements in every window: with it, a window with no result was not read. */
 const IN_EVERY_WINDOW = 'aria-valid-attr';
@@ -59,11 +59,7 @@ export async function expectNoViolations(page: Page, rules?: string[]): Promise<
   await windows.evaluateAll((all: HTMLIFrameElement[]) => {
     for (const iframe of all) iframe.loading = 'eager';
   });
-  for (const window of await windows.all()) {
-    await expect(window.contentFrame().locator('html[data-ready]')).toHaveCount(1, {
-      timeout: WINDOWS_MS,
-    });
-  }
+  for (const window of await windows.all()) await untilReady(window.contentFrame());
   // Content runs under a StickyActionBar by design (L-bar), so at the top of a long frame
   // whatever sits at the bar's edge is partly under it, and axe (target-size) calls it
   // obscured; which target that is changes with every string. Each bar's scroller is read

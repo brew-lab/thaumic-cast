@@ -5,7 +5,7 @@
  * fewer of them.
  */
 import { readFileSync } from 'node:fs';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test';
 
 /** Every section id, in page order, as sections/index.ts lists them. */
 export const SECTION_IDS: string[] = [
@@ -13,6 +13,13 @@ export const SECTION_IDS: string[] = [
     /^ {4}id: '([a-z0-9-]+)',$/gm,
   ),
 ].map((match) => match[1]);
+
+/**
+ * How long a page, or a window in it, may take to be ready once it has loaded, in ms. Every section
+ * at once takes WebKit 6 s on a quick computer, and on a CI runner now and then more than the 15 s
+ * an `expect` waits.
+ */
+export const READY_MS = 60_000;
 
 const named = new Map<string, string[]>();
 
@@ -34,8 +41,16 @@ function sectionsNamedIn(file: string): string[] {
 }
 
 /**
+ * Waits until a page is ready (main.tsx sets data-ready a second after load).
+ * @param at - The page, or a window in it
+ */
+export async function untilReady(at: Page | FrameLocator): Promise<void> {
+  await expect(at.locator('html[data-ready]')).toHaveCount(1, { timeout: READY_MS });
+}
+
+/**
  * Opens the catalogue with only the sections the running test's file names, and waits until
- * the page is ready (main.tsx sets data-ready a second after load).
+ * the page is ready.
  * @param page - The test's page
  * @param address - The address as it would open the whole page, e.g. `/?theme=light#size`
  */
@@ -55,7 +70,7 @@ export async function openOnly(page: Page, address: string, ids: string[]): Prom
   const [path, hash = ''] = address.split('#');
   const join = path.includes('?') ? '&' : '?';
   await page.goto(`${path}${join}section=${ids.join(',')}${hash ? `#${hash}` : ''}`);
-  await expect(page.locator('html[data-ready]')).toHaveCount(1);
+  await untilReady(page);
   await expect(page.locator('main > section.section[id]')).toHaveCount(ids.length);
 }
 
