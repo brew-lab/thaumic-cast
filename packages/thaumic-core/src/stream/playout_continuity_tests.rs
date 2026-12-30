@@ -17,7 +17,9 @@ use tokio::time::{sleep, timeout, Duration};
 
 use super::*;
 use crate::stream::manager::TimestampedFrame;
-use crate::stream::{create_wav_stream_with_cadence, CadenceConfig, EndedBy, HeadStart};
+use crate::stream::{
+    create_live_edge_stream, create_wav_stream_with_cadence, CadenceConfig, EndedBy, HeadStart,
+};
 
 /// Bytes in one sample frame at 48 kHz 16-bit stereo.
 const FRAME: usize = 4;
@@ -40,6 +42,9 @@ struct Rig {
     tick_ms: u32,
     /// Whether playouts are made with the drift controller steering them.
     drift_on: bool,
+    /// Whether playouts are in the low-delay mode, and so hand their audio
+    /// on from the live edge, not through the cadence.
+    live_edge: bool,
     /// Where playouts tell their events.
     events: Option<Arc<dyn PlayoutEvents>>,
 }
@@ -78,6 +83,7 @@ impl Rig {
             head_start_ms: 0,
             tick_ms,
             drift_on: false,
+            live_edge: false,
             events: None,
         };
         let tx = rig.tx.clone();
@@ -125,7 +131,7 @@ impl Rig {
             prefill,
         );
         let stats = Arc::new(ChainStats::new("s", self.ip));
-        let tap = (self.head_start_ms > 0).then(|| {
+        let tap = (self.head_start_ms > 0 || self.live_edge).then(|| {
             let mut tap = ConnectionTap::new(
                 "s",
                 self.ip,
@@ -140,17 +146,29 @@ impl Rig {
                 control.mark_engaged();
                 tap = tap.with_drift(crate::model::DriftMode::On, Some(control));
             }
-            let tap = Arc::new(tap);
+            let low_delay = self.live_edge.then(Arc::default);
+            let tap = Arc::new(tap.with_low_delay(low_delay));
             tap.set_head_start(HeadStart::new(self.head_start_ms, self.head_start_ms));
             tap
         });
-        let cadence: PcmStream = Box::pin(create_wav_stream_with_cadence(
-            rx,
-            Arc::clone(&stats),
-            config,
-            None,
-            None,
-        ));
+        let cadence: PcmStream = if self.live_edge {
+            Box::pin(create_live_edge_stream(
+                rx,
+                Arc::clone(&stats),
+                config,
+                Arc::default(),
+                None,
+                None,
+            ))
+        } else {
+            Box::pin(create_wav_stream_with_cadence(
+                rx,
+                Arc::clone(&stats),
+                config,
+                None,
+                None,
+            ))
+        };
         PlayoutChain::start(ChainParts {
             stream_id: "s".into(),
             speaker_ip: self.ip,
@@ -257,10 +275,10 @@ fn assert_contiguous(data: &[u8], what: &str) -> (u32, u32) {
 
 /// Splits a whole segment body into its header and data, checking both.
 fn segment_data<'a>(body: &'a [u8], layout: &SegmentLayout) -> &'a [u8] {
-    assert_eq!(body.len() as u64, layout.total_bytes(), "a whole segment");
+    assert_eq!(body.len() as u64, layout.total_bytes(1), "a whole segment");
     assert_eq!(&body[..4], b"RIFF");
     let declared = u32::from_le_bytes([body[40], body[41], body[42], body[43]]);
-    assert_eq!(u64::from(declared), layout.data_bytes());
+    assert_eq!(u64::from(declared), layout.data_bytes(1));
     &body[44..]
 }
 
@@ -289,13 +307,31 @@ async fn segments_fetched_after_gaps_are_one_unbroken_count() {
         let chain = Arc::clone(body.playout());
         assert_eq!(
             chain.stats.position(),
-            u64::from(segment + 1) * rig.layout.data_bytes()
+            u64::from(segment + 1) * rig.layout.data_bytes(1)
         );
         assert!(chain.produced() >= chain.stats.position());
     }
     assert_eq!(rig.registry.len(), 1, "one playout throughout");
     let (start, end) = assert_contiguous(&all, "four segments");
-    assert_eq!(u64::from(end - start + 1) * 4, 4 * rig.layout.data_bytes());
+    assert_eq!(u64::from(end - start + 1) * 4, 4 * rig.layout.data_bytes(1));
+}
+
+/// A playout that hands its audio on from the live edge goes on while no
+/// connection takes it, and the next one is given all of it.
+#[tokio::test(start_paused = true)]
+async fn a_live_edge_playout_is_one_unbroken_count_across_its_connections() {
+    let mut rig = Rig::new(96_000);
+    rig.live_edge = true;
+    let mut body = rig.first();
+    let mut all = segment_data(&read_to_end(&mut body).await, &rig.layout).to_vec();
+    drop(body);
+    for (segment, gap_ms) in [(1, 0), (2, 1_000), (3, 3_000)] {
+        sleep(Duration::from_millis(gap_ms)).await;
+        let mut body = rig.attach(segment);
+        all.extend_from_slice(segment_data(&read_to_end(&mut body).await, &rig.layout));
+    }
+    assert_eq!(rig.registry.len(), 1, "one playout throughout");
+    assert_contiguous(&all, "four segments");
 }
 
 /// A segment's end that falls inside a cadence frame splits it: the head
@@ -304,7 +340,7 @@ async fn segments_fetched_after_gaps_are_one_unbroken_count() {
 async fn a_frame_crossing_the_end_is_split_between_segments() {
     // 20 ms frames of 3840 bytes; 51 × 1920 bytes ends half way into one.
     let rig = Rig::with_frames(97_920, 20);
-    assert_eq!(rig.layout.data_bytes(), 97_920);
+    assert_eq!(rig.layout.data_bytes(1), 97_920);
     let mut all = Vec::new();
     let mut body = rig.first();
     all.extend_from_slice(segment_data(&read_to_end(&mut body).await, &rig.layout));
@@ -385,19 +421,30 @@ async fn an_early_fetch_open_at_the_end_takes_over() {
 
 /// If the early fetch was only a probe after all, still open when the
 /// speaker fetches the segment for real, the real fetch is sent the segment
-/// from its first byte: the speaker played none of it.
+/// from its first byte: the speaker played none of it. In a low-delay
+/// playout too, as the speaker still plays the segment before.
 #[tokio::test(start_paused = true)]
 async fn the_real_fetch_after_a_lingering_probe_starts_the_segment_afresh() {
+    for live_edge in [false, true] {
+        real_fetch_after_a_lingering_probe(live_edge).await;
+    }
+}
+
+async fn real_fetch_after_a_lingering_probe(live_edge: bool) {
     let mut rig = Rig::new(96_000);
-    rig.head_start_ms = 2_000;
+    rig.live_edge = live_edge;
+    rig.head_start_ms = if live_edge { 0 } else { 2_000 };
     let mut body = rig.first();
     let mut seg0 = read_at_least(&mut body, 44 + 19_200).await;
     let mut probe = rig.attach(1);
     seg0.extend(read_to_end(&mut body).await);
     drop(body);
-    // The probe is handed some of segment 1, which the speaker ignores.
-    let probed = read_at_least(&mut probe, 44 + 1_920).await;
-    assert!(probed.len() > 44);
+    // The probe is handed some of segment 1, which the speaker ignores. With
+    // no head start only one handed none of it is known to be ignored.
+    let taken = if live_edge { 0 } else { 1_920 };
+    let probed = read_at_least(&mut probe, 44 + taken).await;
+    assert!(probed.len() >= 44 + taken);
+    tokio::time::sleep(Duration::from_millis(50)).await;
 
     let mut real = rig.attach(1);
     assert!(probe.next().await.is_none(), "the probe is superseded");
@@ -407,6 +454,27 @@ async fn the_real_fetch_after_a_lingering_probe_starts_the_segment_afresh() {
     let mut all = segment_data(&seg0, &rig.layout).to_vec();
     all.extend_from_slice(segment_data(&seg1, &rig.layout));
     assert_contiguous(&all, "replayed after a probe");
+}
+
+/// A low-delay playout whose first fetch took no audio starts at what is
+/// live when the speaker fetches again, not at what piled up since.
+#[tokio::test(start_paused = true)]
+async fn a_low_delay_replay_starts_at_the_live_edge() {
+    for (live_edge, piled_up) in [(true, 0..=100), (false, 1_900..=2_300)] {
+        let mut rig = Rig::new(384_000);
+        rig.live_edge = live_edge;
+        let mut probe = rig.first();
+        let _ = read_at_least(&mut probe, 44).await;
+        drop(probe);
+        tokio::time::sleep(Duration::from_millis(2_000)).await;
+        let live = rig.next_tick.load(std::sync::atomic::Ordering::Relaxed) * rig.tick_ms * PER_MS;
+
+        let mut body = rig.attach(0);
+        let seg0 = read_at_least(&mut body, 44 + 192_000).await;
+        let (first, _) = assert_contiguous(&seg0[44 + FADE_FRAMES * FRAME..], "after the fade");
+        let behind_ms = live.saturating_sub(first - FADE_FRAMES as u32) / PER_MS;
+        assert!(piled_up.contains(&behind_ms), "{live_edge}: {behind_ms} ms");
+    }
 }
 
 /// A second plain fetch of the segment being served (a Playbar makes one
@@ -439,7 +507,7 @@ async fn a_duplicate_fetch_leaves_the_served_segment_alone() {
     );
     drop(side);
     assert!(matches!(
-        rig.route(1, Some(rig.layout.total_bytes())),
+        rig.route(1, Some(rig.layout.total_bytes(1))),
         Route::Unsatisfiable(_)
     ));
 
@@ -483,7 +551,7 @@ async fn a_skip_to_the_next_segment_starts_at_the_next_unsent_byte() {
     drop(seg1_body);
     let mut seg2_body = rig.attach(2);
     let seg2 = read_to_end(&mut seg2_body).await;
-    assert_eq!(seg2.len() as u64, rig.layout.total_bytes());
+    assert_eq!(seg2.len() as u64, rig.layout.total_bytes(1));
 
     let mut all = segment_data(&seg0, &rig.layout).to_vec();
     all.extend_from_slice(&seg1[44..]);
@@ -518,7 +586,7 @@ async fn a_ranged_resume_gets_exactly_the_rest_of_its_segment() {
     };
     let mut rest_body = rig.start(resumed);
     let rest = read_to_end(&mut rest_body).await;
-    assert_eq!(rest.len() as u64, rig.layout.total_bytes() - x);
+    assert_eq!(rest.len() as u64, rig.layout.total_bytes(1) - x);
     assert_eq!(rest_body.guard().ended_by(), EndedBy::Length);
     drop(rest_body);
     assert!(seg1.len() as u64 >= x);
@@ -549,7 +617,7 @@ async fn a_ranged_fetch_replaces_the_plain_one_before_it() {
             let mut ranged = rig.start(start);
             assert!(plain.next().await.is_none(), "the plain fetch ends");
             let rest = read_to_end(&mut ranged).await;
-            assert_eq!(rest.len() as u64, rig.layout.total_bytes() - (44 + 76_800));
+            assert_eq!(rest.len() as u64, rig.layout.total_bytes(1) - (44 + 76_800));
         }
         other => panic!("expected a ranged resume, got {}", label(&other)),
     }
@@ -620,7 +688,7 @@ async fn restart_after(rig: &Rig, gap: Duration) -> (u32, Vec<u8>, Arc<PlayoutCh
     sleep(gap).await;
     let chain = rig.registry.get(rig.ip).expect("parked");
     assert!(chain.awaiting_after(0));
-    let expected = if rig.drift_on {
+    let expected = if rig.drift_on && !rig.live_edge {
         Rejoin::Exact
     } else {
         Rejoin::Trim
@@ -691,6 +759,23 @@ async fn a_steered_restart_owing_too_much_is_trimmed_after_all() {
     let (last0, seg1, chain) = restart_after(&rig, Duration::from_millis(4_000)).await;
     let (first, _) = assert_contiguous(&seg1[FADE_FRAMES * FRAME..], "after the fade");
     assert!(first - FADE_FRAMES as u32 > last0 + 1 + 3_000 * PER_MS);
+    assert_eq!(chain.latency_debt(), None);
+}
+
+/// A low-delay restart keeps nothing of the pause, though drift correction
+/// is steering the speaker: it would take hours to pay it back.
+#[tokio::test(start_paused = true)]
+async fn a_low_delay_restart_trims() {
+    let mut rig = Rig::new(384_000);
+    rig.live_edge = true;
+    rig.drift_on = true;
+    let (last0, seg1, chain) = restart_after(&rig, Duration::from_millis(1_500)).await;
+    let (first, _) = assert_contiguous(&seg1[FADE_FRAMES * FRAME..], "after the fade");
+    let dropped_ms = (first - FADE_FRAMES as u32 - (last0 + 1)) / PER_MS;
+    assert!(
+        (1_400..=1_600).contains(&dropped_ms),
+        "the whole 1.5 s dropped, got {dropped_ms} ms"
+    );
     assert_eq!(chain.latency_debt(), None);
 }
 

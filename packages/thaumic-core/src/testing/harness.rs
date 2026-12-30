@@ -38,6 +38,7 @@ use crate::sonos::lan::fake::PlainConnector;
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::sonos::Route;
 use crate::state::Config;
+use crate::stream::tap::WAV_HEADER_BYTES;
 use crate::stream::{AudioCodec, AudioFormat};
 
 use super::fake_sonos::FakeSonosSystem;
@@ -231,6 +232,8 @@ pub(crate) struct TestSystemBuilder {
     app_info: AppInfo,
     /// The route the household starts on.
     route: Route,
+    /// Whether the low-delay mode is on.
+    low_delay: bool,
 }
 
 impl TestSystemBuilder {
@@ -292,6 +295,12 @@ impl TestSystemBuilder {
         self
     }
 
+    /// Turns the low-delay mode on, as the environment would.
+    pub fn low_delay(mut self) -> Self {
+        self.low_delay = true;
+        self
+    }
+
     /// What the companion reports as its version and kind.
     pub fn app_info(mut self, app_info: AppInfo) -> Self {
         self.app_info = app_info;
@@ -333,10 +342,14 @@ impl TestSystemBuilder {
             Arc::clone(fake.household_id()),
         ));
 
+        // As in production, only the services are told of the low-delay mode,
+        // not the config the API reads.
         let config = Config::default();
+        let mut services_config = config.clone();
+        services_config.streaming.low_delay = self.low_delay;
         let network = NetworkContext::explicit(0, IpAddr::V4(Ipv4Addr::LOCALHOST));
         let services = bootstrap_services_with_speaker_port(
-            &config,
+            &services_config,
             network,
             tokio::runtime::Handle::current(),
             fake.port(),
@@ -426,6 +439,7 @@ impl TestSystem {
             port: 0,
             app_info: AppInfo::new("0.0.0-test", AppType::Server),
             route: Route::Upnp,
+            low_delay: false,
         }
     }
 
@@ -584,6 +598,24 @@ impl Drop for TestSystem {
             task.abort();
         }
     }
+}
+
+/// Fetches `url` as the speaker at `ip` does, from `data_byte` of the audio
+/// on when one is given, and returns the open response.
+pub(crate) async fn fetch(url: &str, ip: &str, data_byte: Option<usize>) -> reqwest::Response {
+    let mut request = reqwest::Client::builder()
+        .local_address(ip.parse::<IpAddr>().expect("a speaker address"))
+        .build()
+        .expect("client")
+        .get(url);
+    if let Some(byte) = data_byte {
+        let range = format!("bytes={}-", byte + WAV_HEADER_BYTES as usize);
+        request = request.header(reqwest::header::RANGE, range);
+    }
+    let response = request.send().await.expect("fetch");
+    let expected = if data_byte.is_some() { 206 } else { 200 };
+    assert_eq!(response.status().as_u16(), expected);
+    response
 }
 
 /// Waits up to `limit` for `done`, checking every 100 ms.

@@ -4,7 +4,6 @@
 //! holds. It must hear the cast go on from there, not from a point nearer
 //! the live edge, which would leave it short of audio for good.
 
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,10 +13,8 @@ use tokio::task::JoinHandle;
 use crate::services::GroupRole;
 use crate::stream::{AudioCodec, StreamState};
 
-use super::harness::{within, TestSystem};
+use super::harness::{fetch, within, TestSystem};
 
-/// Bytes of WAV header before a segment's audio.
-const WAV_HEADER: usize = 44;
 /// Milliseconds in each frame pushed.
 const FRAME_MS: u32 = 20;
 /// Bytes in a second of 48 kHz 16-bit stereo.
@@ -45,24 +42,6 @@ fn feed(stream: Arc<StreamState>) -> JoinHandle<()> {
             stream.push_frame(tagged(n));
         }
     })
-}
-
-/// Fetches `url` as the speaker at `ip` does, from `data_byte` of the audio
-/// on when one is given, and returns the open response.
-async fn fetch(url: &str, ip: &str, data_byte: Option<usize>) -> reqwest::Response {
-    let mut request = reqwest::Client::builder()
-        .local_address(ip.parse::<IpAddr>().expect("a speaker address"))
-        .build()
-        .expect("client")
-        .get(url);
-    if let Some(byte) = data_byte {
-        let range = format!("bytes={}-", byte + WAV_HEADER);
-        request = request.header(reqwest::header::RANGE, range);
-    }
-    let response = request.send().await.expect("fetch");
-    let expected = if data_byte.is_some() { 206 } else { 200 };
-    assert_eq!(response.status().as_u16(), expected);
-    response
 }
 
 /// Reads at least `n` more bytes of `response` onto `into`.

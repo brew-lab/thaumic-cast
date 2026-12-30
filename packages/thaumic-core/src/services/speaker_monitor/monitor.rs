@@ -52,10 +52,10 @@
 //!
 //! Monitor-only speakers are polled every two to three seconds, and never
 //! more than [`SPEAKER_MONITOR_MAX_POLLS_PER_MIN`] times a minute between
-//! them. A speaker reporting another track is left alone until it fetches the
-//! stream again, and a poll taken while the speaker is known not to be
-//! playing is not measured (see
-//! [`TransportGate`](crate::services::speaker_monitor::TransportGate)).
+//! them; those of a low-delay cast as often as for video sync. A speaker
+//! reporting another track is left alone until it fetches the stream again, and
+//! a poll taken while the speaker is known not to be playing is not measured
+//! (see [`TransportGate`](crate::services::speaker_monitor::TransportGate)).
 //!
 //! # Reserve and clock
 //!
@@ -81,10 +81,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::error::SoapResult;
 use crate::events::{EventEmitter, LatencyEvent};
 use crate::protocol_constants::POSITION_POLL_TIMEOUT_MS;
 use crate::runtime::TokioSpawner;
-use crate::services::speaker_monitor::reserve::HOLD_MIN_POLLS;
+use crate::services::speaker_monitor::bounds::reserve_bounds;
+use crate::services::speaker_monitor::reserve::{held_ms, HOLD_MIN_POLLS};
 use crate::services::speaker_monitor::session::{
     dither_seed, monitor_capacity_exceeded, monitor_polls_per_window, PollResult, SessionKey,
     SpeakerSession, BACKOFF_AFTER_FAILURES, BACKOFF_POLL_INTERVAL_MS, POLL_INTERVAL_MS,
@@ -92,7 +94,7 @@ use crate::services::speaker_monitor::session::{
 };
 use crate::services::speaker_monitor::{
     DriftController, GenaTransport, MemberChange, PollObservation, SpeakerControlState,
-    TransportStateView, TransportVerdict,
+    TimelineEntry, TransportStateView, TransportVerdict,
 };
 use crate::sonos::traits::SonosPlayback;
 use crate::stream::{uri_for_log, ConnectionTap, MonitorRegistrar, PlaybackEpoch, StreamRegistry};
@@ -105,7 +107,7 @@ pub use crate::model::monitor_switch::{
 /// Ceiling on monitor-only polls a minute across the whole process. Past
 /// five fetching speakers (a large unsynced cast) every monitor-only interval
 /// stretches in proportion, so the total stays here. Video-sync polls are
-/// exempt: video sync needs its cadence.
+/// exempt, and those of low-delay casts: they need their cadence.
 pub const SPEAKER_MONITOR_MAX_POLLS_PER_MIN: u64 = 120;
 
 /// Polls in a row reporting a track that is not the stream after which the
@@ -120,6 +122,18 @@ const CONNECTION_LOST_GRACE: Duration = Duration::from_secs(60);
 /// How long what drift correction learned about a speaker is kept after its
 /// last session ends, for its next cast.
 const CONTROL_STATE_IDLE: Duration = Duration::from_secs(60 * 60);
+
+/// How long the position of a low-delay cast's speaker is asked for to measure
+/// what it holds. Replayed on recorded answers of three speakers and a group,
+/// that came within 15 ms of what a microphone heard; six seconds was a
+/// little less sure, and one poll each 100 ms was up to 30 ms out.
+pub(super) const HELD_MEASURE: Duration = Duration::from_secs(8);
+
+/// How far apart the polls of such a measurement are sent, at the least. The
+/// speaker reports whole seconds, so what a poll tells depends on when in its
+/// second it falls: at a pace that divides a second every second is polled at
+/// the same moments. At this one each second's polls fall between the last's.
+const HELD_POLL_EVERY: Duration = Duration::from_millis(21);
 
 /// Time since a connection's audio epoch, counting audio drift correction
 /// inserted (or removed) as if it had been captured: the speaker's playhead
@@ -508,7 +522,10 @@ impl SpeakerMonitor {
                     if let Some(session) = sessions.get_mut(&result.key) {
                         let gena = transport_view.gena_transport(&result.key.1.to_string());
                         let key = lost.as_ref().map(|_| result.key.clone());
-                        let maybe_lost = apply_poll_result(session, result, emitter.as_ref(), gena);
+                        // Answered, but not since: it may be gone all the same.
+                        let failed_since = matches!(result.held, Some(Err(_)));
+                        let maybe_lost = apply_poll_result(session, result, emitter.as_ref(), gena)
+                            || failed_since;
                         if let (true, Some(lost), Some(key)) = (maybe_lost, &lost, key) {
                             // Never waits: a full channel drops this one, and
                             // the next failed poll sends another.
@@ -608,6 +625,7 @@ impl SpeakerMonitor {
                         }
 
                         let Some(tap) = tap else { continue };
+                        session.follow_low_delay(&tap);
                         // Every tick, so the cadence's watchdog lapses the
                         // command only if this loop stops.
                         session.refresh_rate_command(&tap);
@@ -643,7 +661,12 @@ impl SpeakerMonitor {
                                 speaker_ip
                             );
                         }
-                        let want_transport = session.gate.take_transport_poll(gena.as_ref(), now);
+                        let (playing, _) = session.gate.verdict(gena.as_ref(), now);
+                        let also = AlsoAsk {
+                            transport: session.gate.take_transport_poll(gena.as_ref(), now),
+                            held: session.measures_held(&tap)
+                                && !matches!(playing, TransportVerdict::NotPlaying(_)),
+                        };
 
                         session.mark_polled_at(woke + start_delay, monitor_only);
                         next_poll_id += 1;
@@ -655,7 +678,7 @@ impl SpeakerMonitor {
                             next_poll_id,
                             epoch,
                             tap,
-                            want_transport,
+                            also,
                             result_tx.clone(),
                         );
                         // Send at the poll's own dithered moment, not on the tick.
@@ -717,7 +740,12 @@ fn register_connection(
     let session = sessions
         .entry(key)
         .or_insert_with_key(|key| SpeakerSession::new(false, dither_seed(key)));
-    let control_key = uuid.unwrap_or_else(|| tap.speaker_ip.to_string());
+    let mut control_key = uuid.unwrap_or_else(|| tap.speaker_ip.to_string());
+    if tap.low_delay().is_some() {
+        // Its audio keeps the source's pace, not ours, so the clock learnt
+        // there says nothing about a cast from another source.
+        control_key.push_str(&format!(" (low delay, {})", tap.stream_id));
+    }
     if session.control_key.as_deref() != Some(control_key.as_str()) {
         let state = match session.control_key.take() {
             // The topology has named a speaker known so far by address: it
@@ -749,8 +777,17 @@ fn register_connection(
     );
 }
 
+/// What a poll finds out besides the speaker's position.
+struct AlsoAsk {
+    /// Its transport state.
+    transport: bool,
+    /// How much audio it holds (see [`measure_what_is_held`]).
+    held: bool,
+}
+
 /// Queries one speaker's position, and its transport state when asked, and
-/// sends the result back to the monitor.
+/// sends the result back to the monitor, with what the speaker holds when
+/// that is to be measured too.
 ///
 /// Runs as its own task. Each request is abandoned after
 /// [`POSITION_POLL_TIMEOUT_MS`] whatever the transport's own timeout, so the
@@ -761,10 +798,9 @@ async fn poll_position(
     poll_id: u64,
     epoch: PlaybackEpoch,
     tap: Arc<ConnectionTap>,
-    want_transport: bool,
+    also: AlsoAsk,
     results: mpsc::UnboundedSender<PollResult>,
 ) {
-    let timeout = Duration::from_millis(POSITION_POLL_TIMEOUT_MS);
     let ip = key.1.to_string();
 
     // Get time elapsed since audio epoch (T0 for this Sonos connection)
@@ -774,25 +810,23 @@ async fn poll_position(
     // delivered on either side of it.
     let sent_at = Instant::now();
     let delivered_ms_at_send = tap.delivered_ms();
-    let outcome = match tokio::time::timeout(timeout, sonos.get_position_info(&ip)).await {
-        Ok(Ok(position)) => Ok(position),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(format!("no answer within {}ms", POSITION_POLL_TIMEOUT_MS)),
-    };
+    let outcome = answer(sonos.get_position_info(&ip)).await;
     let answered_at = Instant::now();
     let delivered_ms_at_answer = tap.delivered_ms();
     let net_inserted_ms = tap.net_inserted_ms().unwrap_or(0.0);
     let rtt_ms = answered_at.duration_since(sent_at).as_millis() as u32;
+    // Not kept open by us while more is asked.
+    let held_tap = Arc::downgrade(&tap);
     drop(tap);
 
-    let transport = if want_transport && outcome.is_ok() {
-        Some(
-            match tokio::time::timeout(timeout, sonos.get_transport_info(&ip)).await {
-                Ok(Ok(state)) => Ok(state),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(_) => Err(format!("no answer within {}ms", POSITION_POLL_TIMEOUT_MS)),
-            },
-        )
+    let transport = if also.transport && outcome.is_ok() {
+        Some(answer(sonos.get_transport_info(&ip)).await)
+    } else {
+        None
+    };
+
+    let held = if also.held && outcome.is_ok() {
+        Some(measure_what_is_held(sonos.as_ref(), &ip, &held_tap).await)
     } else {
         None
     };
@@ -811,7 +845,61 @@ async fn poll_position(
         net_inserted_ms,
         outcome,
         transport,
+        held,
     });
+}
+
+/// What `request` to a speaker comes to, or why it failed, given up after
+/// [`POSITION_POLL_TIMEOUT_MS`].
+async fn answer<T>(request: impl std::future::Future<Output = SoapResult<T>>) -> Result<T, String> {
+    let timeout = Duration::from_millis(POSITION_POLL_TIMEOUT_MS);
+    match tokio::time::timeout(timeout, request).await {
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("no answer within {}ms", POSITION_POLL_TIMEOUT_MS)),
+    }
+}
+
+/// Measures how much audio the speaker at `ip` holds, in ms, by asking for its
+/// position for [`HELD_MEASURE`] with hardly a pause. `None` if the answers
+/// do not agree on it (see [`held_ms`]), as when the speaker paused or ran dry
+/// meanwhile, or if it is not on one item it moved on to by itself all along:
+/// on any other its position runs ahead of the audio. Nor does it count if what
+/// the speaker holds was corrected meanwhile. The first request that fails ends
+/// it, as the speaker may be gone; it is then made afresh later.
+async fn measure_what_is_held(
+    sonos: &dyn SonosPlayback,
+    ip: &str,
+    tap: &Weak<ConnectionTap>,
+) -> Result<Option<f64>, String> {
+    let end = tokio::time::Instant::now() + HELD_MEASURE;
+    let mut every = tokio::time::interval(HELD_POLL_EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let delivered = || tap.upgrade()?.delivered_ms();
+    let changes = || Some(tap.upgrade()?.low_delay()?.changes());
+    let changes_before = changes();
+    let mut item = None;
+    let mut bounds = Vec::new();
+    while tokio::time::Instant::now() < end {
+        every.tick().await;
+        let sent = delivered();
+        let position = answer(sonos.get_position_info(ip)).await?;
+        let bound = || {
+            let (sent, answered) = (sent? as f64, delivered()? as f64);
+            let mapped = tap
+                .upgrade()?
+                .continuous_position(position.track_uri, position.rel_time_ms);
+            let on = mapped.timeline?;
+            let same = *item.get_or_insert(on.start) == on.start;
+            (same && on.entry == TimelineEntry::Next)
+                .then(|| reserve_bounds(mapped.rel_ms, sent, answered))
+        };
+        let Some(bound) = bound() else {
+            return Ok(None);
+        };
+        bounds.push(bound);
+    }
+    Ok(held_ms(&bounds).filter(|_| changes() == changes_before))
 }
 
 /// Applies a finished poll to its session: the latency sample, the
@@ -958,6 +1046,18 @@ pub(super) fn apply_poll_result(
                 stream_id,
                 brk
             );
+        }
+        match (poll.held, session.live_tap()) {
+            (Some(Ok(held_ms)), Some(tap)) => {
+                session.settle(&tap, held_ms.filter(|_| !not_playing));
+            }
+            // Made again with the next poll.
+            (Some(Err(e)), _) => log::debug!(
+                "[SpeakerMonitor] Measuring what {} holds was broken off: {}",
+                speaker_ip,
+                e
+            ),
+            _ => {}
         }
         if !not_playing {
             session.polls_since_report += 1;
@@ -1115,5 +1215,44 @@ mod tests {
         );
         assert_eq!(sessions[&key].drift.state(), &learned);
         assert_eq!(sessions[&key].control_key.as_deref(), Some("RINCON_C"));
+    }
+
+    /// What a low-delay cast learns is its source's pace: kept for when that
+    /// cast goes on, but apart from what the speaker's other casts learn.
+    #[test]
+    fn a_low_delay_cast_learns_apart() {
+        use crate::stream::tap::test_support::{started_low_delay_tap, started_tap};
+        let mut sessions = HashMap::new();
+        let mut kept = HashMap::new();
+        let mut cast = |stream: &str, low_delay: bool, learns_ppm: f64| {
+            let tap = if low_delay {
+                started_low_delay_tap(stream, "192.168.1.60")
+            } else {
+                started_tap(stream, "192.168.1.60", true)
+            };
+            register_connection(
+                &mut sessions,
+                &mut kept,
+                &tap,
+                Some("RINCON_A".into()),
+                None,
+            );
+            let key = (stream.to_string(), tap.speaker_ip);
+            let mut session = sessions.remove(&key).expect("a session");
+            let began_with = session.drift.integral_ppm();
+            session.drift = DriftController::new(SpeakerControlState {
+                integral_ppm: learns_ppm,
+                seeded: true,
+                ..SpeakerControlState::default()
+            });
+            keep_control_state(&mut kept, &session, Instant::now());
+            began_with
+        };
+
+        assert_eq!(cast("ordinary-1", false, 18.5), 0.0);
+        assert_eq!(cast("low-delay-1", true, -40.0), 0.0);
+        assert_eq!(cast("ordinary-2", false, 18.5), 18.5);
+        assert_eq!(cast("low-delay-2", true, 30.0), 0.0);
+        assert_eq!(cast("low-delay-1", true, -40.0), -40.0, "after a pause");
     }
 }

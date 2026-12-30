@@ -83,6 +83,9 @@ pub struct LanClient {
     pub(super) sync_rooms: OnceLock<Arc<SubscriptionArbiter>>,
     /// Streams set and not played yet, by coordinator IP.
     pub(super) set: Mutex<HashMap<String, super::playback::SetStream>>,
+    /// Whether the low-delay mode is on (see
+    /// [`crate::StreamingConfig::low_delay`]).
+    pub(super) low_delay: bool,
 }
 
 impl LanClient {
@@ -90,16 +93,18 @@ impl LanClient {
     /// queues and a route of its own.
     #[must_use]
     pub fn new(connector: Arc<dyn LanConnector>) -> Self {
-        Self::with_casting(connector, Arc::default(), Arc::default())
+        Self::with_casting(connector, Arc::default(), Arc::default(), false)
     }
 
     /// A client that loads casts from `queues`, which the API serves, and
-    /// holds `route` on port 1443 while one is live.
+    /// holds `route` on port 1443 while one is live. `low_delay` is whether the
+    /// low-delay mode is on.
     #[must_use]
     pub fn with_casting(
         connector: Arc<dyn LanConnector>,
         queues: Arc<CloudQueues>,
         route: Arc<HouseholdRoute>,
+        low_delay: bool,
     ) -> Self {
         Self {
             hub: LanHub::new(Arc::clone(&connector)),
@@ -115,6 +120,7 @@ impl LanClient {
             unleft: Mutex::new(Vec::new()),
             sync_rooms: OnceLock::new(),
             set: Mutex::new(HashMap::new()),
+            low_delay,
         }
     }
 

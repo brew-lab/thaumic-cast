@@ -22,6 +22,7 @@ use crate::model::{
 };
 use crate::protocol_constants::{DEFAULT_PCM_CONNECT_BURST_MS, MAX_PCM_CONNECT_BURST_MS};
 use crate::state::Config;
+use crate::utils::env_switch;
 
 /// The server flag that sets speaker monitoring.
 pub const SPEAKER_MONITOR_FLAG: &str = "--speaker-monitor";
@@ -107,7 +108,7 @@ impl SpeakerEnv {
     /// (not empty, not `0`), and nothing else. For the server, where clap
     /// has already read the settings' own variables.
     pub fn read_legacy_diagnostics() -> bool {
-        std::env::var_os(SPEAKER_DIAGNOSTICS_ENV).is_some_and(|raw| !raw.is_empty() && raw != "0")
+        env_switch(SPEAKER_DIAGNOSTICS_ENV)
     }
 
     /// [`Self::read`] over any lookup, so tests need no real environment.

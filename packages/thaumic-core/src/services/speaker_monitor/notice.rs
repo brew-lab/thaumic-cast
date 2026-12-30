@@ -714,10 +714,7 @@ mod tests {
     use super::*;
 
     fn full(ms: u32) -> Option<HeadStart> {
-        Some(HeadStart {
-            sent_ms: ms,
-            configured_ms: ms,
-        })
+        Some(HeadStart::new(ms.into(), ms.into()))
     }
 
     fn acked(min: f64, p10: f64, median: f64, stall: Option<f64>) -> Option<AckedReserve> {
@@ -963,10 +960,7 @@ mod tests {
         // A partial burst of 400 out of 1000 configured: 750 would cover the
         // stall, but it is less than the user already has.
         let input = NoticeInput {
-            head_start: Some(HeadStart {
-                sent_ms: 400,
-                configured_ms: 1_000,
-            }),
+            head_start: Some(HeadStart::new(400, 1_000)),
             acked: acked(-100.0, 300.0, 380.0, Some(450.0)),
             stall_ms: Some(450.0),
             ..report(0.0, 0.0, 0.0, None)
@@ -1623,10 +1617,7 @@ mod tests {
 
     #[test]
     fn restart_helps_false_on_partial_burst() {
-        let partial = Some(HeadStart {
-            sent_ms: 300,
-            configured_ms: 500,
-        });
+        let partial = Some(HeadStart::new(300, 500));
         let low = NoticeInput {
             head_start: partial,
             ..report(60.0, 80.0, 85.0, Some(20.0))

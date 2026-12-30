@@ -168,14 +168,16 @@ mod polling {
     use crate::protocol_constants::POSITION_POLL_TIMEOUT_MS;
     use crate::runtime::TokioSpawner;
     use crate::services::speaker_monitor::monitor::{
-        apply_poll_result, elapsed_with_inserted, SpeakerMonitor,
+        apply_poll_result, elapsed_with_inserted, LeaderLossSignal, SpeakerMonitor,
     };
     use crate::services::speaker_monitor::session::report::SPEAKER_REPORT_INTERVAL;
-    use crate::services::speaker_monitor::{GenaTransport, TransportStateView};
+    use crate::services::speaker_monitor::{GenaTransport, TimelineEntry, TransportStateView};
     use crate::sonos::traits::SonosPlayback;
     use crate::state::StreamingConfig;
+    use crate::stream::low_delay::FIRST_SEGMENT;
     use crate::stream::tap::test_support::{
-        started_tap, started_tap_with_codec, started_tap_with_declared_end, started_tap_with_drift,
+        started_low_delay_tap, started_tap, started_tap_with_codec, started_tap_with_declared_end,
+        started_tap_with_drift,
     };
     use crate::stream::StreamRegistry;
     use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
@@ -194,6 +196,8 @@ mod polling {
     struct FakeSpeakers {
         stream_id: String,
         calls: parking_lot::Mutex<Vec<(String, tokio::time::Instant)>>,
+        /// One that plays what it is given and says where it is.
+        player: parking_lot::Mutex<Option<Arc<Player>>>,
     }
 
     impl FakeSpeakers {
@@ -201,6 +205,7 @@ mod polling {
             Arc::new(Self {
                 stream_id: stream_id.to_string(),
                 calls: parking_lot::Mutex::new(Vec::new()),
+                player: parking_lot::Mutex::new(None),
             })
         }
 
@@ -260,6 +265,12 @@ mod polling {
                 .push((ip.to_string(), tokio::time::Instant::now()));
             if HUNG_IPS.contains(&ip) {
                 tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+            let player = self.player.lock().clone();
+            if let Some(player) = player {
+                let gone = player.gone.load(std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(if gone { 10_000 } else { 17 })).await;
+                return Ok(player.position());
             }
             Ok(PositionInfo {
                 track_uri: format!("http://10.0.0.1:1400/stream/{}/live.wav", self.stream_id),
@@ -342,6 +353,8 @@ mod polling {
         speakers: Arc<FakeSpeakers>,
         events: Arc<NetworkEvents>,
         stream_id: String,
+        /// The speakers reported as maybe lost.
+        lost: tokio::sync::mpsc::Receiver<LeaderLossSignal>,
     }
 
     impl Harness {
@@ -352,6 +365,7 @@ mod polling {
                 .expect("stream");
             let speakers = FakeSpeakers::new(&stream_id);
             let events = Arc::new(NetworkEvents::default());
+            let (lost_tx, lost) = tokio::sync::mpsc::channel(8);
             let monitor = SpeakerMonitor::new(
                 Arc::clone(&speakers) as Arc<dyn SonosPlayback>,
                 registry,
@@ -359,7 +373,7 @@ mod polling {
                 Arc::new(NoGena),
                 cancel.clone(),
                 TokioSpawner::new(tokio::runtime::Handle::current()),
-                None,
+                Some(lost_tx),
             );
             monitor.start();
             Self {
@@ -367,6 +381,7 @@ mod polling {
                 speakers,
                 events,
                 stream_id,
+                lost,
             }
         }
 
@@ -691,6 +706,7 @@ mod polling {
             net_inserted_ms: 0.0,
             outcome,
             transport: None,
+            held: None,
         }
     }
 
@@ -932,6 +948,7 @@ mod polling {
                 net_inserted_ms: 0.0,
                 outcome: Ok(ours(p.rel_ms)),
                 transport: None,
+                held: None,
             };
             apply_poll_result(&mut session, result, &NoEvents, None);
         });
@@ -1168,6 +1185,7 @@ mod polling {
                     net_inserted_ms: 0.0,
                     outcome: Ok(ours(p.rel_ms)),
                     transport: None,
+                    held: None,
                 };
                 apply_poll_result(&mut session, result, &NoEvents, None);
             });
@@ -1289,6 +1307,286 @@ mod polling {
         let tap = started_tap_with_declared_end("stream", HUNG_IP, FIELD_DECLARED_END);
         let (notice, _) = report_a_stall_at_the_end(&tap, 61 * 192_000);
         assert_eq!(notice, Some(SpeakerNoticeKind::HeadStartRanOut));
+    }
+
+    /// A low-delay speaker holds little on purpose, so what would be a
+    /// warning and a notice on any other connection is neither on its own.
+    #[test]
+    fn low_delay_raises_no_thin_cushion_notice() {
+        use crate::services::speaker_monitor::{MonitorState, SpeakerNoticeKind};
+
+        let log = ReleasedLog::record();
+        // The speaker is left with 10 ms, and once with nothing.
+        let mut lags = [240.0; 60];
+        lags[59] = 525.0;
+        let report = |cast: &str, tap: &Arc<ConnectionTap>| {
+            let (_, mut session) = report_an_end(tap, 96_000, &[20.0; 60]);
+            session.tick_lags_ms.extend_from_slice(&lags);
+            session.report(
+                cast,
+                HUNG_IP.parse().unwrap(),
+                tap,
+                tap.connected_at + Duration::from_secs(270),
+                &NoEvents,
+            );
+            let warned = log.lines_with(&format!("stream={cast}: reserve low"));
+            let state = session.tracker.state(false, false);
+            (
+                session.notices.active().map(|n| n.kind),
+                warned.len(),
+                state,
+            )
+        };
+        assert_eq!(
+            report("ordinary-cast", &started_tap("stream", HUNG_IP, true)),
+            (
+                Some(SpeakerNoticeKind::HeadStartRanOut),
+                1,
+                MonitorState::Low
+            )
+        );
+        assert_eq!(
+            report("low-delay-cast", &started_low_delay_tap("stream", HUNG_IP)),
+            (None, 0, MonitorState::Ok)
+        );
+    }
+
+    /// The clock fit compares the speaker with our clock, but low-delay
+    /// audio is delivered at the source's, so there the fit is not what the
+    /// integral has to learn.
+    #[test]
+    fn low_delay_ignores_the_clock_fit() {
+        use crate::services::speaker_monitor::test_support::PollGen;
+        use crate::stream::rate_adapter::RateControl;
+
+        let drawn_by_the_fit = |tap: &Arc<ConnectionTap>, settles_at_ms: f64| {
+            let mut session = SpeakerSession::new(false, 0);
+            session.attach(tap);
+            let mut gen = PollGen::new(61);
+            gen.ppm = 20.0;
+            gen.start_ms = settles_at_ms;
+            // After an hour the fit is precise enough to draw the integral.
+            let mut drawn = false;
+            for report in 1..=120 {
+                let at = f64::from(report) * 30_000.0;
+                gen.run_until(at, |p| {
+                    session.tracker.observe(p, "track", false);
+                });
+                let now = tap.connected_at + Duration::from_secs_f64(at / 1000.0);
+                session.report("stream", tap.speaker_ip, tap, now, &NoEvents);
+                drawn |= session.drift.pull_ppm().is_some();
+            }
+            assert!(session.tracker.clock().is_some_and(|c| c.se_ppm < 10.0));
+            assert!(session.drift.integral_ppm() != 0.0, "the loop still learns");
+            drawn
+        };
+        let ordinary = started_tap_with_drift(
+            "stream",
+            HUNG_IP,
+            true,
+            AudioCodec::Pcm,
+            DriftMode::On,
+            Some(Arc::new(RateControl::new())),
+        );
+        assert!(drawn_by_the_fit(&ordinary, 500.0));
+        let low_delay = started_low_delay_tap("stream", HUNG_IP);
+        assert!(!drawn_by_the_fit(&low_delay, 20.0));
+    }
+
+    /// A speaker cast to in the low-delay mode: it holds what it holds, says
+    /// it is further than that on the item it was told to play, and moves on to
+    /// the next after its first segment. Its body leaves out what it is asked to.
+    struct Player {
+        tap: Arc<ConnectionTap>,
+        holds_ms: parking_lot::Mutex<f64>,
+        /// Whether it no longer answers.
+        gone: std::sync::atomic::AtomicBool,
+    }
+
+    impl Player {
+        const FIRST_MS: u64 = FIRST_SEGMENT.as_millis() as u64;
+        const AHEAD_MS: u64 = 210;
+
+        /// The healthy speaker of `harness`, which holds `holds_ms`, with its
+        /// connection registered.
+        fn new(harness: &Harness, holds_ms: f64, steered: bool) -> Arc<Self> {
+            let tap = started_low_delay_tap(&harness.stream_id, HEALTHY_IP);
+            let playout = &tap.stats().playout;
+            playout.set_byte_rate(192_000);
+            playout.push_start(0, 0, TimelineEntry::Played);
+            tap.record_body_bytes(crate::stream::tap::WAV_HEADER_BYTES as usize);
+            if steered {
+                tap.rate_control().expect("a rate control").mark_engaged();
+            }
+            harness.monitor.registrar().register(&tap);
+            let player = Arc::new(Self {
+                tap,
+                holds_ms: parking_lot::Mutex::new(holds_ms),
+                gone: std::sync::atomic::AtomicBool::new(false),
+            });
+            *harness.speakers.player.lock() = Some(Arc::clone(&player));
+            player
+        }
+
+        fn holds_ms(&self) -> f64 {
+            *self.holds_ms.lock()
+        }
+
+        fn position(&self) -> PositionInfo {
+            let sent = self.tap.delivered_ms().expect("PCM") as f64;
+            let played = (sent - self.holds_ms()).max(0.0) as u64;
+            let (item, ms) = match played.checked_sub(Self::FIRST_MS) {
+                Some(ms) => ("live/1.wav", ms),
+                None => ("live.wav", played + Self::AHEAD_MS),
+            };
+            PositionInfo {
+                track_uri: format!("http://10.0.0.1:1400/stream/{}/{item}", self.tap.stream_id),
+                rel_time_ms: ms / 1000 * 1000,
+            }
+        }
+
+        /// Sends it audio for `length`, frame by frame.
+        async fn play(&self, length: Duration) {
+            let stats = self.tap.stats();
+            let low_delay = self.tap.low_delay().expect("a low-delay playout");
+            let end = tokio::time::Instant::now() + length;
+            while tokio::time::Instant::now() < end {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                if let Some(ms) = low_delay.take_correction() {
+                    tokio::time::sleep(Duration::from_secs_f64(ms / 1000.0)).await;
+                    *self.holds_ms.lock() -= ms;
+                    low_delay.corrected(ms);
+                }
+                self.tap.record_body_bytes(1920);
+                let sent = self.tap.audio_bytes_sent();
+                stats.set_position(sent);
+                if sent == Self::FIRST_MS * 192 {
+                    stats.playout.push_start(1, sent, TimelineEntry::Next);
+                }
+            }
+        }
+    }
+
+    /// What a speaker holds is left alone until it has moved on to its second
+    /// item. It is then measured, brought down to what it needs, and measured
+    /// again, and that is the end of it. One with nothing to spare is measured
+    /// once, and one that nothing would hold there afterwards not at all.
+    #[tokio::test(start_paused = true)]
+    async fn a_low_delay_speaker_is_measured_and_corrected() {
+        for (held, steered, left_with, rounds) in [
+            (300.0, true, 180.0, 2),
+            (510.0, true, 180.0, 2),
+            (170.0, true, 170.0, 1),
+            (300.0, false, 300.0, 0),
+        ] {
+            let case = format!("{held} ms, steered: {steered}");
+            let cancel = CancellationToken::new();
+            let harness = Harness::start(&cancel).await;
+            let player = Player::new(&harness, held, steered);
+
+            player.play(FIRST_SEGMENT).await;
+            assert_eq!(player.holds_ms(), held, "{case}");
+            player.play(Duration::from_secs(60)).await;
+            cancel.cancel();
+
+            let holds = player.holds_ms();
+            assert!((holds - left_with).abs() <= 20.0, "{case}: {holds:.0}");
+            let calls = harness.speakers.calls_to(HEALTHY_IP);
+            // Eight seconds of polls 21 ms apart each time, and the usual ones.
+            let measured = calls.len().saturating_sub(120).div_ceil(381);
+            assert_eq!(measured, rounds, "{case}: {} polls", calls.len());
+        }
+    }
+
+    /// A speaker that stops answering while it is measured is reported as soon
+    /// as any other: the rooms it leads are silent until that is acted on. If
+    /// it answers again, it is measured after all, however often that happened.
+    #[tokio::test(start_paused = true)]
+    async fn a_speaker_lost_while_it_is_measured_is_reported_at_once() {
+        use std::sync::atomic::Ordering;
+        let cancel = CancellationToken::new();
+        let mut harness = Harness::start(&cancel).await;
+        let player = Player::new(&harness, 300.0, true);
+        player.play(FIRST_SEGMENT + Duration::from_secs(4)).await;
+        let calls = || harness.speakers.calls_to(HEALTHY_IP).len();
+        let before = calls();
+        player.play(Duration::from_millis(500)).await;
+        let polls = calls() - before;
+        assert!(polls > 10, "being measured: {polls} polls in half a second");
+        assert!(harness.lost.try_recv().is_err());
+
+        player.gone.store(true, Ordering::Relaxed);
+        player.play(Duration::from_secs(2)).await;
+        assert!(harness.lost.try_recv().is_ok());
+        assert_eq!(player.holds_ms(), 300.0);
+
+        for _ in 0..3 {
+            player.gone.store(false, Ordering::Relaxed);
+            player.play(Duration::from_secs(7)).await;
+            assert_eq!(player.holds_ms(), 300.0, "not measured in full");
+            player.gone.store(true, Ordering::Relaxed);
+            player.play(Duration::from_secs(2)).await;
+        }
+        player.gone.store(false, Ordering::Relaxed);
+        player.play(Duration::from_secs(40)).await;
+        cancel.cancel();
+        let holds = player.holds_ms();
+        assert!((holds - 180.0).abs() <= 20.0, "{holds:.0}");
+    }
+
+    /// A speaker that misses a request now and then has every measurement
+    /// broken off. The polls they follow were answered and count, so it is
+    /// followed as ever, and after five minutes it is measured no more.
+    #[test]
+    fn a_measurement_that_keeps_breaking_off_is_given_up() {
+        let tap = started_low_delay_tap("stream", HUNG_IP);
+        tap.stats().playout.set_byte_rate(192_000);
+        tap.stats().playout.push_start(1, 0, TimelineEntry::Next);
+        tap.rate_control().expect("a rate control").mark_engaged();
+        let mut session = SpeakerSession::new(false, 0);
+        session.attach(&tap);
+        for (poll_id, second) in (1..=320).step_by(8).enumerate() {
+            session.in_flight = Some(poll_id as u64);
+            let at = tap.connected_at + Duration::from_secs(second);
+            let on = PositionInfo {
+                track_uri: "http://10.0.0.1:1400/stream/stream/live/1.wav".to_string(),
+                rel_time_ms: second * 1000,
+            };
+            let broken_off = PollResult {
+                epoch_id: tap.epoch().expect("started").id,
+                sent_at: at,
+                answered_at: at,
+                held: Some(Err("no answer".to_string())),
+                ..poll(poll_id as u64, Ok(on))
+            };
+            apply_poll_result(&mut session, broken_off, &NoEvents, None);
+            assert_eq!(session.consecutive_failures, 0);
+            assert_eq!(session.measures_held(&tap), second <= 301, "at {second} s");
+        }
+        assert_eq!(session.polls_since_report, 40);
+    }
+
+    #[test]
+    fn low_delay_polls_at_the_video_sync_pace() {
+        let mut session = SpeakerSession::new(false, 0);
+        let low_delay = started_low_delay_tap("stream", HUNG_IP);
+        session.attach(&low_delay);
+        let video_sync = POLL_INTERVAL_MS..POLL_INTERVAL_MS + POLL_DITHER_MS;
+        for _ in 0..100 {
+            // However many speakers share the ceiling on the slower pace.
+            session.mark_polled(40);
+            assert!(video_sync.contains(&(session.next_poll_after.as_millis() as u64)));
+        }
+        assert!(
+            !session.polls_for_monitoring_only(),
+            "nor is it one of them"
+        );
+
+        let ordinary = started_tap("stream", HUNG_IP, true);
+        session.attach(&ordinary);
+        session.mark_polled(1);
+        assert!(session.next_poll_after >= Duration::from_millis(MONITOR_POLL_INTERVAL_MS));
+        assert!(session.polls_for_monitoring_only());
     }
 
     #[test]

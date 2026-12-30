@@ -40,6 +40,7 @@ use crate::sonos::{
 };
 use crate::state::{Config, SonosState};
 use crate::streaming_runtime::StreamingRuntime;
+use crate::utils::{low_delay_enabled, LOW_DELAY_ENV};
 
 /// Container for all bootstrapped services.
 ///
@@ -308,8 +309,17 @@ pub fn bootstrap_services_with_network(
     network: NetworkContext,
     runtime_handle: tokio::runtime::Handle,
 ) -> ThaumicResult<BootstrappedServices> {
+    // Read here, above where the integration tests enter, so that they never
+    // follow the environment they run in.
+    let mut config = config.clone();
+    config.streaming.low_delay = low_delay_enabled();
+    if config.streaming.low_delay {
+        log::info!(
+            "[Bootstrap] Low-delay mode is on for 16-bit stereo PCM casts ({LOW_DELAY_ENV} is set)"
+        );
+    }
     bootstrap_services_with_speaker_port(
-        config,
+        &config,
         network,
         runtime_handle,
         SONOS_PORT,
@@ -373,6 +383,7 @@ pub(crate) fn bootstrap_services_with_speaker_port(
         lan,
         Arc::clone(&cloud_queues),
         Arc::clone(&route),
+        config.streaming.low_delay,
     ));
     let sonos_impl = Arc::new(
         RoutedClient::new(

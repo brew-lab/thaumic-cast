@@ -6,6 +6,8 @@ pub mod framing;
 pub mod icy;
 pub mod ingest_gaps;
 pub mod link;
+pub mod live_edge;
+pub mod low_delay;
 pub mod manager;
 pub mod pcm_http;
 pub mod playout;
@@ -25,6 +27,8 @@ pub use delivery::{
 };
 pub use framing::{BodyFraming, DeclaredEnd, EndedBy};
 pub use icy::{IcyMetadataInjector, ICY_METAINT};
+pub use live_edge::create_live_edge_stream;
+pub use low_delay::{HeldAtStart, LowDelay};
 pub use manager::{
     NowPlaying, PlaybackEpoch, StreamMetadata, StreamReaderSlot, StreamRegistry, StreamState,
     StreamTiming, TooManyStreams, MAX_UNLISTED_STREAM_READERS, STREAM_END_GRACE,

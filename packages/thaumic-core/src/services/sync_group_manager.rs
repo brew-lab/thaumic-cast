@@ -162,7 +162,7 @@ const ROUTE_MOVE_WAIT: Duration = Duration::from_secs(5);
 /// How long each speaker asked for the grouping has before the next is asked
 /// too. One that is there answers in well under this; one that is switched off
 /// would otherwise hold up the start for the whole timeout.
-const FRESH_TOPOLOGY_HEAD_START: Duration = Duration::from_millis(500);
+pub(super) const FRESH_TOPOLOGY_HEAD_START: Duration = Duration::from_millis(500);
 
 /// How long one read of a room's own level or mute may take.
 const OWN_LEVEL_TIMEOUT: Duration = Duration::from_secs(1);

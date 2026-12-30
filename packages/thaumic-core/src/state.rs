@@ -39,6 +39,16 @@ pub struct StreamingConfig {
 
     /// Capacity of the broadcast channel for audio frames.
     pub channel_capacity: usize,
+
+    /// Whether 16-bit stereo PCM casts are played with as little delay as the
+    /// speakers allow, with no smoothing and no head start.
+    ///
+    /// Never read from or written to a config file: only the environment
+    /// turns it on (see [`crate::utils::LOW_DELAY_ENV`]). Whether a given
+    /// cast is one of those is on its stream (see
+    /// [`crate::stream::StreamState::low_delay`]).
+    #[serde(skip)]
+    pub low_delay: bool,
 }
 
 impl StreamingConfig {
@@ -56,6 +66,7 @@ impl StreamingConfig {
             max_concurrent_streams,
             buffer_frames,
             channel_capacity,
+            low_delay: false,
         };
         config.validate()?;
         Ok(config)
@@ -90,6 +101,7 @@ impl Default for StreamingConfig {
             max_concurrent_streams: 10,
             buffer_frames: 50,
             channel_capacity: 500,
+            low_delay: false,
         }
     }
 }
@@ -693,6 +705,24 @@ mod tests {
         use crate::protocol_constants::MAX_RING_FRAMES;
         assert!(StreamingConfig::new(10, MAX_RING_FRAMES, 100).is_ok());
         assert!(StreamingConfig::new(10, MAX_RING_FRAMES + 1, 100).is_err());
+    }
+
+    /// The low-delay mode is hidden: a config file can neither switch it on
+    /// nor learn of it.
+    #[test]
+    fn a_settings_file_cannot_turn_low_delay_on() {
+        let config: StreamingConfig = serde_json::from_str(
+            r#"{"max_concurrent_streams":10,"buffer_frames":50,"channel_capacity":500,"low_delay":true}"#,
+        )
+        .expect("parses");
+        assert!(!config.low_delay);
+
+        let on = StreamingConfig {
+            low_delay: true,
+            ..config
+        };
+        let saved = serde_json::to_string(&on).expect("serialises");
+        assert!(!saved.contains("low_delay"), "{saved}");
     }
 
     #[test]

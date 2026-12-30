@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
-use crate::stream::pcm_segment_uri;
+use crate::stream::{pcm_segment_uri, SegmentLayout};
 
 /// The Cloud Queue API version in every queue URL.
 pub const API_VERSION: &str = "v2.3";
@@ -51,6 +51,8 @@ pub struct QueueItem {
     pub segment: u32,
     /// Where the speaker fetches it: the segment's own stream URL.
     pub media_url: String,
+    /// Its length, when it has one.
+    pub duration_ms: Option<u64>,
     /// How it is described.
     pub track: TrackInfo,
 }
@@ -60,8 +62,6 @@ pub struct QueueItem {
 pub struct TrackInfo {
     /// The MIME type.
     pub content_type: String,
-    /// Each item's length, when it has one.
-    pub duration_ms: Option<u64>,
     /// What the Sonos app shows.
     pub title: String,
     /// The artist line, if any.
@@ -81,7 +81,7 @@ impl QueueItem {
             "name": info.title,
             "service": { "name": "Thaumic", "id": "thaumic" },
         });
-        if let Some(ms) = info.duration_ms {
+        if let Some(ms) = self.duration_ms {
             track["durationMillis"] = ms.into();
         }
         if let Some(artist) = &info.artist {
@@ -114,6 +114,8 @@ pub struct CloudQueue {
     pub first: u32,
     /// Whether each item is followed by the next segment.
     pub continues: bool,
+    /// How the stream is cut into segments, when it is.
+    pub layout: Option<SegmentLayout>,
     /// What every item shares.
     pub track: TrackInfo,
     /// Whether the cast ended: from then on the queue lists nothing.
@@ -130,6 +132,7 @@ impl CloudQueue {
             id: CloudQueues::item_id(&self.gen, segment),
             segment,
             media_url: pcm_segment_uri(&self.stream_url, segment),
+            duration_ms: self.layout.map(|layout| layout.duration_ms(segment)),
             track: self.track.clone(),
         })
     }
@@ -279,6 +282,7 @@ impl CloudQueues {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream::AudioFormat;
 
     const STREAM: &str = "http://10.0.0.2:1234/stream/s1/live";
 
@@ -290,9 +294,14 @@ mod tests {
             stream_url: STREAM.into(),
             first,
             continues,
+            // A minute at 48 kHz, but for the stream's first segment.
+            layout: Some(SegmentLayout::of_cast(
+                &AudioFormat::default(),
+                60 * 192_000,
+                true,
+            )),
             track: TrackInfo {
                 content_type: "audio/wav".into(),
-                duration_ms: Some(60_000),
                 title: "Tab".into(),
                 artist: Some("Thaumic".into()),
                 image_url: None,
@@ -348,7 +357,7 @@ mod tests {
         assert_eq!(window["includesEndOfQueue"], true);
         let item = &window["items"][0];
         assert_eq!(item["track"]["mediaUrl"], format!("{STREAM}.wav"));
-        assert_eq!(item["track"]["durationMillis"], 60_000);
+        assert_eq!(item["track"]["durationMillis"], 40_000, "the short first");
         assert_eq!(item["track"]["contentType"], "audio/wav");
         assert_eq!(item["track"]["artist"]["name"], "Thaumic");
         assert!(item["track"].get("imageUrl").is_none());
