@@ -22,6 +22,10 @@
 //! and reports RelTime ahead of the audio on the first, as one told to play
 //! it does, so the tracker sees continuation switches as in the field.
 //!
+//! Cast in the low-delay mode, the frames come at the source's own pace and
+//! go through a real [`create_live_edge_stream`] instead, and the speaker is
+//! polled and steered as the monitor does for such a cast.
+//!
 //! At each estimate the playout latency estimate video sync uses is made
 //! from the same tracker, controller and pipeline snapshots, as the monitor
 //! makes it.
@@ -37,19 +41,23 @@ use bytes::Bytes;
 use futures::{Stream, StreamExt};
 use tokio::sync::broadcast;
 
-use super::bounds::PollObservation;
+use super::bounds::{reserve_bounds, PollObservation};
 use super::clock_fit::ClockEstimate;
 use super::control::{drift_active, ControlInput, DriftController, DriftMode, SpeakerControlState};
+use super::monitor::HELD_MEASURE;
 use super::notice::{NoticeInput, NoticeState, SpeakerNotice};
-use super::reserve::ReserveEstimate;
+use super::reserve::{held_ms, ReserveEstimate};
 use super::segment::SegmentBreak;
 use super::session::playout::{self, PlayoutFigures, PlayoutInputs, QUEUE_WINDOW};
+use super::session::POLL_INTERVAL_MS;
 use super::test_support::Lcg;
 use super::tracker::{
     PlayoutTimeline, ReserveTracker, SwitchOutcome, TimelineEntry, DRAINING_WARN_SECS,
 };
 use crate::stream::cadence::{create_wav_stream_with_cadence, CadenceConfig};
 use crate::stream::delivery::LoggingStreamGuard;
+use crate::stream::live_edge::create_live_edge_stream;
+use crate::stream::low_delay::{LowDelay, FIRST_SEGMENT};
 use crate::stream::manager::TimestampedFrame;
 use crate::stream::tap::WAV_HEADER_BYTES;
 use crate::stream::{AudioCodec, AudioFormat, ConnectionTap, HeadStart, RateControl};
@@ -141,6 +149,10 @@ pub(crate) struct SimSpeaker {
     /// Whether to hash every byte the stream emits, which costs more than
     /// playing them does.
     pub hash_bytes: bool,
+    /// Whether the cast is one in the low-delay mode: its first segment is
+    /// [`FIRST_SEGMENT`] long, and what the speaker holds is then measured and
+    /// corrected as the monitor does it.
+    pub low_delay: bool,
 }
 
 impl Default for SimSpeaker {
@@ -166,6 +178,7 @@ impl Default for SimSpeaker {
             reporting_offset_ms: 0.0,
             source_gap: None,
             hash_bytes: false,
+            low_delay: false,
         }
     }
 }
@@ -313,7 +326,9 @@ impl SimSpeaker {
         .with_drift(self.drift, rate_control.clone())
         .with_connection(Arc::clone(&guard));
         let audio = Bytes::from(vec![0x11u8; frame_bytes]);
-        let prefill = (0..(JITTER_BUFFER_MS + self.connect_burst_ms) / u64::from(frame_ms))
+        let low_delay = self.low_delay.then(Arc::<LowDelay>::default);
+        let jitter_buffer_ms = if self.low_delay { 0 } else { JITTER_BUFFER_MS };
+        let prefill = (0..(jitter_buffer_ms + self.connect_burst_ms) / u64::from(frame_ms))
             .map(|_| TimestampedFrame {
                 captured_at: Instant::now(),
                 data: audio.clone(),
@@ -321,7 +336,7 @@ impl SimSpeaker {
             .collect();
         let config = CadenceConfig::new(
             format.silence_frame(frame_ms),
-            JITTER_BUFFER_MS,
+            jitter_buffer_ms,
             self.connect_burst_ms,
             frame_ms,
             format,
@@ -331,13 +346,24 @@ impl SimSpeaker {
             Some(control) => config.with_rate_control(Arc::clone(control)),
             None => config,
         };
-        let head_start = HeadStart::new(config.burst_ms(), self.connect_burst_ms);
+        let head_start = HeadStart {
+            low_delay: self.low_delay,
+            ..HeadStart::new(config.burst_ms(), self.connect_burst_ms)
+        };
         // Burst frames are yielded before the first tick; the source has
         // nothing to deliver for them.
         let mut burst_left = config.burst_frames.len();
-        let mut stream: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>>>> = Box::pin(
-            create_wav_stream_with_cadence(rx, Arc::clone(tap.stats()), config, None, None),
-        );
+        let stats = Arc::clone(tap.stats());
+        let mut stream: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>>>> =
+            match low_delay.clone() {
+                Some(low_delay) => Box::pin(create_live_edge_stream(
+                    rx, stats, config, low_delay, None, None,
+                )),
+                None => Box::pin(create_wav_stream_with_cadence(
+                    rx, stats, config, None, None,
+                )),
+            };
+        let mut source = tokio::time::interval(Duration::from_millis(u64::from(frame_ms)));
         // The body sends the WAV header first, and counts it.
         guard
             .bytes_sent
@@ -366,6 +392,9 @@ impl SimSpeaker {
         let mut next_poll = 5_000.0;
         let mut next_estimate = ESTIMATE_EVERY_MS;
         let mut stalled_at: Option<f64> = None;
+        // Until when what the speaker holds is being measured, and by what.
+        let mut measuring: Option<f64> = None;
+        let mut bounds = Vec::new();
         let mut polls = 0;
         let mut last_now = 0.0;
         // Pipeline snapshots are taken every 50 frames; this many cover the
@@ -381,12 +410,27 @@ impl SimSpeaker {
             let source_gap = self
                 .source_gap
                 .is_some_and(|(from, len)| last_now >= from && last_now < from + len);
-            if burst_left > 0 {
-                burst_left -= 1;
-            } else if !source_gap {
-                let _ = tx.send(audio.clone());
-            }
-            let Some(Ok(frame)) = stream.next().await else {
+            let frame = if self.low_delay {
+                // The live edge keeps no time of its own, and what it leaves
+                // out yields nothing.
+                loop {
+                    tokio::select! {
+                        biased;
+                        frame = stream.next() => break frame,
+                        _ = source.tick() => {
+                            let _ = tx.send(audio.clone());
+                        }
+                    }
+                }
+            } else {
+                if burst_left > 0 {
+                    burst_left -= 1;
+                } else if !source_gap {
+                    let _ = tx.send(audio.clone());
+                }
+                stream.next().await
+            };
+            let Some(Ok(frame)) = frame else {
                 break;
             };
             if let Some(hasher) = &mut hasher {
@@ -415,9 +459,14 @@ impl SimSpeaker {
                     // RelTime on the segment the speaker was told to play
                     // runs ahead of the audio; the monitor counts it on
                     // from the playout's start either way.
-                    let segment = self
-                        .segment_ms
-                        .map(|len| (playhead / len).floor().max(0.0) as u64);
+                    let segment = self.segment_ms.map(|len| {
+                        let first = if self.low_delay {
+                            FIRST_SEGMENT.as_secs_f64() * 1000.0
+                        } else {
+                            len
+                        };
+                        (1.0 + (playhead - first) / len).max(0.0) as u64
+                    });
                     p.timeline = segment.map(|n| PlayoutTimeline {
                         start: n,
                         entry: if n == 0 {
@@ -461,7 +510,9 @@ impl SimSpeaker {
                     d_ts_ms: p.d_ts_ms,
                     d_tr_ms: delivered,
                 };
-                if !lost {
+                if measuring.is_some() {
+                    bounds.push(reserve_bounds(obs.rel_ms, obs.d_ts_ms, obs.d_tr_ms));
+                } else if !lost {
                     tracker.observe_on(&obs, TRACK_URI, false, p.timeline);
                     polls += 1;
                 }
@@ -470,7 +521,16 @@ impl SimSpeaker {
                     report.at_polls.push((polls, reserve));
                 }
             }
-            if pending.is_none() && now >= next_poll {
+            if let Some(low_delay) = &low_delay {
+                tracker.follow(low_delay);
+                if measuring.is_some_and(|until| now >= until) && pending.is_none() {
+                    measuring = None;
+                    tracker.settle(low_delay, held_ms(&std::mem::take(&mut bounds)));
+                } else if measuring.is_none() && tracker.settles() && !low_delay.correcting() {
+                    measuring = Some(now + HELD_MEASURE.as_secs_f64() * 1000.0);
+                }
+            }
+            if pending.is_none() && (now >= next_poll || measuring.is_some()) {
                 let rtt = rng.range(self.rtt_ms.0, self.rtt_ms.1);
                 pending = Some(PendingPoll {
                     ts: now,
@@ -487,7 +547,12 @@ impl SimSpeaker {
                         (wake + offset_ms as f64) % 1000.0
                     }
                 };
-                next_poll = now + 2000.0 + dither;
+                next_poll =
+                    now + if self.low_delay {
+                        POLL_INTERVAL_MS as f64
+                    } else {
+                        2000.0
+                    } + dither;
             }
 
             let monitor_alive = self.monitor_dies_at.map_or(true, |at| now < at);
@@ -508,8 +573,8 @@ impl SimSpeaker {
                         now_s: now / 1000.0,
                         estimate: reserve,
                         target_ms: tracker.target_ms(),
-                        head_start_ms: tracker.head_start().map(|h| h.sent_ms),
-                        clock: tracker.clock(),
+                        head_start: tracker.head_start(),
+                        clock: tracker.drain_clock(),
                         stale: false,
                         settling: tracker.control_hold(),
                         carry: tracker.carry(),
@@ -532,7 +597,10 @@ impl SimSpeaker {
                     head_start: tracker.head_start(),
                     estimate: tracker.last_estimate().copied(),
                     stale: tracker.pre_break().is_some(),
-                    bias_ms: controller.state().bias_ms(),
+                    bias_ms: match &low_delay {
+                        Some(low_delay) => Some(low_delay.expected_ms()),
+                        None => controller.state().bias_ms(),
+                    },
                     queue_frames: &queue_frames,
                     frame_ms,
                 });
@@ -1203,6 +1271,67 @@ mod tests {
         let middle = median(&mut truth);
         let worst = truth.iter().map(|t| (t - middle).abs()).fold(0.0, f64::max);
         assert!(worst <= 60.0, "swung {worst:.0} ms");
+    }
+
+    /// Speakers cast to in the low-delay mode that start to play with 300 ms in
+    /// hand, or 510, are left whole until that can be measured, and with what
+    /// they need from then on. A Play:1 was heard to play whole with 141 ms and
+    /// to break up with 131, so the measurement and the correction between them
+    /// have to hold what is left to within 40 ms from below, for a speaker
+    /// nothing is known about.
+    ///
+    /// On the item it was told to play the speaker reports its position ahead
+    /// of the audio, by 210 ms, or in a group by 436. None of that may reach
+    /// what is left out, nor the figure given to video sync. Once corrected the
+    /// two are alike, so a group is not followed for as long.
+    ///
+    /// Judged by what the speaker really holds. One that reaches the bottom is
+    /// not followed any further: this one would fill up again, where a real
+    /// one throws away what comes late.
+    #[test]
+    fn a_thin_cushion_holds_for_four_hours_at_plus_and_minus_40_ppm() {
+        let cast = |ppm: f64, prebuffer_ms, reporting_offset_ms, seed| SimSpeaker {
+            prebuffer_ms,
+            connect_burst_ms: 0,
+            reporting_offset_ms,
+            segment_ms: Some(100.0 * MINUTE),
+            low_delay: true,
+            ..playbar(ppm, DriftMode::On, seed)
+        };
+        let (mut alone, mut grouped) = (Vec::new(), Vec::new());
+        for ppm in [40.0, -40.0] {
+            for seed in 0..8 {
+                alone.push((ppm, 300.0, 210.0, seed));
+                grouped.push((ppm, 510.0, 436.0, 100 + seed));
+            }
+        }
+        let run = |casts: Vec<(f64, f64, f64, u64)>, minutes| {
+            let speakers = casts
+                .iter()
+                .map(|&(ppm, held, ahead, seed)| cast(ppm, held, ahead, seed));
+            let reports = run_all(speakers.collect(), minutes);
+            casts.into_iter().zip(reports)
+        };
+        for (cast, report) in run(alone, 240.0).chain(run(grouped, 30.0)) {
+            let started = report.estimates[0].true_reserve_ms;
+            // To within the frame just sent.
+            assert!((started - cast.1).abs() <= 20.0, "{cast:?}: {started:.0}");
+            for e in &report.estimates[1..] {
+                assert!(
+                    (141.0..300.0).contains(&e.true_reserve_ms),
+                    "{cast:?}: {:.0} ms at {:.1} min",
+                    e.true_reserve_ms,
+                    e.at / MINUTE
+                );
+                let p = e.playout.expect("measured by now");
+                let off = p.companion_ms - e.true_reserve_ms;
+                assert!(
+                    off.abs() <= 100.0,
+                    "{cast:?}: figure {off:+.0} ms off at {:.1} min",
+                    e.at / MINUTE
+                );
+            }
+        }
     }
 
     /// The field's Kitchen Play:1 of 2026-09-30: 45 ppm slow, reporting

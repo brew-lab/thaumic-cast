@@ -127,6 +127,12 @@ impl Segment {
 
     fn record(&mut self, reason: SegmentBreak) {
         self.counts[reason.index()] += 1;
+        self.forget_level();
+    }
+
+    /// Forgets the level the next estimates would be compared with, without
+    /// a break: they count from somewhere else.
+    pub fn forget_level(&mut self) {
         self.step_history.clear();
         self.step_pending = 0;
     }

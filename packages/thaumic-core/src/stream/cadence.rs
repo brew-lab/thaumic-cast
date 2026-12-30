@@ -33,7 +33,7 @@ use super::{
 };
 
 /// Logs a rate-limited warning when the broadcast receiver lags.
-fn log_lagged(n: u64, last_log: &mut Option<TokioInstant>, context: &str) {
+pub(super) fn log_lagged(n: u64, last_log: &mut Option<TokioInstant>, context: &str) {
     let now = TokioInstant::now();
     if last_log.map_or(true, |t| now.duration_since(t).as_secs() >= 1) {
         log::warn!("[Stream] Lagged by {n} frames{context}");
@@ -242,18 +242,18 @@ impl ChainStats {
 
     /// Counts a silence event (the queue running empty), with its first
     /// silence frame.
-    fn count_silence_event(&self) {
+    pub(super) fn count_silence_event(&self) {
         self.silence_events.fetch_add(1, Ordering::Relaxed);
         self.silence_frames.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Counts one more silence frame.
-    fn count_silence_frame(&self) {
+    pub(super) fn count_silence_frame(&self) {
         self.silence_frames.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Counts a frame dropped from a full queue.
-    fn count_dropped_frame(&self) {
+    pub(super) fn count_dropped_frame(&self) {
         self.frames_dropped.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -330,12 +330,145 @@ impl ChainStats {
     }
 }
 
+/// Takes the pipeline snapshots of one PCM body: one every 50 ticks, 500 ms
+/// at the default 10 ms frame.
+pub(super) struct PipelineSampler {
+    ticks: u64,
+    prev_delivery_frames: u64,
+    prev_delivery_bytes: u64,
+    prev_delivery_gaps: u64,
+    prev_snapshot_ms: u64,
+    /// Which connection the delivery counters above were read from.
+    delivery_seq: u64,
+}
+
+impl PipelineSampler {
+    /// A sampler for the playout `stats` belongs to.
+    pub(super) fn new(stats: &ChainStats) -> Self {
+        Self {
+            ticks: 0,
+            prev_delivery_frames: 0,
+            prev_delivery_bytes: 0,
+            prev_delivery_gaps: 0,
+            prev_snapshot_ms: 0,
+            delivery_seq: stats.connection_seq(),
+        }
+    }
+
+    /// Counts one tick, whose frame has been yielded, and takes a snapshot
+    /// into `stats` when one is due. `queue_len` is how many frames the body
+    /// holds back.
+    pub(super) fn tick(
+        &mut self,
+        stats: &ChainStats,
+        stream_state: Option<&std::sync::Weak<StreamState>>,
+        queue_len: usize,
+    ) {
+        self.ticks += 1;
+        if self.ticks % 50 != 0 {
+            return;
+        }
+        let elapsed_ms = stats.elapsed_ms();
+        let connection = stats.current_connection();
+        let seq = stats.connection_seq();
+        if seq != self.delivery_seq {
+            // Another connection is being served: its counters start from
+            // nothing.
+            self.delivery_seq = seq;
+            self.prev_delivery_frames = 0;
+            self.prev_delivery_bytes = 0;
+            self.prev_delivery_gaps = 0;
+        }
+
+        // Receive window: snapshot and reset from StreamState
+        // Uses Weak ref - if StreamState was dropped (channel closing), skip
+        let receive = if let Some(ss) = stream_state.and_then(std::sync::Weak::upgrade) {
+            let rs = ss.snapshot_and_reset_receive_stats();
+            ReceiveWindow {
+                frames_received: rs.frames_received,
+                min_gap_ms: if rs.min_gap_ms == u64::MAX {
+                    0
+                } else {
+                    rs.min_gap_ms
+                },
+                max_gap_ms: rs.max_gap_ms,
+                gaps_over_threshold: rs.gaps_over_threshold,
+            }
+        } else {
+            ReceiveWindow {
+                frames_received: 0,
+                min_gap_ms: 0,
+                max_gap_ms: 0,
+                gaps_over_threshold: 0,
+            }
+        };
+
+        // Cadence window: current counters (cumulative, not reset)
+        let totals = stats.cadence_totals();
+        let cadence = CadenceWindow {
+            queue_len,
+            silence_events: totals.silence_events,
+            silence_frames: totals.silence_frames,
+            drops: totals.frames_dropped,
+        };
+
+        // Delivery window: deltas from the served connection's atomics (none
+        // while no connection is).
+        let (cur_frames, cur_bytes, cur_gaps, interval_max) = connection.as_ref().map_or(
+            (
+                self.prev_delivery_frames,
+                self.prev_delivery_bytes,
+                self.prev_delivery_gaps,
+                0,
+            ),
+            |guard| {
+                (
+                    guard.frames_sent.load(Ordering::Relaxed),
+                    guard.bytes_sent.load(Ordering::Relaxed),
+                    guard.gaps_over_threshold.load(Ordering::Relaxed),
+                    guard.interval_max_gap_ms.swap(0, Ordering::Relaxed),
+                )
+            },
+        );
+
+        let delta_bytes = cur_bytes.saturating_sub(self.prev_delivery_bytes);
+        let interval_ms = elapsed_ms.saturating_sub(self.prev_snapshot_ms);
+        let bytes_per_second = (delta_bytes * 1000).checked_div(interval_ms).unwrap_or(0);
+
+        let delivery = DeliveryWindow {
+            frames_sent: cur_frames.saturating_sub(self.prev_delivery_frames),
+            bytes_per_second,
+            max_gap_ms: interval_max,
+            gaps_over_threshold: cur_gaps.saturating_sub(self.prev_delivery_gaps),
+        };
+
+        self.prev_delivery_frames = cur_frames;
+        self.prev_delivery_bytes = cur_bytes;
+        self.prev_delivery_gaps = cur_gaps;
+        self.prev_snapshot_ms = elapsed_ms;
+
+        stats.push_pipeline_snapshot(PipelineSnapshot {
+            elapsed_ms,
+            receive,
+            cadence,
+            delivery,
+            // Read against the byte count loaded above: no frame is yielded
+            // while this snapshot is taken. The loop runs only while hyper
+            // polls the body, so a send buffer that stays full takes no
+            // samples: the stall is seen in the first one after it clears,
+            // not while it lasts.
+            link: connection.as_ref().and_then(|guard| guard.sample_link()),
+            speaker: stats.speaker.snapshot(),
+        });
+    }
+}
+
 /// Manages crossfade state for smooth audio/silence transitions.
 ///
 /// Tracks the last audio sample pair so that entering silence produces a
 /// fade-out frame instead of an abrupt cut, and exiting silence applies a
 /// fade-in to the first audio frame.
-struct CrossfadeState {
+pub(super) struct CrossfadeState {
     enabled: bool,
     fade_samples: usize,
     samples_per_frame: usize,
@@ -344,7 +477,7 @@ struct CrossfadeState {
 }
 
 impl CrossfadeState {
-    fn new(audio_format: &AudioFormat, frame_duration_ms: u32) -> Self {
+    pub(super) fn new(audio_format: &AudioFormat, frame_duration_ms: u32) -> Self {
         let enabled = is_crossfade_compatible(audio_format);
         if !enabled {
             log::warn!(
@@ -362,7 +495,7 @@ impl CrossfadeState {
     }
 
     /// Updates tracking with the last sample pair from a real audio frame.
-    fn track_frame(&mut self, frame: &Bytes) {
+    pub(super) fn track_frame(&mut self, frame: &Bytes) {
         if self.enabled {
             self.last_sample_pair = extract_last_sample_pair(frame, self.channels);
         }
@@ -370,7 +503,7 @@ impl CrossfadeState {
 
     /// Applies fade-in to a frame following silence. Returns the frame
     /// unchanged when crossfade is disabled.
-    fn maybe_fade_in(&self, frame: Bytes) -> Bytes {
+    pub(super) fn maybe_fade_in(&self, frame: Bytes) -> Bytes {
         if self.enabled {
             let mut faded = frame.to_vec();
             apply_fade_in(&mut faded, self.channels, self.fade_samples);
@@ -382,7 +515,7 @@ impl CrossfadeState {
 
     /// Generates the first silence frame: a fade-out when last samples are
     /// available, otherwise plain silence.
-    fn enter_silence(&mut self, silence_frame: &Bytes) -> Bytes {
+    pub(super) fn enter_silence(&mut self, silence_frame: &Bytes) -> Bytes {
         if self.enabled {
             if let Some((left, right)) = self.last_sample_pair.take() {
                 return create_fade_out_frame(
@@ -410,7 +543,7 @@ pub const MAX_NET_INSERTED: Duration = Duration::from_secs(2);
 /// metronome, rebuffer-hold silence, fade-out and fade-in frames alike, so
 /// the filter state runs on unbroken from the first byte to the last and
 /// its group delay never steps. Silence costs nothing audible to filter.
-struct DriftHook {
+pub(super) struct DriftHook {
     adapter: RateAdapter,
     control: Arc<RateControl>,
     /// Sample frames per second.
@@ -424,7 +557,7 @@ struct DriftHook {
 impl DriftHook {
     /// The hook for a connection with `control`, or `None` (logged) if the
     /// format cannot be resampled, which leaves the stream as it was.
-    fn new(
+    pub(super) fn new(
         control: Arc<RateControl>,
         audio_format: &AudioFormat,
         client_ip: IpAddr,
@@ -449,6 +582,14 @@ impl DriftHook {
             net_limit_frames,
             published: 0,
         })
+    }
+
+    /// The hook without [`MAX_NET_INSERTED`]. For a low-delay playout, which
+    /// can run for days: what is inserted makes up for the speaker's clock, and
+    /// its thin reserve would drain within the hour if that stopped.
+    pub(super) fn without_net_limit(mut self) -> Self {
+        self.net_limit_frames = i64::MAX;
+        self
     }
 
     /// Resamples one emitted frame at the command in force.
@@ -485,7 +626,7 @@ impl DriftHook {
 
 /// Passes an emitted frame through the connection's drift correction, or
 /// returns it untouched (the same buffer, zero-copy) when there is none.
-fn shape(drift: &mut Option<DriftHook>, frame: Bytes) -> Bytes {
+pub(super) fn shape(drift: &mut Option<DriftHook>, frame: Bytes) -> Bytes {
     match drift {
         Some(hook) => hook.apply(&frame),
         None => frame,
@@ -781,12 +922,6 @@ pub fn create_wav_stream_with_cadence(
         // vs silence) so field logs identify cold-start starvation directly.
         let mut first_yield_logged = false;
 
-        // Cadence-specific counters (written to guard at stream end)
-        let mut silence_events: u64 = 0;
-        let mut silence_frames: u64 = 0;
-        let mut frames_dropped: u64 = 0;
-        let mut rebuffer_events: u64 = 0;
-
         // Recovery state. `rebuffering` holds playback after an underrun that
         // interrupted real audio until the queue is back at `buffer_depth`;
         // startup starvation is deliberately not gated (see api/stream.rs
@@ -817,14 +952,7 @@ pub fn create_wav_stream_with_cadence(
         // One-shot epoch hook: fires on the first real audio frame, then consumed
         let mut epoch_hook = epoch_hook;
 
-        // Pipeline snapshot state
-        let mut tick_count: u64 = 0;
-        let mut prev_delivery_frames: u64 = 0;
-        let mut prev_delivery_bytes: u64 = 0;
-        let mut prev_delivery_gaps: u64 = 0;
-        let mut prev_snapshot_ms: u64 = 0;
-        // Which connection the delivery counters above were read from.
-        let mut delivery_seq = stats.connection_seq();
+        let mut sampler = PipelineSampler::new(&stats);
 
         // Connect burst: already-captured audio, sent as fast as the
         // connection takes it, so the speaker starts with that much in hand.
@@ -885,7 +1013,6 @@ pub fn create_wav_stream_with_cadence(
                                 Ok(frame) => {
                                     if queue.len() >= overflow_cap + catch_up_headroom {
                                         queue.pop_front();
-                                        frames_dropped += 1;
                                         stats.count_dropped_frame();
                                     }
                                     queue.push_back(frame);
@@ -926,7 +1053,6 @@ pub fn create_wav_stream_with_cadence(
                         let waited = rebuffer_started.map(|t| t.elapsed()).unwrap_or_default();
                         if rx_closed || queue.len() >= buffer_depth || waited >= rebuffer_timeout {
                             rebuffering = false;
-                            rebuffer_events += 1;
                             stats.count_rebuffer();
                             log::info!(
                                 "[Cadence] Rebuffered: depth={} after {}ms",
@@ -940,7 +1066,6 @@ pub fn create_wav_stream_with_cadence(
                     };
 
                     if hold_for_rebuffer {
-                        silence_frames += 1;
                         stats.count_silence_frame();
                         yield Ok(shape(&mut drift, silence_frame.clone()));
                     } else if let Some(frame) = queue.pop_front() {
@@ -1004,8 +1129,6 @@ pub fn create_wav_stream_with_cadence(
                             log::info!("[Stream] Entering silence (cadence) - queue empty");
                             in_silence = true;
                             silence_start = Some(TokioInstant::now());
-                            silence_events += 1;
-                            silence_frames += 1;
                             stats.count_silence_event();
                             if !first_yield_logged {
                                 log::warn!("[Cadence] First yield: silence (empty prefill at startup)");
@@ -1021,7 +1144,6 @@ pub fn create_wav_stream_with_cadence(
                             }
                             yield Ok(shape(&mut drift, crossfade.enter_silence(&silence_frame)));
                         } else {
-                            silence_frames += 1;
                             stats.count_silence_frame();
                             yield Ok(shape(&mut drift, silence_frame.clone()));
                         }
@@ -1030,87 +1152,7 @@ pub fn create_wav_stream_with_cadence(
 
                     catch_up_headroom = catch_up_headroom.saturating_sub(1);
 
-                    // Pipeline snapshot every 50 ticks (500 ms at the default 10 ms frame)
-                    tick_count += 1;
-                    if tick_count % 50 == 0 {
-                        let elapsed_ms = stats.elapsed_ms();
-                        let connection = stats.current_connection();
-                        let seq = stats.connection_seq();
-                        if seq != delivery_seq {
-                            // Another connection is being served: its
-                            // counters start from nothing.
-                            delivery_seq = seq;
-                            prev_delivery_frames = 0;
-                            prev_delivery_bytes = 0;
-                            prev_delivery_gaps = 0;
-                        }
-
-                        // Receive window: snapshot and reset from StreamState
-                        // Uses Weak ref - if StreamState was dropped (channel closing), skip
-                        let receive = if let Some(ss) = stream_state.as_ref().and_then(|w| w.upgrade()) {
-                            let rs = ss.snapshot_and_reset_receive_stats();
-                            ReceiveWindow {
-                                frames_received: rs.frames_received,
-                                min_gap_ms: if rs.min_gap_ms == u64::MAX { 0 } else { rs.min_gap_ms },
-                                max_gap_ms: rs.max_gap_ms,
-                                gaps_over_threshold: rs.gaps_over_threshold,
-                            }
-                        } else {
-                            ReceiveWindow { frames_received: 0, min_gap_ms: 0, max_gap_ms: 0, gaps_over_threshold: 0 }
-                        };
-
-                        // Cadence window: current counters (cumulative, not reset)
-                        let cadence_window = CadenceWindow {
-                            queue_len: queue.len(),
-                            silence_events,
-                            silence_frames,
-                            drops: frames_dropped,
-                        };
-
-                        // Delivery window: deltas from the served
-                        // connection's atomics (none while no connection is).
-                        let (cur_frames, cur_bytes, cur_gaps, interval_max) = connection
-                            .as_ref()
-                            .map_or((prev_delivery_frames, prev_delivery_bytes, prev_delivery_gaps, 0), |guard| {
-                                (
-                                    guard.frames_sent.load(Ordering::Relaxed),
-                                    guard.bytes_sent.load(Ordering::Relaxed),
-                                    guard.gaps_over_threshold.load(Ordering::Relaxed),
-                                    guard.interval_max_gap_ms.swap(0, Ordering::Relaxed),
-                                )
-                            });
-
-                        let delta_bytes = cur_bytes.saturating_sub(prev_delivery_bytes);
-                        let interval_ms = elapsed_ms.saturating_sub(prev_snapshot_ms);
-                        let bytes_per_second = (delta_bytes * 1000).checked_div(interval_ms).unwrap_or(0);
-
-                        let delivery = DeliveryWindow {
-                            frames_sent: cur_frames.saturating_sub(prev_delivery_frames),
-                            bytes_per_second,
-                            max_gap_ms: interval_max,
-                            gaps_over_threshold: cur_gaps.saturating_sub(prev_delivery_gaps),
-                        };
-
-                        prev_delivery_frames = cur_frames;
-                        prev_delivery_bytes = cur_bytes;
-                        prev_delivery_gaps = cur_gaps;
-                        prev_snapshot_ms = elapsed_ms;
-
-                        stats.push_pipeline_snapshot(PipelineSnapshot {
-                            elapsed_ms,
-                            receive,
-                            cadence: cadence_window,
-                            delivery,
-                            // Read against the byte count loaded above: no
-                            // frame is yielded while this snapshot is taken.
-                            // The loop runs only while hyper polls the body,
-                            // so a send buffer that stays full takes no
-                            // samples: the stall is seen in the first one
-                            // after it clears, not while it lasts.
-                            link: connection.as_ref().and_then(|guard| guard.sample_link()),
-                            speaker: stats.speaker.snapshot(),
-                        });
-                    }
+                    sampler.tick(&stats, stream_state.as_ref(), queue.len());
                 }
 
                 // PRIORITY 2: Receive frames into queue (when channel open and tick not ready)
@@ -1120,7 +1162,6 @@ pub fn create_wav_stream_with_cadence(
                             if queue.len() >= overflow_cap + catch_up_headroom {
                                 // Queue full - drop oldest to maintain bounded latency
                                 queue.pop_front();
-                                frames_dropped += 1;
                                 stats.count_dropped_frame();
                                 log::trace!("[Stream] Queue full, dropped oldest frame");
                             }
@@ -1138,12 +1179,13 @@ pub fn create_wav_stream_with_cadence(
             }
         }
 
+        let totals = stats.cadence_totals();
         log::debug!(
             "[Cadence] Ended: silence_events={}, silence_frames={}, frames_dropped={}, rebuffers={}",
-            silence_events,
-            silence_frames,
-            frames_dropped,
-            rebuffer_events
+            totals.silence_events,
+            totals.silence_frames,
+            totals.frames_dropped,
+            totals.rebuffer_events
         );
         if let Some(hook) = drift {
             log::info!(
@@ -2557,6 +2599,103 @@ mod tests {
         assert_eq!(trimmed.len(), 2, "prefill under depth is preserved");
         assert_eq!(trimmed[0][0], 0);
         assert_eq!(trimmed[1][0], 1);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Pipeline snapshots
+    // ─────────────────────────────────────────────────────────────────────
+
+    /// One snapshot follows every 50 ticks, across an underrun and a change
+    /// of connection: what arrived and was delivered since the one before,
+    /// counting only the connection being served, and the cadence's own
+    /// counters so far.
+    #[tokio::test(start_paused = true)]
+    async fn a_snapshot_follows_every_50_ticks() {
+        let state = Arc::new(StreamState::new(
+            "test-stream".to_string(),
+            crate::stream::AudioCodec::Pcm,
+            test_audio_format(),
+            1,
+            16,
+            30,
+            SILENCE_FRAME_DURATION_MS,
+        ));
+        let (_, rx) = state.subscribe();
+        let stats = test_guard();
+        let connect = || {
+            let guard = Arc::new(LoggingStreamGuard::new(
+                "test-stream".to_string(),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ));
+            stats.attach_connection(&guard);
+            guard
+        };
+        let mut connection = connect();
+        stats.speaker.publish(crate::stream::SpeakerFigures {
+            reserve: Some((180.0, 20.0)),
+            clock_ppm: None,
+        });
+        let mut stream = std::pin::pin!(create_wav_stream_with_cadence(
+            rx,
+            Arc::clone(&stats),
+            buffered_config((1..=3).map(big_frame).collect()),
+            Some(Arc::downgrade(&state)),
+            None,
+        ));
+
+        // The first tick, then 150 more, with no audio arriving for five.
+        let mut emitted = ready_now(&mut stream.as_mut()).await;
+        connection.frames_sent.fetch_add(1, Ordering::Relaxed);
+        let mut arriving = (4..=u8::MAX).map(big_frame);
+        for tick in 2..=151 {
+            if !(61..=65).contains(&tick) {
+                state.push_frame(arriving.next().expect("a tag left"));
+            }
+            emitted.push(next_tick(&mut stream.as_mut()).await);
+            connection.frames_sent.fetch_add(1, Ordering::Relaxed);
+            if tick == 20 {
+                connection.interval_max_gap_ms.store(40, Ordering::Relaxed);
+                connection.gaps_over_threshold.store(2, Ordering::Relaxed);
+            }
+            if tick == 110 {
+                connection = connect();
+            }
+        }
+
+        // The queue covers two of the five ticks; the hold adds two.
+        let expected: Vec<u8> = (1..=62).chain([0; 5]).chain(63..=146).collect();
+        assert_eq!(tags(&emitted), expected);
+
+        let snapshots: Vec<_> = stats
+            .pipeline_timeline
+            .lock()
+            .iter()
+            .map(|s| {
+                (
+                    s.receive.frames_received,
+                    [
+                        s.cadence.queue_len as u64,
+                        s.cadence.silence_events,
+                        s.cadence.silence_frames,
+                        s.cadence.drops,
+                    ],
+                    [
+                        s.delivery.frames_sent,
+                        s.delivery.max_gap_ms,
+                        s.delivery.gaps_over_threshold,
+                    ],
+                    s.speaker.and_then(|speaker| speaker.reserve_ms),
+                )
+            })
+            .collect();
+        assert_eq!(
+            snapshots,
+            [
+                (50, [2, 0, 0, 0], [50, 40, 2], Some(180)),
+                (45, [2, 1, 5, 0], [50, 0, 0], Some(180)),
+                (50, [2, 1, 5, 0], [40, 0, 0], Some(180)),
+            ]
+        );
     }
 
     // ─────────────────────────────────────────────────────────────────────

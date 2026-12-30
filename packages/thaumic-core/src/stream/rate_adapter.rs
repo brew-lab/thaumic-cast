@@ -394,6 +394,12 @@ impl RateControl {
         self.pinned.store(true, Ordering::Relaxed);
     }
 
+    /// Whether the drift controller sets the rate, which it does unless one
+    /// was forced for a listening test.
+    pub fn is_steered(&self) -> bool {
+        self.forced_ppm().is_none()
+    }
+
     /// Whether the connection's cadence built an adapter that follows this
     /// control. False until the cadence body is built, and for good if the
     /// format could not be resampled.

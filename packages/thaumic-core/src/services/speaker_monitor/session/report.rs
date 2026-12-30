@@ -189,8 +189,10 @@ impl SpeakerSession {
             return;
         }
 
-        // While a switch settles the notice stands as it was too.
-        if !settling {
+        // While a switch settles the notice stands as it was too. A low-delay
+        // connection gets none: its speaker holds little on purpose, and could
+        // only be given more by leaving that mode.
+        if !settling && !self.tracker.is_low_delay() {
             self.decide_notice(
                 stream_id,
                 speaker_ip,
@@ -656,7 +658,7 @@ mod tests {
                 lock_reason: crate::services::speaker_monitor::LockReason::Held,
             }),
             target_ms: Some(500.0),
-            head_start_ms: Some(500),
+            head_start: Some(crate::stream::HeadStart::new(500, 500)),
             carry: crate::services::speaker_monitor::EstimateCarry::Teaches,
             ..ControlInput::default()
         });
@@ -689,7 +691,7 @@ mod tests {
             now_s,
             estimate: Some(tight),
             target_ms: Some(450.0),
-            head_start_ms: Some(500),
+            head_start: Some(crate::stream::HeadStart::new(500, 500)),
             clock,
             ..ControlInput::default()
         };

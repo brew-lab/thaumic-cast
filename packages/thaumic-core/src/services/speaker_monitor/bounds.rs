@@ -75,10 +75,10 @@ impl PollObservation {
     /// microseconds over one round trip, so the bound is placed at the
     /// middle of the poll.
     pub fn reserve_bound(&self) -> PlayheadBound {
-        let r = self.rel_ms as f64;
+        let (lo, hi) = reserve_bounds(self.rel_ms, self.d_ts_ms, self.d_tr_ms);
         PlayheadBound {
-            lo: self.d_ts_ms - r - RELTIME_QUANTUM_MS,
-            hi: self.d_tr_ms - r,
+            lo,
+            hi,
             at: self.mid(),
         }
     }
@@ -99,6 +99,14 @@ impl PollObservation {
             at: self.mid(),
         }
     }
+}
+
+/// The lowest and the highest reserve, in ms, of a speaker that answered with
+/// `rel_ms` when we had delivered `d_ts_ms` as we asked and `d_tr_ms` as it
+/// answered (see [`PollObservation::reserve_bound`]).
+pub fn reserve_bounds(rel_ms: u64, d_ts_ms: f64, d_tr_ms: f64) -> (f64, f64) {
+    let r = rel_ms as f64;
+    (d_ts_ms - r - RELTIME_QUANTUM_MS, d_tr_ms - r)
 }
 
 /// The `k`th largest of `values` (1-based), or `None` if there are fewer

@@ -77,8 +77,8 @@ use crate::sonos::traits::{NextItem, SonosPlayback};
 use crate::sonos::types::{PositionInfo, TransportState};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::stream::{
-    parse_stream_uri, uri_for_log, AudioCodec, AudioFormat, PcmContinuation, PcmHttpSwitches,
-    SegmentLayout, StreamMetadata,
+    low_delay, parse_stream_uri, uri_for_log, AudioCodec, AudioFormat, PcmContinuation,
+    PcmHttpSwitches, SegmentLayout, StreamMetadata,
 };
 use crate::utils::now_millis;
 
@@ -403,7 +403,7 @@ fn read_status(
         "PLAYBACK_STATE_PAUSED" => {
             let at_end = item
                 .as_ref()
-                .and_then(|(i, _)| i.track.duration_ms)
+                .and_then(|(i, _)| i.duration_ms)
                 .is_some_and(|ms| status.position_millis + END_TOLERANCE_MS >= ms);
             if at_end {
                 TransportState::Stopped
@@ -464,14 +464,12 @@ fn stream_base(uri: &str) -> &str {
     }
 }
 
-/// The declared length of a PCM segment of `format`, as served now.
-fn segment_duration_ms(format: &AudioFormat) -> Option<u64> {
+/// How a PCM cast of `format` is cut into segments, as served now.
+fn segment_layout(format: &AudioFormat, low_delay: bool) -> Option<SegmentLayout> {
     let settings = PcmHttpSwitches::from_env().settings;
-    if !settings.segments {
-        return None;
-    }
-    let layout = SegmentLayout::new(format, settings.segment_bytes);
-    Some(layout.data_bytes() * 1000 / layout.byte_rate())
+    settings
+        .segments
+        .then(|| SegmentLayout::of_cast(format, settings.segment_bytes, low_delay))
 }
 
 impl LanClient {
@@ -745,9 +743,9 @@ impl LanClient {
             id: String::new(),
             segment: 0,
             media_url,
+            duration_ms: None,
             track: TrackInfo {
                 content_type: codec.mime_type().into(),
-                duration_ms: None,
                 title: title.clone(),
                 artist: metadata.and_then(|m| m.artist.clone()),
                 image_url: None,
@@ -797,9 +795,12 @@ impl LanClient {
                 .to_string(),
             first: segment,
             continues: continues(),
+            layout: segment_layout(
+                audio_format,
+                self.low_delay && low_delay::applies_to(codec, audio_format),
+            ),
             track: TrackInfo {
                 content_type: "audio/wav".into(),
-                duration_ms: segment_duration_ms(audio_format),
                 title: metadata
                     .and_then(|m| m.title.clone())
                     .unwrap_or_else(|| "Thaumic".into()),
@@ -1513,7 +1514,9 @@ impl SonosPlayback for LanClient {
 mod tests {
     use super::*;
 
-    fn queues_with(duration_ms: Option<u64>) -> (CloudQueues, String) {
+    /// A queue of segments of `length`, if they have one.
+    fn queues_with(length: Option<Duration>) -> (CloudQueues, String) {
+        let bytes = |length: Duration| length.as_secs() * 192_000;
         let queues = CloudQueues::default();
         let gen = queues.next_gen();
         queues.insert(CloudQueue {
@@ -1522,9 +1525,9 @@ mod tests {
             stream_url: "http://10.0.0.2:1/stream/s1/live".into(),
             first: 3,
             continues: true,
+            layout: length.map(|l| SegmentLayout::new(&AudioFormat::default(), bytes(l))),
             track: TrackInfo {
                 content_type: "audio/wav".into(),
-                duration_ms,
                 title: "Tab".into(),
                 artist: None,
                 image_url: None,
@@ -1558,7 +1561,7 @@ mod tests {
 
     #[test]
     fn a_next_segment_never_played_reads_as_stopped_on_the_one_before() {
-        let (queues, gen) = queues_with(Some(60_000));
+        let (queues, gen) = queues_with(Some(Duration::from_secs(60)));
         let next = CloudQueues::item_id(&gen, 4);
         let first_url = "http://10.0.0.2:1/stream/s1/live/3.wav".to_string();
         let next_url = "http://10.0.0.2:1/stream/s1/live/4.wav".to_string();
@@ -1607,7 +1610,7 @@ mod tests {
 
     #[test]
     fn our_item_reads_as_its_segment_url_in_each_state() {
-        let (queues, gen) = queues_with(Some(60_000));
+        let (queues, gen) = queues_with(Some(Duration::from_secs(60)));
         let id = CloudQueues::item_id(&gen, 3);
         let url = "http://10.0.0.2:1/stream/s1/live/3.wav".to_string();
         for (state, expected) in [
@@ -1624,7 +1627,7 @@ mod tests {
 
     #[test]
     fn a_pause_at_the_item_s_end_reads_as_stopped_and_one_before_it_as_paused() {
-        let (queues, gen) = queues_with(Some(60_000));
+        let (queues, gen) = queues_with(Some(Duration::from_secs(60)));
         let id = CloudQueues::item_id(&gen, 3);
         assert_eq!(
             read_status_(&queues, &status("PAUSED", 60_000, Some(&id), None)).0,
@@ -1649,7 +1652,7 @@ mod tests {
 
     #[test]
     fn an_idle_speaker_names_the_item_it_last_played_and_a_foreign_one_is_not_ours() {
-        let (queues, gen) = queues_with(Some(60_000));
+        let (queues, gen) = queues_with(Some(Duration::from_secs(60)));
         let id = CloudQueues::item_id(&gen, 3);
         assert_eq!(
             read_status_(&queues, &status("IDLE", 0, Some("0"), Some(&id))),
@@ -1682,8 +1685,12 @@ mod tests {
     #[test]
     fn a_segment_lasts_its_data_bytes() {
         // The default 0xFFFF_0000 bytes at 48 kHz, 16-bit stereo: 6h12m49s.
-        let ms = segment_duration_ms(&AudioFormat::default()).unwrap();
-        assert_eq!(ms / 1000, 6 * 3600 + 12 * 60 + 49);
+        let full = 6 * 3600 + 12 * 60 + 49;
+        for (low_delay, first) in [(false, full), (true, 40)] {
+            let layout = segment_layout(&AudioFormat::default(), low_delay).unwrap();
+            let seconds = [0, 1, 2].map(|segment| layout.duration_ms(segment) / 1000);
+            assert_eq!(seconds, [first, full, full]);
+        }
     }
 
     const OFFICE: &str = "192.168.1.10";

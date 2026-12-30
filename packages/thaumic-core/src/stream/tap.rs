@@ -26,9 +26,10 @@ use tokio::sync::mpsc;
 
 use super::cadence::ChainStats;
 use super::delivery::{LoggingStreamGuard, PipelineSample};
+use super::low_delay::LowDelay;
 use super::manager::PlaybackEpoch;
 use super::playout::MappedPosition;
-use super::rate_adapter::RateControl;
+use super::rate_adapter::{drift_active, RateControl};
 use super::{AudioCodec, AudioFormat};
 use crate::events::LinkQuality;
 use crate::model::DriftMode;
@@ -96,6 +97,8 @@ pub struct ConnectionTap {
     /// The speaker head start this connection was sent, set once when its
     /// cadence body is built (PCM only), before the tap is registered.
     head_start: OnceLock<HeadStart>,
+    /// What is known of the speaker's surplus, on a low-delay playout.
+    low_delay: Option<Arc<LowDelay>>,
 }
 
 /// The speaker head start one PCM connection got: the connect burst sent
@@ -112,6 +115,9 @@ pub struct HeadStart {
     /// Milliseconds the connect burst was configured to, after any
     /// environment override and clamping.
     pub configured_ms: u32,
+    /// Whether the playout is a low-delay one, whose speaker is left holding
+    /// little on purpose (see [`crate::stream::StreamState::low_delay`]).
+    pub low_delay: bool,
 }
 
 impl HeadStart {
@@ -121,6 +127,7 @@ impl HeadStart {
         Self {
             sent_ms: ms(sent_ms),
             configured_ms: ms(configured_ms),
+            low_delay: false,
         }
     }
 
@@ -172,6 +179,7 @@ impl ConnectionTap {
             connection: None,
             epoch: OnceLock::new(),
             head_start: OnceLock::new(),
+            low_delay: None,
         }
     }
 
@@ -190,6 +198,14 @@ impl ConnectionTap {
     #[must_use]
     pub fn with_connection(mut self, guard: Arc<LoggingStreamGuard>) -> Self {
         self.connection = Some(guard);
+        self
+    }
+
+    /// The same tap of a low-delay playout, with what is known of its
+    /// speaker's surplus.
+    #[must_use]
+    pub fn with_low_delay(mut self, low_delay: Option<Arc<LowDelay>>) -> Self {
+        self.low_delay = low_delay;
         self
     }
 
@@ -233,13 +249,29 @@ impl ConnectionTap {
     /// body has been built. Always `None` for a compressed codec, which gets
     /// no connect burst.
     pub fn head_start(&self) -> Option<HeadStart> {
-        self.head_start.get().copied()
+        self.head_start.get().map(|&head_start| HeadStart {
+            low_delay: self.low_delay.is_some(),
+            ..head_start
+        })
     }
 
     /// Records the head start this connection was sent. Only the first call
     /// has any effect.
     pub(crate) fn set_head_start(&self, head_start: HeadStart) {
         let _ = self.head_start.set(head_start);
+    }
+
+    /// What is known of the speaker's surplus, if this is a low-delay
+    /// playout.
+    pub fn low_delay(&self) -> Option<&Arc<LowDelay>> {
+        self.low_delay.as_ref()
+    }
+
+    /// Whether the drift controller sets the rate the connection's audio is
+    /// sent at.
+    pub fn is_steered(&self) -> bool {
+        let control = self.rate_control().map(|c| &**c);
+        drift_active(self.drift_mode, control) && control.is_some_and(RateControl::is_steered)
     }
 
     /// The latest verdict on the network path to this connection's speaker,
@@ -589,6 +621,23 @@ pub(crate) mod test_support {
             None,
             Some(crate::stream::DeclaredEnd::new(declared_end, byte_rate)),
         )
+    }
+
+    /// A monitored PCM tap for `speaker_ip` on `stream_id` whose epoch has
+    /// started, in the low-delay mode: steered by drift correction and sent no
+    /// head start.
+    pub(crate) fn started_low_delay_tap(stream_id: &str, speaker_ip: &str) -> Arc<ConnectionTap> {
+        let tap = started_tap_with_drift(
+            stream_id,
+            speaker_ip,
+            true,
+            AudioCodec::Pcm,
+            crate::model::DriftMode::On,
+            Some(Arc::new(RateControl::new())),
+        );
+        let mut tap = Arc::into_inner(tap).expect("held nowhere else yet");
+        tap.head_start = OnceLock::from(HeadStart::default());
+        Arc::new(tap.with_low_delay(Some(Arc::default())))
     }
 
     /// A tap as [`started_tap_with_drift`] makes it, whose guard records

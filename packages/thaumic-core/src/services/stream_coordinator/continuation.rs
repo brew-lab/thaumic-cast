@@ -70,6 +70,7 @@ use crate::services::playback_session_store::{GroupRole, PlaybackSession};
 use crate::services::sync_group_manager::tell_released;
 use crate::sonos::traits::NextItem;
 use crate::sonos::types::TransportState;
+use crate::stream::low_delay::FIRST_SEGMENT;
 use crate::stream::{
     parse_stream_uri, uri_for_log, PcmContinuation, PcmSegmentDidl, PlayoutChain, PlayoutEvent,
     PlayoutEvents, StreamState,
@@ -126,6 +127,12 @@ pub const ARM_DELAY: Duration = Duration::from_secs(10);
 /// is left to a restart.
 pub const ARM_MIN_LEFT: Duration = Duration::from_secs(15);
 
+/// A low-delay playout's first segment leaves time to queue the next, and to
+/// try again should the speaker refuse it.
+const _: () = assert!(
+    FIRST_SEGMENT.as_secs() > ARM_DELAY.as_secs() + ARM_RETRY.as_secs() + ARM_MIN_LEFT.as_secs()
+);
+
 /// How long after the next segment was queued an event saying nothing is
 /// queued is taken for the queue having been cleared, rather than for an
 /// event the speaker sent before it was queued.
@@ -161,6 +168,29 @@ impl Continuations {
             .lock()
             .values()
             .any(|h| h.held.iter().any(|ip| ip == speaker_ip))
+    }
+
+    /// Notes in `arms` that URL segment `target` is about to be queued on
+    /// `key`'s speaker, and returns the generation to queue it with.
+    fn schedule_arm(
+        &self,
+        arms: &mut HashMap<HandoffKey, Arm>,
+        key: &HandoffKey,
+        target: u32,
+    ) -> u64 {
+        let generation = self
+            .next_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        arms.insert(
+            key.clone(),
+            Arm {
+                generation,
+                url_segment: target,
+                attempts: 0,
+                state: ArmState::Scheduled,
+            },
+        );
+        generation
     }
 }
 
@@ -400,6 +430,14 @@ impl StreamCoordinator {
                 }
             }
             PlayoutEvent::Started { url_segment } => {
+                if chain.low_delay().is_some() {
+                    let (coordinator, key) = (Arc::clone(self), key.clone());
+                    self.spawn_control(async move {
+                        coordinator
+                            .arm_unheard(key, url_segment.wrapping_add(1))
+                            .await;
+                    });
+                }
                 let mut handoffs = self.continuations.handoffs.lock();
                 if let Some(handoff) = handoffs.get_mut(&key) {
                     if handoff.chain_id != chain.id() {
@@ -684,9 +722,12 @@ impl StreamCoordinator {
     }
 
     /// Whether `chain`'s speaker is no longer given queued segments: in
-    /// `auto`, once it has not followed one.
+    /// `auto`, once it has not followed one. A low-delay cast tries all the
+    /// same, as it is no more than any other until the speaker has moved on by
+    /// itself, and its first segment is soon over.
     fn gives_up_on_next(&self, chain: &PlayoutChain, session: &PlaybackSession) -> bool {
         chain.continuation() == PcmContinuation::Auto
+            && chain.low_delay().is_none()
             && self
                 .continuations
                 .next_unreliable
@@ -783,26 +824,33 @@ impl StreamCoordinator {
                     uri_for_log(next_uri.unwrap_or_default())
                 );
             }
-            let generation = self
-                .continuations
-                .next_generation
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            arms.insert(
-                key.clone(),
-                Arm {
-                    generation,
-                    url_segment: target,
-                    attempts: 0,
-                    state: ArmState::Scheduled,
-                },
-            );
-            generation
+            self.continuations.schedule_arm(&mut arms, &key, target)
         };
         let coordinator = Arc::clone(self);
         self.spawn_control(async move {
             tokio::time::sleep(ARM_DELAY).await;
             coordinator.send_arm(key, generation).await;
         });
+    }
+
+    /// Queues URL segment `target` on `key`'s speaker once [`ARM_DELAY`] has
+    /// passed, unless it is queued by then. For a low-delay playout, whose
+    /// first segment is too short to wait for the speaker's own PLAYING: one
+    /// was seen to hold back all its events for 15 s after a start.
+    async fn arm_unheard(&self, key: HandoffKey, target: u32) {
+        tokio::time::sleep(ARM_DELAY).await;
+        let generation = {
+            let mut arms = self.continuations.arms.lock();
+            // One still scheduled goes by a PLAYING that came late.
+            if arms
+                .get(&key)
+                .is_some_and(|arm| arm.url_segment == target && arm.state != ArmState::Scheduled)
+            {
+                return;
+            }
+            self.continuations.schedule_arm(&mut arms, &key, target)
+        };
+        self.send_arm(key, generation).await;
     }
 
     /// Forgets every arm whose speaker no longer leads its stream's cast,
@@ -903,7 +951,10 @@ impl StreamCoordinator {
                 .sonos_state
                 .transport_states
                 .get(&key.speaker_ip)
-                .is_some_and(|s| *s == TransportState::Playing);
+                .is_some_and(|s| *s == TransportState::Playing)
+                || chain.low_delay().is_some()
+                    && self.read_leader_transport(&key.speaker_ip).await
+                        == Some(TransportState::Playing);
             if !playing {
                 return forget();
             }
@@ -934,7 +985,7 @@ impl StreamCoordinator {
             let metadata = stream.metadata.read().clone();
             let artwork_url = self.network.url_builder().artwork_url();
             let declared_data_bytes = match chain.segment_didl() {
-                PcmSegmentDidl::Track => Some(chain.layout().data_bytes()),
+                PcmSegmentDidl::Track => Some(chain.layout().data_bytes(target)),
                 PcmSegmentDidl::Broadcast => None,
             };
             let result = {
@@ -1603,9 +1654,10 @@ mod tests {
     use crate::sonos::traits::SonosPlayback;
     use crate::sonos::types::PositionInfo;
     use crate::state::{SonosState, StreamingConfig};
+    use crate::stream::tap::test_support::started_low_delay_tap;
     use crate::stream::{
-        AudioCodec, AudioFormat, ChainParts, ChainStats, LoggingStreamGuard, PcmStream, Route,
-        SegmentBody, SegmentLayout, SegmentStart, StreamMetadata,
+        AudioCodec, AudioFormat, ChainParts, ChainStats, ConnectionTap, LoggingStreamGuard,
+        PcmStream, Route, SegmentBody, SegmentLayout, SegmentStart, StreamMetadata,
     };
 
     const COORDINATOR: &str = "192.168.1.100";
@@ -1837,6 +1889,7 @@ mod tests {
         state: Arc<SonosState>,
         stream_id: String,
         layout: SegmentLayout,
+        tap: Option<Arc<ConnectionTap>>,
     }
 
     /// Data bytes in a minute-long segment at 48 kHz stereo.
@@ -1900,6 +1953,7 @@ mod tests {
                 state,
                 stream_id,
                 layout: SegmentLayout::new(&AudioFormat::default(), data_bytes),
+                tap: None,
             }
         }
 
@@ -1944,7 +1998,7 @@ mod tests {
                 layout: self.layout,
                 cadence,
                 stats: Arc::new(ChainStats::new(self.stream_id.clone(), Self::ip())),
-                tap: None,
+                tap: self.tap.clone(),
                 start: SegmentStart::new(0, None, &self.layout).unwrap(),
                 guard,
                 registry: Some(Arc::clone(&stream.playout)),
@@ -2413,7 +2467,7 @@ mod tests {
         );
 
         let first = first.await.unwrap();
-        assert_eq!(first.len() as u64, rig.layout.total_bytes());
+        assert_eq!(first.len() as u64, rig.layout.total_bytes(1));
         let next = rig.fetch_in_background(1, ARM_DELAY.as_millis() as u64 + 5_000);
         // Still playing out segment 0 after fetching segment 1: not over.
         rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
@@ -2442,6 +2496,52 @@ mod tests {
         assert!(rig.sonos.played().is_empty(), "no restart");
         assert!(!rig.told(COORDINATOR).contains(&TransportState::Stopped));
         assert!(rig.stop_reasons().is_empty());
+    }
+
+    /// A low-delay cast's first segment is short, and a speaker can hold back
+    /// its events for 15 s: the next segment is queued all the same if the
+    /// speaker, asked, says it plays, and once however late its event comes. A
+    /// speaker that did not follow one in an earlier cast is tried again.
+    #[tokio::test(start_paused = true)]
+    async fn a_low_delay_cast_queues_the_next_segment_though_nothing_is_heard() {
+        for (low_delay, plays, heard, missed_one, queues) in [
+            (true, true, None, false, true),
+            (true, true, Some(500), false, true),
+            (true, true, Some(7_000), false, true),
+            (true, true, Some(500), true, true),
+            (true, false, None, false, false),
+            (false, true, None, false, false),
+            (false, true, Some(500), false, true),
+            (false, true, Some(500), true, false),
+        ] {
+            let first = FIRST_SEGMENT.as_secs() * MINUTE / 60;
+            let mut rig = Rig::with_segment(false, first);
+            rig.state
+                .record_transport_state(COORDINATOR, TransportState::Stopped);
+            rig.tap = low_delay.then(|| started_low_delay_tap(&rig.stream_id, COORDINATOR));
+            *rig.sonos.track_uri.lock() = rig.uri(0);
+            *rig.sonos.transport.lock() = Some(if plays {
+                TransportState::Playing
+            } else {
+                TransportState::Paused
+            });
+            if missed_one {
+                let mut unreliable = rig.coordinator.continuations.next_unreliable.lock();
+                unreliable.insert("RINCON_COORD".to_string());
+            }
+            let _body = rig.play_in_background(PcmContinuation::Auto, PcmSegmentDidl::Broadcast);
+            if let Some(at) = heard {
+                sleep_ms(at).await;
+                rig.gena(COORDINATOR, TransportState::Playing, Some(&rig.uri(0)));
+            }
+            sleep_ms(20_000 - heard.unwrap_or(0)).await;
+            let queued = if queues { vec![rig.base(1)] } else { vec![] };
+            assert_eq!(
+                rig.sonos.queued(),
+                queued,
+                "low delay {low_delay}, plays {plays}, heard at {heard:?}, missed one {missed_one}"
+            );
+        }
     }
 
     /// Plays segment 0 of a minute-long rig with `continuation` until its
@@ -2711,7 +2811,7 @@ mod tests {
             vec![(
                 COORDINATOR.to_string(),
                 rig.base(1),
-                Some(rig.layout.data_bytes())
+                Some(rig.layout.data_bytes(1))
             )]
         );
     }

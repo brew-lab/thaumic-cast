@@ -25,6 +25,7 @@ mod lan_cast_tests;
 mod lan_continuation_tests;
 mod leader_loss_tests;
 mod listen_tests;
+mod low_delay_tests;
 mod one_leader_tests;
 mod own_move_tests;
 mod playback_tests;

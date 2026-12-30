@@ -7,13 +7,14 @@
 //! - Track expected stream URLs for source change detection
 //! - Broadcast stream lifecycle events to WebSocket clients
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use dashmap::DashMap;
 use parking_lot::Mutex;
 use tokio::sync::{watch, Notify};
 
@@ -34,8 +35,8 @@ use crate::sonos::SonosPlayback;
 use crate::state::{SonosState, StreamingConfig};
 use crate::stream::{
     apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
-    AudioCodec, AudioFormat, NowPlaying, StreamMetadata, StreamRegistry, StreamState,
-    TooManyStreams,
+    AudioCodec, AudioFormat, HeldAtStart, LowDelay, NowPlaying, StreamMetadata, StreamRegistry,
+    StreamState, TooManyStreams,
 };
 use crate::utils::now_millis;
 
@@ -45,6 +46,7 @@ use super::playback_session_store::{
 use super::regroup::{plan_regroup, with_group, OldGroup, RoomRef};
 use super::sync_group_manager::{
     is_rincon, GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager,
+    FRESH_TOPOLOGY_HEAD_START,
 };
 use super::topology_monitor::OwnMoves;
 use super::volume_router::VolumeRouter;
@@ -434,6 +436,8 @@ struct SinglePlaybackParams<'a> {
     metadata: Option<&'a StreamMetadata>,
     /// Make the speaker leave its Sonos group before it is given the stream.
     leave_first: bool,
+    /// The cast's rooms, of a start that names them.
+    rooms: &'a [&'a RoomRef],
     /// Start levels to set, after leaving and before the stream is given.
     start_levels: Option<StartLevels<'a>>,
     /// The rooms `start_levels` applies to, as `(uuid, ip)`: the speaker's
@@ -463,6 +467,7 @@ impl<'a> SinglePlaybackParams<'a> {
             artwork_url,
             metadata,
             leave_first: false,
+            rooms: &[],
             start_levels: None,
             level_rooms: Vec::new(),
             old_group: None,
@@ -578,6 +583,13 @@ pub struct StreamCoordinator {
     household_look: Mutex<Option<bool>>,
     /// Marked when what a stream plays changed (see [`Self::now_playing`]).
     now_playing: watch::Sender<()>,
+    /// What speakers were measured to hold as they start to play a low-delay
+    /// stream.
+    held_at_start: Arc<HeldAtStart>,
+    /// Speakers given a low-delay stream to play, mapped to that stream's id
+    /// and the name of the way they start, until they first fetch it (see
+    /// [`Self::take_low_delay_start`]).
+    low_delay_starts: DashMap<String, (String, String)>,
 }
 
 impl StreamCoordinator {
@@ -630,6 +642,8 @@ impl StreamCoordinator {
             legacy_extras: Mutex::new(HashMap::new()),
             household_look: Mutex::new(None),
             now_playing: watch::Sender::new(()),
+            held_at_start: Arc::default(),
+            low_delay_starts: DashMap::new(),
         }
     }
 
@@ -1433,6 +1447,79 @@ impl StreamCoordinator {
         Ok((merged, Some(uuid)))
     }
 
+    /// Whether `stream_id` is a low-delay stream.
+    fn is_low_delay(&self, stream_id: &str) -> bool {
+        self.get_stream(stream_id)
+            .is_some_and(|stream| stream.low_delay)
+    }
+
+    /// The name of the way `leader` starts to play a cast to `rooms` now: what
+    /// it holds when it plays differs with the route it is told over, the
+    /// speakers bonded to it, the rooms in its group by then, and the audio's
+    /// `sample_rate`, as it waits for a number of bytes.
+    ///
+    /// Each room is asked itself, as it knows of its own move at once, while
+    /// any other speaker can list it where it was for many seconds (13 s,
+    /// 2026-12-30). `None` unless all of them answer and agree with the leader:
+    /// a speaker taken for one that holds more than it does would fall silent.
+    async fn start_name(
+        &self,
+        leader: &RoomRef,
+        rooms: &[&RoomRef],
+        sample_rate: u32,
+    ) -> Option<String> {
+        let led = |groups: Vec<ZoneGroup>| {
+            groups
+                .into_iter()
+                .find(|group| group.coordinator_uuid == leader.uuid)
+                .map(|group| group.members)
+                .unwrap_or_default()
+        };
+        let members = led(self.sync_group.read_groups_from(&leader.ip).await?);
+        let listed = |uuid: &str| members.iter().any(|member| member.uuid == uuid);
+        if !listed(&leader.uuid) {
+            return None;
+        }
+        // The speakers bonded to a room answer for themselves no more than for
+        // it.
+        let others: BTreeMap<&str, &str> = members
+            .iter()
+            .filter(|member| !member.invisible)
+            .map(|member| (member.uuid.as_str(), member.ip.as_str()))
+            .chain(
+                rooms
+                    .iter()
+                    .map(|room| (room.uuid.as_str(), room.ip.as_str())),
+            )
+            .filter(|(uuid, _)| *uuid != leader.uuid)
+            .collect();
+        let agree = others.iter().map(|(uuid, ip)| async move {
+            let groups = self.sync_group.read_groups_from(ip).await?;
+            let follows = led(groups).iter().any(|member| member.uuid == *uuid);
+            (follows == listed(uuid)).then_some(())
+        });
+        futures::future::join_all(agree)
+            .await
+            .into_iter()
+            .collect::<Option<Vec<()>>>()?;
+
+        let sorted = |mut uuids: Vec<&str>| {
+            uuids.sort_unstable();
+            uuids.join("+")
+        };
+        Some(format!(
+            "{} at {sample_rate} Hz over {}, with {}, for {}",
+            leader.uuid,
+            if self.sync_group.is_lan() {
+                "LAN"
+            } else {
+                "UPnP"
+            },
+            sorted(members.iter().map(|member| member.uuid.as_str()).collect()),
+            sorted(rooms.iter().map(|room| room.uuid.as_str()).collect()),
+        ))
+    }
+
     /// The session of the room leading `stream_id`'s cast, if it has one.
     fn cast_leader(&self, stream_id: &str) -> Option<PlaybackSession> {
         self.sessions
@@ -1704,6 +1791,7 @@ impl StreamCoordinator {
                     artwork_url: &artwork_url,
                     metadata,
                     leave_first: plan.coordinator_leaves,
+                    rooms: &plan_rooms,
                     start_levels,
                     level_rooms,
                     old_group: snapshot(&coordinator),
@@ -2087,6 +2175,7 @@ impl StreamCoordinator {
             artwork_url,
             metadata,
             leave_first,
+            rooms,
             start_levels,
             level_rooms,
             old_group,
@@ -2234,6 +2323,16 @@ impl StreamCoordinator {
             levels.apply(&level_rooms).await;
         }
 
+        // Asked only now, as the speaker may have left a group on the way here.
+        // A room that is switched off would hold the start up for seconds.
+        let start = match rooms.iter().find(|room| room.ip == speaker_ip) {
+            Some(leader) if self.is_low_delay(stream_id) => {
+                let name = self.start_name(leader, rooms, audio_format.sample_rate);
+                tokio::time::timeout(FRESH_TOPOLOGY_HEAD_START, name).await
+            }
+            _ => Ok(None),
+        };
+
         // The client that asked for this start has gone (see
         // `run_abandonable`): nothing has been given to the speaker yet, so
         // stopping here leaves it as a failed `play_uri` would.
@@ -2250,6 +2349,12 @@ impl StreamCoordinator {
         log::info!("Starting playback: {} -> {}", speaker_ip, stream_url);
 
         self.sessions.note_starting(speaker_ip, stream_url);
+        // Before the speaker is asked: it can fetch the stream before it answers.
+        self.low_delay_starts.remove(speaker_ip);
+        if let Ok(Some(name)) = start {
+            self.low_delay_starts
+                .insert(speaker_ip.to_string(), (stream_id.to_string(), name));
+        }
         let since = Instant::now();
         let given = self
             .sonos
@@ -2312,6 +2417,7 @@ impl StreamCoordinator {
             Err(e) => {
                 log::warn!("Failed to start playback on {}: {}", speaker_ip, e);
                 self.sessions.clear_superseded(speaker_ip);
+                self.low_delay_starts.remove(speaker_ip);
                 let error = if never_fetched {
                     self.report_never_fetched(stream_id, speaker_ip);
                     // The desktop app hears only events, not this result.
@@ -2535,6 +2641,17 @@ impl StreamCoordinator {
         if let Some(stream) = self.get_stream(&session.stream_id) {
             stream.playout.note_stopped(ip);
         }
+    }
+
+    /// What is known of the surplus `speaker_ip` starts to play the low-delay
+    /// stream `stream_id` with. Told once, to its first fetch after the start:
+    /// by a later one the speaker may start in another way.
+    pub(crate) fn take_low_delay_start(&self, stream_id: &str, speaker_ip: &str) -> LowDelay {
+        self.low_delay_starts
+            .remove_if(speaker_ip, |_, (given, _)| given == stream_id)
+            .map_or_else(LowDelay::default, |(_, (_, name))| {
+                LowDelay::starting(&self.held_at_start, name)
+            })
     }
 
     /// Has the household's grouping read again once Sonos has settled the

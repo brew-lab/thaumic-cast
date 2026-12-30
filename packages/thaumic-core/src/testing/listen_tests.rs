@@ -21,9 +21,10 @@ use bytes::Bytes;
 use tokio::task::JoinHandle;
 
 use crate::sonos::services::SonosService;
+use crate::stream::tap::WAV_HEADER_BYTES;
 use crate::stream::{AudioCodec, StreamState};
 
-use super::harness::{within, TestSystem};
+use super::harness::{eventually, within, TestSystem};
 
 /// The byte every pushed frame is filled with. The cadence's silence is
 /// zeros and no WAV header byte is this, so counting it counts the cast's
@@ -316,6 +317,30 @@ async fn a_speaker_starting_beside_listeners_starts_as_it_always_has() {
         first.hang_up();
         second.hang_up();
         feeder.abort();
+    })
+    .await;
+}
+
+/// Proves: with the low-delay mode on, a listener is still served by the
+/// cadence, which sends silence from its first ticks on. The live edge would
+/// have waited a quarter of a second for audio first.
+#[tokio::test]
+async fn listen_keeps_the_cadence() {
+    within("low-delay listener", async {
+        let sys = TestSystem::builder()
+            .codec(AudioCodec::Pcm)
+            .low_delay()
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let listener = listen(&listen_url(&sys, &stream, "listen.wav"), None, |_| true).await;
+        eventually(
+            Duration::from_millis(200),
+            "silence after the header",
+            || listener.heard() > WAV_HEADER_BYTES as usize,
+        )
+        .await;
+        listener.hang_up();
     })
     .await;
 }

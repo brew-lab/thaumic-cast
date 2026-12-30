@@ -99,6 +99,24 @@ pub fn acquire_half_width_ms(jitter_ms: f64) -> f64 {
     LOCK_HALF_WIDTH_FLOOR_MS.max(LOCK_HALF_WIDTH_JITTER_FACTOR * jitter_ms)
 }
 
+/// How far apart, or how far across each other, the two sides of a measurement
+/// by [`held_ms`] may lie for it to count. Recorded ones lay 30 to 80 ms apart.
+const HELD_SPREAD_MS: f64 = 100.0;
+
+/// What a speaker holds, in ms, by the `bounds` that polls sent back to back
+/// for a few seconds put on it (see [`super::bounds::reserve_bounds`]).
+///
+/// Unlike [`ReserveEstimator`], which follows the reserve over hours and learns
+/// the speaker's jitter, this takes one reading, and only where the answers
+/// agree: `None` if too few of them fell close to where the speaker's second
+/// ticks over, or if the reserve moved meanwhile.
+pub fn held_ms(bounds: &[(f64, f64)]) -> Option<f64> {
+    let (mut los, mut his): (Vec<f64>, Vec<f64>) = bounds.iter().copied().unzip();
+    let lo = kth_largest(&mut los, TRIM_RANK)?;
+    let hi = kth_smallest(&mut his, TRIM_RANK)?;
+    ((hi - lo).abs() <= HELD_SPREAD_MS).then_some((lo + hi) / 2.0)
+}
+
 /// Where an estimate stands against the lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LockReason {
@@ -481,6 +499,50 @@ mod tests {
             next_estimate += 30_000.0;
         }
         (est, out)
+    }
+
+    /// Eight seconds of polls of a speaker that holds what `held` says at each
+    /// time, answering within 30 ms, as bounds.
+    fn eight_seconds(held: impl Fn(f64) -> f64) -> Vec<(f64, f64)> {
+        let delivered = |at: f64| 60_000.0 + (at / 10.0).floor() * 10.0;
+        (0..200)
+            .map(|i| {
+                let ts = f64::from(i) * 40.0;
+                let read = ts + 7.0 + f64::from(i * 7 % 17);
+                let played = 60_000.0 + read - held(read);
+                let rel_ms = (played / 1000.0).floor() as u64 * 1000;
+                super::super::bounds::reserve_bounds(rel_ms, delivered(ts), delivered(ts + 30.0))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_a_speaker_holds_is_read_from_a_few_seconds() {
+        for held in [62.0, 180.0, 300.0, 510.0, 1_234.0] {
+            let read = held_ms(&eight_seconds(|_| held)).expect("steady");
+            assert!((read - held).abs() < 20.0, "{held}: {read}");
+        }
+    }
+
+    #[test]
+    fn a_reserve_that_moves_is_not_read() {
+        let steady = eight_seconds(|_| 300.0);
+        for (what, bounds) in [
+            (
+                "an underrun",
+                eight_seconds(|at| if at < 4_000.0 { 100.0 } else { 350.0 }),
+            ),
+            (
+                "a pause",
+                eight_seconds(|at| 300.0 + (at - 4_000.0).max(0.0)),
+            ),
+            // Nothing sent, nothing played.
+            ("a long pause", vec![(1_300.0, 2_300.0); 200]),
+            ("few answers", steady.iter().copied().step_by(40).collect()),
+            ("no answers", Vec::new()),
+        ] {
+            assert_eq!(held_ms(&bounds), None, "{what}");
+        }
     }
 
     #[test]

@@ -82,7 +82,9 @@ pub(crate) struct PlayoutInputs<'a> {
     /// Whether `estimate` was made before the latest segment break, so says
     /// nothing about the reserve now.
     pub stale: bool,
-    /// The median of the speaker's past connections' `target − H`, if any.
+    /// The median of the speaker's past connections' `target − H`, if any. On
+    /// a low-delay connection, which past ones say nothing about and which has
+    /// no head start, what the speaker holds (see [`LowDelay::expected_ms`]).
     pub bias_ms: Option<f64>,
     /// Cadence queue lengths over [`QUEUE_WINDOW`], in frames.
     pub queue_frames: &'a [usize],
@@ -276,7 +278,10 @@ impl SpeakerSession {
             .map(|s| s.queue_len)
             .collect();
         let connection_epoch = self.last_epoch_id();
-        let breaks = segment_breaks(|r| self.tracker.connection_breaks(r));
+        // What a low-delay speaker holds steps where it is corrected, too.
+        let low_delay = tap.low_delay();
+        let breaks = segment_breaks(|r| self.tracker.connection_breaks(r))
+            + low_delay.map_or(0, |low| low.changes());
         let last = self.tracker.last_estimate().copied();
         // The tracker's own mark (cleared by the next locked estimate) is
         // kept only when the report before the break had an acknowledged
@@ -290,7 +295,10 @@ impl SpeakerSession {
             head_start: tap.head_start(),
             estimate: last,
             stale,
-            bias_ms: self.drift.state().bias_ms(),
+            bias_ms: match low_delay {
+                Some(low_delay) => Some(low_delay.expected_ms()),
+                None => self.drift.state().bias_ms(),
+            },
             queue_frames: &queue_frames,
             frame_ms,
         })?;

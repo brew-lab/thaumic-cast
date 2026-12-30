@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::state::StreamingConfig;
-use crate::stream::{AudioFormat, ConnectionTap, LoggingStreamGuard};
+use crate::stream::{low_delay, AudioFormat, ConnectionTap, LoggingStreamGuard};
 
 pub use super::codec::AudioCodec;
 
@@ -309,6 +309,11 @@ pub struct StreamState {
     /// Jitter buffer size in milliseconds (100-1000, default 200).
     /// Used to calculate cadence queue size for PCM streams.
     pub jitter_buffer_ms: u64,
+    /// Whether this cast is played with as little delay as the speakers
+    /// allow. Decided in [`StreamRegistry::create_stream`]; port 1443's client
+    /// goes by the same rule for the lengths it declares (see
+    /// [`low_delay::applies_to`]).
+    pub low_delay: bool,
     /// Frame duration in milliseconds for cadence timing.
     /// Determines silence frame duration and cadence tick interval.
     pub frame_duration_ms: u32,
@@ -390,6 +395,7 @@ impl StreamState {
             has_frames: AtomicBool::new(false),
             timing: StreamTiming::new(),
             jitter_buffer_ms,
+            low_delay: false,
             frame_duration_ms,
             last_push_at: parking_lot::Mutex::new(None),
             receive_stats: parking_lot::Mutex::new(ReceiveStats::new()),
@@ -751,7 +757,8 @@ impl StreamRegistry {
     /// # Arguments
     /// * `codec` - Output codec for HTTP Content-Type (what Sonos receives)
     /// * `audio_format` - Audio format configuration (sample rate, channels, bit depth)
-    /// * `jitter_buffer_ms` - Jitter buffer size in milliseconds (0-1000, 0 is smoothing off)
+    /// * `jitter_buffer_ms` - Jitter buffer size in milliseconds (0-1000, 0 is smoothing off);
+    ///   taken as 0 for a low-delay cast
     /// * `frame_duration_ms` - Frame duration in milliseconds for cadence timing
     pub fn create_stream(
         &self,
@@ -767,16 +774,18 @@ impl StreamRegistry {
 
         let id = Uuid::new_v4().to_string();
         let buffer_frames = ring_frames(codec, self.config.buffer_frames, frame_duration_ms);
-        let state = Arc::new(StreamState::new(
+        let low_delay = self.config.low_delay && low_delay::applies_to(codec, &audio_format);
+        let mut state = StreamState::new(
             id.clone(),
             codec,
             audio_format,
             buffer_frames,
             self.config.channel_capacity,
-            jitter_buffer_ms,
+            if low_delay { 0 } else { jitter_buffer_ms },
             frame_duration_ms,
-        ));
-        self.streams.insert(id.clone(), state);
+        );
+        state.low_delay = low_delay;
+        self.streams.insert(id.clone(), Arc::new(state));
         Ok(id)
     }
 
@@ -879,6 +888,39 @@ mod tests {
                     .count()
             });
             assert_eq!(created, 1);
+        }
+    }
+
+    /// A stream created with the low-delay mode switched on, asking for
+    /// 200 ms of smoothing.
+    fn created_in_low_delay(codec: AudioCodec, bits_per_sample: u16) -> Arc<StreamState> {
+        let registry = StreamRegistry::new(StreamingConfig {
+            low_delay: true,
+            ..StreamingConfig::default()
+        });
+        let format = AudioFormat::new(48_000, 2, bits_per_sample);
+        let id = registry.create_stream(codec, format, 200, 10).unwrap();
+        registry.get_stream(&id).unwrap()
+    }
+
+    #[test]
+    fn low_delay_zeroes_the_jitter_buffer_of_16_bit_pcm() {
+        let state = created_in_low_delay(AudioCodec::Pcm, 16);
+        assert!(state.low_delay);
+        assert_eq!(state.jitter_buffer_ms, 0);
+    }
+
+    #[test]
+    fn other_codecs_and_24_bit_ignore_low_delay() {
+        for (codec, bits) in [
+            (AudioCodec::Pcm, 24),
+            (AudioCodec::Aac, 16),
+            (AudioCodec::Mp3, 16),
+            (AudioCodec::Flac, 16),
+        ] {
+            let state = created_in_low_delay(codec, bits);
+            assert!(!state.low_delay, "{codec:?} {bits}-bit");
+            assert_eq!(state.jitter_buffer_ms, 200, "{codec:?} {bits}-bit");
         }
     }
 

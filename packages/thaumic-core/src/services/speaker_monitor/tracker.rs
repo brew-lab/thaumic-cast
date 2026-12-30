@@ -41,7 +41,7 @@ use super::control::EstimateCarry;
 use super::reserve::{LockReason, ReserveEstimate, ReserveEstimator, RESERVE_WINDOW_MS, TRIM_RANK};
 use super::rollup::WindowStats;
 use super::segment::{Segment, SegmentBreak, OFFSET_STEP_LAG_MS, OFFSET_STEP_MIN_MS};
-use crate::stream::HeadStart;
+use crate::stream::{HeadStart, LowDelay};
 
 pub use crate::model::timeline::{PlayoutTimeline, TimelineEntry};
 
@@ -489,6 +489,16 @@ pub struct ConnectionStats {
 /// is a pause or an outage, over which the clock drains nothing.
 const PLAYING_GAP_MAX_MS: f64 = 30_000.0;
 
+/// How many times a low-delay connection's reserve is measured outright at
+/// most (see [`ReserveTracker::settles`]): once, again after it was corrected,
+/// and once more should either have gone wrong. Each takes a few seconds of
+/// polling without a pause.
+const SETTLE_ROUNDS: u32 = 3;
+
+/// How long that is tried for once it can be, in ms: a measurement broken off
+/// by a request that failed is made again.
+const SETTLE_WITHIN_MS: f64 = 5.0 * 60_000.0;
+
 /// Reserve and clock tracking for one speaker, across its connections.
 #[derive(Debug, Clone, Default)]
 pub struct ReserveTracker {
@@ -525,9 +535,10 @@ pub struct ReserveTracker {
     /// had gone out: the mean of the first two tight estimates of its first
     /// segment. Relearned on every connection, since each gets its own head
     /// start; a connection whose first segment breaks before two tight
-    /// estimates has none. Not what the low alarm is judged against (that
-    /// is the absolute floor); the log shows it against the head start sent
-    /// as `calib`.
+    /// estimates has none. A low-delay one is given its own (see
+    /// [`Self::settle`]), or else learns whatever level it is found at. Not
+    /// what the low alarm is judged against (that is the absolute floor); the
+    /// log shows it against the head start sent as `calib`.
     target_ms: Option<f64>,
     /// The first tight estimate for the target, while it waits for a
     /// second.
@@ -557,6 +568,11 @@ pub struct ReserveTracker {
     reference: ReserveEstimator,
     /// What the latest continuation switch came to, until taken.
     switch_outcome: Option<SwitchOutcome>,
+    /// How many more times a low-delay connection's reserve is to be measured
+    /// outright (see [`Self::settles`]).
+    settles_left: u32,
+    /// The [`LowDelay::changes`] last followed.
+    changes_seen: u32,
 }
 
 impl ReserveTracker {
@@ -596,6 +612,8 @@ impl ReserveTracker {
         self.reserve_offset_ms = 0.0;
         self.unclocked = None;
         self.switch_outcome = None;
+        self.settles_left = 0;
+        self.changes_seen = 0;
         self.connection = ConnectionStats {
             breaks_before: SegmentBreak::ALL.map(|r| self.segment.count(r)),
             estimates_before: self.reserve.counts(),
@@ -607,11 +625,19 @@ impl ReserveTracker {
     /// on, in ppm (positive inserts audio). The reserve then drains at the
     /// clock rate less this, which is what the estimate carries older bounds
     /// forward by and what the time to the floor is projected on.
+    ///
+    /// On a low-delay connection the drain it makes up for is not known (see
+    /// [`Self::drain_clock`]), so it is taken to do just that, and counts as
+    /// none.
     pub fn set_command_ppm(&mut self, ppm: f64) {
-        self.command_ppm = if ppm.is_finite() { ppm } else { 0.0 };
+        self.command_ppm = if ppm.is_finite() && !self.is_low_delay() {
+            ppm
+        } else {
+            0.0
+        };
     }
 
-    /// The drift correction applied to the delivered audio, in ppm.
+    /// The drift correction that moves the reserve, in ppm.
     pub fn command_ppm(&self) -> f64 {
         self.command_ppm
     }
@@ -620,7 +646,7 @@ impl ReserveTracker {
     /// ppm: its clock rate shrunk by its uncertainty (see
     /// [`ClockEstimate::shrunk_ppm`]), less the correction applied.
     fn net_ppm(&self) -> f64 {
-        self.clock.estimate().map_or(0.0, |c| c.shrunk_ppm()) - self.command_ppm
+        self.drain_clock().map_or(0.0, |c| c.shrunk_ppm()) - self.command_ppm
     }
 
     /// The net rate older reserve bounds are carried forward along, in ppm:
@@ -634,15 +660,14 @@ impl ReserveTracker {
     /// shrunk, and 0 until its standard error is within
     /// [`CLOCK_SHIFT_MAX_SE_PPM`].
     fn clock_shift_ppm(&self) -> f64 {
-        self.clock
-            .estimate()
+        self.drain_clock()
             .filter(|c| c.se_ppm <= CLOCK_SHIFT_MAX_SE_PPM)
             .map_or(0.0, |c| c.shrunk_ppm())
     }
 
-    /// Whether the clock fit's standard error is within `se_ppm`.
+    /// Whether [`Self::drain_clock`] is known to within `se_ppm`.
     fn clock_within(&self, se_ppm: f64) -> bool {
-        self.clock.estimate().is_some_and(|c| c.se_ppm <= se_ppm)
+        self.drain_clock().is_some_and(|c| c.se_ppm <= se_ppm)
     }
 
     /// Corrects an offset absorbed with an imprecise clock (see
@@ -795,6 +820,10 @@ impl ReserveTracker {
     /// than [`CONTINUATION_MIN_SEGMENT_MS`]; the clock fit is broken there
     /// all the same when RelTime steps, away from the item the speaker was
     /// told to play.
+    ///
+    /// None of this is for a low-delay connection's first switch, where the
+    /// reserve is what has to be known: from there on RelTime counts from the
+    /// audio, so it is measured outright (see [`Self::settles`]).
     pub fn observe_on(
         &mut self,
         obs: &PollObservation,
@@ -849,11 +878,18 @@ impl ReserveTracker {
         let Some(next) = timeline else {
             return true;
         };
+        let by_itself = |entry| entry == TimelineEntry::Next;
         let Some((current, since)) = self.timeline else {
             self.timeline = Some((next, ts));
+            if self.is_low_delay() && by_itself(next.entry) {
+                self.settles_left = SETTLE_ROUNDS;
+            }
             return true;
         };
         if next.start == current.start {
+            if ts - since > SETTLE_WITHIN_MS {
+                self.settles_left = 0;
+            }
             return true;
         }
         // A segment's start names it and only grows along the playout, so
@@ -868,6 +904,18 @@ impl ReserveTracker {
             return false;
         }
         self.timeline = Some((next, ts));
+        if self.is_low_delay() && !(by_itself(current.entry) && by_itself(next.entry)) {
+            // What was read of the item the speaker was told to play, by an
+            // offset of any size ahead of the audio, says nothing about this
+            // one, and the other way round.
+            self.start_over();
+            self.settles_left = if by_itself(next.entry) {
+                SETTLE_ROUNDS
+            } else {
+                0
+            };
+            return true;
+        }
         match next.entry {
             TimelineEntry::Next => self.begin_switch(ts, ts - since, current.entry),
             TimelineEntry::Played => {
@@ -882,6 +930,48 @@ impl ReserveTracker {
             TimelineEntry::Other => self.cancel_switch(SwitchUnmeasured::Superseded),
         }
         true
+    }
+
+    /// Forgets the reserve read so far, and the level it was to be held at.
+    fn start_over(&mut self) {
+        self.switch = None;
+        self.segment.forget_level();
+        self.clear();
+        self.target_ms = None;
+        self.last = None;
+        self.last_acked = None;
+    }
+
+    /// Whether a low-delay connection's reserve is to be measured outright,
+    /// over a few seconds, now that the speaker has moved on by itself from
+    /// the item it was told to play and counts RelTime from the audio.
+    pub fn settles(&self) -> bool {
+        self.settles_left > 0
+    }
+
+    /// Takes in such a measurement, `None` if it came to nothing. Unless it
+    /// found what the speaker needs, there is to be another. Returns whether
+    /// what the speaker holds is corrected.
+    pub fn settle(&mut self, low_delay: &LowDelay, held_ms: Option<f64>) -> bool {
+        let corrects = held_ms.is_some_and(|held_ms| low_delay.measured(held_ms));
+        self.settles_left = if corrects || held_ms.is_none() {
+            self.settles_left.saturating_sub(1)
+        } else {
+            0
+        };
+        self.follow(low_delay);
+        corrects
+    }
+
+    /// Holds the reserve of a low-delay connection where `low_delay` says, and
+    /// reads it afresh whenever that, or what the speaker holds, has changed.
+    pub fn follow(&mut self, low_delay: &LowDelay) {
+        let changes = low_delay.changes();
+        if self.changes_seen != changes {
+            self.changes_seen = changes;
+            self.start_over();
+            self.target_ms = low_delay.level_ms();
+        }
     }
 
     /// Starts measuring a continuation switch whose first poll was sent at
@@ -1270,16 +1360,16 @@ impl ReserveTracker {
             c.acked_measured |= acked.measured;
             // A held estimate may be a window straddling a step: it may sound
             // the alarm, but not teach the level the speaker settled at.
-            if self.first_segment && self.target_ms.is_none() && est.tight() {
+            let learns = self.first_segment || self.is_low_delay();
+            if learns && self.target_ms.is_none() && est.tight() {
                 match self.target_pending.take() {
                     Some(first) => self.target_ms = Some((first + est.reserve_ms) / 2.0),
                     None => self.target_pending = Some(est.reserve_ms),
                 }
             }
-            let head_start = self.head_start_sent_ms();
-            if !self.low && acked.p10_ms < low_floor_ms(head_start) {
+            if !self.low && self.floor_ms().is_some_and(|floor| acked.p10_ms < floor) {
                 self.low = true;
-            } else if self.low && acked.p10_ms >= low_clear_ms(head_start) {
+            } else if self.low && self.clear_ms().is_some_and(|clear| acked.p10_ms >= clear) {
                 self.low = false;
             }
         }
@@ -1304,8 +1394,7 @@ impl ReserveTracker {
     /// the reserve, which is not counted as delivered, and the estimate's
     /// bias. Expected to sit a few tens of ms below zero.
     pub fn calib_ms(&self) -> Option<f64> {
-        let head_start = self.head_start?;
-        Some(self.target_ms? - f64::from(head_start.sent_ms))
+        Some(self.target_ms? - f64::from(self.head_start?.sent_ms))
     }
 
     /// The speaker head start the current connection was sent, when known.
@@ -1318,16 +1407,30 @@ impl ReserveTracker {
         self.head_start.map_or(0, |h| h.sent_ms)
     }
 
+    /// Whether the current connection is a low-delay one.
+    pub fn is_low_delay(&self) -> bool {
+        self.head_start.is_some_and(|h| h.low_delay)
+    }
+
+    /// Whether a level of the current connection's reserve counts as low:
+    /// not on a compressed connection, whose reserve is not measured, nor on
+    /// a low-delay one, whose speaker holds little on purpose.
+    fn has_floor(&self) -> bool {
+        self.pcm && !self.is_low_delay()
+    }
+
     /// The acknowledged reserve below which the current connection is low
-    /// (see [`low_floor_ms`]), or `None` for a compressed connection.
+    /// (see [`low_floor_ms`]), or `None` where no level is.
     pub fn floor_ms(&self) -> Option<f64> {
-        self.pcm.then(|| low_floor_ms(self.head_start_sent_ms()))
+        self.has_floor()
+            .then(|| low_floor_ms(self.head_start_sent_ms()))
     }
 
     /// The level a low connection must regain (see [`low_clear_ms`]), or
-    /// `None` for a compressed connection.
+    /// `None` where no level is low.
     pub fn clear_ms(&self) -> Option<f64> {
-        self.pcm.then(|| low_clear_ms(self.head_start_sent_ms()))
+        self.has_floor()
+            .then(|| low_clear_ms(self.head_start_sent_ms()))
     }
 
     /// Stands in for [`Self::observe_ack_lag`] on a window in which the
@@ -1367,6 +1470,13 @@ impl ReserveTracker {
     /// The clock rate, pooled over every segment so far.
     pub fn clock(&self) -> Option<ClockEstimate> {
         self.clock.estimate()
+    }
+
+    /// The clock rate as it drains the current connection's reserve: `None`
+    /// on a low-delay one, whose audio is handed on at its source's pace and
+    /// not at that of our clock, which the rate is measured against.
+    pub fn drain_clock(&self) -> Option<ClockEstimate> {
+        self.clock().filter(|_| !self.is_low_delay())
     }
 
     /// The jitter allowance currently applied.
@@ -1443,7 +1553,7 @@ impl ReserveTracker {
     /// correction applied, by more than [`drain_threshold_sigmas`] standard
     /// errors, whatever the reserve estimate is doing.
     pub fn clock_drains(&self) -> bool {
-        self.clock().is_some_and(|c| {
+        self.drain_clock().is_some_and(|c| {
             let net = c.ppm - self.command_ppm;
             net > 0.0 && net > drain_threshold_sigmas(c.dof) * c.se_ppm
         })
@@ -1495,6 +1605,7 @@ mod tests {
     const H500: Option<HeadStart> = Some(HeadStart {
         sent_ms: 500,
         configured_ms: 500,
+        low_delay: false,
     });
 
     /// Polls and estimates every 30 s from `from` to `to`, and returns the
@@ -1842,13 +1953,7 @@ mod tests {
         assert_eq!(tracker.calib_ms(), Some(target - 500.0));
 
         // A reconnect gets its own head start, so it learns its own level.
-        tracker.start_connection(
-            true,
-            Some(HeadStart {
-                sent_ms: 250,
-                configured_ms: 500,
-            }),
-        );
+        tracker.start_connection(true, Some(HeadStart::new(250, 500)));
         assert_eq!(tracker.target_ms(), None);
         let mut gen = PollGen::new(62);
         gen.start_ms = 300.0;
@@ -2202,13 +2307,7 @@ mod tests {
         // Sized from what was sent, not what was configured; an unknown head
         // start counts as none, and a compressed connection has no floor.
         let mut tracker = ReserveTracker::new();
-        tracker.start_connection(
-            true,
-            Some(HeadStart {
-                sent_ms: 250,
-                configured_ms: 500,
-            }),
-        );
+        tracker.start_connection(true, Some(HeadStart::new(250, 500)));
         assert_eq!(tracker.floor_ms(), Some(75.0));
         tracker.start_connection(true, None);
         assert_eq!(tracker.floor_ms(), Some(40.0));
@@ -2247,13 +2346,7 @@ mod tests {
         // The field log of 2026-09-28: burst off, the acknowledged reserve's
         // 10th percentile at -21 ms, the speaker cutting out.
         let mut tracker = ReserveTracker::new();
-        tracker.start_connection(
-            true,
-            Some(HeadStart {
-                sent_ms: 0,
-                configured_ms: 0,
-            }),
-        );
+        tracker.start_connection(true, Some(HeadStart::new(0, 0)));
         let lags: Vec<f64> = (0..60).map(|i| if i < 10 { 91.0 } else { 20.0 }).collect();
         let acked = report_with(&mut tracker, 70.0, &lags);
         assert_eq!(acked.p10_ms, -21.0);
@@ -2451,7 +2544,7 @@ mod tests {
                 now_s: t / 1000.0,
                 estimate: est,
                 target_ms: tracker.target_ms(),
-                head_start_ms: Some(500),
+                head_start: Some(HeadStart::new(500, 500)),
                 clock: tracker.clock(),
                 stale: false,
                 settling: tracker.control_hold(),
@@ -2899,6 +2992,126 @@ mod tests {
         let (measured, corrected) = (mean(&measured), mean(&corrected));
         assert!(measured > 12.0, "{measured:+.1}");
         assert!(corrected.abs() < 8.0, "{measured:+.1} then {corrected:+.1}");
+    }
+
+    /// The low-delay mode's head start.
+    const LOW_DELAY: Option<HeadStart> = Some(HeadStart {
+        sent_ms: 0,
+        configured_ms: 0,
+        low_delay: true,
+    });
+
+    /// A low-delay group reports its position 436 ms ahead of the audio on the
+    /// item it was told to play. Once it has moved on nothing of that is left:
+    /// the reserve is to be measured outright, and is held where that says,
+    /// also through the next switch and a pause.
+    #[test]
+    fn a_low_delay_connection_is_held_at_the_level_it_is_given() {
+        const SWITCH_AT: f64 = 35_000.0;
+        const MINUTE: f64 = 60_000.0;
+        let mut gen = PollGen::new(1500);
+        gen.start_ms = 190.0 - 436.0;
+        gen.tick_jitter_ms = 25.0;
+        gen.steps = vec![(SWITCH_AT, -436.0)];
+        let mut tracker = ReserveTracker::new();
+        tracker.start_connection(true, LOW_DELAY);
+        let mut t = 0.0;
+        while t < 40.0 * MINUTE {
+            assert_eq!(tracker.settles(), t == 60_000.0, "at {t}");
+            if tracker.settles() {
+                assert_eq!(tracker.target_ms(), None, "not learnt from the jump");
+                assert!(!tracker.settle(&LowDelay::default(), Some(190.0)));
+            }
+            t += 30_000.0;
+            gen.run_until(t, |p| {
+                let timeline = match p.ts {
+                    ts if ts < SWITCH_AT => SEG0,
+                    ts if ts < 20.0 * MINUTE => next(1 << 32),
+                    _ => next(2 << 32),
+                };
+                let paused = (30.0 * MINUTE..31.0 * MINUTE).contains(&p.ts);
+                tracker.observe_on(p, URI, paused, Some(timeline));
+            });
+            tracker.estimate(t);
+            tracker.observe_ack_lag(&mut []);
+            if t > 60_000.0 {
+                assert_eq!(tracker.target_ms(), Some(190.0), "at {t}");
+            }
+        }
+        let level = tracker.last_estimate().expect("an estimate").reserve_ms;
+        assert!((level - 190.0).abs() < 60.0, "{level:.0}");
+    }
+
+    /// The reserve is measured again after each correction and each failure,
+    /// but not for ever, and not once the speaker was told to play afresh. It
+    /// is as well where nothing was seen of the item before, as when the
+    /// cast's audio only begins after it.
+    #[test]
+    fn a_low_delay_connection_is_measured_a_few_times_at_most() {
+        let on = |tracker: &mut ReserveTracker, ts: f64, timeline: PlayoutTimeline| {
+            let obs = PollObservation {
+                ts,
+                tr: ts,
+                rel_ms: 0,
+                d_ts_ms: ts,
+                d_tr_ms: ts,
+            };
+            tracker.observe_on(&obs, URI, false, Some(timeline));
+        };
+        let moved_on = || {
+            let mut tracker = ReserveTracker::new();
+            tracker.start_connection(true, LOW_DELAY);
+            on(&mut tracker, 1_000.0, SEG0);
+            assert!(!tracker.settles());
+            on(&mut tracker, 31_000.0, next(1 << 32));
+            assert!(tracker.settles());
+            tracker
+        };
+        let mut tracker = ReserveTracker::new();
+        tracker.start_connection(true, LOW_DELAY);
+        on(&mut tracker, 31_000.0, next(1 << 32));
+        assert!(tracker.settles(), "first seen on the next item");
+        let mut tracker = moved_on();
+        let low_delay = LowDelay::default();
+        assert!(tracker.settle(&low_delay, Some(300.0)));
+        assert!(tracker.settles(), "to see where that came to");
+        assert_eq!(tracker.target_ms(), Some(180.0));
+        assert!(!tracker.settle(&low_delay, Some(165.0)));
+        assert!(!tracker.settles());
+        assert_eq!(tracker.target_ms(), Some(180.0), "no less than it needs");
+
+        // Another connection of the same playout holds it there as well.
+        let mut tracker = moved_on();
+        tracker.follow(&low_delay);
+        assert_eq!(tracker.target_ms(), Some(180.0));
+
+        let mut tracker = moved_on();
+        let low_delay = LowDelay::default();
+        for left in [true, true, false] {
+            assert!(!tracker.settle(&low_delay, None));
+            assert_eq!(tracker.settles(), left);
+        }
+        assert_eq!(tracker.target_ms(), None);
+
+        let mut tracker = moved_on();
+        let told = PlayoutTimeline {
+            entry: TimelineEntry::Played,
+            ..next(2 << 32)
+        };
+        on(&mut tracker, 40_000.0, told);
+        assert!(!tracker.settles());
+
+        let mut tracker = moved_on();
+        for (after, settles) in [(SETTLE_WITHIN_MS, true), (SETTLE_WITHIN_MS + 1.0, false)] {
+            on(&mut tracker, 31_000.0 + after, next(1 << 32));
+            assert_eq!(tracker.settles(), settles, "{after} ms on");
+        }
+
+        let mut ordinary = ReserveTracker::new();
+        ordinary.start_connection(true, H500);
+        on(&mut ordinary, 1_000.0, SEG0);
+        on(&mut ordinary, 31_000.0, next(1 << 32));
+        assert!(!ordinary.settles());
     }
 
     #[test]

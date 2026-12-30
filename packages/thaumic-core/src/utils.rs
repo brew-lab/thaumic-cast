@@ -156,7 +156,23 @@ pub const NO_PRIORITY_BOOST_ENV: &str = "THAUMIC_NO_PRIORITY_BOOST";
 /// browser it is capturing, and the captured audio then carries the browser's
 /// dropouts. Running without the boost tells the two apart.
 pub fn priority_boost_disabled() -> bool {
-    std::env::var_os(NO_PRIORITY_BOOST_ENV).is_some_and(|v| !v.is_empty() && v != "0")
+    env_switch(NO_PRIORITY_BOOST_ENV)
+}
+
+/// Environment variable that, when set, turns the low-delay mode on for the
+/// whole companion.
+pub const LOW_DELAY_ENV: &str = "THAUMIC_LOW_DELAY";
+
+/// Whether the low-delay mode has been switched on for this process (see
+/// [`crate::StreamingConfig::low_delay`]).
+pub fn low_delay_enabled() -> bool {
+    env_switch(LOW_DELAY_ENV)
+}
+
+/// Whether the environment variable `name` is set to anything but an empty
+/// value or `0`.
+pub(crate) fn env_switch(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 #[cfg(test)]

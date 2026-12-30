@@ -165,6 +165,9 @@ pub(super) struct PollResult {
     pub(super) outcome: Result<PositionInfo, String>,
     /// The speaker's transport state, when the poll also asked for it.
     pub(super) transport: Option<Result<TransportState, String>>,
+    /// What the speaker was measured to hold right after, in ms, when the poll
+    /// was also to measure that, or `None` in it if that came to nothing.
+    pub(super) held: Option<Result<Option<f64>, String>>,
 }
 
 /// Tracks latency measurement state for a single speaker.
@@ -539,10 +542,53 @@ impl SpeakerSession {
         (self.emit_events || self.monitor) && !self.dormant
     }
 
+    /// Whether the speaker is polled at the video-sync pace: for video sync
+    /// itself, and on a low-delay connection, whose reserve is too thin for
+    /// drift correction to steer it by the rougher estimates of the slower
+    /// pace.
+    fn polls_often(&self) -> bool {
+        self.emit_events || self.tracker.is_low_delay()
+    }
+
+    /// Whether what the speaker of a low-delay connection holds is measured
+    /// now: once it can be (see [`ReserveTracker::settles`]), with no
+    /// correction under way, and only where drift correction can hold it at
+    /// so thin a level.
+    pub(super) fn measures_held(&self, tap: &ConnectionTap) -> bool {
+        self.tracker.settles()
+            && tap.is_steered()
+            && tap.low_delay().is_some_and(|low| !low.correcting())
+    }
+
+    /// Holds what the speaker of a low-delay connection holds where its
+    /// playout says, should that have changed.
+    pub(super) fn follow_low_delay(&mut self, tap: &ConnectionTap) {
+        if let Some(low_delay) = tap.low_delay() {
+            self.tracker.follow(low_delay);
+        }
+    }
+
+    /// Takes in what the speaker was measured to hold, if that came to
+    /// anything: has what is not needed of it left out, and the rest held.
+    pub(super) fn settle(&mut self, tap: &ConnectionTap, held_ms: Option<f64>) {
+        let Some(low_delay) = tap.low_delay() else {
+            return;
+        };
+        let corrects = self.tracker.settle(low_delay, held_ms);
+        log::info!(
+            "[SpeakerMonitor] {} stream={}: low delay: the speaker holds {} and needs {:.0}ms{}",
+            tap.speaker_ip,
+            tap.stream_id,
+            held_ms.map_or_else(|| "an unknown amount".into(), |held| format!("{held:.0}ms")),
+            low_delay.needs_ms(),
+            if corrects { "; correcting that" } else { "" }
+        );
+    }
+
     /// Whether this session counts against the monitor-only poll ceiling.
     pub(super) fn polls_for_monitoring_only(&self) -> bool {
         self.monitor
-            && !self.emit_events
+            && !self.polls_often()
             && !self.dormant
             && self.tap.as_ref().is_some_and(|t| t.strong_count() > 0)
     }
@@ -631,8 +677,8 @@ impl SpeakerSession {
     /// interval before the next one.
     ///
     /// Video sync polls every [`POLL_INTERVAL_MS`] plus up to
-    /// [`POLL_DITHER_MS`]; a monitor-only speaker every
-    /// [`MONITOR_POLL_INTERVAL_MS`] plus up to [`MONITOR_POLL_DITHER_MS`],
+    /// [`POLL_DITHER_MS`], and so does a low-delay connection; any other
+    /// monitor-only speaker every [`MONITOR_POLL_INTERVAL_MS`] plus up to [`MONITOR_POLL_DITHER_MS`],
     /// stretched when `monitor_only_sessions` would otherwise exceed
     /// [`SPEAKER_MONITOR_MAX_POLLS_PER_MIN`]. The dither is a random draw
     /// (see [`DitherRng`]), so it is independent of the speaker's own second
@@ -648,7 +694,7 @@ impl SpeakerSession {
             self.next_poll_after = Duration::from_millis(BACKOFF_POLL_INTERVAL_MS);
             return;
         }
-        let interval_ms = if self.emit_events {
+        let interval_ms = if self.polls_often() {
             POLL_INTERVAL_MS + self.next_dither_ms(POLL_DITHER_MS)
         } else {
             let dither_ms = self.next_dither_ms(MONITOR_POLL_DITHER_MS);

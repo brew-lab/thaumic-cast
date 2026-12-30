@@ -57,8 +57,8 @@ use tokio::time::Instant;
 
 use super::cadence::ChainStats;
 use super::delivery::LoggingStreamGuard;
+use super::low_delay::{LowDelay, FIRST_SEGMENT};
 use super::pcm_http::{PcmContinuation, PcmSegmentDidl};
-use super::rate_adapter::drift_active;
 use super::tap::{ConnectionTap, WAV_HEADER_BYTES};
 use super::uri::{parse_stream_uri, segment_base_uri};
 use super::AudioFormat;
@@ -124,8 +124,11 @@ static NEXT_CHAIN_ID: AtomicU64 = AtomicU64::new(1);
 /// How a PCM playout is cut into segments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SegmentLayout {
-    /// Data bytes in every segment: the size its WAV header declares.
+    /// Data bytes in every segment but the stream's first: the size its WAV
+    /// header declares.
     data_bytes: u64,
+    /// Data bytes in the stream's first segment.
+    first_bytes: u64,
     /// Bytes in one sample frame (all channels).
     block_align: u64,
     /// Bytes of audio per second.
@@ -144,19 +147,40 @@ impl SegmentLayout {
         let data_bytes = (requested.min(max) / frame10 * frame10).max(frame10);
         Self {
             data_bytes,
+            first_bytes: data_bytes,
             block_align,
             byte_rate,
         }
     }
 
-    /// Data bytes in every segment.
-    pub fn data_bytes(&self) -> u64 {
-        self.data_bytes
+    /// The layout of a cast's stream: as [`Self::new`], but with a first
+    /// segment of [`FIRST_SEGMENT`] at most in the low-delay mode.
+    pub fn of_cast(format: &AudioFormat, segment_bytes: u64, low_delay: bool) -> Self {
+        let mut layout = Self::new(format, segment_bytes);
+        if low_delay {
+            layout.first_bytes = layout.data_bytes.min(layout.bytes_in(FIRST_SEGMENT));
+        }
+        layout
     }
 
-    /// Bytes of one whole segment on the wire: the WAV header and its data.
-    pub fn total_bytes(&self) -> u64 {
-        u64::from(WAV_HEADER_BYTES) + self.data_bytes
+    /// Data bytes in URL segment `url_segment`.
+    pub fn data_bytes(&self, url_segment: u32) -> u64 {
+        if url_segment == 0 {
+            self.first_bytes
+        } else {
+            self.data_bytes
+        }
+    }
+
+    /// Bytes of the whole of URL segment `url_segment` on the wire: the WAV
+    /// header and its data.
+    pub fn total_bytes(&self, url_segment: u32) -> u64 {
+        u64::from(WAV_HEADER_BYTES) + self.data_bytes(url_segment)
+    }
+
+    /// Milliseconds of audio in URL segment `url_segment`.
+    pub fn duration_ms(&self, url_segment: u32) -> u64 {
+        self.ms(self.data_bytes(url_segment))
     }
 
     /// Bytes of audio per second.
@@ -180,9 +204,9 @@ impl SegmentLayout {
         bytes / self.block_align * self.block_align
     }
 
-    /// A segment's length as `h:mm:ss.cc`, for log lines.
-    fn duration_label(&self) -> String {
-        let centis = self.data_bytes.saturating_mul(100) / self.byte_rate;
+    /// The length of URL segment `url_segment` as `h:mm:ss.cc`, for log lines.
+    fn duration_label(&self, url_segment: u32) -> String {
+        let centis = self.data_bytes(url_segment).saturating_mul(100) / self.byte_rate;
         format!(
             "{}:{:02}:{:02}.{:02}",
             centis / 360_000,
@@ -217,7 +241,7 @@ impl SegmentStart {
     pub fn new(url_segment: u32, range_start: Option<u64>, layout: &SegmentLayout) -> Option<Self> {
         let header = u64::from(WAV_HEADER_BYTES);
         let x = range_start.unwrap_or(0);
-        if x >= layout.total_bytes() {
+        if x >= layout.total_bytes(url_segment) {
             return None;
         }
         if x <= header {
@@ -239,7 +263,7 @@ impl SegmentStart {
             url_segment,
             header_skip: header,
             pad,
-            consumed: (into_data + pad).min(layout.data_bytes),
+            consumed: (into_data + pad).min(layout.data_bytes(url_segment)),
         })
     }
 
@@ -247,6 +271,12 @@ impl SegmentStart {
     /// asks for what follows it.
     pub(crate) fn is_mid_audio(&self) -> bool {
         self.consumed > 0
+    }
+
+    /// Whether this is the stream's beginning, with nothing before it that
+    /// the speaker could still hold.
+    pub(crate) fn is_from_the_top(&self) -> bool {
+        self.url_segment == 0 && !self.is_mid_audio()
     }
 
     /// Whether the fetch asked for part of the segment rather than all of
@@ -267,7 +297,7 @@ impl SegmentStart {
     /// Body bytes the response carries: whatever of the header was asked
     /// for, then the rest of the segment.
     pub fn body_bytes(&self, layout: &SegmentLayout) -> u64 {
-        layout.total_bytes() - self.first_byte()
+        layout.total_bytes(self.url_segment) - self.first_byte()
     }
 
     /// Audio the speaker takes to precede the first data byte sent. A new
@@ -358,13 +388,13 @@ const POSITION_SLACK_MS: u64 = 2_000;
 
 impl PlayoutView {
     /// Lays the view out for `byte_rate` bytes of audio per second.
-    fn set_byte_rate(&self, byte_rate: u64) {
+    pub(crate) fn set_byte_rate(&self, byte_rate: u64) {
         self.inner.lock().byte_rate = byte_rate;
     }
 
     /// Records that segment `url_segment`'s data starts at output byte
     /// `start`, the speaker having come to it by `entry`.
-    fn push_start(&self, url_segment: u32, start: u64, entry: TimelineEntry) {
+    pub(crate) fn push_start(&self, url_segment: u32, start: u64, entry: TimelineEntry) {
         let mut inner = self.inner.lock();
         if inner.starts.len() >= MAX_STARTS {
             inner.starts.pop_front();
@@ -630,9 +660,9 @@ pub enum Rejoin {
     /// [`REJOIN_EXACT_MAX`]; more than that is trimmed after all.
     Exact,
     /// Keep only the configured head start of the backlog, the newest, and
-    /// drop the rest: nothing would pay back more. The speaker was silent
-    /// across the restart, so the dropped audio is heard as part of that
-    /// pause, never as a skip.
+    /// drop the rest: nothing would pay back more, or, for a low-delay
+    /// playout, not for hours. The speaker was silent across the restart, so
+    /// the dropped audio is heard as part of that pause, never as a skip.
     Trim,
 }
 
@@ -846,7 +876,7 @@ impl PlayoutRegistry {
             Some(chain) => chain.route(url_segment, range_start, make_guard),
             None => match SegmentStart::new(url_segment, range_start, layout) {
                 Some(start) => Route::New(NewReason::NoPlayout, start),
-                None => Route::Unsatisfiable(layout.total_bytes()),
+                None => Route::Unsatisfiable(layout.total_bytes(url_segment)),
             },
         }
     }
@@ -1181,8 +1211,8 @@ impl PlayoutChain {
             chain.stream_id,
             chain.speaker_ip,
             chain.id,
-            layout.data_bytes,
-            layout.duration_label(),
+            layout.data_bytes(start.url_segment),
+            layout.duration_label(start.url_segment),
             start.url_segment,
             start.first_byte(),
             chain.continuation,
@@ -1250,8 +1280,10 @@ impl PlayoutChain {
             .filter(|slot| slot.url_segment == url_segment)
             .map(|_| {
                 Duration::from_millis(
-                    self.layout
-                        .ms(self.layout.data_bytes.saturating_sub(inner.seg.sent)),
+                    self.layout.ms(self
+                        .layout
+                        .data_bytes(url_segment)
+                        .saturating_sub(inner.seg.sent)),
                 )
             })
     }
@@ -1260,6 +1292,16 @@ impl PlayoutChain {
     /// back, if not yet repaid.
     pub fn latency_debt(&self) -> Option<LatencyDebt> {
         self.stats.playout.debt()
+    }
+
+    /// What is known of the speaker's surplus, if this is a low-delay playout.
+    pub fn low_delay(&self) -> Option<&Arc<LowDelay>> {
+        self.tap.as_ref()?.low_delay()
+    }
+
+    /// Data bytes in the segment being served.
+    fn serving_bytes(&self, inner: &Inner) -> u64 {
+        self.layout.data_bytes(inner.seg.url_segment)
     }
 
     /// Whether something moves its speaker on to later segments, and so is
@@ -1298,13 +1340,13 @@ impl PlayoutChain {
     /// the speaker monitor.
     pub fn prepare_restart(&self, url_segment: u32) -> Option<Rejoin> {
         // Only the drift controller pays latency back: a forced rate is a
-        // listening test that steers nothing.
-        let steered = self.tap.as_ref().is_some_and(|tap| {
-            let control = tap.rate_control().map(|c| &**c);
-            drift_active(tap.drift_mode(), control)
-                && control.is_some_and(|c| c.forced_ppm().is_none())
-        });
-        let rejoin = if steered { Rejoin::Exact } else { Rejoin::Trim };
+        // listening test that steers nothing. It takes hours to, which a
+        // low-delay playout cannot wait for.
+        let repaid = self
+            .tap
+            .as_ref()
+            .is_some_and(|tap| tap.is_steered() && tap.low_delay().is_none());
+        let rejoin = if repaid { Rejoin::Exact } else { Rejoin::Trim };
         let mut inner = self.inner.lock();
         if url_segment == 0 || !Self::waiting_after(&inner, url_segment - 1) {
             return None;
@@ -1498,7 +1540,7 @@ impl PlayoutChain {
         make_guard: impl FnOnce(u64) -> Arc<LoggingStreamGuard>,
     ) -> Route {
         let now = Instant::now();
-        let total = self.layout.total_bytes();
+        let total = self.layout.total_bytes(url_segment);
         let mut deferred = Deferred::default();
         let route = {
             let mut inner = self.inner.lock();
@@ -1552,7 +1594,7 @@ impl PlayoutChain {
                         self.speaker_ip,
                         self.id,
                         url_segment,
-                        self.layout.ms(self.layout.data_bytes - inner.seg.sent),
+                        self.layout.ms(self.serving_bytes(&inner) - inner.seg.sent),
                         inner.seg.logical
                     );
                     Route::Attach(SegmentBody::new(Arc::clone(self), gen, start, guard))
@@ -1612,7 +1654,7 @@ impl PlayoutChain {
             AttachKind::UserNext => {
                 // The previous segment stopped short; this one starts at the
                 // first byte its connection did not take.
-                let expected = inner.seg.start + self.layout.data_bytes;
+                let expected = inner.seg.start + self.serving_bytes(inner);
                 inner.seg = Cursor {
                     logical: inner.seg.logical.wrapping_add(1),
                     url_segment,
@@ -1631,7 +1673,14 @@ impl PlayoutChain {
                 inner.backlog_bytes += replayed;
                 inner.replay.bytes = 0;
                 inner.seg.sent = 0;
-                inner.seg.start
+                let expected = inner.seg.start;
+                if url_segment == 0 && self.low_delay().is_some() {
+                    // The speaker holds nothing yet, so whatever piled up
+                    // since the first fetch would only be delay. Later on it
+                    // may still be playing the segment before.
+                    rejoined = Some(self.rejoin_locked(inner, Rejoin::Trim, now));
+                }
+                expected
             }
         };
         inner.seg.url_segment = url_segment;
@@ -1644,6 +1693,13 @@ impl PlayoutChain {
             AttachKind::Continuation | AttachKind::Early => TimelineEntry::Next,
             AttachKind::Reopen | AttachKind::UserNext | AttachKind::Replay => TimelineEntry::Other,
         };
+        if let Some(low_delay) = self.low_delay() {
+            match entry {
+                TimelineEntry::Next => {}
+                TimelineEntry::Played => low_delay.restarted(),
+                TimelineEntry::Other => low_delay.lost_track(),
+            }
+        }
         self.stats
             .playout
             .push_start(url_segment, inner.seg.start, entry);
@@ -1837,7 +1893,8 @@ impl PlayoutChain {
         if inner.current.as_ref().map(|s| s.gen) != Some(gen) {
             return BodyPoll::End(BodyEnd::Superseded);
         }
-        let left = self.layout.data_bytes - inner.seg.sent;
+        let size = self.serving_bytes(inner);
+        let left = size - inner.seg.sent;
         let mut frame = match inner.backlog.pop_front() {
             Some(frame) => {
                 inner.backlog_bytes -= frame.len() as u64;
@@ -1900,7 +1957,7 @@ impl PlayoutChain {
         }
         self.stats.set_position(inner.seg.start + inner.seg.sent);
         if inner.near_told != Some(inner.seg.logical)
-            && self.layout.data_bytes - inner.seg.sent <= self.layout.bytes_in(HANDOFF_LEAD)
+            && size - inner.seg.sent <= self.layout.bytes_in(HANDOFF_LEAD)
         {
             inner.near_told = Some(inner.seg.logical);
             if self.moves_on() {
@@ -1910,7 +1967,7 @@ impl PlayoutChain {
                 });
             }
         }
-        if inner.seg.sent == self.layout.data_bytes {
+        if inner.seg.sent == size {
             self.end_segment(inner, gen, deferred);
         }
         BodyPoll::Data(frame)
@@ -1935,6 +1992,7 @@ impl PlayoutChain {
         let now = Instant::now();
         let ended_logical = inner.seg.logical;
         let url_segment = inner.seg.url_segment;
+        let size = self.serving_bytes(inner);
         log::info!(
             "[Stream] Segment ended: stream={} speaker={} chain={} seg={} url_segment={} \
              data_bytes={} out_total={} ended_by=length reserve_left_ms={}",
@@ -1943,7 +2001,7 @@ impl PlayoutChain {
             self.id,
             ended_logical,
             url_segment,
-            self.layout.data_bytes,
+            size,
             inner.seg.start + inner.seg.sent,
             self.stats
                 .speaker
@@ -1957,7 +2015,7 @@ impl PlayoutChain {
         inner.seg = Cursor {
             logical: ended_logical.wrapping_add(1),
             url_segment,
-            start: inner.seg.start + self.layout.data_bytes,
+            start: inner.seg.start + size,
             sent: 0,
         };
         inner.replay.reset(inner.seg.logical, true);
@@ -2057,7 +2115,7 @@ impl PlayoutChain {
                     inner.seg.logical,
                     inner.seg.url_segment,
                     inner.seg.sent,
-                    self.layout.data_bytes
+                    self.serving_bytes(&inner)
                 );
                 if self.continues() {
                     inner.ended = Some(SegmentEnd {
@@ -2225,7 +2283,7 @@ impl SegmentBody {
         start: SegmentStart,
         guard: Arc<LoggingStreamGuard>,
     ) -> Self {
-        let header = segment_header(&chain.format, &chain.layout);
+        let header = segment_header(&chain.format, &chain.layout, start.url_segment);
         let header = (start.header_skip < u64::from(WAV_HEADER_BYTES))
             .then(|| header.slice(start.header_skip as usize..));
         let pad = (start.pad > 0).then(|| Bytes::from(vec![0u8; start.pad as usize]));
@@ -2256,13 +2314,13 @@ impl SegmentBody {
     }
 }
 
-/// The WAV header every segment of `layout` starts with.
-fn segment_header(format: &AudioFormat, layout: &SegmentLayout) -> Bytes {
+/// The WAV header URL segment `url_segment` of `layout` starts with.
+fn segment_header(format: &AudioFormat, layout: &SegmentLayout, url_segment: u32) -> Bytes {
     super::create_wav_header_with_data_size(
         format.sample_rate,
         format.channels,
         format.bits_per_sample,
-        layout.data_bytes.min(u64::from(u32::MAX)) as u32,
+        layout.data_bytes(url_segment).min(u64::from(u32::MAX)) as u32,
     )
 }
 
@@ -2308,8 +2366,10 @@ impl Drop for SegmentBody {
 /// passes.
 pub fn side_body(start: SegmentStart, layout: &SegmentLayout, format: &AudioFormat) -> PcmStream {
     use futures::StreamExt;
-    let lead = (start.header_skip < u64::from(WAV_HEADER_BYTES))
-        .then(|| Ok(segment_header(format, layout).slice(start.header_skip as usize..)));
+    let lead = (start.header_skip < u64::from(WAV_HEADER_BYTES)).then(|| {
+        let header = segment_header(format, layout, start.url_segment);
+        Ok(header.slice(start.header_skip as usize..))
+    });
     let hold = futures::stream::once(tokio::time::sleep(SIDE_HOLD_MAX))
         .filter_map(|()| futures::future::ready(None::<Result<Bytes, std::io::Error>>));
     Box::pin(futures::stream::iter(lead).chain(hold))
@@ -2327,25 +2387,25 @@ mod tests {
     fn segments_are_whole_10ms_frames_under_4gib() {
         let full = SegmentLayout::new(&AudioFormat::default(), PCM_SEGMENT_BYTES_MAX);
         assert_eq!(
-            full.data_bytes(),
+            full.data_bytes(0),
             0xFFFF_0000,
             "an exact multiple at 48 kHz"
         );
-        assert_eq!(full.duration_label(), "6:12:49.28");
-        assert!(full.total_bytes() < 1 << 32);
+        assert_eq!(full.duration_label(0), "6:12:49.28");
+        assert!(full.total_bytes(0) < 1 << 32);
 
         let cd = SegmentLayout::new(&AudioFormat::new(44_100, 2, 16), PCM_SEGMENT_BYTES_MAX);
-        assert_eq!(cd.data_bytes() % 1764, 0);
-        assert!(PCM_SEGMENT_BYTES_MAX - cd.data_bytes() < 1764);
+        assert_eq!(cd.data_bytes(0) % 1764, 0);
+        assert!(PCM_SEGMENT_BYTES_MAX - cd.data_bytes(0) < 1764);
 
-        assert_eq!(layout().data_bytes(), 10_485_120, "54.61 s per segment");
-        assert_eq!(layout().duration_label(), "0:00:54.61");
+        assert_eq!(layout().data_bytes(0), 10_485_120, "54.61 s per segment");
+        assert_eq!(layout().duration_label(0), "0:00:54.61");
         assert_eq!(
-            SegmentLayout::new(&AudioFormat::default(), u64::MAX).data_bytes(),
+            SegmentLayout::new(&AudioFormat::default(), u64::MAX).data_bytes(0),
             0xFFFF_0000
         );
         assert_eq!(
-            SegmentLayout::new(&AudioFormat::default(), 1).data_bytes(),
+            SegmentLayout::new(&AudioFormat::default(), 1).data_bytes(0),
             1920
         );
     }
@@ -2356,7 +2416,7 @@ mod tests {
         let whole = SegmentStart::new(3, None, &layout).unwrap();
         assert!(!whole.is_partial());
         assert_eq!(whole.first_byte(), 0);
-        assert_eq!(whole.body_bytes(&layout), layout.total_bytes());
+        assert_eq!(whole.body_bytes(&layout), layout.total_bytes(0));
         assert_eq!(SegmentStart::new(3, Some(0), &layout), Some(whole));
 
         // Inside the header: the rest of it, then all the data.
@@ -2364,7 +2424,7 @@ mod tests {
         assert!(in_header.is_partial());
         assert_eq!(in_header.consumed, 0);
         assert_eq!(in_header.first_byte(), 10);
-        assert_eq!(in_header.body_bytes(&layout), layout.total_bytes() - 10);
+        assert_eq!(in_header.body_bytes(&layout), layout.total_bytes(0) - 10);
 
         // The field case: bytes=4227072- after a pause.
         let resumed = SegmentStart::new(1, Some(4_227_072), &layout).unwrap();
@@ -2373,7 +2433,7 @@ mod tests {
         assert_eq!(resumed.first_byte(), 4_227_072);
         assert_eq!(
             resumed.body_bytes(&layout),
-            layout.total_bytes() - 4_227_072
+            layout.total_bytes(0) - 4_227_072
         );
         assert_eq!(resumed.preroll(&layout), Duration::from_millis(22_015));
 
@@ -2384,10 +2444,10 @@ mod tests {
         assert_eq!(odd.first_byte(), 44 + 4001);
 
         assert_eq!(
-            SegmentStart::new(1, Some(layout.total_bytes()), &layout),
+            SegmentStart::new(1, Some(layout.total_bytes(0)), &layout),
             None
         );
-        assert!(SegmentStart::new(1, Some(layout.total_bytes() - 1), &layout).is_some());
+        assert!(SegmentStart::new(1, Some(layout.total_bytes(0) - 1), &layout).is_some());
     }
 
     fn facts() -> ChainFacts {
@@ -2411,7 +2471,7 @@ mod tests {
     /// The rules for a fetch, one row each.
     #[test]
     fn each_fetch_is_decided_by_the_playouts_state() {
-        let total = layout().total_bytes();
+        let total = layout().total_bytes(0);
         let d = |f: &ChainFacts, url: u32, range: Option<u64>| decide(f, url, range, total);
 
         let dead = ChainFacts {
@@ -2509,11 +2569,11 @@ mod tests {
         let layout = layout();
         view.set_byte_rate(layout.byte_rate());
         view.push_start(0, 0, TimelineEntry::Played);
-        view.push_start(1, layout.data_bytes(), TimelineEntry::Next);
+        view.push_start(1, layout.data_bytes(0), TimelineEntry::Next);
         let uri = |tail: &str| format!("http://10.0.0.5:49400/stream/abc/{tail}");
         let base = uri("live.wav");
-        let d_ms = layout.data_bytes() * 1000 / layout.byte_rate();
-        let position = layout.data_bytes() + 192_000 * 3;
+        let d_ms = layout.data_bytes(0) * 1000 / layout.byte_rate();
+        let position = layout.data_bytes(0) + 192_000 * 3;
         let mapped = |rel_ms, start, entry| {
             Some(MappedPosition {
                 track_uri: base.clone(),
@@ -2524,9 +2584,9 @@ mod tests {
 
         assert_eq!(
             view.continuous_position("abc", &uri("live/1.wav"), 2_000, position),
-            mapped(d_ms + 2_000, layout.data_bytes(), TimelineEntry::Next)
+            mapped(d_ms + 2_000, layout.data_bytes(0), TimelineEntry::Next)
         );
-        assert!(view.observed(1, layout.data_bytes()));
+        assert!(view.observed(1, layout.data_bytes(0)));
         assert!(!view.observed(0, 0));
         assert_eq!(
             view.continuous_position("abc", &uri("live.wav"), 54_000, position),
@@ -2553,19 +2613,19 @@ mod tests {
 
         // Reopened under the same URL: the new start, unless the position
         // cannot have been reached on it yet.
-        view.push_start(1, layout.data_bytes() * 2, TimelineEntry::Other);
-        let reopened_position = layout.data_bytes() * 2 + 192_000;
+        view.push_start(1, layout.data_bytes(0) * 2, TimelineEntry::Other);
+        let reopened_position = layout.data_bytes(0) * 2 + 192_000;
         assert_eq!(
             view.continuous_position("abc", &uri("live/1.wav"), 500, reopened_position),
             mapped(
                 2 * d_ms + 500,
-                layout.data_bytes() * 2,
+                layout.data_bytes(0) * 2,
                 TimelineEntry::Other
             )
         );
         assert_eq!(
             view.continuous_position("abc", &uri("live/1.wav"), 54_000, reopened_position),
-            mapped(d_ms + 54_000, layout.data_bytes(), TimelineEntry::Next)
+            mapped(d_ms + 54_000, layout.data_bytes(0), TimelineEntry::Next)
         );
     }
 }

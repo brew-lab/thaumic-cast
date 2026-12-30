@@ -27,6 +27,8 @@
 //! u  = clamp(I + P, ±150) ppm, moving at most 10 ppm per estimate
 //! ```
 //!
+//! On a low-delay connection the loop runs faster (see [`LOW_DELAY_SPEED`]).
+//!
 //! On its own the integral learns the clock with a time constant of about an
 //! hour, and meanwhile the proportional term carries the difference with the
 //! reserve off its target. Once the clock fit is precise it measures the same
@@ -71,6 +73,7 @@ use std::time::Duration;
 
 use super::clock_fit::ClockEstimate;
 use super::reserve::ReserveEstimate;
+use crate::stream::HeadStart;
 
 pub use crate::model::drift::{drift_compensation_mode, DriftMode, DRIFT_COMPENSATION_ENV};
 pub use crate::stream::rate_adapter::drift_active;
@@ -226,6 +229,14 @@ pub const FIRST_CONNECTION_BIAS_MS: f64 = -50.0;
 /// [`CALIB_OUTLIER_MS`] since its bias is a guess.
 pub const FIRST_CONNECTION_OUTLIER_MS: f64 = 200.0;
 
+/// How many times faster the loop runs on a low-delay connection: its
+/// proportional gain times this and its integral gain times the square, which
+/// keeps its damping. At the usual speed a speaker 40 ppm fast settles some
+/// 80 ms under its target until the integral has learned its clock, more than
+/// such a connection has to spare. Simulated at up to 60 ppm either way, 2 to
+/// 3 held about equally well and 6 swung.
+const LOW_DELAY_SPEED: f64 = 2.0;
+
 /// Past connections whose settled level is remembered per speaker.
 const CALIB_HISTORY: usize = 16;
 
@@ -349,8 +360,8 @@ pub struct ControlInput {
     pub estimate: Option<ReserveEstimate>,
     /// The level the current connection settled at, once learned.
     pub target_ms: Option<f64>,
-    /// The head start the current connection was sent, in ms.
-    pub head_start_ms: Option<u32>,
+    /// The head start the current connection was sent.
+    pub head_start: Option<HeadStart>,
     /// The speaker's clock rate.
     pub clock: Option<ClockEstimate>,
     /// Whether the speaker has stopped answering.
@@ -533,6 +544,11 @@ impl DriftController {
         let ramp = unlocked_for >= RAMP_AFTER_UNLOCKED.as_secs_f64()
             || stale_for >= RAMP_AFTER_STALE.as_secs_f64();
 
+        let speed = if input.head_start.is_some_and(|h| h.low_delay) {
+            LOW_DELAY_SPEED
+        } else {
+            1.0
+        };
         let integral = self.state.integral_ppm;
         let (wanted, proportional, hold) = if ramp {
             (0.0, 0.0, ControlHold::Ramping)
@@ -547,10 +563,11 @@ impl DriftController {
                     // Inside the deadband only the damping term; beyond it
                     // the full proportional gain on top, continuous at the
                     // edge.
-                    let p = DAMPING_PPM_PER_MS * error.clamp(-deadband, deadband)
-                        + PROPORTIONAL_PPM_PER_MS
-                            * error.signum()
-                            * (error.abs() - deadband).max(0.0);
+                    let p = speed
+                        * (DAMPING_PPM_PER_MS * error.clamp(-deadband, deadband)
+                            + PROPORTIONAL_PPM_PER_MS
+                                * error.signum()
+                                * (error.abs() - deadband).max(0.0));
                     // A held estimate may straddle a step: it steers, but
                     // does not teach the integral. One carried across a
                     // switch along a precise clock straddles nothing.
@@ -559,7 +576,8 @@ impl DriftController {
                         && error.signum() == self.command_ppm.signum();
                     let teaches = est.tight() || input.carry == EstimateCarry::Teaches;
                     if teaches && !pinned_same_way {
-                        let learned = self.state.integral_ppm + INTEGRAL_PPM_PER_MS * error;
+                        let learned =
+                            self.state.integral_ppm + speed * speed * INTEGRAL_PPM_PER_MS * error;
                         let pull = input
                             .clock
                             .filter(pulls)
@@ -602,13 +620,19 @@ impl DriftController {
     /// judges whether it is an outlier against where the speaker's past
     /// connections settled.
     fn adopt_target(&mut self, input: &ControlInput) {
+        if input.head_start.is_some_and(|h| h.low_delay) {
+            // Held at whatever level it was given, or found at: that says
+            // nothing about the speaker's other connections, nor they about it.
+            self.target_ms = input.target_ms;
+            return;
+        }
         if self.target_ms.is_some() {
             return;
         }
-        let (Some(target), Some(head_start)) = (input.target_ms, input.head_start_ms) else {
+        let (Some(target), Some(head_start)) = (input.target_ms, input.head_start) else {
             return;
         };
-        let calib = target - f64::from(head_start);
+        let calib = target - f64::from(head_start.sent_ms);
         let (bias, limit) = match self.state.bias_ms() {
             Some(bias) => (bias, CALIB_OUTLIER_MS),
             None => (FIRST_CONNECTION_BIAS_MS, FIRST_CONNECTION_OUTLIER_MS),
@@ -619,7 +643,7 @@ impl DriftController {
                 "[DriftControl] Connection settled at {:.0}ms against a {}ms head start \
                  (calib {:+.0}ms, expected {:+.0}\u{b1}{:.0}ms); holding the integral only",
                 target,
-                head_start,
+                head_start.sent_ms,
                 calib,
                 bias,
                 limit
@@ -785,7 +809,7 @@ mod tests {
             now_s,
             estimate,
             target_ms: Some(450.0),
-            head_start_ms: Some(500),
+            head_start: Some(HeadStart::new(500, 500)),
             clock: None,
             stale: false,
             settling: false,
@@ -1158,6 +1182,45 @@ mod tests {
         c.update(&i);
         assert_eq!(c.hold(), ControlHold::CalibOutlier);
         assert_eq!(c.state().calibs_ms.len(), 4);
+    }
+
+    /// A low-delay connection is held wherever the tracker says, whatever the
+    /// speaker's others did, and teaches nothing about them.
+    #[test]
+    fn a_low_delay_connection_is_steered_to_the_level_it_is_given() {
+        let known = SpeakerControlState {
+            calibs_ms: [-50.0].into(),
+            ..SpeakerControlState::default()
+        };
+        for state in [SpeakerControlState::default(), known] {
+            for settled in [-250.0, 0.0, 90.0, 190.0] {
+                let mut c = DriftController::new(state.clone());
+                c.start_connection(DriftMode::On, true);
+                let at = |now_s: f64, target_ms: Option<f64>| ControlInput {
+                    target_ms,
+                    head_start: Some(HeadStart {
+                        low_delay: true,
+                        ..HeadStart::new(0, 0)
+                    }),
+                    ..input(now_s, Some(estimate(settled, 30.0, LockReason::Tight)))
+                };
+                c.update(&at(0.0, Some(settled)));
+                assert_eq!(c.hold(), ControlHold::Steering, "{settled}");
+                assert_eq!(c.target_ms(), Some(settled));
+                assert_eq!(c.state().calibs_ms, state.calibs_ms);
+
+                // It follows a level found afresh later.
+                c.update(&at(30.0, None));
+                assert_eq!(c.hold(), ControlHold::NoTarget);
+                c.update(&at(60.0, Some(settled + 300.0)));
+                assert_eq!(c.target_ms(), Some(settled + 300.0));
+
+                // The next, ordinary one is held where it settles.
+                c.start_connection(DriftMode::On, true);
+                c.update(&input(90.0, Some(estimate(450.0, 30.0, LockReason::Tight))));
+                assert_eq!(c.target_ms(), Some(450.0));
+            }
+        }
     }
 
     #[test]

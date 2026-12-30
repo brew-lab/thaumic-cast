@@ -33,17 +33,18 @@ use crate::protocol_constants::{APP_NAME, ICY_METAINT};
 use crate::services::speaker_monitor::control::{
     drift_compensation_mode, drift_force_ppm, DriftMode, DRIFT_FORCE_PPM_ENV,
 };
+use crate::services::StreamCoordinator;
 use crate::stream::link::AcceptedSocket;
 use crate::stream::manager::TimestampedFrame;
 use crate::stream::tap::pcm_header;
 use crate::stream::{
-    create_wav_header_with_data_size, create_wav_stream_with_cadence, lagged_error,
-    parse_segment_file, pcm_connect_burst_ms, side_body, AudioCodec, BodyFraming, CadenceConfig,
-    ChainParts, ChainStats, ConnectionTap, DeclaredEnd, EpochHook, FirstConnectionWait,
-    FirstWaitWatch, HeadStart, IcyMetadataInjector, LoggingStreamGuard, NewReason, PcmContinuation,
-    PcmHttpFraming, PcmHttpSettings, PcmHttpSwitches, PcmSegmentDidl, PlayoutChain, RateAdapter,
-    RateControl, Route, SegmentLayout, SegmentStart, StreamReaderSlot, StreamState,
-    MAX_UNLISTED_STREAM_READERS,
+    create_live_edge_stream, create_wav_header_with_data_size, create_wav_stream_with_cadence,
+    lagged_error, parse_segment_file, pcm_connect_burst_ms, side_body, AudioCodec, BodyFraming,
+    CadenceConfig, ChainParts, ChainStats, ConnectionTap, DeclaredEnd, EpochHook,
+    FirstConnectionWait, FirstWaitWatch, HeadStart, IcyMetadataInjector, LoggingStreamGuard,
+    LowDelay, NewReason, PcmContinuation, PcmHttpFraming, PcmHttpSettings, PcmHttpSwitches,
+    PcmSegmentDidl, PlayoutChain, RateAdapter, RateControl, Route, SegmentLayout, SegmentStart,
+    StreamReaderSlot, StreamState, MAX_UNLISTED_STREAM_READERS,
 };
 
 /// A single item of an audio body stream.
@@ -359,7 +360,13 @@ async fn serve_stream(
     //
     // SKIP on resume: Sonos closes the connection within milliseconds if we
     // delay. The ring buffer already has frames from before the pause.
-    let connect_burst_ms = pcm_connect_burst_ms(connect_burst_ms);
+    //
+    // A low-delay cast gets no head start, whatever is configured.
+    let connect_burst_ms = if stream_state.low_delay {
+        0
+    } else {
+        pcm_connect_burst_ms(connect_burst_ms)
+    };
     let since_first_frame = stream_state.timing.first_frame_at().map(|t| t.elapsed());
     let prefill_delay = pcm_prefill_delay(
         stream_state.jitter_buffer_ms,
@@ -523,7 +530,9 @@ async fn serve_stream(
 /// listener has none to continue. A `Range` is therefore ignored and answered
 /// `200` from the live edge, with `Accept-Ranges: none` so a player knows not
 /// to seek. AAC, FLAC and MP3 are served as to any extra reader: the codec's
-/// own subscription, with ICY metadata when asked for.
+/// own subscription, with ICY metadata when asked for. A listener to a
+/// low-delay cast keeps its head start but gets no smoothing, as the stream
+/// has none.
 ///
 /// This machine is always served; any other peer as an unlisted reader of the
 /// live routes (see [`decide_listen_access`]). Logs one line when the listener
@@ -965,7 +974,16 @@ fn route_segment(
     let segment_layout = pcm_http
         .as_ref()
         .filter(|settings| settings.segments)
-        .map(|settings| SegmentLayout::new(&stream_state.audio_format, settings.segment_bytes));
+        .map(|settings| {
+            // Any other reader's body ends with its first segment, a player's
+            // on this machine too, so theirs is not the short one.
+            let low_delay = stream_state.low_delay && access.monitors_playback();
+            SegmentLayout::of_cast(
+                &stream_state.audio_format,
+                settings.segment_bytes,
+                low_delay,
+            )
+        });
     let mut new_segment: Option<(SegmentLayout, SegmentStart)> = None;
     if let Some(layout) = segment_layout {
         let url_segment = segment.unwrap_or(0);
@@ -989,7 +1007,7 @@ fn route_segment(
             // ends with its connection.
             match SegmentStart::new(url_segment, range_start, &layout) {
                 Some(start) => Route::New(NewReason::NoPlayout, start),
-                None => Route::Unsatisfiable(layout.total_bytes()),
+                None => Route::Unsatisfiable(layout.total_bytes(url_segment)),
             }
         };
         let content_type = stream_state.codec.mime_type();
@@ -1237,6 +1255,13 @@ fn playback_hooks(
             monitor,
         )
         .with_drift(drift, rate_control);
+        let low_delay = stream_state.low_delay.then(|| {
+            let from_the_top = new_segment
+                .as_ref()
+                .is_some_and(|(_, start)| start.is_from_the_top());
+            low_delay_start(&state.stream_coordinator, &tap, from_the_top)
+        });
+        let tap = tap.with_low_delay(low_delay.map(Arc::new));
         // A connection that is its own playout holds its record for as long
         // as the tap lives; a segmented playout finds the connection it is
         // serving through its statistics.
@@ -1261,9 +1286,39 @@ fn playback_hooks(
     PlaybackHooks { tap, epoch_hook }
 }
 
+/// What is known of the surplus `tap`'s speaker holds, on a low-delay playout
+/// now starting (see [`LowDelay`]).
+///
+/// Nothing is known of one that does not begin `from_the_top` of the stream:
+/// that speaker may be going on from audio it holds. Nor is anything left out
+/// where drift correction does not steer the playout, as the speaker's clock
+/// would run so thin a reserve dry.
+fn low_delay_start(
+    coordinator: &StreamCoordinator,
+    tap: &ConnectionTap,
+    from_the_top: bool,
+) -> LowDelay {
+    // Asked first: this playout is the first whether it is told or not.
+    let known = coordinator.take_low_delay_start(&tap.stream_id, &tap.speaker_ip.to_string());
+    let steered = tap.rate_control().is_some_and(|c| c.is_steered());
+    if !steered {
+        log::info!(
+            "[Stream] Low delay with all the speaker holds, as clock drift correction is not \
+             steering: client={}, stream={}",
+            tap.speaker_ip,
+            tap.stream_id
+        );
+    }
+    if from_the_top && steered {
+        known
+    } else {
+        LowDelay::default()
+    }
+}
+
 /// The body pipeline, a phase of [`serve_stream`]: turns the `subscribe()`
 /// snapshot and receiver into the connection's audio, on the cadence for PCM
-/// and as the frames arrive for a compressed codec.
+/// and as the frames arrive for a compressed codec or a low-delay cast.
 ///
 /// `shares_stream_state` lets a PCM cadence take part in what the stream's
 /// connections share: its receive-jitter window and its one ingest-gap notice
@@ -1457,7 +1512,7 @@ fn segment_head(
     if !start.is_partial() {
         return builder;
     }
-    let total = layout.total_bytes();
+    let total = layout.total_bytes(start.url_segment);
     builder
         .status(axum::http::StatusCode::PARTIAL_CONTENT)
         .header(
@@ -1790,6 +1845,10 @@ fn catch_up_for(behind: Option<u64>, burst_ms: u64, jitter_buffer_ms: u64) -> u6
 /// allowed, and logs how the prefill was split. The catch-up is audio the
 /// speaker is already due to play, not reserve, so it never counts as a head
 /// start beyond `burst_ms`.
+///
+/// A low-delay playout's audio is handed on from the live edge instead. A
+/// listener's is not: the live edge counts on a speaker throwing away what
+/// comes too late, which a player does not do.
 #[allow(clippy::too_many_arguments)]
 fn pcm_cadence_stream(
     stream_state: &Arc<StreamState>,
@@ -1829,13 +1888,20 @@ fn pcm_cadence_stream(
         available_frames,
         &config,
     );
-    Box::pin(create_wav_stream_with_cadence(
-        rx,
-        stats,
-        config,
-        shares_stream_state.then(|| Arc::downgrade(stream_state)),
-        epoch_hook,
-    ))
+    let shared = shares_stream_state.then(|| Arc::downgrade(stream_state));
+    match tap.and_then(|tap| tap.low_delay()) {
+        Some(low_delay) => Box::pin(create_live_edge_stream(
+            rx,
+            stats,
+            config,
+            Arc::clone(low_delay),
+            shared,
+            epoch_hook,
+        )),
+        None => Box::pin(create_wav_stream_with_cadence(
+            rx, stats, config, shared, epoch_hook,
+        )),
+    }
 }
 
 /// What a new connection means for playback, from its access and the
@@ -2654,7 +2720,12 @@ mod tests {
                 drift,
                 connection_rate_control(drift, AudioCodec::Pcm, &state.audio_format, forced),
             )
-            .with_connection(Arc::clone(&guard)),
+            .with_connection(Arc::clone(&guard))
+            .with_low_delay(
+                state
+                    .low_delay
+                    .then(|| Arc::new(LowDelay::with_surplus(120.0))),
+            ),
         );
         let (registrar, _registrations) = MonitorRegistrar::channel();
         let hook = EpochHook::new(Arc::downgrade(state), Instant::now(), remote)
@@ -2840,6 +2911,35 @@ mod tests {
         assert_eq!(catch_up_for(None, 1500, 200), 2500);
         assert_eq!(catch_up_for(None, 2000, 200), 2800);
         assert_eq!(catch_up_for(Some(2500), 2000, 1000), 2000);
+    }
+
+    /// A low-delay connection sends nothing before audio arrives and then
+    /// each frame as it does, except that a second in it leaves out what its
+    /// speaker is known not to need.
+    #[tokio::test(start_paused = true)]
+    async fn a_low_delay_connection_leaves_out_the_surplus() {
+        let mut state = StreamState::new(
+            "pcm-stream".to_string(),
+            AudioCodec::Pcm,
+            AudioFormat::default(),
+            crate::protocol_constants::pcm_ring_frames(10),
+            64,
+            0,
+            10,
+        );
+        state.low_delay = true;
+        let state = Arc::new(state);
+        let (mut body, _tap) = pcm_connection(&state, ip("192.168.1.50"), 0);
+        assert_eq!(ready_now(&mut body).await.len(), 1, "the WAV header");
+
+        let mut tags = Vec::new();
+        for i in 0..200 {
+            push_tagged(&state, i, i + 1);
+            // The last byte: the first frame after the gap is ramped in.
+            tags.extend(ready_now(&mut body).await.iter().map(|f| f[f.len() - 1]));
+            tokio::time::advance(Duration::from_millis(10)).await;
+        }
+        assert_eq!(tags, (0..100).chain(112..200).collect::<Vec<u8>>());
     }
 
     /// Only a PCM connection made with drift correction on, in a format the
