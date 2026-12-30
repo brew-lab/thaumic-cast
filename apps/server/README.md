@@ -166,6 +166,42 @@ reserve level. `observe` works out the correction, logs it, and leaves the audio
 file that leaves the key out gets `on`; one that sets it keeps what it says. It steers by what speaker monitoring
 reports, so with `speaker_monitor` off it runs as `off`, and the server says so at startup.
 
+### Low delay (experimental)
+
+`THAUMIC_LOW_DELAY=on` plays a PCM cast with as little delay as the speaker can take. It is an environment variable
+only: there is no config key and no flag. It covers 16-bit stereo PCM at 44.1 or 48 kHz; every other cast plays as
+usual.
+
+Audio is passed on as it arrives, without smoothing and without the speaker head start, whatever the extension or
+`pcm_connect_burst_ms` asks for. About 50 seconds into a cast the server measures how much audio the speaker holds,
+and leaves out what it does not need, which is usually heard as one short skip. After two casts in a row that were both
+measured and began alike, the next one is close to its lowest delay from its first second. The server forgets this
+when it stops. Measuring needs `speaker_monitor` on and `drift_compensation` `on`. Without them the speaker is left as
+it started: the delay is lower than usual, but not at its lowest. The same goes for a speaker that is paused after the
+skip and resumed from the Sonos app, until the next cast.
+
+It has been tried on Play:1s and a Playbar in one home, and on no other model. There an ordinary PCM cast was heard
+about 950 ms after the computer's own speakers. With low delay on, that was between 310 ms (one Play:1) and 540 ms (a
+group or a stereo pair) until the skip, and about 210 to 230 ms from then on.
+
+The price is that the speaker has little audio in reserve: a Wi-Fi hiccup that the head start would have covered can
+be heard as a gap, and the apps show no speaker notices for the cast. The first PCM segment (see below) is only 40
+seconds long, and a speaker that does not move on from it without a gap pauses there for a few seconds and is not
+measured.
+
+To turn it on for the systemd service, run `sudo systemctl edit thaumic-server`, add these lines, and then run
+`sudo systemctl restart thaumic-server`:
+
+```ini
+[Service]
+Environment=THAUMIC_LOW_DELAY=on
+```
+
+With Docker, create the container again with `-e THAUMIC_LOW_DELAY=on` added. At the default log level, the log then
+says `[Bootstrap] Low-delay mode is on for 16-bit stereo PCM casts` at start-up, and
+`low delay: the speaker holds ...ms and needs ...ms` for each speaker it measures. To turn it off, take the variable
+out again the same way; it is read once, when the server starts.
+
 ### Environment variables
 
 | Variable                            | Description                                                                                  |
@@ -180,6 +216,7 @@ reports, so with `speaker_monitor` off it runs as `off`, and the server says so 
 | `THAUMIC_PCM_CONNECT_BURST_MS`      | Speaker head start for PCM casts in ms, 0 (off) to 2000; adds that much delay                |
 | `THAUMIC_DRIFT_COMPENSATION`        | `on`, `observe` or `off`: clock drift correction for PCM casts; needs speaker monitoring     |
 | `THAUMIC_STRICT_STREAM_ACCESS`      | `true` refuses audio fetches from addresses the cast is not playing on                       |
+| `THAUMIC_LOW_DELAY`                 | Experimental: `on` or `off` (default): 16-bit stereo PCM with as little delay as possible    |
 | `THAUMIC_PCM_HTTP_FRAMING`          | `chunked` (default); experimental: `length` or `close`: how a PCM stream's body is delimited |
 | `THAUMIC_PCM_CONTENT_LENGTH`        | Experimental: the `Content-Length` PCM declares with `length` framing (default `4294967295`) |
 | `THAUMIC_PCM_WAV_DATA_SIZE`         | Experimental: the WAV header's data size, 0 to 4294967295 (default `4294967295`)             |
@@ -193,33 +230,38 @@ PCM is sent chunked, with no `Content-Length`. The size in a WAV header is a len
 as one, not as a marker for "unbounded": with 0xFFFFFFFF there, a Sonos Playbar in a field test played past 2^31
 bytes, then stopped at exactly 2^32 bytes (6h12m50s at 48 kHz stereo), where it hung up and went to STOPPED with no
 reconnect. So a PCM cast is served in segments. Each connection's WAV header declares 4294901760 data bytes
-(6h12m49.28s at 48 kHz stereo) and its body ends there; the next segment, `/stream/{id}/live/{n}.wav`, carries on from
-the exact sample the previous one ended at, however long the speaker takes to fetch it.
+(6h12m49.28s at 48 kHz stereo; with low delay on, the first one 40 seconds) and its body ends there; the next segment,
+`/stream/{id}/live/{n}.wav`, carries on from the exact sample the previous one ended at, however long the speaker takes
+to fetch it.
 
 Ten seconds after a speaker reports playing a segment, the server queues the next one as the speaker's next item
 (`SetNextAVTransportURI`, described like the cast itself). The speaker fetches it the moment the current segment's
 body ends and switches once it has played out what it holds, with no gap and no STOPPED: a Playbar and a Play:1 group
 (S2 86.10) both did so in a field probe. Only the segment after the one the speaker is playing is ever queued, and a
 queue that the speaker reports cleared is queued again. A speaker that stops on the old segment instead is restarted
-as below, and from then on, until the server restarts, every boundary of that speaker is a restart.
-`THAUMIC_PCM_CONTINUATION=next` queues the next segment every time regardless (still restarting a speaker that does
-not follow it), and `restart` never queues one.
+as below, and from then on, until the server restarts, every boundary of that speaker is a restart (with low delay on,
+the next segment is still queued every time). `THAUMIC_PCM_CONTINUATION=next` queues the next segment every time
+regardless (still restarting a speaker that does not follow it), and `restart` never queues one, so with low delay on
+a cast pauses after 40 seconds and its speaker is never measured.
 
 A restart works like this. Once a speaker has played a segment to its end and reported STOPPED on it for a second
 (confirmed by asking it), the server tells it to play the next one. What is heard is a short pause (a few seconds),
 with no notice and no change in the extension, which is not shown the STOPPED of the switch for the speaker or any
 speaker grouped with it. Unless clock drift correction is steering the speaker, it rejoins with just its head start,
-so the pause adds no lasting delay; with clock drift correction on, up to 2 s of it is kept and paid back. A speaker
-that will not play the next segment is told once more, and then the cast ends on it and the extension says why.
-`THAUMIC_PCM_CONTINUATION=off` turns all of this off, and a cast then ends after its first segment.
+so the pause adds no lasting delay; with clock drift correction on and low delay off, up to 2 s of it is kept and paid
+back. A speaker that will not play the next segment is told once more, and then the cast ends on it and the extension
+says why. `THAUMIC_PCM_CONTINUATION=off` turns all of this off, and a cast then ends after its first segment (after 40
+seconds, with low delay on).
 
 A fetch that resumes a segment with `Range: bytes=X-` (a speaker coming back from a pause) is answered `206` with
 exactly the rest of that segment. `THAUMIC_PCM_SEGMENT_DIDL=track` describes a queued segment as a music track with
 its duration and size instead, for comparison: a Playbar then fetches it early and past its end.
 `THAUMIC_PCM_SEGMENT_BYTES` shortens segments for testing (`10485760` gives 54.61 s at 48 kHz stereo; the next segment
-is only queued with at least 15 s of the current one left, so segments much under 30 s are always restarted). It is
-ignored with a warning while a switch that fixes a connection's end (`length` framing, `THAUMIC_PCM_WAV_DATA_SIZE` or
-`THAUMIC_PCM_END_AFTER_BYTES`) is set, and those serve PCM on one connection as before.
+is only queued with at least 15 s of the current one left, so segments much under 30 s are always restarted). With low
+delay on, the first segment is this long or 40 seconds, whichever is shorter. The variable is ignored with a warning
+while a switch that fixes a connection's end (`length` framing, `THAUMIC_PCM_WAV_DATA_SIZE` or
+`THAUMIC_PCM_END_AFTER_BYTES`) is set, and those serve PCM on one connection as before, where low delay cannot measure
+the speaker.
 
 A speaker that asks over HTTP/1.0, which cannot take chunks, gets an HTTP/1.0 response whose body ends only when the
 connection closes (`http=HTTP/1.0, framing=close` on its connection line), as the compressed codecs always have.
@@ -242,10 +284,10 @@ for each speaker connection, each connection it applies to logs a `[Drift] THAUM
 rate adapter; for listening tests only` warning, and the 30 s `[SpeakerMonitor]` line shows `forced=+150ppm`. A value
 that is not a number in range is ignored with a warning, logged once per value. The 2 s limit on audio inserted or
 removed still applies: once it is reached the adapter holds at 0 ppm and the line shows `forced=+150ppm(pinned)`.
-While a rate is forced the drift controller does not learn, so a later cast does not start from what the test did. A
-negative rate drains the speaker's reserve the way a fast speaker clock does, so the drift and running-low notices may
-appear during a test and suggest turning clock drift correction on. They are describing the forced rate, not the
-speaker.
+With low delay on there is no such limit, and the speaker is not measured. While a rate is forced the drift controller
+does not learn, so a later cast does not start from what the test did. A negative rate drains the speaker's reserve
+the way a fast speaker clock does, so the drift and running-low notices may appear during a test and suggest turning
+clock drift correction on. They are describing the forced rate, not the speaker.
 
 ## Running as a service (systemd)
 
