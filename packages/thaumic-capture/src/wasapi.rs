@@ -20,12 +20,12 @@ use windows::Win32::Media::Audio::{
     ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
     IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_ALREADY_INITIALIZED, AUDCLNT_E_BUFFER_ERROR,
-    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
-    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_ALREADY_INITIALIZED,
+    AUDCLNT_E_BUFFER_ERROR, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
@@ -40,6 +40,7 @@ use windows_core::AsImpl;
 
 use std::sync::Mutex;
 
+use crate::packet_times::{LossLog, PacketTimes};
 use crate::process::{Com, Process};
 use crate::thread;
 
@@ -279,23 +280,8 @@ fn capture(
     let mut silent_frames: u64 = 0;
     let mut empty_callbacks: u64 = 0;
     let mut stats_timer = std::time::Instant::now();
-    // Stream-relative index the next packet should start at; a packet that
-    // starts later means the engine discarded audio in between. The jump is
-    // bounded by wall-clock time since capture start (the device position
-    // cannot run ahead of the clock by more than the engine buffer), so a
-    // position re-base that is not a real loss cannot inject a jitter buffer
-    // of silence, while a real loss after a burst of stale packets still
-    // reports in full.
-    let mut expected_pos: Option<u64> = None;
-    let capture_started = std::time::Instant::now();
-    let clock_slack_frames = sample_rate as u64 / 10 + frames_per_buffer(buffer_ms, sample_rate);
-    // Frames from packets this loop had to skip (unreadable buffers), owed
-    // to the sink as loss on the next packet.
-    let mut pending_lost: u64 = 0;
-    // Discontinuity reporting, rate limited to one line per second.
-    let mut disc_events: u64 = 0;
-    let mut disc_frames: u64 = 0;
-    let mut disc_log_at = std::time::Instant::now();
+    let mut packet_times = PacketTimes::new(sample_rate);
+    let mut losses = LossLog::default();
 
     while !cancel.is_cancelled() {
         // WASAPI keeps returning empty buffers after the process exits, so it
@@ -319,15 +305,16 @@ fn capture(
             let mut buffer: *mut u8 = ptr::null_mut();
             let mut frames_available: u32 = 0;
             let mut flags: u32 = 0;
-            let mut device_pos: u64 = 0;
+            let mut time: u64 = 0;
 
             let hr = unsafe {
                 capture_client.GetBuffer(
                     &mut buffer,
                     &mut frames_available,
                     &mut flags,
-                    Some(&mut device_pos as *mut u64),
+                    // The device position, always 0 for a process loopback.
                     None,
+                    Some(&mut time as *mut u64),
                 )
             };
 
@@ -346,21 +333,24 @@ fn capture(
             got_data = true;
             total_frames += frames_available as u64;
 
-            // Frames lost between packets, from the device position. The
-            // discontinuity flag alone says nothing about how much was lost.
-            let now = std::time::Instant::now();
-            let lost_frames = match expected_pos {
-                None => 0,
-                Some(expected) => {
-                    let pos_delta = device_pos.saturating_sub(expected);
-                    let clock_frames = (now.duration_since(capture_started).as_secs_f64()
-                        * sample_rate as f64) as u64;
-                    let max_by_clock = (clock_frames + clock_slack_frames).saturating_sub(expected);
-                    (pos_delta.min(max_by_clock) + pending_lost).min(u32::MAX as u64) as u32
+            // Shared-mode buffers should always be readable. One that is not is
+            // skipped, and the time of the next packet tells that it is missing.
+            let is_float = bits_per_sample == 32;
+            if buffer.is_null() || (is_float && !buffer.cast::<f32>().is_aligned()) {
+                log::error!("WASAPI buffer is null or misaligned, skipping packet");
+                unsafe {
+                    let _ = capture_client.ReleaseBuffer(frames_available);
                 }
-            };
-            pending_lost = 0;
-            expected_pos = Some(device_pos + frames_available as u64);
+                continue;
+            }
+
+            // Frames lost between packets. The discontinuity flag alone says
+            // nothing about how much was lost, and is not always set. A time of 0
+            // is none.
+            let time_is_known =
+                time != 0 && flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0;
+            let lost_frames =
+                packet_times.lost_before(frames_available, time_is_known.then_some(time));
 
             let buf_flags = BufferFlags {
                 discontinuity: flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
@@ -370,22 +360,7 @@ fn capture(
             };
 
             if buf_flags.discontinuity {
-                disc_events += 1;
-                disc_frames += lost_frames as u64;
-                // First event of a burst logs at once; the rest aggregate for
-                // a second and are flushed with the periodic stats below.
-                if disc_events == 1
-                    || now.duration_since(disc_log_at) >= std::time::Duration::from_secs(1)
-                {
-                    log::warn!(
-                        "WASAPI discontinuity: {} event(s), {} frames lost",
-                        disc_events,
-                        disc_frames
-                    );
-                    disc_events = 0;
-                    disc_frames = 0;
-                    disc_log_at = now;
-                }
+                losses.note(lost_frames);
             }
 
             if buf_flags.silent {
@@ -393,33 +368,15 @@ fn capture(
             }
 
             let sample_count = frames_available as usize * channels as usize;
-            if !buffer.is_null() && sample_count > 0 {
-                if bits_per_sample == 32 {
-                    // Float32 path (most common)
-                    // WASAPI shared-mode buffers should always be f32-aligned,
-                    // but skip gracefully rather than panicking the capture thread.
-                    if !buffer.cast::<f32>().is_aligned() {
-                        log::error!("WASAPI buffer misaligned, skipping frame");
-                        // Owed to the sink as loss on the next packet.
-                        pending_lost += frames_available as u64 + lost_frames as u64;
-                        unsafe {
-                            let _ = capture_client.ReleaseBuffer(frames_available);
-                        }
-                        continue;
-                    }
-                    let src =
-                        unsafe { std::slice::from_raw_parts(buffer as *const f32, sample_count) };
-                    sink.push_audio(src, frames_available, channels, buf_flags);
-                } else {
-                    // PCM16 fallback — convert i16 to f32 before pushing to sink
-                    let src =
-                        unsafe { std::slice::from_raw_parts(buffer as *const i16, sample_count) };
-                    let float_samples: Vec<f32> = src.iter().map(|&s| s as f32 / 32768.0).collect();
-                    sink.push_audio(&float_samples, frames_available, channels, buf_flags);
-                }
+            if is_float {
+                // Float32 path (most common)
+                let src = unsafe { std::slice::from_raw_parts(buffer as *const f32, sample_count) };
+                sink.push_audio(src, frames_available, channels, buf_flags);
             } else {
-                // Unreadable packet: owed to the sink as loss on the next one.
-                pending_lost += frames_available as u64 + lost_frames as u64;
+                // PCM16 fallback — convert i16 to f32 before pushing to sink
+                let src = unsafe { std::slice::from_raw_parts(buffer as *const i16, sample_count) };
+                let float_samples: Vec<f32> = src.iter().map(|&s| s as f32 / 32768.0).collect();
+                sink.push_audio(&float_samples, frames_available, channels, buf_flags);
             }
 
             unsafe {
@@ -431,18 +388,12 @@ fn capture(
             empty_callbacks += 1;
         }
 
+        if let Some((events, frames)) = losses.due(std::time::Instant::now()) {
+            log::warn!("WASAPI discontinuity: {events} event(s), {frames} frames lost");
+        }
+
         // Log stats every 5 seconds
         if stats_timer.elapsed() >= std::time::Duration::from_secs(5) {
-            if disc_events > 0 {
-                log::warn!(
-                    "WASAPI discontinuity: {} event(s), {} frames lost",
-                    disc_events,
-                    disc_frames
-                );
-                disc_events = 0;
-                disc_frames = 0;
-                disc_log_at = std::time::Instant::now();
-            }
             let silent_pct = if total_frames > 0 {
                 (silent_frames as f64 / total_frames as f64) * 100.0
             } else {
@@ -673,11 +624,6 @@ fn elevate_thread_mmcss() -> Option<Mmcss> {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-/// Frames held by an engine buffer of `buffer_ms` at `sample_rate`.
-fn frames_per_buffer(buffer_ms: u32, sample_rate: u32) -> u64 {
-    buffer_ms as u64 * sample_rate as u64 / 1000
-}
 
 fn make_waveformat(tag: u16, channels: u16, sample_rate: u32, bits: u16) -> WAVEFORMATEX {
     let block_align = channels * (bits / 8);

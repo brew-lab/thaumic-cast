@@ -18,6 +18,8 @@ use thaumic_core::capture::{AppAudio, OutputMute};
 mod apps;
 #[cfg(any(windows, target_os = "linux", test))]
 mod mute;
+#[cfg(any(windows, test))]
+mod packet_times;
 #[cfg(windows)]
 mod pid;
 #[cfg(windows)]
