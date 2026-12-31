@@ -22,6 +22,7 @@ import type {
   TopologyEventMessage,
   WsConnectedMessage,
 } from '../../lib/messages';
+import { noop } from '../../lib/noop';
 import { discoverDesktopApp, discoveryFailureError } from '../discovery';
 import {
   getConnectionState,
@@ -341,6 +342,31 @@ export async function ensureConnection(): Promise<EnsureConnectionResponse> {
       error: message,
     };
   }
+}
+
+/**
+ * Drops the current connection and connects to whatever the server settings
+ * now point at. Runs when the server settings change and when the host
+ * permission for a custom server is granted or revoked, since that server is
+ * only reachable while the permission is held.
+ */
+export async function reapplyServerConfig(): Promise<void> {
+  log.info('Server settings changed, reconnecting...');
+
+  // Also when only trying to connect: the attempts at the old address must end
+  await offscreenBroker.disconnectWebSocket().catch(noop);
+
+  // Clear connection state to force fresh discovery
+  forgetSpeakerReadings();
+  clearConnectionState();
+  // It was for the old server's speakers. After the clearing: it is kept while "No reply" lasts
+  forgetNoReplyDismissal();
+
+  // Notify popup of connection state change
+  notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'settings_changed' });
+
+  // Connects to what it finds, and tells the popup when it finds nothing
+  await ensureConnection();
 }
 
 /**

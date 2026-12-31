@@ -166,8 +166,9 @@ export const INGEST_GAPS_DISMISSED_KEY = 'dismissedIngestGapsAt';
 export const CAPTURE_HEALTH_DISMISSED_KEY = 'dismissedCaptureHealthAt';
 
 /**
- * Where "No reply from the speakers", dismissed, is kept: `true` until the speakers answer
- * again (the background clears it), so the toolbar badge drops it too.
+ * Where "No reply from the speakers", dismissed, is kept, so the toolbar badge drops it too:
+ * `true` while it is, and `false` from the background once the speakers answer or the server
+ * changes.
  */
 export const NO_REPLY_DISMISSED_KEY = 'dismissedNoReply';
 

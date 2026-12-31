@@ -113,8 +113,6 @@ export const serverPort = signal<number>(0);
 export const isLoading = signal<boolean>(false);
 export const stats = signal<AppStats | null>(null);
 export const networkHealth = signal<NetworkHealth>({ health: 'ok', reason: null });
-/** Whether a search for speakers has come to an end, so that no rooms means none answered. */
-export const roomsSearched = signal<boolean>(false);
 /** This window's casts of apps (state/cast.ts keeps it). */
 export const appCasts = signal<AppCastsState>({
   casts: [],
@@ -188,9 +186,6 @@ export const updateNetworkHealth = (health: NetworkHealthStatus, reason: string 
   networkHealth.value = { health, reason };
 };
 
-/** A search for speakers has ended; the next fetch shows what it found. */
-let searchEnded = false;
-
 /** The sessions last shown. */
 let playbackSessions: readonly PlaybackSession[] = [];
 
@@ -240,7 +235,6 @@ export const fetchGroups = async (): Promise<void> => {
       showSessions(sessions);
       // A title told in the meantime is newer than the answer.
       if (nowPlaying.peek() === titles) nowPlaying.value = playing;
-      roomsSearched.value = searchEnded;
     });
 
     // Debug: log if health changed
@@ -288,10 +282,7 @@ export const startRoomListener = (() => {
     started = true;
     try {
       await Promise.all([
-        listen('discovery-complete', () => {
-          searchEnded = true;
-          debouncedFetchGroups();
-        }),
+        listen('discovery-complete', debouncedFetchGroups),
         listen<NetworkHealthPayload>('network-health-changed', ({ payload }) =>
           updateNetworkHealth(payload.health, payload.reason),
         ),
@@ -349,6 +340,9 @@ export const stopAll = async (): Promise<StopAllOutcome> => {
   await fetchGroups();
   return outcome;
 };
+
+/** Whether no rooms means the search still runs: core reports a problem once it ends without. */
+export const searching = computed(() => networkHealth.value.health === 'ok');
 
 /** Whether network health already says why there are no rooms, so no other reason is given. */
 export const noRoomsExplained = computed(

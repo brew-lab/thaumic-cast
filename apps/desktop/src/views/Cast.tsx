@@ -10,13 +10,7 @@ import { SpeakerNotices } from '../components/SpeakerNotices';
 import { useCastWords } from '../hooks/useCastWords';
 import { askFocus } from '../lib/cast-focus';
 import { pickerShown, rooms } from '../state/cast';
-import {
-  appCasts,
-  networkHealth,
-  noRoomsExplained,
-  refreshTopology,
-  roomsSearched,
-} from '../state/store';
+import { appCasts, networkHealth, noRoomsExplained, refreshTopology } from '../state/store';
 
 /**
  * The Cast page (DESIGN.md L-desktop), where this computer's apps can be cast: the casts under
@@ -28,7 +22,6 @@ export function Cast(): JSX.Element {
   const words = useCastWords();
   const { t } = words;
   const { casts } = appCasts.value;
-  const noRooms = rooms.value.length === 0 && roomsSearched.value;
 
   // What was asked for here is not for the next time the page opens.
   useEffect(() => () => askFocus(null), []);
@@ -38,7 +31,7 @@ export function Cast(): JSX.Element {
       <PageHeader
         title={t('start_casting')}
         actions={
-          (noRooms || networkHealth.value.health === 'degraded') && (
+          networkHealth.value.health === 'degraded' && (
             <Button
               size="md"
               icon="refresh"

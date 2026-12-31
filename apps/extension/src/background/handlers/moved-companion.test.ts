@@ -1,19 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { DEFAULT_MAX_CONCURRENT_STREAMS } from '@thaumic-cast/protocol';
 
-import { resetChromeStub } from '../../test-support/chrome-stub';
+import { chromeStorageData, resetChromeStub } from '../../test-support/chrome-stub';
 import { brokerCalls, resetBrokerCalls } from '../../test-support/offscreen-broker-mock';
 import { saveExtensionSettings } from '../../lib/settings';
+import { NO_REPLY_DISMISSED_KEY } from '../../lib/speaker-notices';
 import {
   clearConnectionState,
   getConnectionState,
   setConnected,
   setDesktopApp,
+  setNetworkHealth,
 } from '../connection-state';
 import {
   ensureConnection,
   handleWsNotAnswering,
   handleWsPermanentlyDisconnected,
+  reapplyServerConfig,
 } from './connection';
 
 const OLD_URL = 'http://localhost:49400';
@@ -194,5 +197,21 @@ describe('ensureConnection', () => {
     };
 
     expect(await ensureConnection()).toMatchObject({ connected: true, desktopAppUrl: OLD_URL });
+  });
+});
+
+describe('reapplyServerConfig', () => {
+  it('should forget a dismissed "No reply", as it was for another server', async () => {
+    const custom = 'http://192.168.1.20:49400';
+    setDesktopApp(OLD_URL, 10);
+    setNetworkHealth('degraded', 'speakers_not_responding');
+    chromeStorageData.local[NO_REPLY_DISMISSED_KEY] = true;
+    await saveExtensionSettings({ useAutoDiscover: false, serverUrl: custom });
+    companionsAt(custom);
+
+    await reapplyServerConfig();
+
+    expect(getConnectionState().desktopAppUrl).toBe(custom);
+    expect(chromeStorageData.local[NO_REPLY_DISMISSED_KEY]).toBe(false);
   });
 });

@@ -363,7 +363,7 @@ describe('WS_CONNECTED route', () => {
   describe('a dismissed "No reply"', () => {
     const PLAYING = { ...state, transportStates: { [KITCHEN]: 'Playing' } };
     const NO_REPLY = { networkHealth: 'degraded', networkHealthReason: 'speakers_not_responding' };
-    const isDismissed = (): boolean => NO_REPLY_DISMISSED_KEY in chromeStorageData.local;
+    const isDismissed = (): boolean => chromeStorageData.local[NO_REPLY_DISMISSED_KEY] === true;
 
     beforeEach(() => {
       chromeStorageData.local[NO_REPLY_DISMISSED_KEY] = true;
@@ -389,7 +389,8 @@ describe('WS_CONNECTED route', () => {
 
     it('should be over when the companion has heard a speaker', async () => {
       await connectWith({ networkHealth: 'ok', state: PLAYING });
-      expect(isDismissed()).toBe(false);
+      // Kept as `false`, not removed: an open popup does not hear of a removal.
+      expect(chromeStorageData.local[NO_REPLY_DISMISSED_KEY]).toBe(false);
     });
 
     it('should be over with the first word of a speaker after connecting', async () => {

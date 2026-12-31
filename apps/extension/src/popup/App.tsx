@@ -55,12 +55,14 @@ import {
   undoLevels,
   type CastRow,
 } from '../lib/popup-rooms';
+import { pickerState } from '../lib/picker-state';
 import { captureHealthAlert } from '../lib/popup-copy';
 import { isWindowsPlatform } from '../lib/settings';
 import { NO_REPLY_DISMISSED_KEY } from '../lib/speaker-notices';
 import { noop } from '../lib/noop';
 import { versionMismatchActionKey } from '../lib/versionCheck';
 import { useChromeMessage } from './hooks/useChromeMessage';
+import { useStorageListener } from './hooks/useStorageListener';
 import { useCurrentTabState } from './hooks/useCurrentTabState';
 import { useActiveTabId } from './hooks/useActiveTabId';
 import { useActiveCasts } from './hooks/useActiveCasts';
@@ -231,13 +233,14 @@ function MainPopup(): JSX.Element {
   const [stopFailed, setStopFailed] = useState<Record<string, { dismissed: boolean }>>({});
   const [notes, setNotes] = useState<Record<number, TileNote[]>>({});
   const [noReplyDismissed, setNoReplyDismissed] = useState(false);
-  // Kept until the speakers answer again, so the toolbar badge drops it too.
+  // Kept in storage, so the toolbar badge drops it too, and the background can end it.
   useEffect(() => {
     chrome.storage.local
       .get(NO_REPLY_DISMISSED_KEY)
       .then((stored) => setNoReplyDismissed(stored[NO_REPLY_DISMISSED_KEY] === true))
       .catch(noop);
   }, []);
+  useStorageListener<boolean>(NO_REPLY_DISMISSED_KEY, setNoReplyDismissed);
   const dismissNoReply = useCallback(() => {
     setNoReplyDismissed(true);
     chrome.storage.local.set({ [NO_REPLY_DISMISSED_KEY]: true }).catch(noop);
@@ -745,25 +748,20 @@ function MainPopup(): JSX.Element {
     };
   };
 
-  // The companion stopped answering (reconnecting): the rooms it listed are stale, so the
-  // picker waits as it does when not connected at all.
-  const pickerState =
-    placed.disconnected || connection.phase === 'reconnecting'
-      ? 'disconnected'
-      : rooms.length === 0
-        ? sonos.loading || !connected
-          ? 'loading'
-          : 'empty'
-        : choice.ready
-          ? 'ready'
-          : 'loading';
+  const pickerShows = pickerState({
+    phase: connection.phase,
+    networkHealth: connection.networkHealth,
+    loading: sonos.loading,
+    rooms: rooms.length,
+    chosen: choice.ready,
+  });
 
   const chosenRooms = rooms.filter((room) => choice.choice.includes(room.id));
   // With nothing to choose (no rooms, still asking, not connected) the picker says why. The rooms
   // can be there a moment before the companion has answered, as the popup opens: then the line
   // says where the cast plays, and no more, as the rows give no status.
   const castLines =
-    pickerState !== 'ready'
+    pickerShows !== 'ready'
       ? []
       : choice.choice.length === 0
         ? [t('error_no_speakers_selected')]
@@ -822,7 +820,7 @@ function MainPopup(): JSX.Element {
           ...choice.save,
           error: choice.save.error ? t(choice.save.error) : undefined,
         },
-        state: pickerState,
+        state: pickerShows,
         // The speakers answered with a refusal, so "no speaker answered" would be wrong.
         strings:
           placed.banner?.id === 'upnp_disabled'

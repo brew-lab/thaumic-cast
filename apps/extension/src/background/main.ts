@@ -26,10 +26,9 @@ import { permissionChangeCovers } from '../lib/hostPermission';
 import { removeFromCache } from './metadata-cache';
 import { hasSession } from './session-manager';
 import './sonos-state'; // Side-effect import to register storage
-import { getConnectionState, clearConnectionState } from './connection-state';
+import { getConnectionState } from './connection-state';
 import { persistenceManager } from './persistence-manager';
 import { stopCastForTab } from './sonos-event-handlers';
-import { notifyPopup } from './notification-service';
 
 // Router and routes
 import { dispatch } from './router';
@@ -46,15 +45,13 @@ import { startToolbarBadge } from './toolbar-badge-runner';
 
 // Offscreen management
 import { recoverOffscreenState, checkAndReconnect } from './offscreen-manager';
-import { offscreenBroker } from './offscreen-broker';
 
 // Connection handlers needed for lifecycle events
 import {
   connectWebSocket,
-  ensureConnection,
   endCastsWithoutOffscreen,
-  forgetSpeakerReadings,
   handleOffscreenGone,
+  reapplyServerConfig,
 } from './handlers/connection';
 import { OFFSCREEN_LIFELINE_PORT } from '../lib/offscreen-lifeline';
 import { noop } from '../lib/noop';
@@ -197,29 +194,6 @@ chrome.runtime.onStartup?.addListener(async () => {
 initPromise.then(() => {
   checkAndReconnect(connectWebSocket);
 });
-
-/**
- * Drops the current connection and connects to whatever the server settings
- * now point at. Runs when the server settings change and when the host
- * permission for a custom server is granted or revoked, since that server is
- * only reachable while the permission is held.
- */
-async function reapplyServerConfig(): Promise<void> {
-  log.info('Server settings changed, reconnecting...');
-
-  // Also when only trying to connect: the attempts at the old address must end
-  await offscreenBroker.disconnectWebSocket().catch(noop);
-
-  // Clear connection state to force fresh discovery
-  forgetSpeakerReadings();
-  clearConnectionState();
-
-  // Notify popup of connection state change
-  notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'settings_changed' });
-
-  // Connects to what it finds, and tells the popup when it finds nothing
-  await ensureConnection();
-}
 
 /**
  * Registers or unregisters the video sync page scripts to match the setting
