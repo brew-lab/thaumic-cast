@@ -96,6 +96,10 @@
         <item quantity="other">%2$s stop what they are playing.</item>
     </plurals>
     <string name="settings_title">Settings</string>
+    <plurals name="next_cast_notice">
+        <item quantity="one">The cast playing now keeps its settings. Changes apply from the next cast.</item>
+        <item quantity="other">The casts playing now keep their settings. Changes apply from the next cast.</item>
+    </plurals>
     <string name="audio_option_ms" tools:ignore="PluralsCandidate">%1$d ms</string>
     <string name="audio_head_start">Speaker head start</string>
     <string name="audio_head_start_value_off">Off</string>
@@ -154,7 +158,7 @@
     <string name="mute_phone_description">Otherwise it plays along, a little ahead of the rooms. Its sound comes back when the cast ends.</string>
     <string name="no_sound_lead">No sound yet</string>
     <string name="no_sound_text">Press play in an app. If one is already playing, it may not let its sound be taken; those cannot be cast.</string>
-    <string name="head_start_description">Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.</string>
+    <string name="head_start_description">Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when you next start a cast.</string>
     <string name="notice_lead_local_network">No rooms can be found</string>
     <string name="rooms_none_found">No speaker answered. One that is switched off, or on another Wi-Fi, never hears the question. Check both.</string>
     <string name="rooms_waiting">Your rooms will turn up here once the matter above is settled.</string>

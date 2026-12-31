@@ -80,6 +80,7 @@ export const SHARED_KEYS = [
   'name_set',
   'network.speakers_not_responding',
   'network.speakers_upnp_disabled',
+  'next_cast_notice',
   'notice_lead_no_reply',
   'notice_lead_unreachable',
   'notice_lead_upnp_disabled',

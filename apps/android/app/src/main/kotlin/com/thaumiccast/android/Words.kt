@@ -159,6 +159,8 @@ class Words(private val res: Resources) {
     fun hintReplaceSource(count: Int, names: String): String = res.getQuantityString(R.plurals.hint_replace_source, count, count, names)
     /** `settings_title`: "Settings". */
     val settingsTitle: String get() = res.getString(R.string.settings_title)
+    /** `next_cast_notice`: "The cast playing now keeps its settings. Changes apply from the next cast." / "The casts playing now keep their settings. Changes apply from the next cast.". */
+    fun nextCastNotice(count: Int): String = res.getQuantityString(R.plurals.next_cast_notice, count, count)
     /** `audio_option_ms`: "{{value}} ms". */
     fun audioOptionMs(value: Int): String = res.getString(R.string.audio_option_ms, value)
     /** `audio_head_start`: "Speaker head start". */
@@ -275,7 +277,7 @@ class Words(private val res: Resources) {
     val noSoundLead: String get() = res.getString(R.string.no_sound_lead)
     /** `no_sound_text`: "Press play in an app. If one is already playing, it may not let its sound be taken; those cannot be cast.". */
     val noSoundText: String get() = res.getString(R.string.no_sound_text)
-    /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when a speaker next connects.". */
+    /** `head_start_description`: "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay. Raise it if one speaker cuts out. Takes effect when you next start a cast.". */
     val headStartDescription: String get() = res.getString(R.string.head_start_description)
     /** `notice_lead_local_network`: "No rooms can be found". */
     val noticeLeadLocalNetwork: String get() = res.getString(R.string.notice_lead_local_network)

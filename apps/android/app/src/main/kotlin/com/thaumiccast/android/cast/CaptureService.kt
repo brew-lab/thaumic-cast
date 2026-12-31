@@ -194,16 +194,19 @@ class CaptureService : Service() {
                 }
                 if (!live) return@post
                 val settings = Settings.flow(this)
+                val startedWith = settings.value
+                CoreHost.headStart(startedWith.headStartMs)
                 val next = StreamSender(
                     core,
                     chosen,
                     startLevels,
                     ::roomAt,
                     { settings.value.limit },
-                    settings.value.lowDelay,
+                    startedWith.lowDelay,
                     senderEvents(gen),
                 ).also { it.start() }
                 sender = next
+                CastState.startedWith(startedWith)
                 CastVolume.attach(next)
             }
         }

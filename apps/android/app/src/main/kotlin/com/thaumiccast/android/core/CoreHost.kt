@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.thaumiccast.android.rooms.RoomChoice
-import com.thaumiccast.android.settings.Settings
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -115,8 +114,8 @@ object CoreHost {
         release(SCREEN)
     }
 
-    /** Has a running core take a changed head start of [ms]; a start takes the setting itself. */
-    fun headStart(ms: Int) = exec.execute { setHeadStart(ms) }
+    /** Has the running core hand each speaker that connects from now on [ms] of audio in advance. */
+    fun headStart(ms: Int) = exec.execute { native("take the head start") { NativeCore.nativeSetHeadStart(ms) } }
 
     /** Queues a start. Under lock, with [wanted] false. */
     private fun begin(message: String) {
@@ -148,8 +147,6 @@ object CoreHost {
             stopNative()
             return
         }
-        // Before anything can cast.
-        setHeadStart(Settings.flow(context).value.headStartMs)
         synchronized(lock) {
             // Stopped while starting: the stop queued behind this start stops it.
             if (gen != generation) return
@@ -181,9 +178,6 @@ object CoreHost {
 
     /** Stops core on the core-control thread. */
     private fun stopNative() = native("stop cleanly", NativeCore::nativeStop)
-
-    /** Has core hand each speaker [ms] of audio in advance, on the core-control thread. */
-    private fun setHeadStart(ms: Int) = native("take the head start") { NativeCore.nativeSetHeadStart(ms) }
 
     /** Has core look for the rooms now, on the core-control thread. */
     private fun refresh(why: String) {

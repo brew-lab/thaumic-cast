@@ -247,3 +247,13 @@ annotation class SmallestLargeText
 @Screen @Narrow @LargeText @Composable fun SettingsLowDelay() = DsTheme {
     SettingsScreen(AppSettings(lowDelay = true), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, onIntroduction = {})
 }
+
+/** Low delay turned on while a cast plays without it. */
+@Screen @Narrow @LargeText @Composable fun SettingsLowDelayWaits() = DsTheme {
+    SettingsScreen(AppSettings(lowDelay = true), "0.1.0", emptyList(), null, {}, {}, {}, startedWith = AppSettings())
+}
+
+/** Speaker head start changed while a cast plays. */
+@Screen @Narrow @Composable fun SettingsHeadStartWaits() = DsTheme {
+    SettingsScreen(AppSettings(headStartMs = 1000), "0.1.0", emptyList(), null, {}, {}, {}, startedWith = AppSettings())
+}

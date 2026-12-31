@@ -28,6 +28,15 @@ data class AppSettings(
     val limit: Int? get() = startLimit.takeIf { startLimitOn }
 }
 
+/**
+ * Whether what [of] reads of the settings waits for the next cast: it is no longer as it was in
+ * [startedWith], the settings the live cast started with (DESIGN.md §11 call 103). False with no
+ * cast. Only for a setting read as a cast starts: the phone's mute and the start limit are
+ * followed while it plays.
+ */
+fun waitsForNextCast(startedWith: AppSettings?, now: AppSettings, of: (AppSettings) -> Any): Boolean =
+    startedWith != null && of(startedWith) != of(now)
+
 /** Keeps the [AppSettings] across launches. Thread-safe. */
 object Settings {
     private const val FILE = "settings"
