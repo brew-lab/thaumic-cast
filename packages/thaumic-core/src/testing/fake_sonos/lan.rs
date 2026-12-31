@@ -545,6 +545,29 @@ impl FakeSonosSystem {
         held.lock().insert(speaker.uuid.clone(), seen);
     }
 
+    /// [`Self::hold_lan_groups_on`], with the group `left` leads now under the
+    /// id it keeps once `left` has left it to `promoted`, as on hardware (see
+    /// [`super::lan_cast`]): `left`, asked for that id, says where it went.
+    /// Returns the id.
+    pub fn hold_left_group_on(&self, name: &str, left: &str, promoted: &str) -> String {
+        self.hold_lan_groups_on(name);
+        let left = &self.speaker_named(left).uuid;
+        let id = format!("{left}:0");
+        let mut held = self.lan.held_groups.lock();
+        let seen = held.get_mut(&self.speaker_named(name).uuid);
+        if let Some(groups) = seen.and_then(|seen| seen["groups"].as_array_mut()) {
+            for group in groups
+                .iter_mut()
+                .filter(|g| g["coordinatorId"] == json!(left))
+            {
+                group["id"] = json!(id);
+            }
+        }
+        let moved = lan_cast::moved_to(self, self.speaker_named(promoted));
+        self.lan.moved_groups.lock().insert(id.clone(), moved);
+        id
+    }
+
     /// Pushes the household's groups to their subscribers, after a regroup.
     pub(super) fn push_groups(&self) {
         self.push_lan_text("groups:1", "", &groups_event(groups(self)));

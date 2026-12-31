@@ -43,7 +43,7 @@ use crate::utils::now_millis;
 use super::playback_session_store::{
     GroupRole, PlaybackResult, PlaybackSession, PlaybackSessionStore,
 };
-use super::regroup::{plan_regroup, with_group, OldGroup, RoomRef};
+use super::regroup::{as_rooms_say, plan_regroup, OldGroup, RoomRef};
 use super::sync_group_manager::{
     is_rincon, GroupsUnread, JoinRoomRequest, JoinedRoom, SyncGroupManager,
     FRESH_TOPOLOGY_HEAD_START,
@@ -332,9 +332,10 @@ impl AudioSink for LateBoundSink {
 /// at this rate or the jitter buffer fills faster than it drains.
 pub const CAPTURE_PACKET_DURATION_MS: u32 = 10;
 
-/// How long after a room is first seen to have joined or left a cast's group
-/// it is looked for again before that counts. Sonos lists a room in the group it
-/// has just left for a few hundred ms.
+/// How long after a list first shows a room to have joined or left a cast's
+/// group the room itself is asked where it is (see
+/// [`SyncGroupManager::follow_household`]). By then a room taken out has
+/// reported that it stopped, and one that Sonos has handed the stream leads.
 const HOUSEHOLD_CONFIRM: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How often, and how many times, a cast that port 1443 moved to a room no
@@ -1389,27 +1390,29 @@ impl StreamCoordinator {
             .ok_or(())
     }
 
-    /// `groups`, read from `answered` (`None` for the cache), in which
-    /// `stream_id`'s leader leads no group, put right by the leader's own
-    /// view, with the leader's UUID. The room a leader has just left can go
-    /// on showing it in its group for many seconds (20 s, 2026-12-19) while
-    /// the leader knows it leads its own. Only that the leader leads, and
-    /// the members both views have with it, are taken from the leader's
-    /// view (see [`with_group`]): its view of rooms joining or leaving it
-    /// can trail too, and every other room is placed as `groups` has it.
+    /// Places the rooms once more for `stream_id`, whose leader leads no group
+    /// with the rooms where they say they are (`said`). This time the leader too
+    /// is where it says it is. Returns the groups and the leader's UUID. `groups`
+    /// was read from the speaker at `answered` (`None` for the cache).
+    ///
+    /// A room the leader has just left can list it in its group for many
+    /// seconds (20 s, 2026-12-19), while the leader knows it leads its own. The
+    /// leader is asked now if `said` has no answer from it: it was not asked
+    /// before, as it is neither chosen nor listed with a chosen room, or it was
+    /// too slow, and is given longer here.
     ///
     /// # Errors
-    /// [`LeaderUnplaced::Restarting`] when the leader answers but `answered`
-    /// lists it in no group, as just after it restarted. Otherwise why
-    /// the cast's group is taken to have changed: the speaker whose view has
-    /// the leader leading no group (the leader itself, or, when it does not
-    /// answer, the one `groups` came from), or the two views disagreeing too
-    /// far to be put together.
+    /// [`LeaderUnplaced::Restarting`] when the leader answers but `groups` has
+    /// it nowhere, as just after it restarted. Otherwise
+    /// [`LeaderUnplaced::Changed`], which names the speaker that has the leader
+    /// leading no group: the leader itself, or the one at `answered` when the
+    /// leader does not answer.
     async fn as_the_leader_sees_it(
         &self,
         stream_id: &str,
-        groups: Vec<ZoneGroup>,
+        groups: &[ZoneGroup],
         answered: Option<String>,
+        mut said: HashMap<String, ZoneGroup>,
     ) -> Result<(Vec<ZoneGroup>, Option<String>), LeaderUnplaced> {
         let first = answered.as_deref().unwrap_or("the cached grouping");
         let leads_none =
@@ -1418,37 +1421,29 @@ impl StreamCoordinator {
             return Err(leads_none(first));
         };
         let leader_ip = &leader.speaker_ip;
-        let leader_first = first == leader_ip.as_str();
-        let own = if leader_first {
-            None
-        } else {
-            self.sync_group.read_groups_from(leader_ip).await
+        let own = match said.remove(leader_ip) {
+            Some(own) => Some(vec![own]),
+            None => self.sync_group.read_groups_from(leader_ip).await,
         };
-        // A leader that answers but that `answered` lists nowhere has just
-        // restarted, even when it lists itself leading its own group.
-        let leader_answers = leader_first || own.is_some();
-        if answered.is_some() && leader_answers && !lists_room(&groups, &leader) {
+        let own = own.ok_or_else(|| leads_none(first))?;
+        // It has just restarted, even when it lists itself leading its own group.
+        if answered.is_some() && !lists_room(groups, &leader) {
             return Err(LeaderUnplaced::Restarting(first.to_string()));
         }
-        let own = own.ok_or_else(|| leads_none(first))?;
-        let Ok(Some(uuid)) = self.cast_coordinator_uuid(stream_id, &own) else {
-            return Err(leads_none(leader_ip));
-        };
         let led = own
             .into_iter()
-            .find(|g| g.coordinator_uuid == uuid)
+            .find(|g| is_session_room(&leader, &g.coordinator_uuid, &g.coordinator_ip))
             .ok_or_else(|| leads_none(leader_ip))?;
-        let merged = with_group(groups, led).ok_or_else(|| {
-            LeaderUnplaced::Changed(format!(
-                "{leader_ip} reports it leads its own group, but {first} has one of its rooms \
-                 leading others; not putting the two together"
-            ))
-        })?;
+        said.insert(led.coordinator_ip.clone(), led);
+        let placed = as_rooms_say(groups, &said);
+        let cast = self
+            .cast_coordinator_uuid(stream_id, &placed)
+            .map_err(|()| leads_none(first))?;
         log::info!(
             "[Regroup] {first} has the leader of stream {stream_id} in another group; \
              {leader_ip} reports it leads its own, so the cast goes by that"
         );
-        Ok((merged, Some(uuid)))
+        Ok((placed, cast))
     }
 
     /// Whether `stream_id` is a low-delay stream.
@@ -1462,24 +1457,22 @@ impl StreamCoordinator {
     /// speakers bonded to it, the rooms in its group by then, and the audio's
     /// `sample_rate`, as it waits for a number of bytes.
     ///
-    /// Each room is asked itself, as it knows of its own move at once, while
-    /// any other speaker can list it where it was for many seconds (13 s,
-    /// 2026-12-30). `None` unless all of them answer and agree with the leader:
-    /// a speaker taken for one that holds more than it does would fall silent.
+    /// Each room is asked itself (see [`SyncGroupManager::own_groups`]). `None`
+    /// unless all of them answer and agree with the leader: a speaker taken for
+    /// one that holds more than it does would fall silent.
     async fn start_name(
         &self,
         leader: &RoomRef,
         rooms: &[&RoomRef],
         sample_rate: u32,
     ) -> Option<String> {
-        let led = |groups: Vec<ZoneGroup>| {
-            groups
-                .into_iter()
-                .find(|group| group.coordinator_uuid == leader.uuid)
-                .map(|group| group.members)
-                .unwrap_or_default()
-        };
-        let members = led(self.sync_group.read_groups_from(&leader.ip).await?);
+        let members = self
+            .sync_group
+            .read_groups_from(&leader.ip)
+            .await?
+            .into_iter()
+            .find(|group| group.coordinator_uuid == leader.uuid)?
+            .members;
         let listed = |uuid: &str| members.iter().any(|member| member.uuid == uuid);
         if !listed(&leader.uuid) {
             return None;
@@ -1497,15 +1490,15 @@ impl StreamCoordinator {
             )
             .filter(|(uuid, _)| *uuid != leader.uuid)
             .collect();
-        let agree = others.iter().map(|(uuid, ip)| async move {
-            let groups = self.sync_group.read_groups_from(ip).await?;
-            let follows = led(groups).iter().any(|member| member.uuid == *uuid);
-            (follows == listed(uuid)).then_some(())
+        let ips: Vec<String> = others.values().map(|ip| (*ip).to_string()).collect();
+        let own = self.sync_group.own_groups(&ips).await;
+        let agree = others.iter().all(|(uuid, ip)| {
+            own.get(*ip)
+                .is_some_and(|g| (g.coordinator_uuid == leader.uuid) == listed(uuid))
         });
-        futures::future::join_all(agree)
-            .await
-            .into_iter()
-            .collect::<Option<Vec<()>>>()?;
+        if !agree {
+            return None;
+        }
 
         let sorted = |mut uuids: Vec<&str>| {
             uuids.sort_unstable();
@@ -1570,7 +1563,8 @@ impl StreamCoordinator {
     /// Plays a stream on exactly the rooms named, as one Sonos group (see
     /// [`super::regroup`] for how the group is chosen).
     ///
-    /// Under the regroup lock, with the grouping read fresh:
+    /// Under the regroup lock, with the grouping read fresh and put right by
+    /// what its rooms say of themselves:
     ///
     /// 1. The coordinator leaves a group of other rooms if it is in one, its
     ///    start level and those of the chosen rooms already in its group are
@@ -1667,15 +1661,20 @@ impl StreamCoordinator {
                     });
                 }
             };
+            let said = self
+                .sync_group
+                .own_groups_for_start(&groups, answered.as_deref(), rooms)
+                .await;
+            let placed = as_rooms_say(&groups, &said);
             // A running cast whose coordinator no longer leads a group has
             // been regrouped by someone else: nothing joins it, and no second
-            // coordinator is made for the stream. A room asked first can
-            // still show a leader that has just left its group in it, so the
-            // leader's own view decides.
-            let unplaced = match self.cast_coordinator_uuid(stream_id, &groups) {
-                Ok(cast) => break (regroup, groups, cast),
+            // coordinator is made for the stream. The coordinator's own word
+            // decides that, and `said` may not have it: only the chosen rooms
+            // and those listed with one were asked, and not for long.
+            let unplaced = match self.cast_coordinator_uuid(stream_id, &placed) {
+                Ok(cast) => break (regroup, placed, cast),
                 Err(()) => match self
-                    .as_the_leader_sees_it(stream_id, groups, answered)
+                    .as_the_leader_sees_it(stream_id, &groups, answered, said)
                     .await
                 {
                     Ok((groups, cast)) => break (regroup, groups, cast),
@@ -2795,8 +2794,8 @@ impl StreamCoordinator {
     /// Follows what someone did to the casts' groups in the Sonos app: a room
     /// added to one becomes a room of the cast, and one taken out leaves it
     /// (see `SyncGroupManager::follow_household`). Called each time the
-    /// household's grouping has been read; what is found is looked for again
-    /// [`HOUSEHOLD_CONFIRM`] later and acted on if it still holds. One look
+    /// household's grouping has been read; the rooms found are asked where they
+    /// are [`HOUSEHOLD_CONFIRM`] later, and that is acted on. One look
     /// runs at a time, so a room the companion has taken out since an earlier
     /// one is never brought back by it.
     ///
@@ -2807,8 +2806,6 @@ impl StreamCoordinator {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        self.sync_group
-            .note_shown_joins(&self.sonos_state.groups.read());
         let mut look = self.household_look.lock();
         if let Some(again) = look.as_mut() {
             *again = true;

@@ -11,10 +11,8 @@ use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 
-use super::harness::{both_routes, within, TestSystem};
-
-/// Longer than a room is watched before it counts as added.
-const PAST_CONFIRM: Duration = Duration::from_millis(1600);
+use super::fake_sonos::Failure;
+use super::harness::{both_routes, eventually, within, TestSystem, PAST_CONFIRM};
 
 /// A household of Kitchen, Office and Den, with a cast in Kitchen.
 async fn cast_in_kitchen() -> (TestSystem, String) {
@@ -80,6 +78,60 @@ async fn a_room_added_in_the_sonos_app_is_a_room_of_the_cast() {
         assert!(sys.session(&stream, "Den").is_none());
     })
     .await;
+}
+
+both_routes! {
+/// Proves: a room added in the Sonos app that does not answer when asked whom
+/// it follows waits, and is a room of the cast after the next read of the
+/// grouping.
+async fn an_added_room_slow_to_answer_is_taken_in_after_the_next_read(route) {
+    within("added room slow once", async {
+        let (sys, stream) = cast_in_kitchen_on(route).await;
+        sys.fake.fail_grouping_on("Office", Failure::Hang);
+        sys.fake.regroup_externally("Office", "Kitchen");
+        sys.refresh_topology().await;
+        // A room is given 0.5 s to answer.
+        tokio::time::sleep(PAST_CONFIRM + Duration::from_millis(500)).await;
+        assert!(sys.session(&stream, "Office").is_none());
+
+        sys.fake
+            .fail_grouping_on("Office", Failure::Delay(Duration::ZERO));
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(5), "the room of the cast", || {
+            sys.session(&stream, "Office")
+                .is_some_and(|office| office.role == GroupRole::Slave)
+        })
+        .await;
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a room moved out of the cast in the Sonos app that does not answer
+/// when asked whom it follows stays, and leaves after the next read of the
+/// grouping.
+async fn a_departed_room_slow_to_answer_leaves_after_the_next_read(route) {
+    within("departed room slow once", async {
+        let (sys, stream) = cast_in_kitchen_on(route).await;
+        add_in_sonos_app(&sys, &stream, "Office").await;
+        sys.fake.fail_grouping_on("Office", Failure::Hang);
+        sys.fake.regroup_externally("Office", "Den");
+        sys.refresh_topology().await;
+        // A room is given 0.5 s to answer.
+        tokio::time::sleep(PAST_CONFIRM + Duration::from_millis(500)).await;
+        assert!(sys.session(&stream, "Office").is_some());
+
+        sys.fake
+            .fail_grouping_on("Office", Failure::Delay(Duration::ZERO));
+        sys.refresh_topology().await;
+        eventually(Duration::from_secs(5), "the room out of the cast", || {
+            sys.session(&stream, "Office").is_none()
+        })
+        .await;
+    })
+    .await;
+}
 }
 
 /// Proves: when the only room the cast was started in leaves the group, the
@@ -240,6 +292,36 @@ async fn a_room_taken_out_and_added_again_is_back_in_the_cast() {
         assert!(sys.session(&stream, "Office").is_some());
     })
     .await;
+}
+
+/// Proves: a room that was in the leader's group already, or was added to it,
+/// leaves the cast when it is moved on to another room, though no list was read
+/// in between.
+#[tokio::test]
+async fn a_room_moved_on_to_another_room_leaves_the_cast() {
+    for grouped_before in [false, true] {
+        within("moved on", async {
+            let (sys, mut stream) = cast_in_kitchen().await;
+            if grouped_before {
+                sys.fake.regroup_externally("Office", "Kitchen");
+                stream = sys.new_stream();
+                let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+                assert!(results.iter().all(|r| r.success), "{results:?}");
+            } else {
+                add_in_sonos_app(&sys, &stream, "Office").await;
+            }
+            assert!(sys.session(&stream, "Office").is_some());
+
+            sys.fake.regroup_externally("Office", "Den");
+            sys.refresh_topology().await;
+            tokio::time::sleep(PAST_CONFIRM).await;
+            assert!(
+                sys.session(&stream, "Office").is_none(),
+                "grouped_before={grouped_before}"
+            );
+        })
+        .await;
+    }
 }
 
 /// Proves: a room Sonos has handed the stream, which has not reported it
@@ -442,7 +524,10 @@ async fn a_room_taken_from_a_group_stays_while_the_household_trails_the_join() {
         let stream = sys.new_stream();
         let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
-        sys.fake.hold_grouping();
+        // Office knows of its own move at once.
+        for name in ["Kitchen", "Office", "Den"] {
+            sys.fake.hold_grouping_on(name);
+        }
         let results = sys.start_rooms(&stream, &["Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
 

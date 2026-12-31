@@ -5,7 +5,8 @@
 //! read with `groups:1 getGroups` and given the shape `GetZoneGroupState`
 //! gives on port 1400. Every player that read lists is made known to the hub
 //! at its address, so later sockets can be checked for it, and the read is
-//! kept: a group's commands name its group id, which only `getGroups` gives.
+//! kept. A group's commands name its group id, which only `getGroups` gives,
+//! and which is taken only from the group's leader.
 //!
 //! A read only reads. Each topology refresh then has every room's own level
 //! and every group's level subscribed to
@@ -61,6 +62,9 @@ pub struct LanClient {
     household_id: RwLock<Option<String>>,
     /// The last groups read.
     groups: RwLock<Groups>,
+    /// The group each leader has said itself that it leads, by its IP, until
+    /// the last groups read have it otherwise.
+    led: RwLock<HashMap<String, String>>,
     /// The speaker the last topology refresh was answered by, whose groups
     /// are followed (see [`LanClient::followed_groups`]).
     followed: Mutex<Option<String>>,
@@ -111,6 +115,7 @@ impl LanClient {
             connector,
             household_id: RwLock::new(None),
             groups: RwLock::new(Groups::default()),
+            led: RwLock::new(HashMap::new()),
             followed: Mutex::new(None),
             subscribed: Mutex::new(HashSet::new()),
             queues,
@@ -203,6 +208,7 @@ impl LanClient {
                 log::info!("[Lan] {ip} is in another household now; following it");
                 *self.household_id.write() = Some(now);
                 *self.groups.write() = Groups::default();
+                self.led.write().clear();
                 // With the sockets goes the wait the failure that led here
                 // set before the next is opened.
                 self.let_go();
@@ -216,18 +222,21 @@ impl LanClient {
     /// player known at its address.
     pub(super) async fn read_groups(&self, ip: &str, household_id: &str) -> SoapResult<Groups> {
         let groups = self.hub.groups(ip, household_id).await?;
-        self.keep_groups(&groups);
+        self.keep_groups(ip, &groups);
         Ok(groups)
     }
 
-    /// Keeps `groups` as the last read, making each listed player known at
-    /// its address.
-    pub(super) fn keep_groups(&self, groups: &Groups) {
+    /// Keeps `groups`, read through `ip`, as the last read, making each listed
+    /// player known at its address.
+    pub(super) fn keep_groups(&self, ip: &str, groups: &Groups) {
         for player in &groups.players {
             if let Some(at) = host_of(&player.websocket_url) {
                 self.hub.know(at, &player.id);
             }
         }
+        let mut led = self.led.write();
+        led.retain(|leader, id| self.led_by(groups, leader).as_ref() == Some(id));
+        led.extend(self.led_by(groups, ip).map(|id| (ip.to_string(), id)));
         *self.groups.write() = groups.clone();
     }
 
@@ -421,11 +430,13 @@ impl LanClient {
         Some(led.id.clone())
     }
 
-    /// The group led by the player at `ip`, from the last groups read, or
-    /// from a fresh read when that one names none.
+    /// The group led by the player at `ip`, by its own word: asked now unless
+    /// `led` has it. Another player can go on listing it leading the group it
+    /// has left, whose id is that of the room leading it now.
     async fn group_led_by(&self, ip: &str, household_id: &str) -> SoapResult<String> {
         self.player(ip)?;
-        if let Some(id) = self.led_by(&self.groups.read(), ip) {
+        let said = self.led.read().get(ip).cloned();
+        if let Some(id) = said {
             return Ok(id);
         }
         self.led_by(&self.read_groups(ip, household_id).await?, ip)

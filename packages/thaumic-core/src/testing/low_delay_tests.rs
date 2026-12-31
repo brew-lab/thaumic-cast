@@ -185,7 +185,6 @@ async fn a_start_the_rooms_disagree_on_is_not_known() {
             let sys = grouped().route(route).build().await;
             learn(&sys, 510.0).await;
             sys.fake.hold_grouping_on("Kitchen");
-            sys.fake.hold_lan_groups_on("Kitchen");
             sys.fake.make_standalone_externally("Office");
             learn(&sys, 300.0).await;
             assert_eq!(known_at_start(&sys).await, None, "{route:?}");

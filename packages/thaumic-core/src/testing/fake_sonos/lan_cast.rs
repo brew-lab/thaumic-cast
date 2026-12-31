@@ -184,6 +184,7 @@ pub(super) fn modify_members(
             continue;
         }
         system.record_join(member, &speaker.uuid);
+        system.knows_of_its_move(member);
         member.abort_fetch();
         let mut state = member.state.lock();
         state.transport = speaker.transport_state();
@@ -200,6 +201,7 @@ pub(super) fn modify_members(
         } else {
             system.leave_group(member, None);
         }
+        system.knows_of_its_move(member);
     }
     let leads = system
         .zone_groups()
@@ -210,6 +212,18 @@ pub(super) fn modify_members(
     });
     system.push_groups();
     json!({ "_objectType": "groupInfo", "group": group })
+}
+
+/// What a call for a group that `promoted` leads now is answered by the
+/// coordinator that left it.
+pub(super) fn moved_to(system: &FakeSonosSystem, promoted: &FakeSpeaker) -> Value {
+    json!({
+        "_objectType": "groupCoordinatorChanged",
+        "groupStatus": "GROUP_STATUS_MOVED",
+        "groupName": promoted.name,
+        "websocketUrl": websocket_url(system, promoted),
+        "playerId": promoted.uuid,
+    })
 }
 
 /// The coordinator `speaker` leaves its group: the first room left is
@@ -245,13 +259,7 @@ fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker, left_in: 
             left_in => left_in,
         };
     }
-    let moved = json!({
-        "_objectType": "groupCoordinatorChanged",
-        "groupStatus": "GROUP_STATUS_MOVED",
-        "groupName": promoted.name,
-        "websocketUrl": websocket_url(system, &promoted),
-        "playerId": promoted.uuid,
-    });
+    let moved = moved_to(system, &promoted);
     if system.lan.moves_untold.load(Ordering::SeqCst) {
         system.lan.moved_groups.lock().insert(old_group, moved);
     } else {

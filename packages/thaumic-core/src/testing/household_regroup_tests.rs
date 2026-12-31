@@ -13,9 +13,7 @@ use crate::services::GroupRole;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 
-use super::harness::{within, TestSystem};
-
-const MUSIC: &str = "x-sonos-spotify:spotify%3atrack%3a1";
+use super::harness::{within, TestSystem, MUSIC};
 
 /// The IP of the room leading `stream`'s group and the IPs of its
 /// followers.

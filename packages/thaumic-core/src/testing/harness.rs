@@ -46,6 +46,13 @@ use super::fake_sonos::FakeSonosSystem;
 /// How long an event or a whole scenario may take before the test fails.
 const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Past the second look a change in the grouping is given before it counts
+/// (`HOUSEHOLD_CONFIRM` in `services/stream_coordinator.rs`).
+pub(crate) const PAST_CONFIRM: Duration = Duration::from_millis(1600);
+
+/// Music of the household's own, for a room to play before a cast.
+pub(crate) const MUSIC: &str = "x-sonos-spotify:spotify%3atrack%3a1";
+
 /// How many times the speaker at `ip` was told to join a group at or after
 /// `from`.
 pub(crate) fn joins_since(sys: &TestSystem, from: usize, ip: &str) -> usize {

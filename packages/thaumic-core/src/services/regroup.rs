@@ -31,7 +31,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::sonos::types::ZoneGroup;
+use crate::sonos::types::{ZoneGroup, ZoneGroupMember};
 
 use super::start_volume::rooms;
 
@@ -473,38 +473,74 @@ fn follow_moving_anchors(rejoins: Vec<Rejoin>, leaving: &[Leaving]) -> Vec<Rejoi
         .collect()
 }
 
-/// `groups` with the leader of `led` placed as `led` reports it: for a
-/// grouping read from one speaker, put right by the leader, which knows
-/// better that it leads (see `StreamCoordinator::start_rooms`). Of `led`'s
-/// other members, only those `groups` also has with the leader go with it:
-/// the leader's view of rooms joining or leaving it can trail too, and a
-/// room the two disagree on stays where `groups` has it, so one that has
-/// left is still planned to join. `None` when that would take the
-/// coordinator of a group of others in `groups` away from them: the two
-/// disagree too far to be put together.
-pub(crate) fn with_group(groups: Vec<ZoneGroup>, mut led: ZoneGroup) -> Option<Vec<ZoneGroup>> {
-    let leader = led.coordinator_uuid.clone();
-    let beside_leader: HashSet<String> = groups
-        .iter()
-        .find(|g| g.members.iter().any(|m| m.uuid == leader))
-        .map(|g| g.members.iter().map(|m| m.uuid.clone()).collect())
-        .unwrap_or_default();
-    led.members
-        .retain(|m| m.uuid == leader || beside_leader.contains(&m.uuid));
-    let in_led = |uuid: &str| led.members.iter().any(|m| m.uuid == uuid);
-    let mut merged = Vec::with_capacity(groups.len() + 1);
-    for mut group in groups {
-        group.members.retain(|m| !in_led(&m.uuid));
-        if group.members.is_empty() {
-            continue;
+/// Whether `group` has the speaker at `ip`.
+pub(super) fn has_speaker(group: &ZoneGroup, ip: &str) -> bool {
+    group.members.iter().any(|m| m.ip == ip)
+}
+
+/// The group in `groups` with the speaker at `ip`.
+pub(super) fn group_of<'a>(groups: &'a [ZoneGroup], ip: &str) -> Option<&'a ZoneGroup> {
+    groups.iter().find(|group| has_speaker(group, ip))
+}
+
+/// `groups` with each room of `said` (its IP, to the group it says it is in)
+/// where it says it is, its bonded speakers with it. A room whose leader leads
+/// no group by then stands alone.
+///
+/// A room that has not said stays where `groups` has it, but for two cases. If
+/// a room that has said follows it, it leads that group. If a room that has
+/// said has it in its own group under a new leader, and `groups` lists that
+/// leader beside it, the two moved together. The first case goes before the
+/// second, and among several new leaders the lowest UUID counts.
+///
+/// For a grouping read from one speaker, which can go on listing the others
+/// where they were before they moved.
+pub(crate) fn as_rooms_say(
+    groups: &[ZoneGroup],
+    said: &HashMap<String, ZoneGroup>,
+) -> Vec<ZoneGroup> {
+    let mut placed: Vec<ZoneGroup> = Vec::new();
+    let mut followers: Vec<(&String, ZoneGroup)> = Vec::new();
+    for group in groups {
+        for room in rooms(std::slice::from_ref(group)) {
+            let Some(primary) = group.members.iter().find(|m| m.uuid == room.uuid) else {
+                continue;
+            };
+            let bonded = |m: &&ZoneGroupMember| m.zone_name == primary.zone_name;
+            let moved_with = |own: &&ZoneGroup| {
+                own.coordinator_uuid != group.coordinator_uuid
+                    && has_speaker(group, &own.coordinator_ip)
+                    && has_speaker(own, &room.ip)
+            };
+            let own = said.get(&room.ip);
+            let own = own.or_else(|| {
+                let words = said.values().filter(moved_with);
+                words.min_by_key(|own| (own.coordinator_uuid != room.uuid, &own.coordinator_uuid))
+            });
+            let leader = &own.unwrap_or(group).coordinator_uuid;
+            let alone = ZoneGroup {
+                id: group.id.clone(),
+                name: primary.zone_name.clone(),
+                coordinator_uuid: room.uuid,
+                coordinator_ip: room.ip,
+                members: group.members.iter().filter(bonded).cloned().collect(),
+            };
+            if *leader == alone.coordinator_uuid {
+                placed.push(alone);
+            } else {
+                followers.push((leader, alone));
+            }
         }
-        if in_led(&group.coordinator_uuid) {
-            return None;
-        }
-        merged.push(group);
     }
-    merged.push(led);
-    Some(merged)
+    let mut left_alone = Vec::new();
+    for (leader, room) in followers {
+        match placed.iter_mut().find(|g| g.coordinator_uuid == *leader) {
+            Some(group) => group.members.extend(room.members),
+            None => left_alone.push(room),
+        }
+    }
+    placed.extend(left_alone);
+    placed
 }
 
 /// Rooms and groups for tests, by room name.
@@ -942,81 +978,160 @@ mod tests {
         assert!(plan.is_empty());
     }
 
-    #[test]
-    fn a_group_put_in_takes_its_rooms_out_of_the_groups_they_were_in() {
-        let stale = household(&[&["Office", "Kitchen"], &["Den"]]);
-        let own = household(&[&["Kitchen"], &["Office"], &["Den"]]);
-        let merged = with_group(stale, own[0].clone()).expect("merged");
-        assert_eq!(
-            shape(&merged),
-            [
-                ("RINCON_Office".to_string(), ids(&["Office"])),
-                ("RINCON_Den".to_string(), ids(&["Den"])),
-                ("RINCON_Kitchen".to_string(), ids(&["Kitchen"])),
-            ]
-        );
-        let p = plan_regroup(&ids(&["Office"]), &merged, Some("RINCON_Kitchen")).expect("a plan");
-        assert_eq!(p.coordinator.uuid, "RINCON_Kitchen");
-        assert_eq!(joins(&p), [("Office".to_string(), false)]);
-    }
-
-    fn shape(groups: &[ZoneGroup]) -> Vec<(String, Vec<String>)> {
-        groups
+    /// The leader and the speakers of each group once the rooms of `said`,
+    /// each with the rooms it says are in its group, are where they say.
+    fn placed(groups: &[ZoneGroup], said: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+        let said = said
             .iter()
+            .map(|(room, own)| (format!("ip-{room}"), household(&[own]).remove(0)))
+            .collect();
+        as_rooms_say(groups, &said)
+            .into_iter()
             .map(|g| {
-                (
-                    g.coordinator_uuid.clone(),
-                    g.members.iter().map(|m| m.uuid.clone()).collect(),
-                )
+                let members = g.members.into_iter().map(|m| m.uuid).collect();
+                (g.coordinator_uuid, members)
             })
             .collect()
     }
 
-    #[test]
-    fn a_group_whose_room_leads_others_elsewhere_is_not_put_in() {
-        let stale = household(&[&["Office", "Kitchen", "Den"]]);
-        let own = household(&[&["Kitchen", "Office"], &["Den"]]);
-        assert!(with_group(stale, own[0].clone()).is_none());
+    /// A group as [`placed`] gives it, by name, its leader first.
+    fn led(names: &[&str]) -> (String, Vec<String>) {
+        (format!("RINCON_{}", names[0]), ids(names))
     }
 
     #[test]
-    fn a_room_the_leader_still_shows_with_it_but_that_stands_alone_is_planned_to_join() {
-        // Kitchen has just left Den's group, and Office has left Kitchen's,
-        // which Kitchen does not show yet: Office stays where it reports
-        // itself, and joins.
-        let stale = household(&[&["Den", "Kitchen"], &["Office"]]);
-        let own = household(&[&["Kitchen", "Office"], &["Den"]]);
-        let merged = with_group(stale, own[0].clone()).expect("merged");
+    fn nothing_said_changes_nothing() {
+        let groups = household(&[&["Kitchen", "Office", "Lounge", "Sub*"], &["Den"]]);
         assert_eq!(
-            shape(&merged),
+            placed(&groups, &[]),
+            [led(&["Kitchen", "Office", "Lounge", "Sub"]), led(&["Den"])]
+        );
+    }
+
+    #[test]
+    fn a_room_goes_where_it_says_with_the_speakers_bonded_to_it() {
+        let mut groups = household(&[&["Office", "Lounge", "Sub*", "Right*"], &["Den"]]);
+        // As in a grouping read without the flag.
+        groups[0].members[3].invisible = false;
+        assert_eq!(
+            placed(&groups, &[("Lounge", &["Lounge", "Sub*"])]),
             [
-                ("RINCON_Den".to_string(), ids(&["Den"])),
-                ("RINCON_Office".to_string(), ids(&["Office"])),
-                ("RINCON_Kitchen".to_string(), ids(&["Kitchen"])),
+                led(&["Office"]),
+                led(&["Lounge", "Sub", "Right"]),
+                led(&["Den"]),
             ]
         );
-        let p = plan_regroup(
-            &ids(&["Kitchen", "Office"]),
-            &merged,
-            Some("RINCON_Kitchen"),
-        )
-        .expect("a plan");
-        assert_eq!(p.coordinator.uuid, "RINCON_Kitchen");
-        assert!(p.stay.is_empty(), "{:?}", p.stay);
-        assert_eq!(joins(&p), [("Office".to_string(), false)]);
+        assert_eq!(
+            placed(&groups, &[("Lounge", &["Den", "Lounge", "Sub*"])]),
+            [led(&["Office"]), led(&["Den", "Lounge", "Sub", "Right"])]
+        );
     }
 
     #[test]
-    fn a_member_both_views_have_with_the_leader_stays_with_it() {
-        let stale = household(&[&["Den", "Kitchen", "Office"]]);
-        let own = household(&[&["Kitchen", "Office"], &["Den"]]);
-        let merged = with_group(stale, own[0].clone()).expect("merged");
+    fn the_rooms_a_leader_left_are_where_they_say() {
+        let groups = household(&[&["Kitchen", "Office", "Den", "Hall"], &["Patio"]]);
+        // Kitchen has gone to Patio, and Sonos has made Office the leader,
+        // which does not answer, and nor does Hall.
         assert_eq!(
-            shape(&merged),
+            placed(
+                &groups,
+                &[
+                    ("Kitchen", &["Patio", "Kitchen"]),
+                    ("Den", &["Office", "Den", "Hall"]),
+                ]
+            ),
+            [led(&["Office", "Den", "Hall"]), led(&["Patio", "Kitchen"])]
+        );
+        // Nobody says where Office and Hall are.
+        assert_eq!(
+            placed(
+                &groups,
+                &[("Kitchen", &["Patio", "Kitchen"]), ("Den", &["Den"])]
+            ),
             [
-                ("RINCON_Den".to_string(), ids(&["Den"])),
-                ("RINCON_Kitchen".to_string(), ids(&["Kitchen", "Office"])),
+                led(&["Den"]),
+                led(&["Patio", "Kitchen"]),
+                led(&["Office"]),
+                led(&["Hall"]),
             ]
+        );
+    }
+
+    #[test]
+    fn a_room_a_leader_still_has_but_that_the_list_has_elsewhere_stays_there() {
+        let groups = household(&[&["Den", "Kitchen"], &["Office"]]);
+        assert_eq!(
+            placed(&groups, &[("Kitchen", &["Kitchen", "Office"])]),
+            [led(&["Den"]), led(&["Kitchen"]), led(&["Office"])]
+        );
+    }
+
+    #[test]
+    fn a_room_that_another_follows_leads_wherever_the_list_has_it() {
+        let groups = household(&[&["Hall", "Den"], &["Patio", "Office"]]);
+        assert_eq!(
+            placed(&groups, &[("Office", &["Den", "Office"])]),
+            [led(&["Hall"]), led(&["Den", "Office"]), led(&["Patio"])]
+        );
+        // Not when it says otherwise itself.
+        assert_eq!(
+            placed(
+                &groups,
+                &[("Office", &["Den", "Office"]), ("Den", &["Hall", "Den"])]
+            ),
+            [led(&["Hall", "Den"]), led(&["Patio"]), led(&["Office"])]
+        );
+    }
+
+    #[test]
+    fn rooms_that_disagree_about_a_silent_one_place_it_the_same_every_time() {
+        let groups = household(&[&["Hall", "Kitchen", "Office", "Den"]]);
+        // The order of a map differs from one map to the next.
+        for _ in 0..50 {
+            // The word of the room that follows Kitchen counts first.
+            assert_eq!(
+                placed(
+                    &groups,
+                    &[
+                        ("Office", &["Kitchen", "Office"]),
+                        ("Den", &["Den", "Kitchen", "Office"]),
+                    ]
+                ),
+                [led(&["Hall"]), led(&["Kitchen", "Office"]), led(&["Den"])]
+            );
+            assert_eq!(
+                placed(
+                    &groups,
+                    &[
+                        ("Office", &["Office", "Kitchen"]),
+                        ("Den", &["Den", "Kitchen"]),
+                    ]
+                ),
+                [led(&["Hall"]), led(&["Office"]), led(&["Den", "Kitchen"])]
+            );
+        }
+    }
+
+    #[test]
+    fn a_room_following_one_that_leads_no_group_stands_alone() {
+        let groups = household(&[&["Kitchen"], &["Office"], &["Den"]]);
+        // In either order: Den does not come to lead Kitchen by standing alone.
+        assert_eq!(
+            placed(
+                &groups,
+                &[("Kitchen", &["Den", "Kitchen"]), ("Den", &["Gone", "Den"])]
+            ),
+            [led(&["Office"]), led(&["Kitchen"]), led(&["Den"])]
+        );
+        assert_eq!(
+            placed(
+                &groups,
+                &[
+                    ("Kitchen", &["Gone", "Kitchen"]),
+                    ("Den", &["Kitchen", "Den"])
+                ]
+            ),
+            [led(&["Office"]), led(&["Kitchen"]), led(&["Den"])]
         );
     }
 }
