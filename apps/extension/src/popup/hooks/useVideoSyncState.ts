@@ -54,17 +54,17 @@ function readStatus(response: unknown): VideoSyncStatus | null | undefined {
 export function useVideoSyncState(tabId: number | undefined): VideoSyncStateResult {
   const [status, setStatus] = useState<VideoSyncStatus | null>(null);
   const trimDebounceRef = useRef<ReturnType<typeof setTimeout>>();
-  /** A trim the user set that the background has not answered for yet. */
-  const pendingTrimRef = useRef<number | null>(null);
+  /** A trim the user set that the background has not answered for yet, and whose it is. */
+  const pendingTrimRef = useRef<{ speakerIp: string; trimMs: number } | null>(null);
 
   /**
-   * Takes a status from the background, keeping a trim still on its way
-   * there, so the slider does not jump back mid-drag.
+   * Takes a status from the background, keeping the speaker's trim still on its
+   * way there, so the slider does not jump back mid-drag.
    * @param next - The status, or null for no video sync running
    */
   const take = useCallback((next: VideoSyncStatus | null) => {
     const pending = pendingTrimRef.current;
-    setStatus(next && pending !== null ? { ...next, trimMs: pending } : next);
+    setStatus(next && pending?.speakerIp === next.speakerIp ? { ...next, ...pending } : next);
   }, []);
 
   useEffect(() => {
@@ -116,20 +116,22 @@ export function useVideoSyncState(tabId: number | undefined): VideoSyncStateResu
     [tabId, send],
   );
 
+  const speakerIp = status?.speakerIp;
   const setTrim = useCallback(
     (trimMs: number) => {
-      if (!tabId) return;
-      pendingTrimRef.current = trimMs;
+      if (!tabId || !speakerIp) return;
+      const pending = { speakerIp, trimMs };
+      pendingTrimRef.current = pending;
       setStatus((s) => (s ? { ...s, trimMs } : s));
       clearTimeout(trimDebounceRef.current);
       trimDebounceRef.current = setTimeout(() => {
-        send({ type: 'SET_VIDEO_SYNC_TRIM', payload: { tabId, trimMs } }, () => {
+        send({ type: 'SET_VIDEO_SYNC_TRIM', payload: { tabId, ...pending } }, () => {
           // A later move of the slider has its own send on the way.
-          if (pendingTrimRef.current === trimMs) pendingTrimRef.current = null;
+          if (pendingTrimRef.current === pending) pendingTrimRef.current = null;
         });
       }, TRIM_DEBOUNCE_MS);
     },
-    [tabId, send],
+    [tabId, speakerIp, send],
   );
 
   const tryAgain = useCallback(() => {
