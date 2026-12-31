@@ -1352,6 +1352,11 @@ async fn an_app_cast_gets_low_delay_only_with_drift_correction_in_force() {
             let stream = rig.sys.coordinator().get_stream(&stream);
             let low_delay = stream.expect("the stream").low_delay;
             assert_eq!(low_delay, given, "{drift:?}, asks {asks}");
+            assert_eq!(
+                rig.cast_of(SPOTIFY).low_delay,
+                given,
+                "as the window is told"
+            );
             rig.casts.stop(&started.cast_id).await;
         }
     })
@@ -1697,7 +1702,7 @@ async fn the_window_is_told_in_the_agreed_words() {
             "rememberKey": "spotify.exe", "name": "Spotify", "icon": null,
             "rooms": [rig.sys.ip("Kitchen")], "joining": [rig.sys.ip("Kitchen")],
             "streamId": null,
-            "sounding": false, "heard": false,
+            "sounding": false, "heard": false, "lowDelay": false,
         });
         assert_eq!(told()["casts"], json!([words]));
         rig.let_open(SPOTIFY);

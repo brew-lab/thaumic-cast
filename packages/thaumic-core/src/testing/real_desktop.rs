@@ -202,6 +202,10 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
             json!(states)
         }
         "get_playback_sessions" => json!(services.stream_coordinator.get_all_sessions()),
+        "speaker_settings_wait" => {
+            let config = sys.app_state.config.read();
+            json!(services.stream_coordinator.speaker_settings_wait(&config))
+        }
         "get_now_playing" => json!(services.stream_coordinator.now_playing()),
         "get_network_health" => {
             let health = services

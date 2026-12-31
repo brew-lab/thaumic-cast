@@ -16,6 +16,7 @@ use crate::capture::{AudioSource, CaptureError, CaptureSourceFactory};
 use crate::model::DriftMode;
 use crate::sonos::lan::queue::CloudQueues;
 use crate::sonos::Route;
+use crate::state::Config;
 use crate::stream::{pcm_segment_uri, AudioCodec, AudioFormat, ConnectionTap, StreamState};
 
 use super::fake_desk::{FakeApp, FakeDesk};
@@ -313,6 +314,51 @@ async fn a_speaker_that_connects_without_drift_correction_is_played_as_usual() {
                     assert_eq!((known, head_start), expected, "{drift:?}, {monitor}");
                     before = Some(tap);
                 }
+            })
+            .await;
+        }
+    }
+}
+
+/// Proves: the settings view can tell that a speaker which plays still has the
+/// settings it connected with, for each setting its cast uses, until the
+/// setting is put back or the speaker connects anew.
+#[tokio::test]
+async fn a_speaker_that_plays_keeps_the_settings_it_connected_with() {
+    /// The setting, its change, and whether that waits in a cast with low
+    /// delay.
+    type Change = (&'static str, fn(&mut Config), bool);
+    let changes: [Change; 3] = [
+        ("monitoring", |c| c.speaker_monitor = false, true),
+        ("drift", |c| c.drift_compensation = DriftMode::Off, true),
+        ("head start", |c| c.pcm_connect_burst_ms = 1000, false),
+    ];
+    for low_delay in [true, false] {
+        for (change, make, with_low_delay) in changes {
+            let waits = with_low_delay || !low_delay;
+            within("a changed setting", async {
+                let rooms = TestSystem::builder()
+                    .speakers(["Kitchen", "Office"])
+                    .codec(AudioCodec::Pcm);
+                let rooms = if low_delay { rooms.low_delay() } else { rooms };
+                let sys = rooms.build().await;
+                let config = &sys.app_state.config;
+                let asks = || sys.coordinator().speaker_settings_wait(&config.read());
+                assert!(!asks(), "nothing plays");
+                let stream = new_stream(&sys);
+                start_both(&sys, &stream).await;
+                let tap = playing(&sys, &stream, None).await;
+                assert!(!asks(), "as it connected");
+
+                let before = config.read().clone();
+                make(&mut config.write());
+                assert_eq!(asks(), waits, "{change}, low delay {low_delay}");
+                *config.write() = before;
+                assert!(!asks(), "{change}, put back");
+
+                make(&mut config.write());
+                let _again = played_again(&sys, &stream, &tap).await;
+                assert!(!asks(), "{change}, connected anew");
             })
             .await;
         }

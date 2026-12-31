@@ -23,7 +23,7 @@ use crate::capture::{AudioSink, AudioSource, BufferFlags, CaptureError, CaptureH
 
 use crate::context::NetworkContext;
 use crate::error::ThaumicResult;
-use crate::events::{EventEmitter, SpeakerRemovalReason, StreamEvent};
+use crate::events::{CompanionAudio, EventEmitter, SpeakerRemovalReason, StreamEvent};
 use crate::protocol_constants::{
     HANDOVER_SETTLE_MS, SPEAKERS_UPNP_DISABLED, SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING,
 };
@@ -32,7 +32,7 @@ use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::types::{TransportState, ZoneGroup};
 use crate::sonos::SonosPlayback;
-use crate::state::SonosState;
+use crate::state::{Config, SonosState};
 use crate::stream::live_edge::STOPPED_AFTER_MS;
 use crate::stream::{
     apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
@@ -2603,6 +2603,20 @@ impl StreamCoordinator {
     /// clear came between.
     pub(crate) fn clears(&self) -> u64 {
         self.clears.load(Ordering::SeqCst)
+    }
+
+    /// Whether a speaker that plays a cast still has other speaker settings
+    /// than `config` gives a new connection: it takes them as it connects.
+    pub fn speaker_settings_wait(&self, config: &Config) -> bool {
+        let next = CompanionAudio::from_config(config);
+        self.get_all_sessions()
+            .into_iter()
+            .filter_map(|session| {
+                let stream = self.get_stream(&session.stream_id)?;
+                let speaker = session.speaker_ip.parse().ok()?;
+                stream.timing.current_tap_for(speaker)
+            })
+            .any(|tap| tap.keeps_other_settings_than(&next))
     }
 
     /// Stops all playback and clears all streams.

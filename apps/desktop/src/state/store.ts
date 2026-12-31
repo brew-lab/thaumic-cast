@@ -551,6 +551,13 @@ export const getSpeakerSettingDefaults = async (): Promise<SpeakerSettingDefault
   return invoke<SpeakerSettingDefaults>('get_speaker_setting_defaults');
 };
 
+/**
+ * Asks whether a speaker that plays, in any client's cast, still has other speaker settings than
+ * the ones saved. It takes those as it next connects, at the latest in the next cast.
+ * @returns True while one does
+ */
+export const getSpeakerSettingsWait = (): Promise<boolean> => invoke('speaker_settings_wait');
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Speaker Notices
 // ─────────────────────────────────────────────────────────────────────────────
