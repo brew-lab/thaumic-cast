@@ -29,6 +29,7 @@ const changed: ExtensionSettings = {
   pcmFrameDurationMs: 20,
   smoothingMigrationNotice: { from: 500, to: 300 },
   videoSyncEnabled: true,
+  lowDelay: true,
   keepTabAudible: false,
   startCeilingEnabled: false,
   startCeiling: 55,

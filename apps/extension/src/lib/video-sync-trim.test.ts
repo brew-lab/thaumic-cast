@@ -3,6 +3,7 @@ import type { ZoneGroup } from '@thaumic-cast/protocol';
 
 import { chromeStorageData, resetChromeStub } from '../test-support/chrome-stub';
 import {
+  VIDEO_SYNC_TRIM_LOW_DELAY_STORAGE_KEY,
   VIDEO_SYNC_TRIM_STORAGE_KEY,
   clampTrim,
   loadSpeakerTrim,
@@ -32,14 +33,26 @@ describe('video sync trims', () => {
   });
 
   it('should round trip a trim under the speaker UUID', async () => {
-    expect(await loadSpeakerTrim('192.168.1.20', GROUPS)).toBe(0);
-    expect(await saveSpeakerTrim('192.168.1.20', GROUPS, 40)).toBe(40);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(0);
+    expect(await saveSpeakerTrim('192.168.1.20', GROUPS, 40, false)).toBe(40);
     expect(chromeStorageData.local[VIDEO_SYNC_TRIM_STORAGE_KEY]).toEqual({ RINCON_KITCHEN: 40 });
-    expect(await loadSpeakerTrim('192.168.1.20', GROUPS)).toBe(40);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(40);
+  });
+
+  it('should keep the trims for casts with low delay apart', async () => {
+    await saveSpeakerTrim('192.168.1.20', GROUPS, 210, false);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, true)).toBe(0);
+    await saveSpeakerTrim('192.168.1.20', GROUPS, -20, true);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, true)).toBe(-20);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(210);
+    expect(chromeStorageData.local).toMatchObject({
+      [VIDEO_SYNC_TRIM_STORAGE_KEY]: { RINCON_KITCHEN: 210 },
+      [VIDEO_SYNC_TRIM_LOW_DELAY_STORAGE_KEY]: { RINCON_KITCHEN: -20 },
+    });
   });
 
   it('should follow the speaker to a new address by its UUID', async () => {
-    await saveSpeakerTrim('192.168.1.20', GROUPS, -30);
+    await saveSpeakerTrim('192.168.1.20', GROUPS, -30, false);
     const moved = [
       {
         ...GROUPS[0],
@@ -47,27 +60,27 @@ describe('video sync trims', () => {
         members: [{ uuid: 'RINCON_KITCHEN', ip: '192.168.1.50', zoneName: 'Kitchen' }],
       },
     ];
-    expect(await loadSpeakerTrim('192.168.1.50', moved)).toBe(-30);
+    expect(await loadSpeakerTrim('192.168.1.50', moved, false)).toBe(-30);
   });
 
   it('should fall back to the address when the UUID is not known', async () => {
-    await saveSpeakerTrim('192.168.1.30', GROUPS, 20);
+    await saveSpeakerTrim('192.168.1.30', GROUPS, 20, false);
     expect(chromeStorageData.local[VIDEO_SYNC_TRIM_STORAGE_KEY]).toEqual({ '192.168.1.30': 20 });
-    expect(await loadSpeakerTrim('192.168.1.30', [])).toBe(20);
+    expect(await loadSpeakerTrim('192.168.1.30', [], false)).toBe(20);
   });
 
   it('should move an address entry to the UUID once the UUID is known', async () => {
-    await saveSpeakerTrim('192.168.1.20', [], 10);
-    expect(await loadSpeakerTrim('192.168.1.20', GROUPS)).toBe(10);
-    await saveSpeakerTrim('192.168.1.20', GROUPS, 20);
+    await saveSpeakerTrim('192.168.1.20', [], 10, false);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(10);
+    await saveSpeakerTrim('192.168.1.20', GROUPS, 20, false);
     expect(chromeStorageData.local[VIDEO_SYNC_TRIM_STORAGE_KEY]).toEqual({ RINCON_KITCHEN: 20 });
   });
 
   it('should prefer a newer address entry over an older UUID entry, and move it', async () => {
-    await saveSpeakerTrim('192.168.1.20', GROUPS, 40);
+    await saveSpeakerTrim('192.168.1.20', GROUPS, 40, false);
     // Saved again before the zone groups had loaded: kept under the address.
-    await saveSpeakerTrim('192.168.1.20', [], -60);
-    expect(await loadSpeakerTrim('192.168.1.20', GROUPS)).toBe(-60);
+    await saveSpeakerTrim('192.168.1.20', [], -60, false);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(-60);
     expect(chromeStorageData.local[VIDEO_SYNC_TRIM_STORAGE_KEY]).toEqual({ RINCON_KITCHEN: -60 });
   });
 
@@ -77,15 +90,15 @@ describe('video sync trims', () => {
       RINCON_SUB: 9000,
       '192.168.1.30': 30,
     };
-    expect(await loadSpeakerTrim('192.168.1.20', GROUPS)).toBe(0);
-    expect(await loadSpeakerTrim('192.168.1.22', GROUPS)).toBe(0);
-    expect(await loadSpeakerTrim('192.168.1.30', GROUPS)).toBe(30);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(0);
+    expect(await loadSpeakerTrim('192.168.1.22', GROUPS, false)).toBe(0);
+    expect(await loadSpeakerTrim('192.168.1.30', GROUPS, false)).toBe(30);
   });
 
   it('should read a stored value that is not a record as no trims', async () => {
     chromeStorageData.local[VIDEO_SYNC_TRIM_STORAGE_KEY] = [1, 2, 3];
-    expect(await loadSpeakerTrim('192.168.1.20', GROUPS)).toBe(0);
-    await saveSpeakerTrim('192.168.1.20', GROUPS, 10);
+    expect(await loadSpeakerTrim('192.168.1.20', GROUPS, false)).toBe(0);
+    await saveSpeakerTrim('192.168.1.20', GROUPS, 10, false);
     expect(chromeStorageData.local[VIDEO_SYNC_TRIM_STORAGE_KEY]).toEqual({ RINCON_KITCHEN: 10 });
   });
 

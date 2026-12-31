@@ -80,6 +80,16 @@ describe('castKeepsOldSettings', () => {
     expect(castKeepsOldSettings(cast, next(realtime))).toBe(true);
   });
 
+  it('should count low delay, for a tab cast and a browser-wide one', () => {
+    for (const captureMode of ['tab', 'browser'] as const) {
+      const off = settings({ captureMode });
+      const on = settings({ captureMode, lowDelay: true });
+      expect(castKeepsOldSettings(started(off), next(on))).toBe(true);
+      expect(castKeepsOldSettings(started(on), next(off))).toBe(true);
+      expect(castKeepsOldSettings(started(on), next(on))).toBe(false);
+    }
+  });
+
   it('should go quiet again when a change is changed back', () => {
     const cast = started(settings());
     expect(castKeepsOldSettings(cast, next(settings({ pcmSmoothingMs: 0 })))).toBe(true);

@@ -6,13 +6,20 @@
  * not the cast, so it is keyed by the speaker's UUID from the cached zone
  * groups, or by its IP address when the UUID is not known. A per-companion
  * store may replace this later, so other clients share the trims.
+ *
+ * A speaker has one trim for ordinary casts and another for those with low
+ * delay. Much of the first makes up for how far ahead of its sound the speaker
+ * reports its position, and a low-delay cast is measured without that.
  */
 
 import { z } from 'zod';
 import type { ZoneGroup } from '@thaumic-cast/protocol';
 
-/** Storage key of the trims. */
+/** Storage key of the trims for ordinary casts. */
 export const VIDEO_SYNC_TRIM_STORAGE_KEY = 'videoSyncTrimBySpeaker';
+
+/** Storage key of the trims for casts with low delay. */
+export const VIDEO_SYNC_TRIM_LOW_DELAY_STORAGE_KEY = 'videoSyncTrimBySpeakerLowDelay';
 
 /** Smallest trim, in ms. */
 export const VIDEO_SYNC_TRIM_MIN_MS = -500;
@@ -62,20 +69,28 @@ export function speakerUuid(speakerIp: string, groups: readonly ZoneGroup[]): st
 }
 
 /**
- * Reads the stored trims, keeping only the valid entries.
+ * Says where the trims for a kind of cast are stored.
+ * @param lowDelay - Whether they are for casts with low delay
+ * @returns The storage key
+ */
+function storageKey(lowDelay: boolean): string {
+  return lowDelay ? VIDEO_SYNC_TRIM_LOW_DELAY_STORAGE_KEY : VIDEO_SYNC_TRIM_STORAGE_KEY;
+}
+
+/**
+ * Reads the trims stored under a key, keeping only the valid entries.
+ * @param key - The storage key
  * @returns The trims
  */
-async function readTrims(): Promise<VideoSyncTrimMap> {
-  const stored = (await chrome.storage.local.get(VIDEO_SYNC_TRIM_STORAGE_KEY))[
-    VIDEO_SYNC_TRIM_STORAGE_KEY
-  ];
+async function readTrims(key: string): Promise<VideoSyncTrimMap> {
+  const stored = (await chrome.storage.local.get(key))[key];
   const whole = VideoSyncTrimMapSchema.safeParse(stored);
   if (whole.success) return whole.data;
   const out: VideoSyncTrimMap = {};
   if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-    for (const [key, value] of Object.entries(stored as Record<string, unknown>)) {
+    for (const [speaker, value] of Object.entries(stored as Record<string, unknown>)) {
       const parsed = VideoSyncTrimSchema.safeParse(value);
-      if (parsed.success) out[key] = parsed.data;
+      if (parsed.success) out[speaker] = parsed.data;
     }
   }
   return out;
@@ -87,14 +102,17 @@ async function readTrims(): Promise<VideoSyncTrimMap> {
  * entry), so it wins and moves to the UUID.
  * @param speakerIp - The speaker's address
  * @param groups - The cached zone groups, to find its UUID
+ * @param lowDelay - Whether the cast it is for has low delay
  * @returns The trim, in ms (0 when none is stored)
  */
 export async function loadSpeakerTrim(
   speakerIp: string,
   groups: readonly ZoneGroup[],
+  lowDelay: boolean,
 ): Promise<number> {
+  const key = storageKey(lowDelay);
   try {
-    const trims = await readTrims();
+    const trims = await readTrims(key);
     const uuid = speakerUuid(speakerIp, groups);
     const byIp = trims[speakerIp];
     if (uuid === undefined) return byIp ?? 0;
@@ -102,7 +120,7 @@ export async function loadSpeakerTrim(
     trims[uuid] = byIp;
     delete trims[speakerIp];
     try {
-      await chrome.storage.local.set({ [VIDEO_SYNC_TRIM_STORAGE_KEY]: trims });
+      await chrome.storage.local.set({ [key]: trims });
     } catch {
       // Moved next time instead.
     }
@@ -118,15 +136,18 @@ export async function loadSpeakerTrim(
  * @param speakerIp - The speaker's address
  * @param groups - The cached zone groups, to find its UUID
  * @param trimMs - The trim, in ms (clamped)
+ * @param lowDelay - Whether the cast it was set for has low delay
  * @returns The trim stored
  */
 export async function saveSpeakerTrim(
   speakerIp: string,
   groups: readonly ZoneGroup[],
   trimMs: number,
+  lowDelay: boolean,
 ): Promise<number> {
   const trim = clampTrim(trimMs);
-  const trims = await readTrims();
+  const key = storageKey(lowDelay);
+  const trims = await readTrims(key);
   const uuid = speakerUuid(speakerIp, groups);
   if (uuid !== undefined) {
     trims[uuid] = trim;
@@ -134,6 +155,6 @@ export async function saveSpeakerTrim(
   } else {
     trims[speakerIp] = trim;
   }
-  await chrome.storage.local.set({ [VIDEO_SYNC_TRIM_STORAGE_KEY]: trims });
+  await chrome.storage.local.set({ [key]: trims });
   return trim;
 }

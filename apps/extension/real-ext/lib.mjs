@@ -36,6 +36,32 @@ export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** Whether each check so far held. */
+const results = [];
+
+/**
+ * Records one check.
+ * @param {string} name - What was checked
+ * @param {boolean} ok - Whether it held
+ * @param {unknown} [detail] - What was seen, printed on failure
+ */
+export function check(name, ok, detail) {
+  results.push(Boolean(ok));
+  console.log(
+    `${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      saw: ${JSON.stringify(detail)}`}`,
+  );
+}
+
+/**
+ * Says how many checks held, and ends the script: with 1 on any failure.
+ * @param {string} pass - What the pass is called
+ */
+export function finish(pass) {
+  const failed = results.filter((ok) => !ok).length;
+  console.log(`\n${results.length - failed} passed, ${failed} failed (${pass}); shots in ${SHOTS}`);
+  process.exit(failed ? 1 : 0);
+}
+
 /**
  * Polls until `probe` returns something truthy, or the time is up.
  * @param {() => Promise<unknown>} probe - What to ask
@@ -70,9 +96,43 @@ export function unpackedId(path) {
  * @returns {Promise<string>} The reply
  */
 export async function control(path) {
-  const read = path.startsWith('/state') || path.startsWith('/log');
+  const read = /^\/(state|log|heard)\b/.test(path);
   const res = await fetch(CONTROL + path, { method: read ? 'GET' : 'POST' });
   return res.text();
+}
+
+/**
+ * Starts the companion on the fake household.
+ * @param {number} [port] - The port it takes; the first of the extension's range otherwise
+ * @returns {Promise<import('node:child_process').ChildProcess>} Its process, once it listens
+ */
+export async function startCompanion(port = 49400) {
+  const args = ['testing::real_ext_companion::real_ext_companion', '--ignored', '--nocapture'];
+  const c = spawn(process.env.BIN, [...args, '--exact'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, REALEXT_PORT: String(port) },
+  });
+  let out = '';
+  // It says it is ready on stderr.
+  c.stdout.on('data', (d) => (out += d));
+  c.stderr.on('data', (d) => (out += d));
+  for (let i = 0; i < 80 && !out.includes('control on'); i++) await sleep(250);
+  if (!out.includes('control on')) {
+    c.kill('SIGKILL');
+    throw new Error('the companion did not start: ' + out.slice(-400));
+  }
+  return c;
+}
+
+/**
+ * Stops the companion the way a quit or a crash does: at once, without closing its sockets.
+ * @param {import('node:child_process').ChildProcess} c - Its process
+ * @returns {Promise<void>} Resolves once it has exited
+ */
+export async function stopCompanion(c) {
+  if (c.exitCode !== null || c.signalCode !== null) return;
+  c.kill('SIGKILL');
+  await new Promise((r) => c.once('exit', r));
 }
 
 const TONE_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Test tone</title></head>
@@ -524,12 +584,15 @@ export async function launch({
       `--load-extension=${[EXT, ...also].join(',')}`,
       `--allowlisted-extension-id=${unpackedId(EXT)}`,
       '--auto-accept-this-tab-capture',
+      // Nothing is played on this computer: a tab's sound goes nowhere but into the cast.
+      '--disable-audio-output',
       // Lets CDP's Extensions.loadUnpacked reload the extension in place, as an update does.
       '--enable-unsafe-extension-debugging',
       '--window-size=1200,900',
       'about:blank',
     ],
-    { stdio: 'ignore' },
+    // Chromium would connect to the sound server even so, if it found one.
+    { stdio: 'ignore', env: { ...process.env, PULSE_SERVER: 'unix:/nonexistent' } },
   );
   let browser;
   for (let i = 0; i < 40 && !browser; i++) {
@@ -673,6 +736,21 @@ export async function launch({
     await page.goto(`chrome-extension://${id}/src/options/index.html`);
     await sleep(800);
     return env.attach('/src/options/index.html');
+  };
+  /**
+   * Lets the extension onto every site, as "Allow" in the prompt Video sync brings up does. No
+   * script can press that, so it is granted from the browser's own extensions page.
+   * @returns {Promise<void>} Resolves once granted
+   */
+  env.allowAllSites = async () => {
+    const page = await ctx.newPage();
+    await page.goto('chrome://extensions');
+    await page.evaluate(async (ext) => {
+      for (const host of ['http://*/*', 'https://*/*']) {
+        await chrome.developerPrivate.addHostPermission(ext, host);
+      }
+    }, id);
+    await page.close();
   };
   /**
    * Closes the browser.

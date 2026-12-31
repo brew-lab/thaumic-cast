@@ -6,7 +6,6 @@
 // About and the popup's banner offer the desktop app's download. It starts and stops its
 // own companion, so run.sh runs it once, after the popup passes, with BIN set to the companion
 // test binary. Exit 1 on any failure. See README.md.
-import { spawn } from 'node:child_process';
 import { cpSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
@@ -14,60 +13,12 @@ import { join } from 'node:path';
 import * as lib from './lib.mjs';
 import { choose } from './rooms.mjs';
 
-const { DOWNLOAD_PAGE, until } = lib;
+const { DOWNLOAD_PAGE, check, startCompanion, stopCompanion, until } = lib;
 /** The download's words, in About and on the popup's banner. */
 const DOWNLOAD = lib.t('download_companion');
 
 /** The port of the page with a service worker and a Connection-Allowlist. */
 const ALLOWLIST_PORT = lib.AUDIO_PORT + 1;
-const results = [];
-
-/**
- * Records one check.
- * @param {string} name - What was checked
- * @param {boolean} ok - Whether it held
- * @param {unknown} [detail] - What was seen, printed on failure
- */
-function check(name, ok, detail) {
-  results.push({ name, ok });
-  console.log(
-    `${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      saw: ${JSON.stringify(detail)}`}`,
-  );
-}
-
-/**
- * Starts the companion on the fake household.
- * @param {number} [port] - The port it takes; the first of the extension's range otherwise
- * @returns {Promise<import('node:child_process').ChildProcess>} Its process, once it listens
- */
-async function startCompanion(port = 49400) {
-  const args = ['testing::real_ext_companion::real_ext_companion', '--ignored', '--nocapture'];
-  const c = spawn(process.env.BIN, [...args, '--exact'], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, REALEXT_PORT: String(port) },
-  });
-  let out = '';
-  // It says it is ready on stderr.
-  c.stdout.on('data', (d) => (out += d));
-  c.stderr.on('data', (d) => (out += d));
-  for (let i = 0; i < 80 && !out.includes('control on'); i++) await lib.sleep(250);
-  if (!out.includes('control on')) {
-    c.kill('SIGKILL');
-    throw new Error('the companion did not start: ' + out.slice(-400));
-  }
-  return c;
-}
-
-/**
- * Stops the companion the way a quit or a crash does: at once, without closing its sockets.
- * @param {import('node:child_process').ChildProcess} c - Its process
- * @returns {Promise<void>} Resolves once it has exited
- */
-async function stopCompanion(c) {
-  if (c.exitCode !== null || c.signalCode !== null) return;
-  c.kill('SIGKILL');
-  await new Promise((r) => c.once('exit', r));
-}
 
 /**
  * Serves a page that a service worker controls, sending an enforced Connection-Allowlist that
@@ -790,6 +741,4 @@ try {
   await stopCompanion(companion);
 }
 
-const failed = results.filter((r) => !r.ok).length;
-console.log(`\n${results.length - failed} passed, ${failed} failed (lifecycle)`);
-process.exit(failed ? 1 : 0);
+lib.finish('lifecycle');

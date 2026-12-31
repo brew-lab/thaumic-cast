@@ -15,6 +15,7 @@ import type { RemovedSet } from '../lib/room-sets';
 import { useExtensionSettings } from './hooks/useExtensionSettings';
 import { useCodecSupport } from './hooks/useCodecSupport';
 import { useConnectionStatus } from '../popup/hooks/useConnectionStatus';
+import { resolveAudio } from '../lib/audio-resolver';
 import { companionCapability } from '../lib/capture-capability';
 import { hasLanguageChoice } from '../lib/i18n';
 
@@ -41,15 +42,24 @@ export function Options(): JSX.Element {
   // Nothing is known about a companion that is not connected, whatever the
   // last one said
   const connected = connection.phase === 'connected';
-  const capability = useMemo(
-    () =>
-      companionCapability({
-        connected,
-        appType: connection.appType,
-        browserCapture: connection.browserCapture,
-      }),
-    [connected, connection.appType, connection.browserCapture],
-  );
+  const { browserCapture, lowDelay } = companionCapability({
+    connected,
+    appType: connection.appType,
+    browserCapture: connection.browserCapture,
+    companionAudio: connection.companionAudio,
+  });
+  // Keyed on the answers, as the connection's state comes anew with every change of a speaker's
+  const capability = useMemo(() => ({ browserCapture, lowDelay }), [browserCapture, lowDelay]);
+
+  // Resolve the settings exactly as a cast would
+  const resolved = useMemo(() => {
+    if (codecLoading || codecSupport.availableCodecs.length === 0) return null;
+    try {
+      return resolveAudio(settings, codecSupport, capability);
+    } catch {
+      return null;
+    }
+  }, [settings, codecSupport, codecLoading, capability]);
 
   return (
     <OptionsShell
@@ -88,8 +98,8 @@ export function Options(): JSX.Element {
             onUpdate={updateSettings}
             codecSupport={codecSupport}
             codecLoading={codecLoading}
+            resolved={resolved}
             companion={companion}
-            capability={capability}
           />
 
           <AdvancedSection
@@ -97,6 +107,7 @@ export function Options(): JSX.Element {
             onUpdate={updateSettings}
             appType={connected ? connection.appType : null}
             capability={capability}
+            lowDelayBlocked={resolved?.lowDelayBlocked ?? null}
           />
 
           <SetsSection saved={saved} onRemoved={setRemoved} onChange={() => setRemoved(null)} />

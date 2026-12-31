@@ -56,6 +56,7 @@ import { offscreenBroker } from './offscreen-broker';
 import type { CastAutoStopReason } from '../lib/message-schemas';
 import { noop } from '../lib/noop';
 import {
+  CompanionAudioSchema,
   HEAD_START_MS_MAX,
   isRemoteSession,
   JITTER_BUFFER_MS_MAX,
@@ -204,14 +205,7 @@ function handleCompanionNoticeEvent(eventData: Record<string, unknown>): void {
     applyCastMoved(event.streamId, Date.now());
     notifyPopup(castMovedBroadcast());
   } else if (event.type === 'companionAudioChanged') {
-    const audio = {
-      headStartMs: event.headStartMs,
-      headStartFixed: event.headStartFixed,
-      speakerMonitor: event.speakerMonitor,
-      ...(event.driftCompensation !== undefined && {
-        driftCompensation: event.driftCompensation,
-      }),
-    };
+    const audio = CompanionAudioSchema.parse(event);
     log.info(
       `Companion audio settings: head start ${audio.headStartMs} ms` +
         `${audio.headStartFixed ? ' (fixed by env)' : ''}, ` +

@@ -250,6 +250,10 @@ export const ExtensionSettingsSchema = z.object({
   // Video sync: controls visibility of video sync controls in popup (default: false)
   videoSyncEnabled: z.boolean().default(false),
 
+  // Low delay: a cast asks the companion to play it with as little delay as
+  // the speakers allow (see lib/audio-resolver.ts for which casts do)
+  lowDelay: z.boolean().default(false),
+
   // Keep tab audible: plays audio at very low volume to prevent Chrome throttling
   // When enabled, Chrome sees the tab as "playing audio" and won't throttle it
   keepTabAudible: z.boolean().default(true),
@@ -285,6 +289,7 @@ const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   audioSettingsVersion: AUDIO_SETTINGS_VERSION,
   smoothingMigrationNotice: null,
   videoSyncEnabled: false,
+  lowDelay: false,
   keepTabAudible: true,
   startCeilingEnabled: true,
   startCeiling: START_CEILING_DEFAULT,

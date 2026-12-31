@@ -1,12 +1,13 @@
 /**
  * Capture Capability
  *
- * What the extension knows about the companion's ability to capture the whole
- * browser, and what that means for the browser-wide capture control. The cast
- * handler and the options page both read it from here.
+ * What the extension knows about what the companion can do: capture the whole
+ * browser, and play a cast with low delay. And what the first means for the
+ * browser-wide capture control. The cast handler and the options page both read
+ * it from here.
  */
 
-import type { AppType } from '@thaumic-cast/protocol';
+import type { AppType, CompanionAudio } from '@thaumic-cast/protocol';
 import type { CompanionCapability } from './audio-resolver';
 import type { ExtensionSettings } from './settings';
 
@@ -18,21 +19,28 @@ export interface CaptureCompanion {
   appType: AppType | null;
   /** Whether it says it would capture the whole browser; null when it does not say. */
   browserCapture: boolean | null;
+  /** Its speaker-side audio settings; null when it reports none, undefined when not yet known. */
+  companionAudio: CompanionAudio | null | undefined;
 }
 
 /**
- * Works out whether the companion can capture the whole browser.
+ * Works out what the companion can do.
  *
- * The companion's own answer wins. A server that predates the answer still
- * cannot capture: only the desktop app ever could. Anything else is unknown.
+ * On browser-wide capture its own answer wins. A server that predates the
+ * answer still cannot capture: only the desktop app ever could. On low delay, a
+ * companion that leaves it out of its audio settings, or reports none, predates
+ * it and cannot give it. Anything else is unknown.
  *
  * @param companion - What the connection state holds about the companion
- * @returns The capability, with `browserCapture` undefined when unknown
+ * @returns The capability, with each answer undefined when unknown
  */
 export function companionCapability(companion: CaptureCompanion): CompanionCapability {
   if (!companion.connected) return {};
-  if (companion.browserCapture !== null) return { browserCapture: companion.browserCapture };
-  return companion.appType === 'server' ? { browserCapture: false } : {};
+  const { appType, browserCapture, companionAudio } = companion;
+  return {
+    browserCapture: browserCapture ?? (appType === 'server' ? false : undefined),
+    lowDelay: companionAudio === undefined ? undefined : companionAudio?.lowDelay === true,
+  };
 }
 
 /** How the browser-wide capture control is shown. */

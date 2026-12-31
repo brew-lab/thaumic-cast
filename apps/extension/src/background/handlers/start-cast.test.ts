@@ -14,6 +14,7 @@ import { saveExtensionSettings } from '../../lib/settings';
 import {
   clearConnectionState,
   getConnectionState,
+  setCompanionAudio,
   setConnected,
   setDesktopApp,
 } from '../connection-state';
@@ -252,6 +253,59 @@ describe('handleStartCast with browser-wide capture', () => {
     });
     expect(brokerCalls.capturedBrowsers).toEqual([]);
     expect(brokerCalls.startedCapture).toEqual([]);
+  });
+});
+
+describe('handleStartCast with low delay on', () => {
+  const audio = { headStartMs: 500, headStartFixed: false, speakerMonitor: true };
+
+  beforeEach(async () => {
+    companion(true);
+    brokerReplies.playbackResult = (speakerIp) => ({ speakerIp, success: true });
+    await saveExtensionSettings({ lowDelay: true });
+  });
+
+  it('should ask for it unless the companion has said it cannot', async () => {
+    for (const [connected, companionAudio, asks] of [
+      [true, { ...audio, lowDelay: true }, true],
+      [true, { ...audio, lowDelay: false }, false],
+      // One from before low delay
+      [true, null, false],
+      // Not heard from yet
+      [false, null, true],
+    ] as const) {
+      setConnected(connected);
+      setCompanionAudio(companionAudio);
+      expect(await cast(['RINCON_KITCHEN'])).toMatchObject({ success: true });
+      const { encoderConfig } = getSession(1)!;
+      expect([connected, companionAudio, encoderConfig.lowDelay]).toEqual([
+        connected,
+        companionAudio,
+        asks || undefined,
+      ]);
+      clearAllSessions();
+    }
+  });
+
+  it('should remember what the companion gave when it is only heard once the cast starts', async () => {
+    for (const [companionAudio, gives] of [
+      [{ ...audio, lowDelay: true }, true],
+      [{ ...audio, lowDelay: false }, false],
+      [null, false],
+    ] as const) {
+      setConnected(false);
+      brokerReplies.playbackResult = (speakerIp) => {
+        setConnected(true);
+        setCompanionAudio(companionAudio);
+        return { speakerIp, success: true };
+      };
+      expect(await cast(['RINCON_KITCHEN'])).toMatchObject({ success: true });
+      expect([companionAudio, getSession(1)!.encoderConfig.lowDelay]).toEqual([
+        companionAudio,
+        gives || undefined,
+      ]);
+      clearAllSessions();
+    }
   });
 });
 

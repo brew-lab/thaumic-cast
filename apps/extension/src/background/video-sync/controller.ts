@@ -13,10 +13,12 @@
  * clamped to 0..6000 ms of wall time. The hook scales it by each element's
  * playback rate itself.
  *
- * A lead is applied as one jump, never slewed, and only when it is worth it:
- * when the estimate moves by more than {@link LEAD_STEP_THRESHOLD_MS} (at most
- * once every {@link LEAD_STEP_MIN_INTERVAL_MS}), and at once when the
- * estimate's epoch steps, the trim changes or video sync is switched on.
+ * A lead is applied as one jump, never slewed, and only when it is worth it, as
+ * each cuts the page's sound: when the estimate moves by more than
+ * {@link LEAD_STEP_THRESHOLD_MS}. That waits until the last lead is
+ * {@link LEAD_STEP_MIN_INTERVAL_MS} old, unless the estimate's epoch has stepped
+ * since. The first lead, a changed trim and video sync switched on apply at once,
+ * whatever the size of the move.
  * Losing the measurement keeps the lead where it is. The first lead waits
  * up to {@link CAPTURE_DELAY_FIRST_WAIT_MS} for a capture-delay sample, so it
  * does not go out short and jump again a few seconds later.
@@ -240,7 +242,7 @@ export class LeadController {
   private lastSentAt = Number.NEGATIVE_INFINITY;
   /** Whether the hooks were last told enabled, or nothing told yet. */
   private sentEnabled: boolean | null = null;
-  /** Send the next computed lead at once (epoch, trim, switched on, new speaker). */
+  /** Send the next computed lead at once (first lead, trim, switched on, new speaker). */
   private immediate = true;
   /** Ask the hooks to clear their latch with the next send. */
   private rearm = false;
@@ -309,7 +311,6 @@ export class LeadController {
     this.missingEstimates = 0;
     this.everEstimated = true;
     this.stale = false;
-    if (playout.epoch !== this.lastEpoch) this.immediate = true;
     this.playout = playout;
   }
 
@@ -447,7 +448,8 @@ export class LeadController {
       } else if (
         !this.stale &&
         Math.abs(target - this.leadSent) > LEAD_STEP_THRESHOLD_MS &&
-        now - this.lastSentAt >= LEAD_STEP_MIN_INTERVAL_MS
+        (this.playout?.epoch !== this.lastEpoch ||
+          now - this.lastSentAt >= LEAD_STEP_MIN_INTERVAL_MS)
       ) {
         send = true;
       }

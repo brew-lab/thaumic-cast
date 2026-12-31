@@ -8,24 +8,10 @@ import * as lib from './lib.mjs';
 import { optionsPass } from './options.mjs';
 import { choose as chooseRooms, pickerRows, roomsPass } from './rooms.mjs';
 
-const { until } = lib;
+const { check, until } = lib;
 const scale = Number(process.env.SCALE ?? 1);
 const dark = process.env.SCHEME === 'dark';
 const tag = `${scale === 1 ? '100' : Math.round(scale * 100)}-${dark ? 'dark' : 'light'}`;
-const results = [];
-
-/**
- * Records one check.
- * @param {string} name - What was checked
- * @param {boolean} ok - Whether it held
- * @param {unknown} [detail] - What was seen, printed on failure
- */
-function check(name, ok, detail) {
-  results.push({ name, ok });
-  console.log(
-    `${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      saw: ${JSON.stringify(detail)}`}`,
-  );
-}
 
 /**
  * What was seen, without what is the same as the one before it.
@@ -1914,8 +1900,4 @@ try {
 }
 
 check('no console errors or exceptions', problems.length === 0, problems);
-const failed = results.filter((r) => !r.ok).length;
-console.log(
-  `\n${results.length - failed} passed, ${failed} failed (${tag}); shots in ${lib.SHOTS}`,
-);
-process.exit(failed ? 1 : 0);
+lib.finish(tag);

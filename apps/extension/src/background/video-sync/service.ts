@@ -57,6 +57,8 @@ type StoredLeads = z.infer<typeof StoredLeadsSchema>;
 interface Entry {
   tabId: number;
   streamId: string;
+  /** Whether the cast has low delay: its trims are kept apart. */
+  lowDelay: boolean;
   controller: LeadController;
   timer: ReturnType<typeof setInterval> | null;
   /** The status last sent to the popup, as JSON. */
@@ -176,7 +178,8 @@ async function ensureEntry(tabId: number): Promise<Entry | null> {
     const speaker = speakerToFollow(session);
     if (!speaker) return null;
     const groups = getSonosState().groups;
-    const trimMs = await loadSpeakerTrim(speaker.ip, groups);
+    const lowDelay = session.encoderConfig.lowDelay === true;
+    const trimMs = await loadSpeakerTrim(speaker.ip, groups, lowDelay);
     const stored = (await readLeads())[String(tabId)];
     const restored =
       stored && stored.streamId === session.streamId
@@ -197,6 +200,7 @@ async function ensureEntry(tabId: number): Promise<Entry | null> {
     const entry: Entry = {
       tabId,
       streamId: session.streamId,
+      lowDelay,
       controller,
       timer: null,
       lastStatus: '',
@@ -350,7 +354,7 @@ async function refresh(entry: Entry): Promise<void> {
   const { ip } = entry.controller.followed();
   const speaker = speakerToFollow(session, ip);
   if (speaker && speaker.ip !== ip) {
-    const trimMs = await loadSpeakerTrim(speaker.ip, getSonosState().groups);
+    const trimMs = await loadSpeakerTrim(speaker.ip, getSonosState().groups, entry.lowDelay);
     // The cast may have stopped while the trim was read.
     if (entries.get(entry.tabId) !== entry) return;
     entry.controller.follow({ ...speaker, trimMs });
@@ -435,7 +439,8 @@ export async function setVideoSyncTrim(
 ): Promise<VideoSyncStatus | null> {
   const entry = await ensureEntry(tabId);
   if (!entry) return null;
-  const stored = await saveSpeakerTrim(speakerIp, getSonosState().groups, trimMs);
+  const { groups } = getSonosState();
+  const stored = await saveSpeakerTrim(speakerIp, groups, trimMs, entry.lowDelay);
   // Kept for the speaker either way; applied only if the cast still runs.
   if (entries.get(tabId) !== entry) return null;
   if (entry.controller.followed().ip === speakerIp) entry.controller.setTrim(stored);
