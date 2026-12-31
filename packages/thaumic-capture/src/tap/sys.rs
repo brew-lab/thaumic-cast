@@ -53,7 +53,7 @@ pub(crate) fn is_available() -> bool {
 }
 
 /// Whether a tap that goes silent stays so until [`Tap::revive`]. macOS 15 gets
-/// there by itself and as soon, while most revivals cut some 50 ms out there.
+/// there by itself and as soon, while most revivals cut into the sound there.
 /// macOS 26 calls itself 16 in a program that was built with an older SDK.
 pub(super) fn taps_stay_silent() -> bool {
     is_macos(16)

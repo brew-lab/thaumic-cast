@@ -53,8 +53,8 @@ struct Tap {
 }
 
 impl State {
-    /// Whether `tap` is to be muted. One without the permission is silent *and*
-    /// mutes, so only one that is known to hear its app is.
+    /// Whether `tap` is to be muted. One that hears nothing would silence the app
+    /// on the Mac and in the room, so only one that is known to hear its app is.
     fn wants(&self, tap: &Tap) -> bool {
         self.muted && tap.has_sounded
     }

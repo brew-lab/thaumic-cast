@@ -42,8 +42,9 @@ const CUT_BLOCKS: usize = 3;
 const CUT_WITHIN: Duration = Duration::from_millis(150);
 
 /// The least time from one revival to the next, doubled while they bring
-/// nothing, up to the most. It can disturb the taps on other apps, and an app
-/// may play silence for hours.
+/// nothing, up to the most: an app may play silence for hours. Each cuts some
+/// 35 ms out of a tap that works, and may disturb other casts: on macOS 26 one
+/// had a flaw in 5 of 1300 seconds with a revival, and in none of 1300 without.
 const REVIVE_AGAIN: Duration = Duration::from_secs(1);
 const REVIVE_AGAIN_MOST: Duration = Duration::from_secs(8);
 
@@ -222,16 +223,17 @@ impl<T: Taps> Cast<T> {
         self.carry_out_mute(now)?.revive(now)
     }
 
-    /// Revives the tap if it is lost.
-    ///
-    /// One that never gave a sound is left alone: it may lack the permission,
-    /// and would mute the app all the same.
+    /// Revives the tap if it is lost, also before its first sound: an app that
+    /// is held up while it is silent loses its tap too, and nothing but the
+    /// silence shows it. Of such casts on macOS 26, 0 of 12 ever heard their app
+    /// when left alone, and 16 of 16 did when revived. On macOS 15 none was lost
+    /// so, but 1 tap of 1175 was silent from its start, and why is not known.
     fn revive(mut self, now: Instant) -> Result<Self, CaptureError> {
         let Ok(tap) = &self.tap else {
             return Ok(self);
         };
         let health = &mut self.hearing.health;
-        if !self.hearing.has_sounded || !health.is_lost(now, self.taps.stay_silent()) {
+        if !health.is_lost(now, self.taps.stay_silent()) {
             return Ok(self);
         }
         if !self.taps.are_playing(&self.processes) {
@@ -809,7 +811,7 @@ mod tests {
         assert_eq!(rig.asked(), [("open", vec![1], true)]);
     }
 
-    /// A tap without the permission is silent and mutes all the same.
+    /// A tap that hears nothing would silence the app on the Mac and in the room.
     #[test]
     fn the_app_is_muted_only_after_its_first_sound() {
         let mut rig = Rig::new();
@@ -950,22 +952,37 @@ mod tests {
         assert_eq!(revived(&rig), 1);
     }
 
+    /// The app is muted only once it is known to be heard.
     #[test]
-    fn an_app_that_is_paused_or_never_sounded_is_left_alone() {
-        let mut rig = playing();
-        rig.mac.borrow_mut().plays = false;
-        for _ in 0..200 {
+    fn a_tap_that_is_lost_before_its_first_sound_is_revived() {
+        // The first block only shows that there is a tap.
+        for (recovers, blocks) in [(false, 26), (true, 301)] {
+            let mut rig = Rig::new();
+            rig.mac.borrow_mut().plays = true;
+            rig.mac.borrow_mut().recovers = recovers;
+            rig.wish(true);
+            rig.asked();
+            for _ in 1..blocks {
+                rig.block(0.0, None);
+            }
+            assert_eq!(revived(&rig), 0, "{recovers}");
             rig.block(0.0, None);
+            assert_eq!(revived(&rig), 1, "{recovers}");
+            rig.block(0.5, None);
+            assert_eq!(rig.asked(), [("mute", vec![], true)], "{recovers}");
         }
-        assert_eq!(revived(&rig), 0);
+    }
 
-        let mut rig = Rig::new();
-        rig.mac.borrow_mut().plays = true;
-        rig.asked();
-        for _ in 0..200 {
-            rig.block(0.0, None);
+    #[test]
+    fn an_app_that_does_not_play_is_left_alone() {
+        for mut rig in [playing(), Rig::new()] {
+            rig.mac.borrow_mut().plays = false;
+            rig.asked();
+            for _ in 0..200 {
+                rig.block(0.0, None);
+            }
+            assert_eq!(revived(&rig), 0);
         }
-        assert_eq!(revived(&rig), 0);
     }
 
     #[test]
