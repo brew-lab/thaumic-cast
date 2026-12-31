@@ -75,6 +75,7 @@ beforeEach(() => {
   clearAllSpeakerHealth();
   clearAllIngestGaps();
   clearConnectionState();
+  setSonosState(createEmptySonosState());
   notifications.length = 0;
   unsubscribe = notificationService.subscribe((msg) => notifications.push(msg));
 });

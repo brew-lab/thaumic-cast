@@ -3,6 +3,7 @@ import { createEncoderConfig, type EncoderConfig } from '@thaumic-cast/protocol'
 
 import type { BackgroundToPopupMessage } from '../lib/messages';
 import { chromeStorageData, resetChromeStub } from '../test-support/chrome-stub';
+import { clearCache } from './metadata-cache';
 import { notificationService } from './notification-service';
 import { persistenceManager } from './persistence-manager';
 import {
@@ -44,6 +45,7 @@ let unsubscribe = (): void => {};
 beforeEach(() => {
   resetChromeStub();
   clearAllSessions();
+  clearCache();
   notifications.length = 0;
   unsubscribe = notificationService.subscribe((msg) => notifications.push(msg));
 });
