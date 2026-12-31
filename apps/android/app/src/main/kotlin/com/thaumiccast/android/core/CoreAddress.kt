@@ -2,7 +2,10 @@ package com.thaumiccast.android.core
 
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.InetAddress
+import java.net.Socket
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 /**
  * Where a running core listens: its loopback [port] and the per-launch [token] that `/ws` and
@@ -32,5 +35,21 @@ const val HEARTBEAT = """{"type":"HEARTBEAT"}"""
  * protocol has its own [HEARTBEAT].
  */
 val loopbackClient: OkHttpClient by lazy {
-    OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).build()
+    OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).socketFactory(NoDelaySockets).build()
+}
+
+/**
+ * Sockets that send each message at once. Otherwise a frame of audio can wait until core's end
+ * has acknowledged the one before, which it may put off for 40 ms.
+ */
+private object NoDelaySockets : SocketFactory() {
+    override fun createSocket(): Socket = Socket().apply { tcpNoDelay = true }
+
+    // OkHttp connects its sockets itself, so it uses none of these.
+    override fun createSocket(host: String, port: Int) = throw UnsupportedOperationException()
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int) =
+        throw UnsupportedOperationException()
+    override fun createSocket(host: InetAddress, port: Int) = throw UnsupportedOperationException()
+    override fun createSocket(host: InetAddress, port: Int, localAddress: InetAddress, localPort: Int) =
+        throw UnsupportedOperationException()
 }
