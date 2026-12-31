@@ -242,3 +242,8 @@ annotation class SmallestLargeText
 @Screen @Narrow @Composable fun SettingsPage() = DsTheme {
     SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, onIntroduction = {})
 }
+
+/** The settings with Low delay on, which hides Speaker head start. */
+@Screen @Narrow @LargeText @Composable fun SettingsLowDelay() = DsTheme {
+    SettingsScreen(AppSettings(lowDelay = true), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, onIntroduction = {})
+}

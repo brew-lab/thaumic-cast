@@ -22,8 +22,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Sends captured PCM to core over `/ws`, as the extension's PCM worker does: a `HANDSHAKE` with
- * the encoder config, then one binary message per 20 ms frame of interleaved little-endian
- * 16-bit samples, and a `HEARTBEAT` every [HEARTBEAT_MS].
+ * the encoder config, which asks for low delay if [lowDelay] ([handshakePayload]), then one
+ * binary message per 20 ms frame of interleaved little-endian 16-bit samples, and a `HEARTBEAT`
+ * every [HEARTBEAT_MS].
  *
  * Once core has the first frame (`STREAM_READY`) it plays the stream in [rooms] with one
  * `START_PLAYBACK` naming them as the extension does ([startPlaybackPayload]), each at its level
@@ -52,6 +53,7 @@ internal class StreamSender(
     startLevels: Map<String, Int>,
     private val roomAt: (ip: String) -> ChosenRoom?,
     private val startLimit: () -> Int?,
+    private val lowDelay: Boolean,
     private val events: Events,
 ) : LevelSender {
     /** What the capture service hears from the sender. */
@@ -506,19 +508,7 @@ internal class StreamSender(
 
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            val config = JSONObject()
-                .put("codec", "pcm")
-                .put("sampleRate", SAMPLE_RATE)
-                .put("channels", CHANNELS)
-                .put("bitsPerSample", 16)
-                .put("bitrate", 0)
-                .put("frameSizeSamples", FRAME_SAMPLES)
-            webSocket.send(
-                JSONObject()
-                    .put("type", "HANDSHAKE")
-                    .put("payload", JSONObject().put("encoderConfig", config))
-                    .toString(),
-            )
+            webSocket.send(JSONObject().put("type", "HANDSHAKE").put("payload", handshakePayload(lowDelay)).toString())
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -722,6 +712,23 @@ internal fun leftReasonOf(reason: String): LeftReason? = when (reason) {
     "user_removed" -> null
     else -> LeftReason.OTHER
 }
+
+/**
+ * The `HANDSHAKE` payload: the encoder config of the captured PCM. With [lowDelay] it asks core to
+ * play the cast with as little delay as the speakers allow; without, it says nothing of it, as the
+ * extension does.
+ */
+internal fun handshakePayload(lowDelay: Boolean): JSONObject = JSONObject().put(
+    "encoderConfig",
+    JSONObject()
+        .put("codec", "pcm")
+        .put("sampleRate", StreamSender.SAMPLE_RATE)
+        .put("channels", StreamSender.CHANNELS)
+        .put("bitsPerSample", 16)
+        .put("bitrate", 0)
+        .put("frameSizeSamples", StreamSender.FRAME_SAMPLES)
+        .apply { if (lowDelay) put("lowDelay", true) },
+)
 
 /**
  * The `START_PLAYBACK` payload that plays the cast in [rooms], for call [callId], as the

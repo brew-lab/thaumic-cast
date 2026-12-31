@@ -13,12 +13,14 @@ import kotlinx.coroutines.flow.StateFlow
  *
  * @property startLimitOn whether a room starts a cast no louder than [startLimit].
  * @property startLimit that level, kept while [startLimitOn] is off.
+ * @property lowDelay whether a cast starts with low delay, which goes without [headStartMs].
  * @property mutePhone whether the phone's own media sound is muted while a cast plays.
  * @property headStartMs the audio each speaker is handed in advance, in ms; 0 is off.
  */
 data class AppSettings(
     val startLimitOn: Boolean = true,
     val startLimit: Int = 30,
+    val lowDelay: Boolean = false,
     val mutePhone: Boolean = true,
     val headStartMs: Int = 500,
 ) {
@@ -31,6 +33,7 @@ object Settings {
     private const val FILE = "settings"
     private const val START_LIMIT_ON = "start_limit_on"
     private const val START_LIMIT = "start_limit"
+    private const val LOW_DELAY = "low_delay"
     private const val MUTE_PHONE = "mute_phone"
     private const val HEAD_START_MS = "head_start_ms"
 
@@ -47,6 +50,7 @@ object Settings {
         prefs(context).edit {
             putBoolean(START_LIMIT_ON, next.startLimitOn)
             putInt(START_LIMIT, next.startLimit)
+            putBoolean(LOW_DELAY, next.lowDelay)
             putBoolean(MUTE_PHONE, next.mutePhone)
             putInt(HEAD_START_MS, next.headStartMs)
         }
@@ -62,6 +66,7 @@ object Settings {
         return AppSettings(
             startLimitOn = prefs.getBoolean(START_LIMIT_ON, default.startLimitOn),
             startLimit = prefs.getInt(START_LIMIT, default.startLimit),
+            lowDelay = prefs.getBoolean(LOW_DELAY, default.lowDelay),
             mutePhone = prefs.getBoolean(MUTE_PHONE, default.mutePhone),
             headStartMs = prefs.getInt(HEAD_START_MS, default.headStartMs),
         )

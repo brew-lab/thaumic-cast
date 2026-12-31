@@ -74,6 +74,8 @@ export const SHARED_KEYS = [
   'everywhere',
   'hint_replace_source',
   'last_cast',
+  'low_delay_description',
+  'low_delay_enable',
   'mute_speaker',
   'name_set',
   'network.speakers_not_responding',
