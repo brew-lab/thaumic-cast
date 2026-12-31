@@ -109,7 +109,7 @@ impl BootstrappedServices {
         self.cancel_token.cancel();
 
         // Clear all streams and stop playback
-        let streams_cleared = self.stream_coordinator.clear_all().await;
+        let streams_cleared = self.clear_all_streams().await;
         log::info!("[Bootstrap] Cleared {} stream(s)", streams_cleared);
 
         // Unsubscribe from all GENA events
@@ -118,25 +118,16 @@ impl BootstrappedServices {
         log::info!("[Bootstrap] Shutdown complete");
     }
 
-    /// Clears all active streams and closes all WebSocket connections.
-    ///
-    /// Use this when you need to stop all streaming activity but keep the app running.
-    /// This will disconnect any connected extension clients.
+    /// Clears all active streams and stops their rooms. The connections that
+    /// created them are closed, which calls off a start still under way on one
+    /// of them. Every other connection stays open.
     ///
     /// # Returns
     /// The number of streams that were cleared.
     pub async fn clear_all_streams(&self) -> usize {
-        // Close all WebSocket connections first (disconnects extension clients)
-        let connections_closed = self.ws_manager.close_all();
-        if connections_closed > 0 {
-            log::info!(
-                "[Bootstrap] Closed {} WebSocket connection(s)",
-                connections_closed
-            );
-        }
-
-        // Then clear all streams and stop playback
-        self.stream_coordinator.clear_all().await
+        self.stream_coordinator
+            .clear_all(|streams| self.ws_manager.close_creators_of(streams))
+            .await
     }
 
     /// "Stop all casts": clears every stream, as [`Self::clear_all_streams`]

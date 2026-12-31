@@ -8,7 +8,6 @@
  * "Thaumic Cast: {{lead}}" for that item.
  *
  * Sets it:
- * - the connection lost while casts were running, until it is back;
  * - no speaker can be reached (danger) or no reply from the speakers
  *   (warning), while a cast runs;
  * - a speaker that cut out, may cut out soon, or may cut out within ten
@@ -16,8 +15,7 @@
  * - gaps in the sound or pieces missing from the audio, on a running cast,
  *   until dismissed;
  * - an unseen fault event from the away log (a cast that ended by itself
- *   for a fault, the connection lost and back, a room still playing or not
- *   joined after the popup shut).
+ *   for a fault, a room still playing or not joined after the popup shut).
  *
  * Never: neutral events, "nearly cut out", drift more than ten minutes away,
  * set-up errors or "not found" with no cast, reconnecting, an update, an old
@@ -146,7 +144,6 @@ function speakerLead(entry: SpeakerHealthEntry, name: string): BadgeLead | null 
 const AWAY_LEADS: Record<AwayEvent['kind'], string> = {
   cast_ended: 'cast_ended',
   speaker_left: 'room_left_cast',
-  connection_lost: 'notice_lead_connection_lost',
   stop_failed: 'room_still_playing',
   join_failed: 'room_join_failed',
 };
@@ -160,13 +157,6 @@ export function badgeItems(sources: BadgeSources): BadgeItem[] {
   const items: BadgeItem[] = [];
   const { casts, now } = sources;
   const streamIds = new Set(casts.map((cast) => cast.streamId));
-
-  // The connection lost while casts ran: a condition until it is back.
-  for (const event of sources.away) {
-    if (event.kind === 'connection_lost' && !event.recoveredAt) {
-      items.push({ sev: 'danger', lead: { key: AWAY_LEADS.connection_lost }, at: event.at });
-    }
-  }
 
   if (casts.length > 0 && sources.networkHealth === 'degraded') {
     if (sources.networkHealthReason === 'speakers_unreachable') {

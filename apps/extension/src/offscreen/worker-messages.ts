@@ -106,18 +106,12 @@ export interface WorkerConnectedMessage {
   streamId: string;
 }
 
-/** WebSocket disconnected from desktop app. */
-export interface WorkerDisconnectedMessage {
-  type: 'DISCONNECTED';
-  reason: string;
-}
-
 /**
- * The companion has stopped answering, whether or not the connection has closed since. The
+ * The connection to the companion has closed, or the companion has stopped answering on it. The
  * session stops the cast.
  */
-export interface WorkerCompanionSilentMessage {
-  type: 'COMPANION_SILENT';
+export interface WorkerConnectionLostMessage {
+  type: 'CONNECTION_LOST';
 }
 
 /** Error occurred in the worker. */
@@ -259,8 +253,7 @@ export interface WorkerMetricsDumpMessage {
 /** Union of all messages that can be sent from the worker. */
 export type WorkerOutboundMessage =
   | WorkerConnectedMessage
-  | WorkerDisconnectedMessage
-  | WorkerCompanionSilentMessage
+  | WorkerConnectionLostMessage
   | WorkerErrorMessage
   | WorkerStreamReadyMessage
   | WorkerPlaybackStartedMessage

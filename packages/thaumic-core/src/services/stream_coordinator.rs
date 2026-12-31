@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -590,6 +590,8 @@ pub struct StreamCoordinator {
     /// and the name of the way they start, until they first fetch it (see
     /// [`Self::take_low_delay_start`]).
     low_delay_starts: DashMap<String, (String, String)>,
+    /// How often all streams were cleared (see [`Self::clears`]).
+    clears: AtomicU64,
 }
 
 impl StreamCoordinator {
@@ -644,6 +646,7 @@ impl StreamCoordinator {
             now_playing: watch::Sender::new(()),
             held_at_start: Arc::default(),
             low_delay_starts: DashMap::new(),
+            clears: AtomicU64::new(0),
         }
     }
 
@@ -1083,11 +1086,7 @@ impl StreamCoordinator {
 
         self.stream_registry.remove_stream(stream_id);
 
-        // Broadcast stream ended event
-        self.emit_event(StreamEvent::Ended {
-            stream_id: stream_id.to_string(),
-            timestamp: now_millis(),
-        });
+        self.emit_ended(stream_id);
 
         speaker_ips
     }
@@ -1234,11 +1233,16 @@ impl StreamCoordinator {
         self.sync_group.stop_streams(stream_ids, budget).await;
         for stream_id in stream_ids {
             self.legacy_extras.lock().remove(stream_id);
-            self.emit_event(StreamEvent::Ended {
-                stream_id: stream_id.clone(),
-                timestamp: now_millis(),
-            });
+            self.emit_ended(stream_id);
         }
+    }
+
+    /// Tells everyone that a stream has ended.
+    fn emit_ended(&self, stream_id: &str) {
+        self.emit_event(StreamEvent::Ended {
+            stream_id: stream_id.to_string(),
+            timestamp: now_millis(),
+        });
     }
 
     /// Gets a stream by ID.
@@ -2580,15 +2584,34 @@ impl StreamCoordinator {
         self.sessions.all_sessions()
     }
 
+    /// How often [`Self::clear_all`] was called. It does not see a cast that has
+    /// no stream yet, so a start that takes time before it has one notes this
+    /// first, looks again once the stream has its owner, and gives up if a
+    /// clear came between.
+    pub(crate) fn clears(&self) -> u64 {
+        self.clears.load(Ordering::SeqCst)
+    }
+
     /// Stops all playback and clears all streams.
     ///
-    /// This performs a complete cleanup by calling `remove_stream_async()` for
-    /// each active stream, which stops speakers and broadcasts ended events.
+    /// Each stream's `Ended` goes out twice. The first is for its client, which
+    /// still casts, and would take the speakers' own reports that they stopped
+    /// for rooms that stopped by themselves. The second comes once the rooms
+    /// are free, as after any other stop, for whoever lists them.
+    ///
+    /// `call_off` is given the streams between the two, to abandon their
+    /// starts: one still under way holds the lock the stop waits for. A
+    /// connection it closes tells its stream's `Ended` once more as it
+    /// cleans up.
     ///
     /// Returns the number of streams that were cleared.
-    pub async fn clear_all(&self) -> usize {
+    pub async fn clear_all(&self, call_off: impl FnOnce(&[String])) -> usize {
+        self.clears.fetch_add(1, Ordering::SeqCst);
         let stream_ids = self.stream_registry.list_stream_ids();
-        let count = stream_ids.len();
+        for stream_id in &stream_ids {
+            self.emit_ended(stream_id);
+        }
+        call_off(&stream_ids);
 
         // Stopping and putting rooms back is best effort at shutdown: every
         // stream goes in one pass, and the speaker calls get a few seconds
@@ -2598,10 +2621,10 @@ impl StreamCoordinator {
 
         log::info!(
             "[StreamCoordinator] Cleared all: {} stream(s) removed",
-            count
+            stream_ids.len()
         );
 
-        count
+        stream_ids.len()
     }
 
     /// Returns the number of active streams.

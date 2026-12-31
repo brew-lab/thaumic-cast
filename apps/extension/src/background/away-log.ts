@@ -17,10 +17,13 @@
  * - The badge itself (toolbar-badge.ts reads `unseenAwayEvents`)
  */
 
+import { roomsOf, type ActiveCast } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
 import type { CastAutoStopReason, SpeakerRemovalReason } from '../lib/message-schemas';
 import { autoStopMessageKey } from '../lib/auto-stop-message';
-import { getSpeakerGroups } from './sonos-state';
+import { castRows, type CastRow } from '../lib/popup-rooms';
+import { resolveSpeakerName } from '../lib/speaker-notices';
+import { getSonosState, getSpeakerGroups } from './sonos-state';
 import {
   POPUP_PORT_NAME,
   pruneAway,
@@ -154,26 +157,38 @@ export async function markAwaySeen(ids: readonly string[]): Promise<void> {
 // The events
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** What names a cast's rooms. */
+type NamedCast = Pick<ActiveCast, 'speakerIps' | 'speakerNames' | 'roomIds' | 'syncSpeakers'>;
+
 /**
- * A speaker's room name, for the lead and the sentence: its group's name when it leads one,
- * else its own (a room of a cast played as one Sonos group).
- * @param speakerIp - The speaker's IP
- * @returns Its name, or the IP when it is not known
+ * A cast's rooms, as the popup lists them.
+ * @param cast - The cast
+ * @returns Its rows
  */
-export function speakerNameOf(speakerIp: string): string {
-  const group = getSpeakerGroups().findGroupContainingSpeaker(speakerIp);
-  if (!group) return speakerIp;
-  if (group.isCoordinator(speakerIp)) return group.name;
-  return group.findMember(speakerIp)?.name ?? group.name;
+function rowsOf(cast: NamedCast): CastRow[] {
+  return castRows(cast, roomsOf(getSonosState().groups));
 }
 
 /**
- * A cast's rooms, for "Cast to {{name}} ended": its speakers' names, joined.
- * @param speakerIps - The cast's speakers
- * @returns The names, joined by " + "
+ * The name a cast has for one of its speakers, for the lead and the sentence.
+ * @param cast - The cast
+ * @param speakerIp - The speaker's IP
+ * @returns Its name in the cast, or the one Sonos has for a speaker that has left it
  */
-export function castRoomsOf(speakerIps: readonly string[]): string {
-  return speakerIps.map(speakerNameOf).join(' + ');
+export function speakerNameOf(cast: NamedCast, speakerIp: string): string {
+  return (
+    rowsOf(cast).find((row) => row.ip === speakerIp)?.name ??
+    resolveSpeakerName(speakerIp, getSpeakerGroups(), [cast])
+  );
+}
+
+/**
+ * The names of a cast's rooms, for "Cast to {{name}} ended".
+ * @param cast - The cast
+ * @returns One name for each of its rows
+ */
+export function castRoomsOf(cast: NamedCast): string[] {
+  return rowsOf(cast).map((row) => row.name);
 }
 
 /** Auto-stops someone chose (another source, another cast): neutral, no badge. */
@@ -268,42 +283,6 @@ export async function recordJoinFailed(tabId: number, roomName: string): Promise
     params: { name: roomName },
     tabId,
   });
-}
-
-/**
- * Records the companion's connection lost for good while casts were running.
- * It shows in the away line only once the connection is back.
- * @param castsStopped - How many casts it stopped; nothing is recorded for none
- * @returns Resolves when stored
- */
-export async function recordConnectionLost(castsStopped: number): Promise<void> {
-  if (castsStopped === 0) return;
-  await recordAwayEvent({
-    kind: 'connection_lost',
-    sev: 'warning',
-    subject: '',
-    key: 'error_connection_lost',
-    params: { count: castsStopped },
-    recoveredAt: null,
-  });
-}
-
-/**
- * Marks every lost connection still down as recovered, so the away line can
- * say it happened.
- * @returns Resolves when stored
- */
-export async function markConnectionRecovered(): Promise<void> {
-  const events = await getAwayEvents();
-  if (!events.some((event) => event.kind === 'connection_lost' && !event.recoveredAt)) return;
-  const now = Date.now();
-  await updateAway((stored) =>
-    stored.map((event) =>
-      event.kind === 'connection_lost' && !event.recoveredAt
-        ? { ...event, recoveredAt: now }
-        : event,
-    ),
-  );
 }
 
 /**

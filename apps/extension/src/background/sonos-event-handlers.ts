@@ -41,8 +41,8 @@ import {
   isOwnStream,
   removeSession,
   removeSpeakerFromSession,
-  hasSession,
   keepLeftSpeakers,
+  type ActiveCastSession,
 } from './session-manager';
 import { notifyPopup } from './notification-service';
 import {
@@ -53,6 +53,7 @@ import {
   speakerNameOf,
 } from './away-log';
 import { offscreenBroker } from './offscreen-broker';
+import type { CastAutoStopReason } from '../lib/message-schemas';
 import { noop } from '../lib/noop';
 import {
   HEAD_START_MS_MAX,
@@ -484,39 +485,94 @@ async function prepareStop(tabId: number): Promise<void> {
 }
 
 /**
- * Stops a cast for a specific tab, and forgets it whatever the offscreen document says: its tab
- * has closed or its stream has ended, so there is nothing left to try again from.
+ * Asks the offscreen document to stop a capture whose cast is over whatever it answers, so a
+ * failure is only logged.
+ * @param tabId - The tab ID to stop
+ */
+async function stopCapture(tabId: number): Promise<void> {
+  await offscreenBroker.stopSession(tabId).catch((err) => {
+    log.warn(`Offscreen stop failed for tab ${tabId}: ${String(err)}`);
+  });
+}
+
+/**
+ * Stops a cast for a tab that has closed, and forgets it whatever the offscreen document says:
+ * there is nothing left to try again from.
  * @param tabId - The tab ID to stop
  */
 export async function stopCastForTab(tabId: number): Promise<void> {
   await prepareStop(tabId);
-  await offscreenBroker.stopSession(tabId).catch((err) => {
-    log.warn(`Offscreen stop failed for tab ${tabId}: ${String(err)}`);
-  });
+  await stopCapture(tabId);
   removeSession(tabId);
+}
+
+/**
+ * Ends a cast that stopped by itself, and says why: to an open popup, and in the away log. The
+ * cast leaves the list at once, so a second report of the same end finds nothing to announce.
+ *
+ * The tab can then be cast again, and every stop goes by the tab. So the capture's stop is sent
+ * now, ahead of anything the next cast sends, and does not wait for the page.
+ * @param tabId - The cast's tab
+ * @param reason - Why it ended
+ * @param params - Values the reason's sentence prints
+ * @returns Resolves when the end is recorded and the capture has stopped
+ */
+export async function endCast(
+  tabId: number,
+  reason: CastAutoStopReason,
+  params?: Record<string, string | number>,
+): Promise<void> {
+  const session = getSession(tabId);
+  if (!session) return;
+  log.info(`Ending the cast of tab ${tabId}: ${reason}`);
+  const speakerIp = session.speakerIps[0]!;
+  const castRooms = castRoomsOf(session);
+  const speakerName = speakerNameOf(session, speakerIp);
+
+  // It reads the session before it first waits, so the session can go.
+  void prepareStop(tabId).catch(noop);
+  const stopped = stopCapture(tabId);
+  removeSession(tabId);
+  notifyPopup({
+    type: 'CAST_AUTO_STOPPED',
+    tabId,
+    speakerIp,
+    reason,
+    rooms: castRooms,
+    name: speakerName,
+    params,
+  });
+  await recordCastEnded(tabId, castRooms.join(' + '), speakerName, reason, params);
+  await stopped;
 }
 
 /**
  * Stops a cast for a person pressing Stop. If the offscreen document cannot stop it, it may still
  * be playing, so it stays listed and carries on as it was, and Stop can be pressed again.
+ *
+ * The cast can end some other way while this waits, and the tab be cast again. Then there is
+ * nothing left to stop, and nothing failed.
  * @param tabId - The tab ID to stop
  * @throws When the offscreen document says the stop failed or does not answer
  */
 export async function stopCastOrThrow(tabId: number): Promise<void> {
+  const session = getSession(tabId);
+  if (!session) return;
+  const listed = (): boolean => getSession(tabId)?.streamId === session.streamId;
+
   await prepareStop(tabId);
+  if (!listed()) return;
   try {
     await offscreenBroker.stopSession(tabId);
   } catch (err) {
-    const session = getSession(tabId);
-    // It ended some other way while the stop was waiting, so nothing failed.
-    if (!session) return;
+    if (!listed()) return;
     if (session.captureMode === 'tab') {
       chrome.tabs.update(tabId, { autoDiscardable: false }).catch(noop);
       if (session.videoSync) resumeVideoSync(tabId);
     }
     throw err;
   }
-  removeSession(tabId);
+  if (listed()) removeSession(tabId);
 }
 
 /**
@@ -524,17 +580,15 @@ export async function stopCastOrThrow(tabId: number): Promise<void> {
  * Consolidates the common pattern of:
  * 1. Deduping rapid removals from multiple event sources
  * 2. Finding session (by speaker IP or pre-resolved)
- * 3. Removing speaker from session
- * 4. Stopping cast if last speaker, or notifying popup of partial removal
+ * 3. Ending the cast if it is the last speaker, or removing it and saying so
  *
  * Deduplication is needed because a single speaker stop can trigger both
  * a GENA transportState:Stopped event and a stream playbackStopped event.
  *
  * @param speakerIp - The speaker IP address being removed
  * @param reason - Why the speaker is being removed
- * @param preResolvedSession - Optional pre-resolved session (avoids lookup by speaker IP)
- * @param preResolvedSession.tabId
- * @param preResolvedSession.speakerIps
+ * @param preResolvedSession - The cast that holds the speaker, when it is known (avoids lookup by
+ *   speaker IP)
  * @param stillHeld - Whether the companion may still hold a session for the speaker: false
  *   when it stopped the speaker itself
  * @returns Resolves when the speaker has been removed and notifications sent
@@ -542,7 +596,7 @@ export async function stopCastOrThrow(tabId: number): Promise<void> {
 async function handleSpeakerRemoval(
   speakerIp: string,
   reason: SpeakerRemovalReason,
-  preResolvedSession?: { tabId: number; speakerIps: string[] },
+  preResolvedSession?: ActiveCastSession,
   stillHeld = true,
 ): Promise<void> {
   // Dedupe rapid removals from multiple event sources (GENA + stream events)
@@ -559,34 +613,24 @@ async function handleSpeakerRemoval(
 
   const tabId = session.tabId;
 
-  // Remove this speaker from the session
-  removeSpeakerFromSession(tabId, speakerIp, stillHeld);
-
-  // Check if session still has other speakers
-  const speakerName = speakerNameOf(speakerIp);
-  if (hasSession(tabId)) {
-    log.info(`Removed speaker ${speakerIp} from cast for tab ${tabId} due to ${reason}`);
-
-    notifyPopup({
-      type: 'SPEAKER_REMOVED',
-      tabId,
-      speakerIp,
-      reason,
-    });
-    await recordSpeakerLeft(tabId, speakerName, reason);
-  } else {
-    log.info(`Stopping cast for tab ${tabId} due to ${reason} (last speaker)`);
-
-    await stopCastForTab(tabId);
-
-    notifyPopup({
-      type: 'CAST_AUTO_STOPPED',
-      tabId,
-      speakerIp,
-      reason,
-    });
-    await recordCastEnded(tabId, speakerName, speakerName, reason);
+  if (session.speakerIps.length === 1) {
+    await endCast(tabId, reason);
+    return;
   }
+
+  // Named while the cast still holds it.
+  const speakerName = speakerNameOf(session, speakerIp);
+  removeSpeakerFromSession(tabId, speakerIp, stillHeld);
+  log.info(`Removed speaker ${speakerIp} from cast for tab ${tabId} due to ${reason}`);
+  notifyPopup({
+    type: 'SPEAKER_REMOVED',
+    tabId,
+    streamId: session.streamId,
+    speakerIp,
+    name: speakerName,
+    reason,
+  });
+  await recordSpeakerLeft(tabId, speakerName, reason);
 }
 
 /**
@@ -603,23 +647,7 @@ async function handleStreamEnded(streamId: string): Promise<void> {
     return;
   }
 
-  log.info(`Stream ${streamId} ended, cleaning up session for tab ${session.tabId}`);
-
-  const { tabId } = session;
-  const speakerIp = session.speakerIps[0];
-  const castRooms = castRoomsOf(session.speakerIps);
-
-  // Stop the capture in offscreen
-  await stopCastForTab(tabId);
-
-  // Notify popup that the cast was stopped (use first speaker for backward compat)
-  notifyPopup({
-    type: 'CAST_AUTO_STOPPED',
-    tabId,
-    speakerIp,
-    reason: 'stream_ended',
-  });
-  await recordCastEnded(tabId, castRooms, speakerNameOf(speakerIp), 'stream_ended');
+  await endCast(session.tabId, 'stream_ended');
 }
 
 /**
@@ -799,7 +827,7 @@ function handlePlaybackStopFailed(streamId: string, speakerIp: string, error: st
     error,
   });
   // A popup that shut before the answer came hears of it in its away line.
-  void recordStopFailed(session.tabId, speakerNameOf(speakerIp));
+  void recordStopFailed(session.tabId, speakerNameOf(session, speakerIp));
 }
 
 /**

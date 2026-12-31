@@ -3,16 +3,26 @@
 //!
 //! These run on the steady clock (see [`super::clock`]).
 
+use std::net::Ipv4Addr;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
+use futures::{SinkExt, StreamExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+
+use crate::api::http::create_router;
+use crate::events::{BroadcastEvent, SonosEvent, SpeakerRemovalReason, StreamEvent};
 use crate::services::GroupRole;
 use crate::sonos::services::SonosService;
+use crate::sonos::types::TransportState;
 use crate::stream::AudioCodec;
 
+use super::fake_desk::{FakeApp, FakeDesk};
 use super::fake_sonos::Failure;
-use super::harness::{within, TestSystem};
+use super::harness::{eventually, joins_since, within, TestSystem};
 
 /// AVTransport actions the speaker at `ip` received at or after `seq`.
 fn av_actions_since(sys: &TestSystem, ip: &str, seq: usize) -> Vec<String> {
@@ -825,6 +835,341 @@ async fn stop_all_casts_reports_what_it_ended() {
         assert_eq!(outcome.remote, 0);
         assert_eq!(sys.coordinator().stream_count(), 0);
         assert!(sys.sessions().is_empty());
+    })
+    .await;
+}
+
+/// Proves: "Stop all casts" says that a stream ended both at once and when
+/// its rooms are free, which is when a list of the casting rooms, such as the
+/// window's, can be read again.
+#[tokio::test]
+async fn stop_all_casts_says_so_again_once_the_rooms_are_free() {
+    within("stop all, told twice", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let stream = sys.new_stream();
+        assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+        let mut events = sys.services.broadcast_tx.subscribe();
+
+        let listen = async {
+            let mut casting = Vec::new();
+            while casting.len() < 2 {
+                let event = events.recv().await.expect("an event");
+                if matches!(event, BroadcastEvent::Stream(StreamEvent::Ended { .. })) {
+                    casting.push(sys.sessions().len());
+                }
+            }
+            casting
+        };
+        let (casting, _) = tokio::join!(listen, sys.services.stop_all_casts(None));
+
+        assert_eq!(casting, [1, 0]);
+    })
+    .await;
+}
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connects to `/ws`, as each connection of a browser extension does.
+async fn connect(sys: &TestSystem) -> Socket {
+    connect_to(sys.services.network.get_port()).await
+}
+
+async fn connect_to(port: u16) -> Socket {
+    let url = format!("ws://127.0.0.1:{port}/ws");
+    connect_async(url).await.expect("a connection").0
+}
+
+/// The next JSON message on `socket`, or `None` once it has closed.
+async fn next_message(socket: &mut Socket) -> Option<serde_json::Value> {
+    while let Some(Ok(message)) = socket.next().await {
+        if let Ok(message) = serde_json::from_str(&message.to_string()) {
+            return Some(message);
+        }
+    }
+    None
+}
+
+/// The payload of the next `kind` message on `socket`.
+async fn answer(socket: &mut Socket, kind: &str) -> serde_json::Value {
+    first_of(socket, &[kind]).await
+}
+
+/// The payload of the next message on `socket` that is one of `kinds`.
+async fn first_of(socket: &mut Socket, kinds: &[&str]) -> serde_json::Value {
+    loop {
+        let message = next_message(socket).await.expect("an open connection");
+        if kinds.iter().any(|kind| message["type"] == *kind) {
+            return message["payload"].clone();
+        }
+    }
+}
+
+/// Asks for the stream of the connection `audio` to play in the rooms `names`,
+/// and does not wait.
+async fn ask_for(audio: &mut Socket, sys: &TestSystem, names: &[&str]) {
+    let ips: Vec<String> = names.iter().map(|name| sys.ip(name)).collect();
+    let rooms: Vec<String> = names.iter().map(|name| sys.uuid(name)).collect();
+    let start = serde_json::json!({
+        "type": "START_PLAYBACK",
+        "payload": { "speakerIps": ips, "rooms": rooms },
+    });
+    audio.send(Message::text(start.to_string())).await.unwrap();
+}
+
+/// A browser extension that casts: the connection it hears events on, the
+/// one that carries the audio, and the cast's stream.
+struct CastingClient {
+    control: Socket,
+    audio: Socket,
+    stream: String,
+}
+
+impl CastingClient {
+    /// Connects, with a stream that no room plays yet.
+    async fn connect(sys: &TestSystem) -> Self {
+        let control = connect(sys).await;
+        let mut audio = connect(sys).await;
+        let handshake = include_str!("../../../protocol/fixtures/handshake.json");
+        audio.send(Message::text(handshake)).await.unwrap();
+        let ack = answer(&mut audio, "HANDSHAKE_ACK").await;
+        Self {
+            control,
+            audio,
+            stream: ack["streamId"].as_str().unwrap().to_string(),
+        }
+    }
+
+    /// Asks for its stream to play in the rooms `names`, and does not wait.
+    async fn ask_for(&mut self, sys: &TestSystem, names: &[&str]) {
+        ask_for(&mut self.audio, sys, names).await;
+    }
+
+    /// Connects and casts to the rooms `names`.
+    async fn cast(sys: &TestSystem, names: &[&str]) -> Self {
+        let mut client = Self::connect(sys).await;
+        client.ask_for(sys, names).await;
+        let started = answer(&mut client.audio, "PLAYBACK_RESULTS").await;
+        let results = started["results"].as_array().unwrap();
+        assert!(results.iter().all(|r| r["success"] == true), "{results:?}");
+        client
+    }
+
+    /// The first thing the control connection says that ends the cast, or
+    /// takes a room out of it: `ended`, or a speaker's `Stopped`.
+    async fn first_ending(&mut self) -> String {
+        while let Some(event) = next_message(&mut self.control).await {
+            if event["type"] == "ended" && event["streamId"] == self.stream.as_str() {
+                return "ended".to_string();
+            }
+            if event["type"] == "transportState" && event["state"] == "Stopped" {
+                return "a speaker's Stopped".to_string();
+            }
+        }
+        "connection closed".to_string()
+    }
+}
+
+/// Proves: a companion that quits in the usual way tells each client that its
+/// cast ended, ahead of anything else that ends it.
+#[tokio::test]
+async fn quitting_tells_a_client_that_its_cast_ended() {
+    within("quit with a client", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let mut client = CastingClient::cast(&sys, &["Kitchen"]).await;
+
+        let (first, ()) = tokio::join!(client.first_ending(), sys.services.shutdown());
+
+        assert_eq!(first, "ended");
+        assert!(sys.sessions().is_empty());
+    })
+    .await;
+}
+
+/// Proves: "Stop all casts" tells the client of a cast to several rooms that
+/// it ended while the rooms are still being stopped, ahead of what they say
+/// of it themselves, so no room reads as one that stopped by itself.
+#[tokio::test]
+async fn stop_all_casts_is_told_before_the_rooms_report_that_they_stopped() {
+    within("stop all with several rooms", async {
+        let rooms = ["Kitchen", "Office", "Study"];
+        let sys = TestSystem::builder().speakers(rooms).build().await;
+        let mut client = CastingClient::cast(&sys, &rooms).await;
+        let leader = sys
+            .sessions()
+            .into_iter()
+            .find(|session| session.role == GroupRole::Coordinator)
+            .expect("a leader")
+            .speaker_ip;
+        sys.fake
+            .fail(&leader, "Stop", Failure::Delay(Duration::from_millis(500)));
+        let seq = sys.fake.next_seq();
+
+        let report = async {
+            sys.fake
+                .wait_for_call(seq, |call| call.is(&leader, "Stop"))
+                .await;
+            let uri = sys.fake.speaker_at(&leader).current_uri();
+            sys.fake
+                .notify_av_transport(&leader, TransportState::Stopped, &uri)
+                .await;
+        };
+        let (first, outcome, ()) = tokio::join!(
+            client.first_ending(),
+            sys.services.stop_all_casts(None),
+            report
+        );
+
+        assert_eq!(first, "ended");
+        assert_eq!(outcome.stopped, 1);
+        assert!(sys.sessions().is_empty());
+    })
+    .await;
+}
+
+/// Proves: "Stop all casts" closes the connection that carries a cast's
+/// audio, so a client that did not hear of it, its other connection being
+/// down at the time, still ends its cast. Every other connection stays open.
+#[tokio::test]
+async fn stop_all_casts_closes_the_connections_that_carry_audio() {
+    within("stop all unheard", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let CastingClient {
+            control, mut audio, ..
+        } = CastingClient::cast(&sys, &["Kitchen"]).await;
+        drop(control);
+        let mut other = connect(&sys).await;
+
+        assert_eq!(sys.services.stop_all_casts(None).await.stopped, 1);
+
+        while next_message(&mut audio).await.is_some() {}
+        let heartbeat = r#"{"type":"HEARTBEAT"}"#;
+        other.send(Message::text(heartbeat)).await.unwrap();
+        answer(&mut other, "HEARTBEAT_ACK").await;
+    })
+    .await;
+}
+
+/// Proves: a quit calls off a start that a speaker holds up. The attempt
+/// under way runs out, no other follows, and no room plays.
+#[tokio::test]
+async fn a_quit_calls_off_a_start_that_is_held_up() {
+    within("a quit during a start", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .soap_timeout(Duration::from_millis(300))
+            .build()
+            .await;
+        let kitchen = sys.ip("Kitchen");
+        let office = sys.ip("Office");
+        sys.fake.fail(&kitchen, "SetAVTransportURI", Failure::Hang);
+        let mut client = CastingClient::connect(&sys).await;
+        let seq = sys.fake.next_seq();
+        client.ask_for(&sys, &["Kitchen", "Office"]).await;
+        sys.fake
+            .wait_for_call(seq, |call| call.is(&kitchen, "SetAVTransportURI"))
+            .await;
+
+        sys.services.shutdown().await;
+
+        assert_eq!(av_actions_since(&sys, &kitchen, seq), ["SetAVTransportURI"]);
+        assert!(av_actions_since(&sys, &office, seq).is_empty());
+        assert!(sys.sessions().is_empty());
+    })
+    .await;
+}
+
+/// Proves: "Stop all casts" while a room still waits to join leaves every
+/// room as it was: that one is not told to join again and goes back to the
+/// group it left, and the one that leads the cast stops.
+#[tokio::test]
+async fn stop_all_casts_puts_back_a_room_that_was_joining() {
+    within("stop all during a join", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Patio", "Office"])
+            .groups(&[&["Kitchen", "Patio"]])
+            .build()
+            .await;
+        let before = sys.fake.grouping();
+        // Refused, it is told again some seconds later.
+        sys.fake.refuse_join("Patio", "Office");
+        let patio = sys.ip("Patio");
+        let mut client = CastingClient::connect(&sys).await;
+        let seq = sys.fake.next_seq();
+        client.ask_for(&sys, &["Office", "Patio"]).await;
+        sys.fake
+            .wait_for_call(seq, |call| call.sets_uri_starting_with(&patio, "x-rincon:"))
+            .await;
+
+        sys.services.stop_all_casts(None).await;
+
+        assert_eq!(sys.fake.grouping(), before);
+        assert!(sys.sessions().is_empty());
+        // Once to join Office, once to go back to Kitchen.
+        assert_eq!(joins_since(&sys, seq, &patio), 2);
+        let mut speakers = sys.fake.speakers().iter();
+        assert!(speakers.all(|s| s.transport_state() != TransportState::Playing));
+    })
+    .await;
+}
+
+/// Serves `sys` on one more port, where a client can have all of `browser`
+/// captured. Returns that port.
+async fn serve_capture_of(sys: &TestSystem, browser: &Arc<FakeApp>) -> u16 {
+    let mut state = sys.app_state.clone();
+    state.capture_factory = Some(Arc::clone(browser) as _);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(crate::api::serve(listener, create_router(state)));
+    port
+}
+
+/// Asks for a browser-wide cast on `audio`, and does not wait.
+async fn ask_for_capture(audio: &mut Socket) {
+    let start = serde_json::json!({
+        "type": "START_BROWSER_CAPTURE",
+        "payload": { "browserName": "chrome.exe", "encoderConfig": { "codec": "pcm" } },
+    });
+    audio.send(Message::text(start.to_string())).await.unwrap();
+}
+
+/// Proves: "Stop all casts" ends a browser-wide cast whose capture is still
+/// starting. The capture ends as soon as it has begun, the client is told
+/// that the cast was stopped, and no room plays. One started afterwards does.
+#[tokio::test]
+async fn stop_all_casts_ends_a_browser_wide_cast_that_is_starting() {
+    within("stop all before the capture", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let kitchen = sys.ip("Kitchen");
+        let desk = FakeDesk::new(&sys.fake, &["Chrome"]);
+        let browser = desk.app("Chrome:1");
+        let port = serve_capture_of(&sys, browser).await;
+        let seq = sys.fake.next_seq();
+        let mut stopped = connect_to(port).await;
+        browser.hold_start.store(true, Ordering::SeqCst);
+        ask_for_capture(&mut stopped).await;
+        eventually(Duration::from_secs(5), "the capture's start", || {
+            browser.started.load(Ordering::SeqCst) == 1
+        })
+        .await;
+
+        sys.services.stop_all_casts(None).await;
+        browser.hold_start.store(false, Ordering::SeqCst);
+
+        let told = first_of(&mut stopped, &["ERROR", "HANDSHAKE_ACK"]).await;
+        // As a client does that was given a stream.
+        ask_for(&mut stopped, &sys, &["Kitchen"]).await;
+        first_of(&mut stopped, &["PLAYBACK_ERROR", "PLAYBACK_RESULTS"]).await;
+        assert_eq!(av_actions_since(&sys, &kitchen, seq), [""; 0]);
+        assert_eq!(told["code"], "cast_stopped", "{told}");
+        assert!(!browser.is_capturing());
+        assert_eq!(sys.coordinator().stream_count(), 0);
+
+        let mut next = connect_to(port).await;
+        ask_for_capture(&mut next).await;
+        answer(&mut next, "STREAM_READY").await;
+        ask_for(&mut next, &sys, &["Kitchen"]).await;
+        let results = answer(&mut next, "PLAYBACK_RESULTS").await;
+        assert_eq!(results["results"][0]["success"], true, "{results}");
     })
     .await;
 }

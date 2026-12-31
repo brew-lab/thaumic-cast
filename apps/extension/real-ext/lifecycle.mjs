@@ -12,8 +12,9 @@ import { tmpdir } from 'node:os';
 import http from 'node:http';
 import { join } from 'node:path';
 import * as lib from './lib.mjs';
+import { choose } from './rooms.mjs';
 
-const { DOWNLOAD_PAGE } = lib;
+const { DOWNLOAD_PAGE, until } = lib;
 /** The download's words, in About and on the popup's banner. */
 const DOWNLOAD = lib.t('download_companion');
 
@@ -189,23 +190,6 @@ class Problems {
     this.all = [];
     return out;
   }
-}
-
-/**
- * Polls until `probe` returns something truthy, or the time is up.
- * @param {() => Promise<unknown>} probe - What to ask
- * @param {number} [ms] - How long to wait
- * @returns {Promise<unknown>} The last answer
- */
-async function until(probe, ms = 6000) {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) {
-    last = await probe();
-    if (last) return last;
-    await lib.sleep(250);
-  }
-  return last;
 }
 
 /**
@@ -541,12 +525,11 @@ async function closedDocumentPass() {
  * The companion hangs mid-cast with the popup shut: its process is frozen, so its connections
  * stay open and nothing on them is answered. The cast must end after 30 to 35 s, and the popup
  * must say so once the companion is back.
+ * @param {object} env - What lib.launch() returned, with a tab that plays
  * @param {import('node:child_process').ChildProcess} c - The companion's process
  */
-async function frozenCompanionPass(c) {
-  const env = await lib.launch({ profile: 'lifecycle-frozen' });
+async function frozenCompanionPass(env, c) {
   try {
-    await env.audioTab();
     let p = await skipOnboarding(env);
     await p.clickRoom('Kitchen');
     await p.click('button', lib.t('target_speaker'));
@@ -568,7 +551,7 @@ async function frozenCompanionPass(c) {
       45000,
     );
     c.kill('SIGCONT');
-    check('a cast whose companion froze ends for that', why === 'auto_stop_companion_silent', why);
+    check('a cast whose companion froze ends for that', why === 'auto_stop_connection_lost', why);
     // The popup is opened once only: it counts what it shows as seen.
     await until(async () => (await stored('connectionState'))?.connected, 15000);
     p = await env.popup();
@@ -583,8 +566,58 @@ async function frozenCompanionPass(c) {
     p.close();
   } finally {
     c.kill('SIGCONT');
-    await env.close();
   }
+}
+
+/**
+ * The companion ends casts with the popup open: "Stop all casts", "Disconnect extensions",
+ * and a crash with two tabs casting. The popup must say that the first stopped the cast, and that
+ * the connection was lost in the other two, the crash in one Toast that names both casts.
+ * @param {object} env - What lib.launch() returned, past onboarding, with a tab that plays
+ * @param {import('node:child_process').ChildProcess} c - The companion's process
+ */
+async function endedByCompanionPass(env, c) {
+  let p = await env.popup();
+  // The Toast itself: the popup says it aloud too, from a line of its own.
+  const toast = () => p.eval(`return document.querySelector('[class*="_toast_"] p')?.innerText`);
+  const stops = () =>
+    p.eval(`return document.querySelectorAll('button[aria-label^="Stop"]').length`);
+  const castTo = async (room, casts) => {
+    await choose(p, [room]);
+    await p.click('button', lib.t('target_speaker'));
+    return until(async () => (await stops()) === casts && !(await toast()), 10000);
+  };
+  const ended = (name, why) => `${lib.t('cast_ended', { name })}. ${lib.t(`auto_stop_${why}`)}`;
+
+  for (const [what, path, why] of [
+    ['Stop all casts', '/stop_all', 'stream_ended'],
+    ['Disconnect extensions', '/disconnect', 'connection_lost'],
+  ]) {
+    const casting = await castTo('Kitchen', 1);
+    await lib.control(path);
+    const told = await until(async () => (await toast()) === ended('Kitchen', why), 10000);
+    check(`"${what}" is told as ${why}`, casting && told, await toast());
+    await p.shot(`ended-by${path.replace('/', '-')}`);
+    await until(async () => !(await p.text()).includes(lib.t('reconnecting_status')), 10000);
+  }
+
+  await castTo('Kitchen', 1);
+  p.close();
+  await env.audioTab(await env.ctx.newPage(), '?red');
+  p = await env.popup();
+  await p.castThisTab();
+  const casting = await castTo('Study', 2);
+  check('two tabs cast before the companion crashes', Boolean(casting), await p.text());
+  await stopCompanion(c);
+  const both = ['Kitchen + Study', 'Study + Kitchen'].map((name) => ended(name, 'connection_lost'));
+  const told = await until(async () => both.includes(await toast()), 10000);
+  check(
+    'a crash is told as a lost connection, in one Toast that names both casts',
+    Boolean(told),
+    await toast(),
+  );
+  await p.shot('ended-together');
+  p.close();
 }
 
 /**
@@ -739,8 +772,15 @@ try {
   // ── The offscreen document goes away mid-cast ──────────────────────────
   await closedDocumentPass();
 
-  // ── The companion hangs mid-cast ───────────────────────────────────────
-  await frozenCompanionPass(companion);
+  // ── The companion hangs mid-cast, then ends casts itself, and crashes ──
+  const other = await lib.launch({ profile: 'lifecycle-endings' });
+  try {
+    await other.audioTab();
+    await frozenCompanionPass(other, companion);
+    await endedByCompanionPass(other, companion);
+  } finally {
+    await other.close();
+  }
 } catch (e) {
   check('the lifecycle pass finished', false, String(e.stack ?? e));
 } finally {

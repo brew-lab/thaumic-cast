@@ -16,8 +16,7 @@ export const AWAY_MAX_EVENTS = 10;
 export const AWAY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** What happened. */
-export type AwayEventKind =
-  'cast_ended' | 'speaker_left' | 'connection_lost' | 'stop_failed' | 'join_failed';
+export type AwayEventKind = 'cast_ended' | 'speaker_left' | 'stop_failed' | 'join_failed';
 
 /** How serious it is: neutral events never set the badge. */
 export type AwaySeverity = 'neutral' | 'warning' | 'danger';
@@ -32,7 +31,7 @@ export interface AwayEvent {
   sev: AwaySeverity;
   /**
    * Who the lead names: the cast's title ("Cast to {{name}} ended") or the
-   * room's name ("{{name}} left this cast"); empty for a lost connection.
+   * room's name ("{{name}} left this cast").
    */
   subject: string;
   /**
@@ -48,8 +47,6 @@ export interface AwayEvent {
   at: number;
   /** When the popup showed it (live or in the away line); null while unseen. */
   shownAt: number | null;
-  /** For a lost connection: when it came back; null while it is still down. */
-  recoveredAt?: number | null;
 }
 
 /** What a caller records; the log adds the id, the time and whether it was seen. */
@@ -66,14 +63,10 @@ export function pruneAway(events: readonly AwayEvent[], now: number): AwayEvent[
 }
 
 /**
- * The events the away line shows: not yet shown, newest first. A lost
- * connection shows only once it has come back; until then the banner says it.
+ * The events the away line shows: not yet shown, newest first.
  * @param events - The stored events
  * @returns The unseen events, newest first
  */
 export function unseenAwayEvents(events: readonly AwayEvent[]): AwayEvent[] {
-  return events
-    .filter((event) => event.shownAt === null)
-    .filter((event) => event.kind !== 'connection_lost' || Boolean(event.recoveredAt))
-    .reverse();
+  return events.filter((event) => event.shownAt === null).reverse();
 }

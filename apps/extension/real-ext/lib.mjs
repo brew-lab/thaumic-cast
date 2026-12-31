@@ -37,6 +37,23 @@ export function sleep(ms) {
 }
 
 /**
+ * Polls until `probe` returns something truthy, or the time is up.
+ * @param {() => Promise<unknown>} probe - What to ask
+ * @param {number} [ms] - How long to wait
+ * @returns {Promise<unknown>} The last answer
+ */
+export async function until(probe, ms = 6000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    last = await probe();
+    if (last) return last;
+    await sleep(250);
+  }
+  return last;
+}
+
+/**
  * The ID Chromium gives an unpacked extension: the SHA-256 of its absolute path, the first
  * 32 hex digits spelled a to p. Tab capture needs it allowlisted before launch.
  * @param {string} path - The extension's directory

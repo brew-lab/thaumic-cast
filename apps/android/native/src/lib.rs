@@ -108,10 +108,7 @@ impl Engine {
             server,
             ..
         } = self;
-        rt.block_on(async {
-            services.clear_all_streams().await;
-            services.shutdown().await;
-        });
+        rt.block_on(services.shutdown());
         server.abort();
         // The last Arc to the streaming runtime: dropping it joins that
         // runtime's thread, which ends the server's connection tasks.

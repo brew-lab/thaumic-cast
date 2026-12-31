@@ -89,17 +89,6 @@ describe('badgeItems', () => {
     expect(badgeItems(sources())).toEqual([]);
   });
 
-  it('should set danger for a lost connection until it is back', () => {
-    expect(
-      leads(badgeItems(sources({ away: [away({ kind: 'connection_lost', recoveredAt: null })] }))),
-    ).toEqual([['danger', 'notice_lead_connection_lost']]);
-    const back = away({ kind: 'connection_lost', recoveredAt: NOW });
-    expect(leads(badgeItems(sources({ away: [back] })))).toEqual([
-      ['warning', 'notice_lead_connection_lost'],
-    ]);
-    expect(badgeItems(sources({ away: [{ ...back, shownAt: NOW }] }))).toEqual([]);
-  });
-
   it('should set the speakers’ network only while a cast runs', () => {
     const unreachable = {
       networkHealth: 'degraded' as const,

@@ -49,7 +49,7 @@ import { recoverOffscreenState, checkAndReconnect } from './offscreen-manager';
 // Connection handlers needed for lifecycle events
 import {
   connectWebSocket,
-  endCastsWithoutOffscreen,
+  endAllCasts,
   handleOffscreenGone,
   reapplyServerConfig,
 } from './handlers/connection';
@@ -88,7 +88,7 @@ const initPromise = (async () => {
   // Restore all persisted state in registration order
   await persistenceManager.restoreAll();
   // The restored casts lived in an offscreen document; with none left, they are over.
-  if (!(await recoverOffscreenState())) await endCastsWithoutOffscreen();
+  if (!(await recoverOffscreenState())) await endAllCasts('offscreen_gone');
   log.info('Background initialized');
 })();
 

@@ -82,6 +82,13 @@ export type WsHandshakeAckPayload = z.infer<typeof WsHandshakeAckPayloadSchema>;
  */
 export const BROWSER_NOT_RUNNING = 'browser_not_running';
 
+/**
+ * The `code` of the `ERROR` that refuses a browser capture because its cast was
+ * stopped at the companion's end while the capture was starting. Kept in sync
+ * with `CAST_STOPPED` in the core's `protocol_constants.rs`.
+ */
+export const CAST_STOPPED = 'cast_stopped';
+
 export const WsErrorPayloadSchema = z.object({
   /** Why the companion refused, in words that can be shown. */
   message: z.string(),

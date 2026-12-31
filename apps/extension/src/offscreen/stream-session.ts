@@ -34,7 +34,11 @@ import { noop } from '../lib/noop';
 import { KeyedError, type ErrorParams } from '../lib/keyed-error';
 import type { PlaybackRequest } from '../lib/messages';
 import { autoStopMessageKey } from '../lib/auto-stop-message';
-import { playbackTimeoutMs, type CastAutoStopReason } from '../lib/message-schemas';
+import {
+  CastAutoStopReasonSchema,
+  playbackTimeoutMs,
+  type CastAutoStopReason,
+} from '../lib/message-schemas';
 
 const log = createLogger('Offscreen');
 
@@ -198,14 +202,11 @@ export class StreamSession {
   /** Last time we logged diagnostics (for rate-limiting when healthy). */
   private lastDiagLogTime = 0;
 
-  /** Callback when worker disconnects (for cleanup coordination). */
-  private onDisconnected?: () => void;
-
   /**
    * Callback when the cast fails partway: the server reports an error (browser capture), a PCM
-   * tab cast's audio arrives at an undeclared rate, or the companion does not answer.
+   * tab cast's audio arrives at an undeclared rate, or the connection to the companion is lost.
    */
-  private onError?: (error: string, reason?: string, params?: ErrorParams) => void;
+  private onError?: (error: string, reason: CastAutoStopReason, params?: ErrorParams) => void;
 
   /** Tab-capture + PCM only — no signal on other codec paths. */
   private onHealthChanged?: (health: { degraded: boolean; detectedAt: number }) => void;
@@ -236,12 +237,11 @@ export class StreamSession {
    * @param mediaStream - The captured media stream from chrome.tabCapture
    * @param encoderConfig - Audio encoder configuration
    * @param baseUrl - Desktop app base URL
-   * @param onDisconnected - Optional callback when worker WebSocket disconnects
    * @param options - Additional session options
    * @param options.keepTabAudible - Play audio at low volume to prevent Chrome throttling
    * @param options.onHealthChanged - Capture-health transition callback (tab+PCM only)
    * @param options.onError - Callback when the cast stops over its sample rate (PCM only) or
-   *   because the companion does not answer
+   *   because the connection to the companion is lost
    * @param options.onCaptureDelay - Callback with the audio held in the worker, in ms
    *   (tab+PCM with video sync only)
    * @returns A new StreamSession configured for tab audio capture
@@ -250,11 +250,10 @@ export class StreamSession {
     mediaStream: MediaStream,
     encoderConfig: EncoderConfig,
     baseUrl: string,
-    onDisconnected?: () => void,
     options?: {
       keepTabAudible?: boolean;
       onHealthChanged?: (health: { degraded: boolean; detectedAt: number }) => void;
-      onError?: (error: string, reason?: string, params?: ErrorParams) => void;
+      onError?: (error: string, reason: CastAutoStopReason, params?: ErrorParams) => void;
       onCaptureDelay?: (ms: number) => void;
     },
   ): StreamSession {
@@ -263,7 +262,6 @@ export class StreamSession {
       mediaStream,
       encoderConfig,
       baseUrl,
-      onDisconnected,
       onError: options?.onError,
       keepTabAudible: options?.keepTabAudible,
       onHealthChanged: options?.onHealthChanged,
@@ -276,17 +274,15 @@ export class StreamSession {
    * The Worker manages WS lifecycle only — no local audio pipeline.
    * @param encoderConfig - Audio encoder configuration
    * @param baseUrl - Desktop app base URL
-   * @param onDisconnected - Optional callback when worker WebSocket disconnects
-   * @param onError - Optional callback when the server reports a capture error or the companion
-   *   does not answer
+   * @param onError - Optional callback when the server reports a capture error or the connection
+   *   to the companion is lost
    * @param browserName - Browser executable name; the companion refuses without one
    * @returns A new StreamSession configured for browser-wide WASAPI capture
    */
   static forBrowserCapture(
     encoderConfig: EncoderConfig,
     baseUrl: string,
-    onDisconnected?: () => void,
-    onError?: (error: string, reason?: string) => void,
+    onError?: (error: string, reason: CastAutoStopReason) => void,
     browserName?: string,
   ): StreamSession {
     return new StreamSession({
@@ -294,7 +290,6 @@ export class StreamSession {
       mediaStream: null,
       encoderConfig,
       baseUrl,
-      onDisconnected,
       onError,
       browserName,
     });
@@ -308,9 +303,8 @@ export class StreamSession {
    * @param config.mediaStream - MediaStream for tab capture (null in browser capture mode)
    * @param config.encoderConfig - Audio encoder configuration
    * @param config.baseUrl - Desktop app base URL
-   * @param config.onDisconnected - Optional callback when worker WebSocket disconnects
-   * @param config.onError - Optional callback when the capture fails partway or the companion
-   *   stops answering
+   * @param config.onError - Optional callback when the capture fails partway or the connection
+   *   to the companion is lost
    * @param config.onHealthChanged - Capture-health transition callback (tab capture + PCM only)
    * @param config.onCaptureDelay - Audio held in the worker, in ms (tab + PCM with video sync only)
    * @param config.keepTabAudible - Play audio at low volume to prevent Chrome throttling (tab capture only)
@@ -321,8 +315,7 @@ export class StreamSession {
     mediaStream: MediaStream | null;
     encoderConfig: EncoderConfig;
     baseUrl: string;
-    onDisconnected?: () => void;
-    onError?: (error: string, reason?: string, params?: ErrorParams) => void;
+    onError?: (error: string, reason: CastAutoStopReason, params?: ErrorParams) => void;
     onHealthChanged?: (health: { degraded: boolean; detectedAt: number }) => void;
     onCaptureDelay?: (ms: number) => void;
     keepTabAudible?: boolean;
@@ -332,7 +325,6 @@ export class StreamSession {
     this.mediaStream = config.mediaStream;
     this.encoderConfig = config.encoderConfig;
     this.baseUrl = config.baseUrl;
-    this.onDisconnected = config.onDisconnected;
     this.onError = config.onError;
     this.onHealthChanged = config.onHealthChanged;
     this.onCaptureDelay = config.onCaptureDelay;
@@ -680,15 +672,8 @@ export class StreamSession {
           this.connectionResolver = null;
           break;
 
-        case 'DISCONNECTED':
-          // The worker logged the close at its level; the session only ends.
-          log.info(`Worker disconnected: ${msg.reason}`);
-          this.onDisconnected?.();
-          this.stop();
-          break;
-
-        case 'COMPANION_SILENT':
-          this.endFor('companion_silent');
+        case 'CONNECTION_LOST':
+          this.endFor('connection_lost');
           break;
 
         case 'ERROR':
@@ -746,8 +731,7 @@ export class StreamSession {
 
         case 'BROWSER_CAPTURE_ERROR':
           log.error(`Browser capture error: ${msg.error} (${msg.reason})`);
-          this.onError?.(msg.error, msg.reason);
-          this.stop();
+          this.endFor(CastAutoStopReasonSchema.catch('capture_error').parse(msg.reason));
           break;
 
         case 'CAPTURE_RATE_ERROR':
@@ -878,15 +862,16 @@ export class StreamSession {
 
   /**
    * Ends the session for a reason of its own, which a start still waiting fails with and the
-   * background announces.
+   * background announces. A session that is over reports nothing more: its worker can still have
+   * a message on the way, and the tab may have its next cast.
    * @param reason - Why it ends
    * @param params - The values the reason's message prints
    */
   private endFor(reason: CastAutoStopReason, params: ErrorParams = {}): void {
+    if (this.fatalError) return;
     const key = autoStopMessageKey(reason, false);
     this.fatalError = new KeyedError(key, params);
-    if (this.onError) this.onError(key, reason, params);
-    else this.onDisconnected?.();
+    this.onError?.(key, reason, params);
     this.stop();
   }
 

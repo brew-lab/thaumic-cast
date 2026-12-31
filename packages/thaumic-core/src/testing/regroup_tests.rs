@@ -1556,7 +1556,7 @@ async fn a_room_is_not_put_back_into_another_cast() {
             sys.start_rooms(&sys.new_stream(), &[room], None).await;
         }
         assert_eq!(sys.fake.grouping().len(), 3);
-        assert_eq!(sys.coordinator().clear_all().await, 2);
+        assert_eq!(sys.services.clear_all_streams().await, 2);
         assert_eq!(sys.fake.grouping().len(), 1);
     })
     .await;
@@ -1645,7 +1645,7 @@ async fn clear_all_bounds_putting_rooms_back() {
             .fail(&sys.ip("Patio"), "SetAVTransportURI", Failure::Hang);
 
         let started = tokio::time::Instant::now();
-        assert_eq!(sys.coordinator().clear_all().await, 1);
+        assert_eq!(sys.services.clear_all_streams().await, 1);
 
         assert!(
             started.elapsed() < Duration::from_secs(6),

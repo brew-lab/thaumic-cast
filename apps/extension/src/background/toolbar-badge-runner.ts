@@ -14,13 +14,14 @@
  */
 
 import { createLogger } from '@thaumic-cast/shared';
-import { getAwayEvents, onAwayEventsChanged, speakerNameOf } from './away-log';
+import { getAwayEvents, onAwayEventsChanged } from './away-log';
 import { getCaptureHealthState } from './capture-health-state';
 import { getConnectionState } from './connection-state';
 import { getIngestGaps } from './ingest-gaps-state';
 import { notificationService } from './notification-service';
 import type { BackgroundToPopupMessage } from '../lib/messages';
 import { getAllSessions } from './session-manager';
+import { getSpeakerGroups } from './sonos-state';
 import { getSpeakerHealth } from './speaker-health-state';
 import {
   TOOLBAR_DARK_KEY,
@@ -38,6 +39,7 @@ import {
   INGEST_GAPS_NOTICE_MS,
   NO_REPLY_DISMISSED_KEY,
   SPEAKER_NOTICES_DISMISSED_KEY,
+  resolveSpeakerName,
 } from '../lib/speaker-notices';
 
 const log = createLogger('ToolbarBadge');
@@ -56,7 +58,7 @@ export async function currentBadgeSources(): Promise<BadgeSources> {
     networkHealth: connection.networkHealth,
     networkHealthReason: connection.networkHealthReason,
     speakerHealth: getSpeakerHealth(),
-    speakerName: speakerNameOf,
+    speakerName: (speakerIp) => resolveSpeakerName(speakerIp, getSpeakerGroups(), getAllSessions()),
     ...(await readDismissals()),
     ingestGaps: getIngestGaps(),
     captureHealth: getCaptureHealthState(),

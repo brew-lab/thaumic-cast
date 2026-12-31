@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEmptySonosState, type ZoneGroup } from '@thaumic-cast/protocol';
+import { createEmptySonosState } from '@thaumic-cast/protocol';
 
 import { resetChromeStub } from '../../test-support/chrome-stub';
 // The broker is mocked for every test file: test-support/offscreen-broker-mock.ts.
@@ -8,6 +8,7 @@ import {
   brokerReplies,
   resetBrokerCalls,
 } from '../../test-support/offscreen-broker-mock';
+import { group } from '../../test-support/sonos-fixtures';
 import { setCachedCodecSupport } from '../../lib/codec-cache';
 import { saveExtensionSettings } from '../../lib/settings';
 import {
@@ -25,26 +26,6 @@ const KITCHEN = '192.168.1.10';
 const PATIO = '192.168.1.11';
 const STUDY = '192.168.1.12';
 const APP_URL = 'http://localhost:49400';
-
-/**
- * A Sonos group.
- * @param members - Room names and IPs, the coordinator first
- * @returns The group
- */
-function group(...members: [string, string][]): ZoneGroup {
-  const [coordinatorName, coordinatorIp] = members[0];
-  return {
-    id: `${coordinatorName}:1`,
-    name: coordinatorName,
-    coordinatorUuid: `RINCON_${coordinatorName.toUpperCase()}`,
-    coordinatorIp,
-    members: members.map(([name, ip]) => ({
-      uuid: `RINCON_${name.toUpperCase()}`,
-      ip,
-      zoneName: name,
-    })),
-  };
-}
 
 /** The `chrome` stub, widened to the members this file adds for a cast. */
 const chromeStub = chrome as unknown as Record<string, Record<string, unknown>>;
@@ -109,7 +90,7 @@ describe('handleStartCast with a companion that regroups', () => {
     // Patio leaves Kitchen's Sonos group to join Study.
     const response = await cast(['RINCON_STUDY', 'RINCON_PATIO'], { RINCON_PATIO: 20 });
 
-    expect(response).toEqual({ success: true, tabId: 1, notJoined: undefined });
+    expect(response).toEqual({ success: true, streamId: 'stream-1', notJoined: undefined });
     expect(brokerCalls.startedPlayback).toEqual([
       {
         tabId: 1,
@@ -131,7 +112,11 @@ describe('handleStartCast with a companion that regroups', () => {
 
     const response = await cast(['RINCON_STUDY', 'RINCON_PATIO']);
 
-    expect(response).toEqual({ success: true, tabId: 1, notJoined: ['RINCON_PATIO'] });
+    expect(response).toEqual({
+      success: true,
+      streamId: 'stream-1',
+      notJoined: ['RINCON_PATIO'],
+    });
     expect(getSession(1)?.speakerIps).toEqual([STUDY]);
     expect(getActiveCasts()[0].roomIds).toEqual(['RINCON_STUDY']);
   });
@@ -225,7 +210,7 @@ describe('handleStartCast with an older companion', () => {
 
     const response = await cast(['RINCON_PATIO', 'RINCON_STUDY']);
 
-    expect(response).toMatchObject({ success: true, tabId: 1 });
+    expect(response).toMatchObject({ success: true, streamId: 'stream-1' });
     expect(brokerCalls.startedPlayback).toHaveLength(1);
     expect(brokerCalls.startedPlayback[0].rooms).toBeUndefined();
     expect([...brokerCalls.startedPlayback[0].speakerIps].sort()).toEqual([KITCHEN, STUDY]);

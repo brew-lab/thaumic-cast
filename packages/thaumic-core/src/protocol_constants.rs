@@ -168,6 +168,11 @@ pub const FLAC_NEEDS_UPNP: &str = "flac_needs_upnp";
 /// `@thaumic-cast/protocol`.
 pub const BROWSER_NOT_RUNNING: &str = "browser_not_running";
 
+/// The `code` of the `ERROR` that refuses a browser capture because its cast
+/// was stopped at the companion's end while the capture was starting. Kept in
+/// sync with `CAST_STOPPED` in `@thaumic-cast/protocol`.
+pub const CAST_STOPPED: &str = "cast_stopped";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Streaming Configuration Constants
 // ─────────────────────────────────────────────────────────────────────────────

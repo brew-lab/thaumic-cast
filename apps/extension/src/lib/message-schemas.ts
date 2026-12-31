@@ -374,9 +374,8 @@ export type ActiveCastsChangedMessage = z.infer<typeof ActiveCastsChangedMessage
 
 export const ExtensionResponseSchema = z.object({
   success: z.boolean(),
+  /** START_CAPTURE, START_BROWSER_CAPTURE and START_CAST: the cast's stream. */
   streamId: z.string().optional(),
-  /** START_CAST: the tab the cast was registered for. */
-  tabId: TabIdSchema.optional(),
   /** START_CAST: the chosen rooms that did not start, in a cast that started elsewhere. */
   notJoined: z.array(RoomIdSchema).optional(),
   error: z.string().optional(),
@@ -471,26 +470,31 @@ export const OffscreenReadyMessageSchema = z.object({
 });
 export type OffscreenReadyMessage = z.infer<typeof OffscreenReadyMessageSchema>;
 
-export const SessionDisconnectedMessageSchema = z.object({
-  type: z.literal('SESSION_DISCONNECTED'),
-  tabId: TabIdSchema,
-});
-export type SessionDisconnectedMessage = z.infer<typeof SessionDisconnectedMessageSchema>;
-
 /**
- * Capture error reasons that are valid CastAutoStopReason values.
+ * Why a cast ended by itself: the reasons a speaker is removed for, when that leaves the cast no
+ * room, and those that end the cast as a whole.
+ * - `capture_error`: the capture of the browser's audio failed
+ * - `process_exited`: the captured browser closed
+ * - `device_disconnected`: the audio device it was captured from went away
  * - `pcm_rate_changed`: a PCM tab cast's audio arrived at a rate other than the one declared
  * - `pcm_rate_unsupported`: it arrived at a rate no PCM cast can declare
- * - `companion_silent`: the companion stopped answering on the cast's connection
+ * - `connection_lost`: the connection to the companion closed, or the companion stopped answering
+ * - `stream_ended`: the companion said that the cast has ended, on the control connection; a
+ *   session never sends it
+ * - `offscreen_gone`: the browser closed the offscreen document that held the cast
  */
-const CaptureErrorReasons = [
+export const CastAutoStopReasonSchema = z.enum([
+  ...SpeakerRemovalReasonSchema.options,
   'capture_error',
   'process_exited',
   'device_disconnected',
   'pcm_rate_changed',
   'pcm_rate_unsupported',
-  'companion_silent',
-] as const;
+  'connection_lost',
+  'stream_ended',
+  'offscreen_gone',
+]);
+export type CastAutoStopReason = z.infer<typeof CastAutoStopReasonSchema>;
 
 /** Interpolation values that travel beside a reason whose message prints figures. */
 const ReasonParamsSchema = z.record(z.string(), z.union([z.string(), z.number()]));
@@ -499,8 +503,7 @@ export const BrowserCaptureErrorMessageSchema = z.object({
   type: z.literal('BROWSER_CAPTURE_ERROR'),
   tabId: TabIdSchema,
   error: z.string(),
-  /** Structured error reason from server (avoids string matching). */
-  reason: z.enum(CaptureErrorReasons).optional(),
+  reason: CastAutoStopReasonSchema,
   /** Values the reason's message prints, such as the rates of a PCM rate stop. */
   params: ReasonParamsSchema.optional(),
 });
@@ -548,43 +551,16 @@ export const TransportStateUpdateMessageSchema = z.object({
 });
 export type TransportStateUpdateMessage = z.infer<typeof TransportStateUpdateMessageSchema>;
 
-/**
- * Reasons for auto-stopping an entire cast session.
- * Includes all speaker removal reasons plus stream-level events.
- * - `stream_ended`: The stream ended on the server side
- * - `user_removed`: User removed the last speaker via UI
- * - `continuation_failed`: A long cast could not be moved on to its next part
- * - `speaker_lost`: The cast's leading speaker stopped answering; it ends the cast only
- *   when no other room of it is left
- * - `network_lost`: The companion lost its network, and the cast's leading speaker could
- *   not be started again
- * - `never_fetched`: The speaker was told to play and never requested the stream
- * - `move_failed`: Sonos UPnP was switched off and the cast could not move without it
- * - `offscreen_gone`: The browser closed the offscreen document that held the cast
- */
-export const CastAutoStopReasonSchema = z.enum([
-  'source_changed',
-  'playback_stopped',
-  'speaker_stopped',
-  'speaker_taken_over',
-  'continuation_failed',
-  'speaker_lost',
-  'network_lost',
-  'never_fetched',
-  'move_failed',
-  'stream_ended',
-  'offscreen_gone',
-  'user_removed',
-  ...CaptureErrorReasons,
-]);
-export type CastAutoStopReason = z.infer<typeof CastAutoStopReasonSchema>;
-
 export const CastAutoStoppedMessageSchema = z.object({
   type: z.literal('CAST_AUTO_STOPPED'),
   tabId: TabIdSchema,
   speakerIp: SpeakerIpSchema,
   reason: CastAutoStopReasonSchema,
-  /** Values the reason's message prints beside the speaker's name. */
+  /** The names of the rooms it played in, as its tile listed them. */
+  rooms: z.array(z.string()),
+  /** What the cast called the speaker, for the reason's message. */
+  name: z.string(),
+  /** The other values the reason's message prints. */
   params: ReasonParamsSchema.optional(),
 });
 export type CastAutoStoppedMessage = z.infer<typeof CastAutoStoppedMessageSchema>;
@@ -592,7 +568,11 @@ export type CastAutoStoppedMessage = z.infer<typeof CastAutoStoppedMessageSchema
 export const SpeakerRemovedMessageSchema = z.object({
   type: z.literal('SPEAKER_REMOVED'),
   tabId: TabIdSchema,
+  /** The cast it left: the tab may have another by the time this is shown. */
+  streamId: z.string(),
   speakerIp: SpeakerIpSchema,
+  /** What the cast called the speaker. */
+  name: z.string(),
   reason: SpeakerRemovalReasonSchema,
 });
 export type SpeakerRemovedMessage = z.infer<typeof SpeakerRemovedMessageSchema>;

@@ -22,10 +22,10 @@ use crate::events::{
     BroadcastEvent, LatencyEvent, NetworkEvent, SonosEvent, SpeakerRemovalReason, StreamEvent,
 };
 use crate::protocol_constants::{
-    BROWSER_NOT_RUNNING, DEFAULT_JITTER_BUFFER_MS, DEFAULT_SAMPLE_RATE, MAX_FRAME_DURATION_MS,
-    MAX_JITTER_BUFFER_MS, MIN_FRAME_DURATION_MS, MIN_JITTER_BUFFER_MS, SILENCE_FRAME_DURATION_MS,
-    SOAP_TIMEOUT_SECS, SUPPORTED_SAMPLE_RATES, WS_HEARTBEAT_CHECK_INTERVAL_SECS,
-    WS_HEARTBEAT_TIMEOUT_SECS, WS_MAX_MESSAGE_BYTES,
+    BROWSER_NOT_RUNNING, CAST_STOPPED, DEFAULT_JITTER_BUFFER_MS, DEFAULT_SAMPLE_RATE,
+    MAX_FRAME_DURATION_MS, MAX_JITTER_BUFFER_MS, MIN_FRAME_DURATION_MS, MIN_JITTER_BUFFER_MS,
+    SILENCE_FRAME_DURATION_MS, SOAP_TIMEOUT_SECS, SUPPORTED_SAMPLE_RATES,
+    WS_HEARTBEAT_CHECK_INTERVAL_SECS, WS_HEARTBEAT_TIMEOUT_SECS, WS_MAX_MESSAGE_BYTES,
 };
 use crate::services::start_volume::StartVolumeRequest;
 use crate::services::stream_coordinator::{RoomsRequest, StartLevels};
@@ -395,6 +395,16 @@ impl WsOutgoing {
                 message: error.to_string(),
                 code: matches!(error, CaptureError::BrowserNotRunning(_))
                     .then_some(BROWSER_NOT_RUNNING),
+            },
+        }
+    }
+
+    /// The refusal of a browser capture whose cast was stopped as it started.
+    fn capture_stopped() -> Self {
+        Self::Error {
+            payload: ErrorPayload {
+                message: "The cast was stopped before it began".into(),
+                code: Some(CAST_STOPPED),
             },
         }
     }
@@ -1637,6 +1647,9 @@ async fn handle_start_browser_capture(
         }
     };
 
+    // From here on, a "Stop all casts" ends this cast too.
+    let clears = state.stream_coordinator.clears();
+
     // Create capture source via factory
     let source = match browser_source(factory.as_ref(), payload.browser_name.as_deref()) {
         Ok(s) => s,
@@ -1695,6 +1708,18 @@ async fn handle_start_browser_capture(
 
             // Create stream guard for RAII cleanup
             let guard = StreamGuard::new(state, conn, stream_id.clone());
+
+            // Checked only now that the stream is this connection's: a "Stop all
+            // casts" that comes later finds the stream and closes the connection.
+            if state.stream_coordinator.clears() != clears {
+                log::info!("[WS] Browser capture stopped while it was starting");
+                session.handle.stop_and_wait();
+                drop(guard);
+                if let Some(msg) = WsOutgoing::capture_stopped().to_message() {
+                    let _ = sender.send(msg).await;
+                }
+                return;
+            }
 
             // Before the client hears of the stream, and so before any speaker
             // plays it and the window shows it.

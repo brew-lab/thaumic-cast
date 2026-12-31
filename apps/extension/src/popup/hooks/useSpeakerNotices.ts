@@ -22,6 +22,7 @@ import {
   emptyDismissals,
   isNoticeDismissed,
   parseDismissals,
+  resolveSpeakerName,
   SPEAKER_NOTICES_DISMISSED_KEY,
   speakerNoticeLines,
   type NoticeLine,
@@ -65,33 +66,6 @@ export interface SpeakerNoticeCompanion {
 type SpeakerHealthSnapshot = Record<string, SpeakerHealthEntry>;
 
 const DISMISSED_STORAGE_KEY = SPEAKER_NOTICES_DISMISSED_KEY;
-
-/**
- * Resolves a display name for a casting speaker: the live Sonos group or
- * room name when the topology knows the IP, else the name the cast was
- * started with, else the IP itself.
- * @param speakerIp - The speaker to name
- * @param speakerGroups - Current Sonos topology
- * @param casts - Active casts, whose names are parallel to their IPs
- * @returns The best available display name
- */
-export function resolveSpeakerName(
-  speakerIp: string,
-  speakerGroups: SpeakerGroupCollection,
-  casts: ActiveCast[],
-): string {
-  const group = speakerGroups.findGroupContainingSpeaker(speakerIp);
-  if (group) {
-    return group.isCoordinator(speakerIp)
-      ? group.name
-      : (group.findMember(speakerIp)?.name ?? group.name);
-  }
-  for (const cast of casts) {
-    const index = cast.speakerIps.indexOf(speakerIp);
-    if (index !== -1 && cast.speakerNames[index]) return cast.speakerNames[index];
-  }
-  return speakerIp;
-}
 
 /**
  * Tracks the companion's speaker notices and exposes them, dismissed or not, for

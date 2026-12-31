@@ -104,8 +104,6 @@ export {
   type SonosEventMessage,
   OffscreenReadyMessageSchema,
   type OffscreenReadyMessage,
-  SessionDisconnectedMessageSchema,
-  type SessionDisconnectedMessage,
   BrowserCaptureErrorMessageSchema,
   type BrowserCaptureErrorMessage,
 
@@ -273,7 +271,6 @@ import type {
   CaptureHealthEventMessage,
   TopologyEventMessage,
   OffscreenReadyMessage,
-  SessionDisconnectedMessage,
   BrowserCaptureErrorMessage,
   CaptureDelayMessage,
   VideoSyncRearmMessage,
@@ -367,7 +364,6 @@ export type OffscreenToBackgroundType =
   | 'NETWORK_EVENT'
   | 'TOPOLOGY_EVENT'
   | 'OFFSCREEN_READY'
-  | 'SESSION_DISCONNECTED'
   | 'BROWSER_CAPTURE_ERROR'
   | 'CAPTURE_DELAY'
   | 'SET_TOOLBAR_THEME';
@@ -479,7 +475,6 @@ export type OffscreenToBackgroundMessage =
   | CaptureHealthEventMessage
   | TopologyEventMessage
   | OffscreenReadyMessage
-  | SessionDisconnectedMessage
   | BrowserCaptureErrorMessage
   | CaptureDelayMessage
   | SetToolbarThemeMessage;

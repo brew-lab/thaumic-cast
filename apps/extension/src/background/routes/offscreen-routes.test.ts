@@ -9,6 +9,7 @@ import type { BackgroundToPopupMessage } from '../../lib/messages';
 import { NO_REPLY_DISMISSED_KEY } from '../../lib/speaker-notices';
 import { chromeStorageData, resetChromeStub } from '../../test-support/chrome-stub';
 import { installFakeClock, type FakeClock } from '../../test-support/fake-clock';
+import { group } from '../../test-support/sonos-fixtures';
 import { notificationService } from '../notification-service';
 import { dispatch } from '../router';
 import { clearAllSessions, getSession, registerSession } from '../session-manager';
@@ -37,6 +38,14 @@ function networkEvent(payload: Record<string, unknown>): Promise<unknown> {
 function streamEvent(payload: Record<string, unknown>): Promise<unknown> {
   return dispatch(
     { type: 'SONOS_EVENT', payload: { category: 'stream', ...payload } } as never,
+    SENDER,
+  );
+}
+
+/** The offscreen document reports that the cast of tab 1 failed. */
+function captureError(reason: string): Promise<unknown> {
+  return dispatch(
+    { type: 'BROWSER_CAPTURE_ERROR', tabId: 1, error: `auto_stop_${reason}`, reason } as never,
     SENDER,
   );
 }
@@ -206,33 +215,165 @@ describe('SONOS_EVENT route (notice-related stream events)', () => {
 });
 
 describe('BROWSER_CAPTURE_ERROR route', () => {
-  it('should say why a cast ended when the companion went silent, now and later', async () => {
+  it('should say why a cast ended when its connection was lost, now and later', async () => {
     registerSession(1, 'stream-1', [KITCHEN], ['Kitchen'], ENCODER, false, 'tab');
 
-    await dispatch(
-      {
-        type: 'BROWSER_CAPTURE_ERROR',
-        tabId: 1,
-        error: 'The companion does not answer',
-        reason: 'companion_silent',
-      } as never,
-      SENDER,
-    );
+    await captureError('connection_lost');
 
     expect(getSession(1)).toBeUndefined();
     expect(notifications).toContainEqual({
       type: 'CAST_AUTO_STOPPED',
       tabId: 1,
       speakerIp: KITCHEN,
-      reason: 'companion_silent',
+      reason: 'connection_lost',
+      rooms: ['Kitchen'],
+      name: 'Kitchen',
     });
     expect(await getAwayEvents()).toMatchObject([
-      { kind: 'cast_ended', sev: 'warning', key: 'auto_stop_companion_silent' },
+      { kind: 'cast_ended', sev: 'warning', key: 'auto_stop_connection_lost' },
     ]);
   });
 });
 
-describe('SESSION_DISCONNECTED route', () => {
+describe('WS_PERMANENTLY_DISCONNECTED route', () => {
+  it('should say why each cast still listed ended', async () => {
+    registerSession(1, 'stream-1', [KITCHEN], ['Kitchen'], ENCODER, false, 'tab');
+    registerSession(2, 'stream-2', ['192.168.1.12'], ['Study'], ENCODER, false, 'tab');
+
+    await dispatch({ type: 'WS_PERMANENTLY_DISCONNECTED' } as never, SENDER);
+
+    expect(getSession(1)).toBeUndefined();
+    expect(getSession(2)).toBeUndefined();
+    const why = { type: 'CAST_AUTO_STOPPED', reason: 'connection_lost' };
+    expect(notifications.filter((msg) => msg.type === why.type)).toMatchObject([
+      { ...why, tabId: 1 },
+      { ...why, tabId: 2 },
+    ]);
+    expect((await getAwayEvents()).map((event) => event.subject)).toEqual(['Kitchen', 'Study']);
+  });
+});
+
+describe('what an ended cast is called, in the away log and an open popup', () => {
+  const BEDROOM = '192.168.1.11';
+  const STUDY = '192.168.1.12';
+  const ROOMS: Record<string, string> = {
+    [BEDROOM]: 'Bedroom',
+    [KITCHEN]: 'Kitchen',
+    [STUDY]: 'Study',
+  };
+
+  /** Sonos groups as the companion names them: by every room, the leader first. */
+  function sonosGroups(...groups: string[][]): void {
+    setSonosState({
+      ...createEmptySonosState(),
+      groups: groups.map((ips) => ({
+        ...group(...ips.map((ip): [string, string] => [ROOMS[ip]!, ip])),
+        name: ips.map((ip) => ROOMS[ip]).join(', '),
+      })),
+    });
+  }
+
+  /** A cast to rooms, played as one Sonos group by a companion that regroups. */
+  function castTo(...ips: string[]): void {
+    const names = ips.map((ip) => ROOMS[ip]!);
+    const ids = names.map((name) => `RINCON_${name.toUpperCase()}`);
+    const targets = Object.fromEntries(ids.map((id, i) => [id, ips[i]!]));
+    registerSession(1, 'stream-1', ips, names, ENCODER, true, 'tab', false, { ids, targets });
+  }
+
+  /** The cast ends, and the popup and the away log say the same: to what. */
+  async function endedCastTo(): Promise<string | undefined> {
+    await streamEvent({ type: 'ended', streamId: 'stream-1', timestamp: NOW });
+    const told = notifications.find((msg) => msg.type === 'CAST_AUTO_STOPPED');
+    const logged = (await getAwayEvents()).at(-1)?.subject;
+    expect(told?.rooms.join(' + ')).toBe(logged);
+    return logged;
+  }
+
+  afterEach(() => setSonosState(createEmptySonosState()));
+
+  it('should name each room of a cast played as one Sonos group once', async () => {
+    sonosGroups([BEDROOM, KITCHEN]);
+    castTo(BEDROOM, KITCHEN);
+    expect(await endedCastTo()).toBe('Bedroom + Kitchen');
+  });
+
+  it("should not name a room of the leader's Sonos group that is not in the cast", async () => {
+    sonosGroups([BEDROOM, KITCHEN, STUDY]);
+    castTo(BEDROOM, KITCHEN);
+    expect(await endedCastTo()).toBe('Bedroom + Kitchen');
+  });
+
+  it('should name every room of a Sonos group an older companion casts to', async () => {
+    sonosGroups([BEDROOM, KITCHEN]);
+    registerSession(1, 'stream-1', [BEDROOM], ['Bedroom, Kitchen'], ENCODER, false, 'tab');
+    expect(await endedCastTo()).toBe('Bedroom + Kitchen');
+  });
+
+  it('should name rooms that play each on their own', async () => {
+    sonosGroups([BEDROOM], [KITCHEN]);
+    castTo(BEDROOM, KITCHEN);
+    expect(await endedCastTo()).toBe('Bedroom + Kitchen');
+  });
+
+  it('should name a room no longer found as the cast did', async () => {
+    sonosGroups([KITCHEN]);
+    castTo(BEDROOM, KITCHEN);
+    expect(await endedCastTo()).toBe('Bedroom + Kitchen');
+  });
+
+  it('should name only the leader when it leaves a cast that goes on', async () => {
+    sonosGroups([BEDROOM, KITCHEN]);
+    castTo(BEDROOM, KITCHEN);
+    const left = { type: 'playbackStopped', streamId: 'stream-1', speakerIp: BEDROOM };
+    await streamEvent({ ...left, reason: 'speaker_taken_over', timestamp: NOW });
+
+    expect(notifications).toContainEqual(
+      expect.objectContaining({ type: 'SPEAKER_REMOVED', streamId: 'stream-1', name: 'Bedroom' }),
+    );
+    expect((await getAwayEvents()).at(-1)).toMatchObject({
+      kind: 'speaker_left',
+      subject: 'Bedroom',
+      params: { name: 'Bedroom' },
+    });
+  });
+
+  it('should still name a room that has left the cast when it could not be stopped', async () => {
+    sonosGroups([BEDROOM], [KITCHEN]);
+    castTo(BEDROOM, KITCHEN);
+    const kitchen = { streamId: 'stream-1', speakerIp: KITCHEN, timestamp: NOW };
+    await streamEvent({ type: 'playbackStopped', ...kitchen, reason: 'speaker_stopped' });
+    expect(getSession(1)?.speakerIps).toEqual([BEDROOM]);
+    await streamEvent({ type: 'playbackStopFailed', ...kitchen, error: 'UPnP error 701' });
+
+    expect((await getAwayEvents()).at(-1)).toMatchObject({
+      kind: 'stop_failed',
+      subject: 'Kitchen',
+    });
+  });
+});
+
+describe('a cast that the companion says has ended, and whose connection closes', () => {
+  const says = (): Promise<unknown> =>
+    streamEvent({ type: 'ended', streamId: 'stream-1', timestamp: NOW });
+  const closes = (): Promise<unknown> => captureError('connection_lost');
+
+  it.each([
+    ['stopped when it says so first', [says, closes], 'stream_ended', 'neutral'],
+    // Versions up to 0.15 close every connection before they stop the casts.
+    ['lost when the connection closes first', [closes, says], 'connection_lost', 'warning'],
+  ])('should be told once, as %s', async (_, reports, reason, sev) => {
+    registerSession(1, 'stream-1', [KITCHEN], ['Kitchen'], ENCODER, false, 'tab');
+
+    await Promise.all(reports.map((report) => report()));
+
+    const announced = notifications.filter((msg) => msg.type === 'CAST_AUTO_STOPPED');
+    expect(announced).toMatchObject([{ reason }]);
+    expect(await getAwayEvents()).toMatchObject([{ key: `auto_stop_${reason}`, sev }]);
+  });
+});
+
+describe("the room's own state when its cast fails", () => {
   let clock: FakeClock;
 
   /** The speaker reports a state, which holds until it counts. */
@@ -256,7 +397,7 @@ describe('SESSION_DISCONNECTED route', () => {
     await says('Playing');
     expect(kitchen()).toBe('Playing');
     notifications.length = 0;
-    await dispatch({ type: 'SESSION_DISCONNECTED', tabId: 1 } as never, SENDER);
+    await captureError('connection_lost');
   });
 
   afterEach(() => {
@@ -270,6 +411,7 @@ describe('SESSION_DISCONNECTED route', () => {
     expect(notifications.map((msg) => msg.type)).toEqual([
       'WS_STATE_CHANGED',
       'ACTIVE_CASTS_CHANGED',
+      'CAST_AUTO_STOPPED',
     ]);
     expect(notifications[0]).toMatchObject({ state: { transportStates: {} } });
 
