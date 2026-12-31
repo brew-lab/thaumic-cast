@@ -26,6 +26,7 @@ import {
   StartBrowserCaptureMessageSchema,
   StartPlaybackMessageSchema,
   OffscreenMetadataMessageSchema,
+  type CastAutoStopReason,
   type StartPlaybackResponse,
 } from '../lib/message-schemas';
 import {
@@ -53,6 +54,20 @@ interface ChromeTabCaptureConstraints {
   };
   video: false;
 }
+
+/**
+ * Reports a session that stopped itself: the background ends its cast and the popup says why.
+ * @param tabId - The cast's tab
+ * @returns The session's `onError`
+ */
+const reportEnd =
+  (tabId: number) =>
+  (error: string, reason: CastAutoStopReason, params?: ErrorParams): void => {
+    activeSessions.delete(tabId);
+    chrome.runtime
+      .sendMessage({ type: 'BROWSER_CAPTURE_ERROR', tabId, error, reason, params })
+      .catch(noop);
+  };
 
 /**
  * Sets up the global message listener for offscreen document control.
@@ -199,23 +214,10 @@ export function setupMessageHandlers(): void {
           return true;
         }
 
-        const onDisconnected = (): void => {
-          activeSessions.delete(tabId);
-          chrome.runtime.sendMessage({ type: 'SESSION_DISCONNECTED', tabId }).catch(noop);
-        };
-
-        const onError = (error: string, reason?: string): void => {
-          activeSessions.delete(tabId);
-          chrome.runtime
-            .sendMessage({ type: 'BROWSER_CAPTURE_ERROR', tabId, error, reason })
-            .catch(noop);
-        };
-
         const session = StreamSession.forBrowserCapture(
           encoderConfig,
           baseUrl,
-          onDisconnected,
-          onError,
+          reportEnd(tabId),
           browserName,
         );
 
@@ -288,13 +290,6 @@ export function setupMessageHandlers(): void {
         navigator.mediaDevices
           .getUserMedia(constraints as MediaStreamConstraints)
           .then(async (stream) => {
-            // Callback when worker WebSocket disconnects unexpectedly
-            const onDisconnected = () => {
-              activeSessions.delete(tabId);
-              // Notify background that session was lost
-              chrome.runtime.sendMessage({ type: 'SESSION_DISCONNECTED', tabId }).catch(noop);
-            };
-
             const onHealthChanged = (health: { degraded: boolean; detectedAt: number }) => {
               chrome.runtime
                 .sendMessage({
@@ -306,32 +301,18 @@ export function setupMessageHandlers(): void {
                 .catch(noop);
             };
 
-            // The session stopped itself; the background ends the cast and the popup says why.
-            const onError = (error: string, reason?: string, params?: ErrorParams): void => {
-              activeSessions.delete(tabId);
-              chrome.runtime
-                .sendMessage({ type: 'BROWSER_CAPTURE_ERROR', tabId, error, reason, params })
-                .catch(noop);
-            };
-
             // While playback has video sync on, the worker says once a second
             // how long audio waits in it; the background adds it to the lead.
             const onCaptureDelay = (ms: number): void => {
               chrome.runtime.sendMessage({ type: 'CAPTURE_DELAY', tabId, ms }).catch(noop);
             };
 
-            const session = StreamSession.forTabCapture(
-              stream,
-              encoderConfig,
-              baseUrl,
-              onDisconnected,
-              {
-                keepTabAudible,
-                onHealthChanged,
-                onError,
-                onCaptureDelay,
-              },
-            );
+            const session = StreamSession.forTabCapture(stream, encoderConfig, baseUrl, {
+              keepTabAudible,
+              onHealthChanged,
+              onError: reportEnd(tabId),
+              onCaptureDelay,
+            });
             try {
               await session.init();
               activeSessions.set(tabId, session);

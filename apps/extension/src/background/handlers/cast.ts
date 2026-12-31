@@ -353,7 +353,7 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
 
       return {
         success: true,
-        tabId,
+        streamId: captureResponse.streamId,
         notJoined: notJoined.length > 0 ? notJoined.map((room) => room.id) : undefined,
       };
     } else {

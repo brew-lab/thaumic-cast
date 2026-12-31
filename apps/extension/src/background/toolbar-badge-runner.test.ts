@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEncoderConfig } from '@thaumic-cast/protocol';
+import { createEmptySonosState, createEncoderConfig } from '@thaumic-cast/protocol';
 
 import { actionCalls, chromeStorageData, resetChromeStub } from '../test-support/chrome-stub';
 import { installFakeClock } from '../test-support/fake-clock';
 import { recordCastEnded, resetAwayLogForTests } from './away-log';
 import { applyIngestGapsEvent, clearAllIngestGaps } from './ingest-gaps-state';
 import { clearAllSessions, registerSession } from './session-manager';
+import { setSonosState } from './sonos-state';
+import { applySpeakerHealthEvent } from './speaker-health-state';
 import { resetToolbarBadgeForTests } from './toolbar-badge';
 import { REFRESH_DELAY_MS, refreshToolbarBadge, startToolbarBadge } from './toolbar-badge-runner';
 import { resetToolbarIconForTests, toolbarIconFor } from './toolbar-icon';
 import { setToolbarDark } from './toolbar-badge';
 
+const KITCHEN = '192.168.1.10';
+const cast = (): void =>
+  registerSession(4, 's1', [KITCHEN], ['Kitchen'], createEncoderConfig({ codec: 'pcm' }), false);
 const icon = () => actionCalls.filter(([method]) => method === 'setIcon').at(-1)?.[1];
 const title = () => actionCalls.filter(([method]) => method === 'setTitle').at(-1)?.[1];
 
@@ -29,14 +34,7 @@ afterEach(() => {
 
 describe('refreshToolbarBadge', () => {
   it('should show gaps on a running cast, and clear once the cast is gone', async () => {
-    registerSession(
-      4,
-      's1',
-      ['192.168.1.10'],
-      ['Kitchen'],
-      createEncoderConfig({ codec: 'pcm' }),
-      false,
-    );
+    cast();
     applyIngestGapsEvent(
       {
         type: 'ingestGaps',
@@ -58,6 +56,27 @@ describe('refreshToolbarBadge', () => {
     expect(actionCalls.at(-2)).toEqual(['setBadgeText', { text: '' }]);
   });
 
+  it('should name a speaker gone from the topology as its cast does', async () => {
+    setSonosState(createEmptySonosState());
+    cast();
+    applySpeakerHealthEvent({
+      type: 'speakerHealth',
+      streamId: 's1',
+      speakerIp: KITCHEN,
+      epochId: 1,
+      state: 'low',
+      reserveMs: 90,
+      reserveAcked: true,
+      targetMs: 520,
+      notice: { kind: 'running_low', noticeId: 1, leftMs: 90, restartHelps: true },
+      timestamp: 0,
+    });
+
+    await refreshToolbarBadge();
+
+    expect(title()).toEqual({ title: 'Thaumic Cast: Kitchen may cut out soon' });
+  });
+
   it('should show an unseen fault from the away log', async () => {
     await recordCastEnded(4, 'Song', 'Kitchen', 'capture_error');
 
@@ -68,16 +87,6 @@ describe('refreshToolbarBadge', () => {
 });
 
 describe('the toolbar icon', () => {
-  const cast = (): void =>
-    registerSession(
-      4,
-      's1',
-      ['192.168.1.10'],
-      ['Kitchen'],
-      createEncoderConfig({ codec: 'pcm' }),
-      false,
-    );
-
   it('should light while a cast runs and go out when it stops', async () => {
     await setToolbarDark(false);
     await refreshToolbarBadge();

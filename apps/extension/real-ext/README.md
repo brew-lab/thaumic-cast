@@ -39,7 +39,8 @@ where focus goes after Cast and Stop (every `focusin` on the way, with one and w
 the offscreen document refuses or never answers).
 Then the rooms pass (`rooms.mjs`), with every new subscription's first event lost: rooms leave a
 cast, come back with Undo and are added again, a second tab takes a room of the first cast, a
-grouped room is cast alone, and the lead of a group playing music is cast alone, leaving the music
+grouped room is cast alone, a room does not join a cast (the tab's next cast must know nothing of
+it), and the lead of a group playing music is cast alone, leaving the music
 to a room with nothing on record; every cast room must show its level within about a second, a cast
 that loses a room must play on in the rest, Stop must put every room back, and "In use" must match
 what the household plays. Last, the options page pass (`options.mjs`) at a 1200, 600 and 400 px
@@ -70,7 +71,9 @@ the page; and with a second copy of the extension loaded beside it (as a store i
 unpacked build), one Next must still run the page's handler once; and with the offscreen document
 closed mid-cast the rooms must stop, and Stop must remove the cast with no failure; and with the
 companion's process frozen mid-cast and the popup shut, the cast must end, and the popup say so once
-the companion answers again. Each step is
+the companion answers again; and with the popup open, "Stop all casts" must be told as stopped at the
+companion's end, and "Disconnect extensions" and a crash with two tabs casting as a lost connection,
+the crash in one Toast that names both casts. Each step is
 checked and screenshotted into `real-ext/shots/` (`REALEXT_SHOTS` moves them). It prints PASS or
 FAIL per check and exits 1 on any failure. A check on a link that opens a tab reads the address
 the tab was opened with, from the browser's own target events, so it needs no network and never

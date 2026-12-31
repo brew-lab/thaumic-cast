@@ -39,28 +39,16 @@ import { setSonosState, getSonosState as getStoredSonosState, updateGroups } fro
 import { checkAndReconnect, ensureOffscreen } from '../offscreen-manager';
 import { offscreenBroker } from '../offscreen-broker';
 import { notifyPopup } from '../notification-service';
-import {
-  clearAllSessions,
-  getAllSessions,
-  getSessionBySpeakerIp,
-  getSessionCount,
-  removeAllSessions,
-} from '../session-manager';
-import {
-  castRoomsOf,
-  markConnectionRecovered,
-  recordCastEnded,
-  recordConnectionLost,
-  speakerNameOf,
-} from '../away-log';
+import { getAllSessions, getSessionBySpeakerIp } from '../session-manager';
 import {
   applySpeakerHealthEvent,
   clearAllSpeakerHealth,
   speakerHealthBroadcast,
 } from '../speaker-health-state';
 import { clearAllIngestGaps, ingestGapsBroadcast } from '../ingest-gaps-state';
-import { addRoomsJoinedWhileAway } from '../sonos-event-handlers';
+import { addRoomsJoinedWhileAway, endCast } from '../sonos-event-handlers';
 import { castMovedBroadcast, clearAllCastMoved } from '../cast-moved-state';
+import type { CastAutoStopReason } from '../../lib/message-schemas';
 
 const log = createLogger('Background');
 
@@ -127,7 +115,6 @@ export function handleWsConnected(msg: WsConnectedMessage): void {
   notifyPopup({ type: 'COMPANION_AUDIO_CHANGED', audio: companionAudio });
   setSonosState(state);
   addRoomsJoinedWhileAway(state);
-  void markConnectionRecovered();
   log.info('WebSocket connected');
 
   // The companion reports the health again only when it changes, so what it says here also
@@ -168,49 +155,27 @@ export async function handleWsNotAnswering(): Promise<void> {
 
 /**
  * Handles WebSocket permanently disconnected event.
- * Clears all sessions since desktop is unreachable.
+ * Ends every cast, since the companion is unreachable.
+ * @returns Resolves when every ended cast is recorded
  */
-export function handleWsPermanentlyDisconnected(): void {
-  // Remembered for the away line: it says so once the connection is back.
-  void recordConnectionLost(getSessionCount());
-  // Clear all sessions - offscreen's stopAllSessions() terminates workers
-  // synchronously, so SESSION_DISCONNECTED messages are never sent
-  clearAllSessions();
+export async function handleWsPermanentlyDisconnected(): Promise<void> {
+  // The offscreen document has stopped every worker without a word, so each cast still listed is
+  // announced here.
+  const ended = endAllCasts('connection_lost');
   forgetSpeakerReadings();
   setConnectionError('error_connection_lost');
   log.warn('WebSocket permanently disconnected');
   notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'max_retries_exceeded' });
+  await ended;
 }
 
 /**
- * Ends every cast the worker still lists after the offscreen document that held them has
- * gone: their audio and the companion connection went with it. Each one is announced as an
- * auto-stop (`offscreen_gone`), to an open popup and in the away log, so the cast is not
- * simply missing the next time the popup opens.
+ * Ends every cast still listed, each announced to an open popup and in the away log.
+ * @param reason - Why they ended
  * @returns Resolves when every ended cast is recorded
  */
-export async function endCastsWithoutOffscreen(): Promise<void> {
-  const ended = getAllSessions().map((session) => {
-    const speakerIp = session.speakerIps[0] ?? '0.0.0.0';
-    return {
-      tabId: session.tabId,
-      speakerIp,
-      castRooms: castRoomsOf(session.speakerIps.length > 0 ? session.speakerIps : [speakerIp]),
-      speakerName: speakerNameOf(speakerIp),
-    };
-  });
-  if (removeAllSessions() === 0) return;
-  log.warn(`The offscreen document has gone; ended ${ended.length} cast(s)`);
-
-  for (const cast of ended) {
-    notifyPopup({
-      type: 'CAST_AUTO_STOPPED',
-      tabId: cast.tabId,
-      speakerIp: cast.speakerIp,
-      reason: 'offscreen_gone',
-    });
-    await recordCastEnded(cast.tabId, cast.castRooms, cast.speakerName, 'offscreen_gone');
-  }
+export async function endAllCasts(reason: CastAutoStopReason): Promise<void> {
+  await Promise.all(getAllSessions().map(({ tabId }) => endCast(tabId, reason)));
 }
 
 /**
@@ -225,7 +190,7 @@ export async function handleOffscreenGone(): Promise<void> {
   });
   if (existing.length > 0) return;
 
-  await endCastsWithoutOffscreen();
+  await endAllCasts('offscreen_gone');
   setConnected(false);
   forgetSpeakerReadings();
   notifyPopup({ type: 'WS_CONNECTION_LOST', reason: 'reconnecting' });

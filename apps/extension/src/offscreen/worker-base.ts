@@ -7,7 +7,7 @@
  * (MediaStreamTrackProcessor) relay worker.
  */
 
-import { BROWSER_NOT_RUNNING } from '@thaumic-cast/protocol';
+import { BROWSER_NOT_RUNNING, CAST_STOPPED } from '@thaumic-cast/protocol';
 import type {
   WireEncoderConfig,
   WsErrorPayload,
@@ -562,7 +562,7 @@ function startHeartbeat(s: WorkerState): void {
     if (s.unansweredHeartbeats >= MAX_UNANSWERED_HEARTBEATS) {
       s.log.info('The companion does not answer');
       stopHeartbeat(s);
-      postToMain({ type: 'COMPANION_SILENT' });
+      postToMain({ type: 'CONNECTION_LOST' });
       return;
     }
     s.unansweredHeartbeats++;
@@ -700,16 +700,7 @@ function handleWsClose(s: WorkerState, event: CloseEvent): void {
   if (isExpectedClose(event.code)) s.log.info(message);
   else s.log.warn(message);
   stopHeartbeat(s);
-  // Silent for a while and then closed: the network, or the companion, gave up before the count
-  // was full. One heartbeat may be on its way when a companion quits.
-  if (s.unansweredHeartbeats > 1) {
-    postToMain({ type: 'COMPANION_SILENT' });
-    return;
-  }
-  postToMain({
-    type: 'DISCONNECTED',
-    reason: event.reason || `Code ${event.code}`,
-  });
+  postToMain({ type: 'CONNECTION_LOST' });
 }
 
 /**
@@ -727,7 +718,14 @@ function handleWsError(s: WorkerState): void {
  * @returns A locale key, or the companion's text
  */
 export function refusalKey(payload: WsErrorPayload): string {
-  return payload.code === BROWSER_NOT_RUNNING ? 'error_browser_not_running' : payload.message;
+  switch (payload.code) {
+    case BROWSER_NOT_RUNNING:
+      return 'error_browser_not_running';
+    case CAST_STOPPED:
+      return 'auto_stop_stream_ended';
+    default:
+      return payload.message;
+  }
 }
 
 /**

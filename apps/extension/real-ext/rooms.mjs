@@ -246,6 +246,43 @@ export async function roomsPass(env, { check, shot, dark }) {
   problems.push(...p.problems);
   p.close();
 
+  // ── A room that did not join goes with its cast: the tab's next cast starts without it ──
+  p = await env.popup({ dark });
+  await choose(p, ['Kitchen']);
+  await p.click('button', lib.t('target_speaker'));
+  await levels(p, 'a cast that a room does not join', [['Kitchen']]);
+  await lib.control('/refuse?room=Study&action=SetAVTransportURI');
+  await p.click('button', lib.t('add_room'));
+  await lib.sleep(500);
+  await p.clickRoom('Study');
+  await p.click('button', lib.t('add_n_rooms', { count: 1 }));
+  const notJoined = lib.t('room_join_failed', { name: 'Study' });
+  // The tile alone: what the popup says aloud stays in the page after it.
+  const tile = () => p.eval(`return document.querySelector('[id^="cast-"]').innerText`);
+  await lib.until(async () => (await tile()).includes(notJoined), 10000);
+  const firstCast = await tile();
+  await shot(p, '15-rooms-not-joined');
+  await lib.control('/slow?room=Study&action=SetAVTransportURI&ms=0');
+  await p.click('button[aria-label^="Stop"]');
+  await lib.sleep(1200);
+  await choose(p, ['Kitchen']);
+  await p.click('button', lib.t('target_speaker'));
+  await levels(p, "the tab's next cast", [['Kitchen']]);
+  const nextCast = await tile();
+  await shot(p, '16-rooms-next-cast');
+  check(
+    "a room that did not join a cast is not in the tab's next one",
+    firstCast.includes(notJoined) &&
+      nextCast.includes('Kitchen') &&
+      !nextCast.includes('Study') &&
+      !nextCast.includes(lib.t('try_again')),
+    { firstCast, nextCast },
+  );
+  await p.click('button[aria-label^="Stop"]');
+  await lib.sleep(1200);
+  problems.push(...p.problems);
+  p.close();
+
   // ── The lead of a group playing music is cast alone: Sonos hands the music to the room it
   // leaves, which has only ever followed (nothing recorded for it) and whose first event is
   // lost. It must still say "In use" ─────────────────────────────────────────────────────
@@ -261,7 +298,7 @@ export async function roomsPass(env, { check, shot, dark }) {
   await p.click('button', lib.t('add_room'));
   await lib.sleep(500);
   await inUse(p, 'the room left with the music');
-  await shot(p, '15-rooms-inherited');
+  await shot(p, '17-rooms-inherited');
   await p.click('button', lib.t('cancel')).catch(() => {});
   await p.click('button[aria-label^="Stop"]').catch(() => {});
   await lib.sleep(1200);

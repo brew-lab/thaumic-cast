@@ -13,14 +13,17 @@
 //! A control API on 127.0.0.1:49499 changes the household from outside:
 //! `GET /state`, `GET /log`, and `POST` to `/volume?room=&v=`,
 //! `/play_music?room=`, `/regroup?member=&coordinator=`, `/standalone?room=`,
-//! `/vanish?room=`, `/slow?room=&action=&ms=`, `/refresh`,
-//! `/app_cast?room=&app=`, `/stop_all` and
+//! `/vanish?room=`, `/slow?room=&action=&ms=`, `/refuse?room=&action=`,
+//! `/refresh`, `/app_cast?room=&app=`, `/stop_all`, `/disconnect` and
 //! `/knobs?initial_rc=0|1&initial_grc=0|1&initial_avt=0|1&zgt_delay=ms`.
 //! `/app_cast` casts an app of the fake computer ([`super::fake_desk`]) to a
 //! room, such as `app=Spotify:1`, and `/stop_all` ends every cast; the
-//! desktop's companion has its own commands for both.
+//! desktop's companion has its own commands for both. `/disconnect` closes
+//! every connection, as the desktop app's "Disconnect extensions" does.
 //! `/slow` makes a room answer one SOAP action only after `ms` (0 undoes it),
 //! as a slow speaker does: a room joining a cast stays "Joining…" that long.
+//! `/refuse` makes it answer that action with a fault no call is retried for,
+//! until `/slow` names the action again.
 //! `initial_rc=0` drops each RenderingControl subscription's first event, as
 //! a speaker's first event lost to the subscribe race is; `initial_grc=0`
 //! and `initial_avt=0` do the same for GroupRenderingControl and
@@ -430,6 +433,24 @@ pub(super) fn control_routes() -> Router<Arc<TestSystem>> {
                     param(&q, "action"),
                     Failure::Delay(Duration::from_millis(ms)),
                 );
+                "ok\n"
+            }),
+        )
+        .route(
+            "/refuse",
+            post(|State(sys): Sys, Query(q): Params| async move {
+                sys.fake.fail(
+                    &sys.ip(param(&q, "room")),
+                    param(&q, "action"),
+                    Failure::Fault(402),
+                );
+                "ok\n"
+            }),
+        )
+        .route(
+            "/disconnect",
+            post(|State(sys): Sys| async move {
+                sys.services.ws_manager.close_all();
                 "ok\n"
             }),
         )

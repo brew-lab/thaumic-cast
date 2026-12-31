@@ -18,7 +18,6 @@ import {
   hasSession,
   hasTabCaptureSessions,
   registerSession,
-  removeAllSessions,
   removeSession,
   removeSpeakerFromSession,
   setVideoSyncOn,
@@ -191,14 +190,6 @@ describe('removeSpeakerFromSession', () => {
     expect(hasSession(1)).toBe(true);
   });
 
-  it('should end the whole session when the last speaker is removed', () => {
-    register(1, 'stream-1', [KITCHEN]);
-
-    expect(removeSpeakerFromSession(1, KITCHEN)).toBe(true);
-    expect(hasSession(1)).toBe(false);
-    expect(getSessionCount()).toBe(0);
-  });
-
   it('should forget the health of each speaker that leaves, the last one too', () => {
     register(1, 'stream-1', [KITCHEN, OFFICE]);
     for (const speakerIp of [KITCHEN, OFFICE]) {
@@ -217,7 +208,7 @@ describe('removeSpeakerFromSession', () => {
 
     removeSpeakerFromSession(1, KITCHEN);
     expect(Object.keys(getSpeakerHealth())).toEqual([OFFICE]);
-    removeSpeakerFromSession(1, OFFICE);
+    removeSession(1);
     expect(getSpeakerHealth()).toEqual({});
   });
 
@@ -241,17 +232,6 @@ describe('capture mode queries', () => {
 
     register(2, 'stream-2', [OFFICE], 'tab');
     expect(hasTabCaptureSessions()).toBe(true);
-  });
-});
-
-describe('removeAllSessions', () => {
-  it('should remove every session and say how many it removed', () => {
-    register(1, 'stream-1', [KITCHEN]);
-    register(2, 'stream-2', [OFFICE]);
-
-    expect(removeAllSessions()).toBe(2);
-    expect(getSessionCount()).toBe(0);
-    expect(removeAllSessions()).toBe(0);
   });
 });
 

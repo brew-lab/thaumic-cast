@@ -60,7 +60,6 @@ describe('StreamSession: a session that ends', () => {
     session = StreamSession.forBrowserCapture(
       { codec: 'pcm', sampleRate: 48000, channels: 2 } as never,
       'http://127.0.0.1:1',
-      undefined,
       (error, reason) => errors.push({ error, reason }),
     );
     await session.init();
@@ -125,29 +124,49 @@ describe('StreamSession: a session that ends', () => {
     return { failure };
   }
 
-  it('should stop the cast and say why when the companion goes silent', () => {
-    worker.emit({ type: 'COMPANION_SILENT' });
+  it('should stop the cast and say why when the connection is lost', () => {
+    worker.emit({ type: 'CONNECTION_LOST' });
 
-    expect(errors).toEqual([{ error: 'auto_stop_companion_silent', reason: 'companion_silent' }]);
+    expect(errors).toEqual([{ error: 'auto_stop_connection_lost', reason: 'connection_lost' }]);
     expect(worker.posted.at(-1)).toEqual({ type: 'STOP' });
   });
 
-  it('should fail a start the silent companion never answered, with the reason', async () => {
+  it('should fail a waiting start with the reason when the connection is lost', async () => {
     const { failure } = await waitingStart();
 
-    worker.emit({ type: 'COMPANION_SILENT' });
+    worker.emit({ type: 'CONNECTION_LOST' });
 
     const err = await failure;
-    expect((err as Error).message).toBe('auto_stop_companion_silent');
+    expect((err as Error).message).toBe('auto_stop_connection_lost');
     expect(errorParamsOf(err)).toEqual({});
   });
 
-  it('should fail a waiting start at once when the companion disconnects', async () => {
+  it('should report its end once, for the first reason', () => {
+    worker.emit({ type: 'CAPTURE_RATE_ERROR', reason: 'pcm_rate_changed', params: RATE_PARAMS });
+    worker.emit({ type: 'CONNECTION_LOST' });
+
+    expect(errors.map((e) => e.reason)).toEqual(['pcm_rate_changed']);
+  });
+
+  it('should report nothing once it was stopped', () => {
+    session.stop();
+    worker.emit({ type: 'CONNECTION_LOST' });
+    worker.emit({ type: 'BROWSER_CAPTURE_ERROR', error: 'gone', reason: 'process_exited' });
+
+    expect(errors).toEqual([]);
+  });
+
+  it.each([
+    ['process_exited', 'process_exited'],
+    ['solar_flare', 'capture_error'],
+  ])('should end for a browser capture that failed with %s as %s', async (sent, reason) => {
     const { failure } = await waitingStart();
 
-    worker.emit({ type: 'DISCONNECTED', reason: 'Code 1006' });
+    worker.emit({ type: 'BROWSER_CAPTURE_ERROR', error: 'gone', reason: sent });
 
-    expect(((await failure) as Error).message).toBe('The session has stopped');
+    expect(errors).toEqual([{ error: `auto_stop_${reason}`, reason }]);
+    expect(((await failure) as Error).message).toBe(`auto_stop_${reason}`);
+    expect(worker.posted.at(-1)).toEqual({ type: 'STOP' });
   });
 
   it('should fail a wait for the stream, and any later start, once stopped', async () => {

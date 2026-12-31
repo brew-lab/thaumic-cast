@@ -8,6 +8,7 @@ import * as lib from './lib.mjs';
 import { optionsPass } from './options.mjs';
 import { choose as chooseRooms, pickerRows, roomsPass } from './rooms.mjs';
 
+const { until } = lib;
 const scale = Number(process.env.SCALE ?? 1);
 const dark = process.env.SCHEME === 'dark';
 const tag = `${scale === 1 ? '100' : Math.round(scale * 100)}-${dark ? 'dark' : 'light'}`;
@@ -24,23 +25,6 @@ function check(name, ok, detail) {
   console.log(
     `${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      saw: ${JSON.stringify(detail)}`}`,
   );
-}
-
-/**
- * Polls until `probe` returns something truthy, or the time is up.
- * @param {() => Promise<unknown>} probe - What to ask
- * @param {number} [ms] - How long to wait
- * @returns {Promise<unknown>} The last answer
- */
-async function until(probe, ms = 6000) {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) {
-    last = await probe();
-    if (last) return last;
-    await lib.sleep(250);
-  }
-  return last;
 }
 
 /**

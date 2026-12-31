@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   createEmptySonosState,
   createEncoderConfig,
@@ -20,16 +20,17 @@ import {
 } from '../test-support/offscreen-broker-mock';
 import { notificationService } from './notification-service';
 import { clearConnectionState, setDesktopApp } from './connection-state';
+import { offscreenBroker } from './offscreen-broker';
 import {
   addToSession,
   clearAllSessions,
   getSession,
   hasSession,
   registerSession,
-  removeAllSessions,
   removeSession,
 } from './session-manager';
 import {
+  endCast,
   handleSonosEvent,
   onSourcePlaybackStarted,
   START_GRACE_MS,
@@ -38,7 +39,7 @@ import {
 } from './sonos-event-handlers';
 import { resetVideoSyncService } from './video-sync/service';
 import { getSonosState, setSonosState } from './sonos-state';
-import { handleWsConnected } from './handlers/connection';
+import { endAllCasts, handleWsConnected } from './handlers/connection';
 
 const ENCODER = createEncoderConfig({ codec: 'pcm' });
 const NOW = 1_700_000_000_000;
@@ -61,10 +62,12 @@ function sonosEvent(fields: Record<string, unknown>): BroadcastEvent {
   return { category: 'sonos', timestamp: NOW, ...fields } as unknown as BroadcastEvent;
 }
 
+/** What a cast of {@link registerOwnCast} calls a speaker. */
+const nameOf = (speakerIp: string): string => `Speaker ${speakerIp}`;
+
 function registerOwnCast(tabId: number, streamId: string, speakerIps: string[]): void {
   // Distinct arrays: the session manager splices speakers and names in place.
-  const speakerNames = speakerIps.map((ip) => `Speaker ${ip}`);
-  registerSession(tabId, streamId, speakerIps, speakerNames, ENCODER, false, 'tab');
+  registerSession(tabId, streamId, speakerIps, speakerIps.map(nameOf), ENCODER, false, 'tab');
 }
 
 let clock: FakeClock;
@@ -447,7 +450,9 @@ describe('stream events for this client’s own cast', () => {
     expect(notifications).toContainEqual({
       type: 'SPEAKER_REMOVED',
       tabId: 1,
+      streamId: 'own-stream',
       speakerIp: taken,
+      name: nameOf(taken),
       reason: 'speaker_taken_over',
     });
   });
@@ -473,6 +478,8 @@ describe('stream events for this client’s own cast', () => {
       tabId: 1,
       speakerIp: taken,
       reason: 'speaker_taken_over',
+      rooms: [nameOf(taken)],
+      name: nameOf(taken),
     });
   });
 
@@ -497,6 +504,8 @@ describe('stream events for this client’s own cast', () => {
       tabId: 1,
       speakerIp,
       reason: 'continuation_failed',
+      rooms: [nameOf(speakerIp)],
+      name: nameOf(speakerIp),
     });
   });
 
@@ -521,6 +530,8 @@ describe('stream events for this client’s own cast', () => {
       tabId: 1,
       speakerIp,
       reason: 'network_lost',
+      rooms: [nameOf(speakerIp)],
+      name: nameOf(speakerIp),
     });
   });
 
@@ -564,7 +575,9 @@ describe('stream events for this client’s own cast', () => {
     expect(notifications).toContainEqual({
       type: 'SPEAKER_REMOVED',
       tabId: 1,
+      streamId: 'own-stream',
       speakerIp: lost,
+      name: nameOf(lost),
       reason: 'speaker_lost',
     });
   });
@@ -585,7 +598,9 @@ describe('stream events for this client’s own cast', () => {
     expect(notifications).toContainEqual({
       type: 'SPEAKER_REMOVED',
       tabId: 1,
+      streamId: 'own-stream',
       speakerIp,
+      name: nameOf(speakerIp),
       reason: 'playback_stopped',
     });
   });
@@ -604,8 +619,8 @@ describe('stream events for this client’s own cast', () => {
   });
 
   it('should stop the cast and report stream_ended when the companion ends the stream', async () => {
-    const first = freshIp();
-    registerOwnCast(3, 'own-stream', [first, freshIp()]);
+    const [first, second] = [freshIp(), freshIp()];
+    registerOwnCast(3, 'own-stream', [first, second]);
     notifications.length = 0;
 
     await handleSonosEvent(streamEvent({ type: 'ended', streamId: 'own-stream' }));
@@ -617,6 +632,8 @@ describe('stream events for this client’s own cast', () => {
       tabId: 3,
       speakerIp: first,
       reason: 'stream_ended',
+      rooms: [first, second].map(nameOf),
+      name: nameOf(first),
     });
   });
 
@@ -809,7 +826,9 @@ describe('sonos events', () => {
     expect(notifications).toContainEqual({
       type: 'SPEAKER_REMOVED',
       tabId: 1,
+      streamId: 'own-stream',
       speakerIp: changed,
+      name: nameOf(changed),
       reason: 'source_changed',
     });
   });
@@ -873,6 +892,8 @@ describe('sonos events', () => {
       tabId: 1,
       speakerIp,
       reason: 'speaker_stopped',
+      rooms: [nameOf(speakerIp)],
+      name: nameOf(speakerIp),
     });
   });
 
@@ -962,20 +983,18 @@ describe('sonos events', () => {
     });
 
     it('should do so when every cast ends at once', async () => {
-      // The offscreen document has gone, and the companion cannot be reached.
-      for (const endAll of [removeAllSessions, clearAllSessions]) {
-        const speakerIp = freshIp();
-        registerOwnCast(1, 'own-stream', [speakerIp]);
-        await plays(speakerIp);
+      const speakerIp = freshIp();
+      registerOwnCast(1, 'own-stream', [speakerIp]);
+      await plays(speakerIp);
 
-        endAll();
-        expect(notifications.map((msg) => msg.type)).toEqual([
-          'WS_STATE_CHANGED',
-          'ACTIVE_CASTS_CHANGED',
-        ]);
-        await pastSettling();
-        expect(toldOf(speakerIp)).toEqual([undefined, 'Playing']);
-      }
+      await endAllCasts('offscreen_gone');
+      expect(notifications.map((msg) => msg.type)).toEqual([
+        'WS_STATE_CHANGED',
+        'ACTIVE_CASTS_CHANGED',
+        'CAST_AUTO_STOPPED',
+      ]);
+      await pastSettling();
+      expect(toldOf(speakerIp)).toEqual([undefined, 'Playing']);
     });
 
     it('should keep what a speaker does that another cast has taken', async () => {
@@ -1155,6 +1174,47 @@ describe('stopCastForTab', () => {
   });
 });
 
+describe('endCast', () => {
+  it("should leave the tab's next cast alone when the page answers late", async () => {
+    const tabs = chrome.tabs as unknown as { sendMessage: () => Promise<unknown> };
+    const original = tabs.sendMessage;
+    let answer = (): void => {};
+    tabs.sendMessage = () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ paired: true, status: null });
+      });
+    try {
+      registerSession(13, 'over-stream', [freshIp()], ['Kitchen'], ENCODER, false, 'tab', true);
+      await endCast(13, 'connection_lost');
+      expect(broker.stoppedTabs).toEqual([13]);
+
+      registerOwnCast(13, 'next-stream', [freshIp()]);
+      answer();
+      await later(0);
+    } finally {
+      tabs.sendMessage = original;
+    }
+    expect(broker.stoppedTabs).toEqual([13]);
+    expect(getSession(13)?.streamId).toBe('next-stream');
+  });
+
+  it('should drop the cast and say so even when the offscreen document cannot stop it', async () => {
+    brokerReplies.stopError = new Error('Offscreen message timed out');
+    const speakerIp = freshIp();
+    registerOwnCast(14, 'over-stream', [speakerIp]);
+    await endCast(14, 'stream_ended');
+    expect(hasSession(14)).toBe(false);
+    expect(notifications).toContainEqual({
+      type: 'CAST_AUTO_STOPPED',
+      tabId: 14,
+      speakerIp,
+      reason: 'stream_ended',
+      rooms: [nameOf(speakerIp)],
+      name: nameOf(speakerIp),
+    });
+  });
+});
+
 describe('stopCastOrThrow', () => {
   it('should forget the cast once the offscreen document has stopped it', async () => {
     registerOwnCast(9, 'stopped-stream', [freshIp()]);
@@ -1185,12 +1245,51 @@ describe('stopCastOrThrow', () => {
     expect(updates).toEqual([{ autoDiscardable: true }, { autoDiscardable: false }]);
   });
 
+  it("should leave the tab's next cast alone when the page answers late", async () => {
+    const tabs = chrome.tabs as unknown as { sendMessage: () => Promise<unknown> };
+    const original = tabs.sendMessage;
+    let answer = (): void => {};
+    tabs.sendMessage = () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ paired: true, status: null });
+      });
+    try {
+      registerSession(15, 'stopped-stream', [freshIp()], ['Kitchen'], ENCODER, false, 'tab', true);
+      const stopping = stopCastOrThrow(15);
+      await endCast(15, 'stream_ended');
+      registerOwnCast(15, 'next-stream', [freshIp()]);
+      expect(broker.stoppedTabs).toEqual([15]);
+
+      answer();
+      await stopping;
+    } finally {
+      tabs.sendMessage = original;
+    }
+    expect(broker.stoppedTabs).toEqual([15]);
+    expect(getSession(15)?.streamId).toBe('next-stream');
+  });
+
+  for (const failure of [undefined, new Error('Offscreen message timed out')]) {
+    const answer = failure ? 'fails to stop' : 'stops';
+    it(`should leave the tab's next cast alone when the capture ${answer} late`, async () => {
+      registerOwnCast(16, 'stopped-stream', [freshIp()]);
+      spyOn(offscreenBroker, 'stopSession').mockImplementationOnce(async () => {
+        removeSession(16);
+        registerOwnCast(16, 'next-stream', [freshIp()]);
+        if (failure) throw failure;
+      });
+      await stopCastOrThrow(16);
+      expect(getSession(16)?.streamId).toBe('next-stream');
+    });
+  }
+
   it('should report no failure for a cast that ended while the stop was waiting', async () => {
-    brokerReplies.stopError = new Error('Offscreen message timed out');
     registerOwnCast(12, 'ended-stream', [freshIp()]);
-    const stopping = stopCastOrThrow(12);
-    removeSession(12);
-    await stopping;
+    spyOn(offscreenBroker, 'stopSession').mockImplementationOnce(async () => {
+      removeSession(12);
+      throw new Error('Offscreen message timed out');
+    });
+    await stopCastOrThrow(12);
     expect(hasSession(12)).toBe(false);
   });
 });

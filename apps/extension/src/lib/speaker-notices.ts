@@ -2,9 +2,9 @@
  * Speaker Notice Wording and Dismissal
  *
  * The companion decides every speaker notice and sends the figures its
- * wording needs; this module only picks the words and remembers what the user
- * dismissed. Pure functions, so the popup hook stays thin and the rules are
- * testable without Chrome.
+ * wording needs; this module only names the speaker, picks the words and
+ * remembers what the user dismissed. Pure functions, so the popup hook stays
+ * thin and the rules are testable without Chrome.
  *
  * Wording: a head-start notice names what happened and the head start that
  * would have covered it, then where to change it: in the environment variable
@@ -21,7 +21,8 @@
  * return on the next cast; advice to go higher still does.
  */
 
-import type { AppType, CompanionAudio, SpeakerNotice } from '@thaumic-cast/protocol';
+import type { ActiveCast, AppType, CompanionAudio, SpeakerNotice } from '@thaumic-cast/protocol';
+import type { SpeakerGroupCollection } from '../domain/speaker';
 
 /** How long a dismissed head-start notice stays dismissed across casts. */
 export const HEAD_START_NOTICE_MEMORY_MS = 24 * 60 * 60 * 1000;
@@ -42,6 +43,33 @@ export interface NoticeWordingContext {
   companionAudio: CompanionAudio | null;
   /** Which companion is connected; null when unknown. */
   appType: AppType | null;
+}
+
+/**
+ * Resolves a display name for a casting speaker: the live Sonos group or
+ * room name when the topology knows the IP, else the name the cast was
+ * started with, else the IP itself.
+ * @param speakerIp - The speaker to name
+ * @param speakerGroups - Current Sonos topology
+ * @param casts - Active casts, whose names are parallel to their IPs
+ * @returns The best available display name
+ */
+export function resolveSpeakerName(
+  speakerIp: string,
+  speakerGroups: SpeakerGroupCollection,
+  casts: readonly Pick<ActiveCast, 'speakerIps' | 'speakerNames'>[],
+): string {
+  const group = speakerGroups.findGroupContainingSpeaker(speakerIp);
+  if (group) {
+    return group.isCoordinator(speakerIp)
+      ? group.name
+      : (group.findMember(speakerIp)?.name ?? group.name);
+  }
+  for (const cast of casts) {
+    const index = cast.speakerIps.indexOf(speakerIp);
+    if (index !== -1 && cast.speakerNames[index]) return cast.speakerNames[index];
+  }
+  return speakerIp;
 }
 
 /**

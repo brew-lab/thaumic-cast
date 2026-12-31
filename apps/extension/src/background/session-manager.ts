@@ -20,8 +20,8 @@ import { getCachedState } from './metadata-cache';
 import { notifyPopup } from './notification-service';
 import { persistenceManager } from './persistence-manager';
 import { captureHealthBroadcast, clearCaptureHealthForTab } from './capture-health-state';
-import { clearAllIngestGaps, clearIngestGaps, ingestGapsBroadcast } from './ingest-gaps-state';
-import { castMovedBroadcast, clearAllCastMoved, clearCastMoved } from './cast-moved-state';
+import { clearIngestGaps, ingestGapsBroadcast } from './ingest-gaps-state';
+import { castMovedBroadcast, clearCastMoved } from './cast-moved-state';
 import { getSonosState } from './sonos-state';
 import { clearSpeakerHealth, speakerHealthBroadcast } from './speaker-health-state';
 import { leaveTransport } from './transport-states';
@@ -61,7 +61,7 @@ function releaseKeepAwake(): void {
  * Internal representation of an active cast session.
  * Supports multi-group casting (one stream to multiple speaker groups).
  */
-interface ActiveCastSession {
+export interface ActiveCastSession {
   /** Unique stream ID from server */
   streamId: string;
   /** Tab ID being captured */
@@ -278,36 +278,10 @@ export function removeSession(tabId: number): void {
 }
 
 /**
- * Removes every cast session, each as removeSession does, so their health, readings and
- * gaps go with them. Called when the offscreen document that held the casts has gone.
- * @returns How many sessions were removed
- */
-export function removeAllSessions(): number {
-  const tabIds = [...sessions.keys()];
-  for (const tabId of tabIds) removeSession(tabId);
-  return tabIds.length;
-}
-
-/**
- * Clears all sessions.
- * Called when the desktop app becomes permanently unreachable.
+ * Removes every cast session, each as removeSession does. For tests, which start from none.
  */
 export function clearAllSessions(): void {
-  if (sessions.size === 0) return;
-
-  log.info(`Clearing all ${sessions.size} session(s) - desktop unreachable`);
-  const speakerIps = getAllSessions().flatMap((session) => session.speakerIps);
-  sessions.clear();
-  releaseKeepAwake();
-  speakersLeft(speakerIps);
-  if (clearAllIngestGaps()) {
-    notifyPopup(ingestGapsBroadcast());
-  }
-  if (clearAllCastMoved()) {
-    notifyPopup(castMovedBroadcast());
-  }
-  persistSessions();
-  notifySessionsChanged();
+  for (const tabId of getActiveTabIds()) removeSession(tabId);
 }
 
 /**
@@ -405,8 +379,8 @@ export function addToSession(
 /**
  * Removes a specific speaker from a session.
  * Used for partial speaker removal when one speaker changes source externally.
- * If no speakers remain, the entire session is removed; otherwise a speaker the companion
- * may still hold is remembered as having left (see {@link keepLeftSpeakers}).
+ * The last one is not removed this way: the cast ends with it (endCast). A speaker the
+ * companion may still hold is remembered as having left (see {@link keepLeftSpeakers}).
  * @param tabId - The tab ID of the session
  * @param speakerIp - The speaker IP address to remove
  * @param stillHeld - Whether the companion may still hold a session for the speaker: false
@@ -423,13 +397,6 @@ export function removeSpeakerFromSession(
 
   const index = session.speakerIps.indexOf(speakerIp);
   if (index === -1) return false;
-
-  // The last one takes the session with it
-  if (session.speakerIps.length === 1) {
-    removeSession(tabId);
-    log.info(`Removed last speaker from session, session ended for tab ${tabId}`);
-    return true;
-  }
 
   // Remove the speaker, its name and the rooms it played for
   session.speakerIps.splice(index, 1);

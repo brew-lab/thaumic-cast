@@ -8,7 +8,6 @@ import styles from './AwayLine.module.css';
 const LEADS: Record<AwayEvent['kind'], string> = {
   cast_ended: 'cast_ended',
   speaker_left: 'room_left_cast',
-  connection_lost: 'notice_lead_connection_lost',
   stop_failed: 'room_still_playing',
   join_failed: 'room_join_failed',
 };

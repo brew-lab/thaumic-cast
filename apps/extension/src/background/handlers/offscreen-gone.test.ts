@@ -50,10 +50,11 @@ describe('handleOffscreenGone', () => {
     documents = [];
     await handleOffscreenGone();
 
-    const stopped = notifications.filter((msg) => msg.type === 'CAST_AUTO_STOPPED');
+    const why = { type: 'CAST_AUTO_STOPPED', reason: 'offscreen_gone' } as const;
+    const stopped = notifications.filter((msg) => msg.type === why.type);
     expect(stopped).toEqual([
-      { type: 'CAST_AUTO_STOPPED', tabId: 1, speakerIp: '10.0.0.1', reason: 'offscreen_gone' },
-      { type: 'CAST_AUTO_STOPPED', tabId: 2, speakerIp: '10.0.0.2', reason: 'offscreen_gone' },
+      { ...why, tabId: 1, speakerIp: '10.0.0.1', rooms: ['Kitchen'], name: 'Kitchen' },
+      { ...why, tabId: 2, speakerIp: '10.0.0.2', rooms: ['Office'], name: 'Office' },
     ]);
     const away = await getAwayEvents();
     expect(away.filter((event) => event.key === 'auto_stop_offscreen_gone')).toHaveLength(2);

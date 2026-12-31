@@ -11,8 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app_cast::AppCasts;
 use crate::capture::{
-    AppAudio, AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle, CastableApp,
-    MuteStanding, OutputMute,
+    AppAudio, AudioSink, AudioSource, BufferFlags, CaptureError, CaptureHandle,
+    CaptureSourceFactory, CastableApp, MuteStanding, OutputMute,
 };
 use crate::stream::AudioFormat;
 
@@ -362,5 +362,16 @@ impl AudioSource for FakeApp {
 
     fn format(&self) -> AudioFormat {
         AudioFormat::new(48_000, 2, 32)
+    }
+}
+
+/// The app as the browser that a client has captured whole.
+impl CaptureSourceFactory for FakeApp {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn create_source(&self, _browser: &'static str) -> Result<Arc<dyn AudioSource>, CaptureError> {
+        Ok(self.this.upgrade().expect("the app"))
     }
 }

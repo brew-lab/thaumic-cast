@@ -8,6 +8,7 @@ import {
   WsMessageSchema,
 } from '@thaumic-cast/protocol';
 
+import { autoStopMessageKey } from '../lib/auto-stop-message';
 import { installFakeClock, type FakeClock } from '../test-support/fake-clock';
 import { HandshakeSocket } from '../test-support/handshake-socket';
 import {
@@ -253,6 +254,13 @@ describe('refusalKey', () => {
     expect(refusalKey({ message, code: 'browser_not_running' })).toBe('error_browser_not_running');
   });
 
+  it('should tell a cast stopped while it started as one that was stopped later', () => {
+    const message = 'The cast was stopped before it began';
+    expect(refusalKey({ message, code: 'cast_stopped' })).toBe(
+      autoStopMessageKey('stream_ended', false),
+    );
+  });
+
   it('should show the companion’s own words for any other refusal', () => {
     expect(refusalKey({ message: 'Invalid channels: 6' })).toBe('Invalid channels: 6');
     expect(refusalKey({ message: 'Not today', code: 'new_reason' })).toBe('Not today');
@@ -359,7 +367,7 @@ describe('connectWebSocket handshake', () => {
     expect(streamId).rejects.toThrow('WebSocket closed during handshake: Code 1006');
   });
 
-  describe('a companion that goes silent', () => {
+  describe('a connection that is lost', () => {
     let clock: FakeClock;
     let opened: HandshakeSocket;
     /** What the main thread was told, oldest first. */
@@ -387,7 +395,7 @@ describe('connectWebSocket handshake', () => {
       expect(posted).toEqual([]);
 
       await clock.advance(60_000);
-      expect(posted).toEqual([{ type: 'COMPANION_SILENT' }]);
+      expect(posted).toEqual([{ type: 'CONNECTION_LOST' }]);
     });
 
     it('should keep a cast whose heartbeats are answered', async () => {
@@ -409,20 +417,12 @@ describe('connectWebSocket handshake', () => {
       expect(posted).toHaveLength(1);
     });
 
-    it('should say so too when the connection closes with heartbeats unanswered', async () => {
-      await clock.advance(2 * HEARTBEAT_INTERVAL_MS);
-      opened.serverClose(1006);
-
-      expect(posted).toEqual([{ type: 'COMPANION_SILENT' }]);
-    });
-
-    it('should only disconnect when the connection closes just after an answer', async () => {
-      await clock.advance(2 * HEARTBEAT_INTERVAL_MS);
-      opened.receive({ type: 'HEARTBEAT_ACK' });
+    it('should say so at once when the companion closes it just after an answer', async () => {
       await clock.advance(HEARTBEAT_INTERVAL_MS);
+      opened.receive({ type: 'HEARTBEAT_ACK' });
       opened.serverClose(1006);
 
-      expect(posted).toEqual([{ type: 'DISCONNECTED', reason: 'Code 1006' }]);
+      expect(posted).toEqual([{ type: 'CONNECTION_LOST' }]);
     });
   });
 });

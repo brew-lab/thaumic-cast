@@ -45,6 +45,7 @@ import type {
   StartCastMessage,
 } from '../lib/messages';
 import { autoStopMessageKey } from '../lib/auto-stop-message';
+import { withEnding, type Ending } from '../lib/cast-endings';
 import { castBarFailure, placeNotices, type SlotPlan, type Words } from '../lib/popup-notices';
 import {
   addableRooms,
@@ -71,7 +72,7 @@ import { useConnectionStatus } from './hooks/useConnectionStatus';
 import { useOnboarding } from './hooks/useOnboarding';
 import { useCompanionVersion } from './hooks/useCompanionVersion';
 import { useCaptureHealth } from './hooks/useCaptureHealth';
-import { resolveSpeakerName, useSpeakerNotices } from './hooks/useSpeakerNotices';
+import { useSpeakerNotices } from './hooks/useSpeakerNotices';
 import { useIngestGaps } from './hooks/useIngestGaps';
 import { useCastMoved } from './hooks/useCastMoved';
 import { useRooms } from './hooks/useRooms';
@@ -143,11 +144,13 @@ interface TileNote {
 interface ToastState {
   /** What happened. */
   text: string;
+  /** The ending it tells, so a cast that ends for the same reason is told with it. */
+  ended?: Ending;
   /**
    * Undo after removing a row: re-adds its rooms, each at its own old level, once the row's
    * target has left the cast.
    */
-  undo?: { tabId: number; ip: string; roomIds: RoomId[]; levels: Record<RoomId, number> };
+  undo?: { cast: ActiveCast; ip: string; roomIds: RoomId[]; levels: Record<RoomId, number> };
 }
 
 /**
@@ -228,10 +231,11 @@ function MainPopup(): JSX.Element {
   const [fineTuneOpen, setFineTuneOpen] = useState<Record<number, boolean>>({});
   const [addFor, setAddFor] = useState<number | null>(null);
   const [addChoice, setAddChoice] = useState<RoomId[]>([]);
-  const [joining, setJoining] = useState<Record<number, Joining[]>>({});
-  const [joinFailed, setJoinFailed] = useState<Record<number, JoinFailed[]>>({});
+  // Kept by stream and not by tab, as each belongs to one cast: a tab's next cast starts with none.
+  const [joining, setJoining] = useState<Record<string, Joining[]>>({});
+  const [joinFailed, setJoinFailed] = useState<Record<string, JoinFailed[]>>({});
   const [stopFailed, setStopFailed] = useState<Record<string, { dismissed: boolean }>>({});
-  const [notes, setNotes] = useState<Record<number, TileNote[]>>({});
+  const [notes, setNotes] = useState<Record<string, TileNote[]>>({});
   const [noReplyDismissed, setNoReplyDismissed] = useState(false);
   // Kept in storage, so the toolbar badge drops it too, and the background can end it.
   useEffect(() => {
@@ -253,9 +257,6 @@ function MainPopup(): JSX.Element {
   const [pickerFold, setPickerFold] = useState(false);
   const [query, setQuery] = useState('');
   const pendingFocus = useRef<PendingFocus | null>(null);
-  // Every cast seen this popup session, as last seen, to name a cast after it has gone: the
-  // background reports the new list before it says why a cast ended.
-  const seenCasts = useRef(new Map<number, ActiveCast>());
   const castsNow = useRef(casts);
   castsNow.current = casts;
   // The rooms this popup has cast to, by IP: a room it takes from another cast is the user's
@@ -271,21 +272,29 @@ function MainPopup(): JSX.Element {
     [rowsOf],
   );
 
+  /**
+   * Says in the Toast that a cast ended, together with one it says it of already.
+   * @param next - The ending
+   */
+  function sayEnded(next: Ending): void {
+    setToast((shown) => {
+      const ended = withEnding(shown?.ended, next);
+      const why = t(ended.key, { ...ended.params, name: list(ended.blamed) });
+      return { text: `${t('cast_ended', { name: ended.rooms.join(' + ') })}. ${why}`, ended };
+    });
+  }
+
   // ── Events while open ──────────────────────────────────────────────────
   useChromeMessage((message) => {
     const msg = message as { type: string };
-    const previous = [...seenCasts.current.values()];
     if (msg.type === 'CAST_AUTO_STOPPED') {
       const stopped = message as CastAutoStoppedMessage;
       if (stopped.reason === 'user_removed') return;
-      const cast = previous.find((c) => c.tabId === stopped.tabId);
-      const speaker = resolveSpeakerName(stopped.speakerIp, sonos.speakerGroups, previous);
-      const name = cast ? roomsNameOf(cast) : speaker;
-      setToast({
-        text: `${t('cast_ended', { name })}. ${t(autoStopMessageKey(stopped.reason, false), {
-          ...stopped.params,
-          name: speaker,
-        })}`,
+      sayEnded({
+        key: autoStopMessageKey(stopped.reason, false),
+        params: stopped.params,
+        rooms: stopped.rooms,
+        blamed: [stopped.name],
       });
     } else if (msg.type === 'SPEAKER_REMOVED') {
       const removed = message as SpeakerRemovedMessage;
@@ -293,17 +302,13 @@ function MainPopup(): JSX.Element {
       if (removed.reason === 'speaker_taken_over' && tookIps.current.has(removed.speakerIp)) {
         return;
       }
-      const cast = previous.find((c) => c.tabId === removed.tabId);
-      const row = cast && rowsOf(cast).find((r) => r.ip === removed.speakerIp);
-      const name =
-        row?.name ?? resolveSpeakerName(removed.speakerIp, sonos.speakerGroups, previous);
       setNotes((prev) => ({
         ...prev,
-        [removed.tabId]: [
-          ...(prev[removed.tabId] ?? []),
+        [removed.streamId]: [
+          ...(prev[removed.streamId] ?? []),
           {
             id: `${removed.speakerIp}:${Date.now()}`,
-            name,
+            name: removed.name,
             key: autoStopMessageKey(removed.reason, true),
           },
         ],
@@ -316,7 +321,6 @@ function MainPopup(): JSX.Element {
 
   // A row line clears when its room leaves the cast; a cast's session state goes with it.
   useEffect(() => {
-    for (const cast of casts) seenCasts.current.set(cast.tabId, cast);
     setStopFailed((prev) =>
       Object.fromEntries(Object.entries(prev).filter(([ip]) => castingIps.includes(ip))),
     );
@@ -376,7 +380,7 @@ function MainPopup(): JSX.Element {
     addableRooms(
       addingTo,
       rooms,
-      (joining[addingTo.tabId] ?? []).map((j) => j.roomId),
+      (joining[addingTo.streamId] ?? []).map((j) => j.roomId),
     ).length === 0;
   useEffect(() => {
     if (nothingToAdd) setAddFor(null);
@@ -458,23 +462,24 @@ function MainPopup(): JSX.Element {
   /**
    * Adds rooms to a running cast: they show "Joining…" until it answers, and a
    * row line for each that did not join.
-   * @param tabId - The cast's tab
+   * @param cast - The cast
    * @param ids - The rooms
    * @param levels - Their start levels, by room id (hand-set, or the old level for Undo)
    * @returns Resolves when the background answers, or after the join timeout
    */
   const addRooms = useCallback(
-    async (tabId: number, ids: RoomId[], levels: Record<RoomId, number>): Promise<void> => {
+    async (cast: ActiveCast, ids: RoomId[], levels: Record<RoomId, number>): Promise<void> => {
+      const { tabId, streamId } = cast;
       const adding = ids.flatMap((id) => rooms.find((room) => room.id === id) ?? []);
       if (adding.length === 0) return;
       setJoinFailed((prev) => ({
         ...prev,
-        [tabId]: (prev[tabId] ?? []).filter((f) => !ids.includes(f.roomId)),
+        [streamId]: (prev[streamId] ?? []).filter((f) => !ids.includes(f.roomId)),
       }));
       setJoining((prev) => ({
         ...prev,
-        [tabId]: [
-          ...(prev[tabId] ?? []).filter((j) => !ids.includes(j.roomId)),
+        [streamId]: [
+          ...(prev[streamId] ?? []).filter((j) => !ids.includes(j.roomId)),
           ...adding.map((room) => ({
             roomId: room.id,
             name: room.name,
@@ -503,7 +508,7 @@ function MainPopup(): JSX.Element {
       );
       setJoining((prev) => ({
         ...prev,
-        [tabId]: (prev[tabId] ?? []).filter((j) => !ids.includes(j.roomId)),
+        [streamId]: (prev[streamId] ?? []).filter((j) => !ids.includes(j.roomId)),
       }));
       const failed = adding.filter((room) => !joined.has(room.id));
       const arrived = adding.filter((room) => joined.has(room.id));
@@ -514,8 +519,8 @@ function MainPopup(): JSX.Element {
       if (failed.length > 0) {
         setJoinFailed((prev) => ({
           ...prev,
-          [tabId]: [
-            ...(prev[tabId] ?? []).filter((f) => !ids.includes(f.roomId)),
+          [streamId]: [
+            ...(prev[streamId] ?? []).filter((f) => !ids.includes(f.roomId)),
             ...failed.map((room) => ({ roomId: room.id, name: room.name, dismissed: false })),
           ],
         }));
@@ -541,6 +546,12 @@ function MainPopup(): JSX.Element {
       const response: ExtensionResponse = await chrome.runtime.sendMessage(message);
       if (!response?.success) {
         pendingFocus.current = null;
+        if (response?.error === autoStopMessageKey('stream_ended', false)) {
+          // Somebody stopped it as it started: not a failure.
+          const names = rooms.filter((room) => roomIds.includes(room.id)).map((room) => room.name);
+          sayEnded({ key: response.error, rooms: names, blamed: names });
+          return;
+        }
         setCastFailure(castBarFailure(response?.error, response?.errorParams ?? {}));
         return;
       }
@@ -548,12 +559,16 @@ function MainPopup(): JSX.Element {
       start.clear(roomIds);
       // A room that did not start gets the row line a room that did not join gets, with Try
       // again.
-      const { tabId, notJoined = [] } = response;
+      const { streamId, notJoined = [] } = response;
       const missed = notJoined.flatMap((id) => rooms.find((room) => room.id === id) ?? []);
-      if (tabId !== undefined && missed.length > 0) {
+      if (streamId !== undefined && missed.length > 0) {
         setJoinFailed((prev) => ({
           ...prev,
-          [tabId]: missed.map((room) => ({ roomId: room.id, name: room.name, dismissed: false })),
+          [streamId]: missed.map((room) => ({
+            roomId: room.id,
+            name: room.name,
+            dismissed: false,
+          })),
         }));
       }
     } catch {
@@ -602,7 +617,7 @@ function MainPopup(): JSX.Element {
         undo:
           row.roomIds.length > 0
             ? {
-                tabId: cast.tabId,
+                cast,
                 ip: row.ip,
                 roomIds: row.roomIds,
                 levels: undoLevels(row, rooms, sonos.state, cast.syncSpeakers),
@@ -617,17 +632,17 @@ function MainPopup(): JSX.Element {
   /**
    * Waits until a target has left a cast (the removal Undo undoes has landed), or the cast
    * has gone, for at most {@link UNDO_WAIT_MS}.
-   * @param tabId - The cast's tab
+   * @param streamId - The cast's stream: its tab may have another cast by now
    * @param ip - The target
-   * @returns Resolves when it has left, or the wait is over
+   * @returns Whether the cast is still there, once the wait is over
    */
-  const leftCast = (tabId: number, ip: string): Promise<void> =>
+  const leftCast = (streamId: string, ip: string): Promise<boolean> =>
     new Promise((resolve) => {
       const until = Date.now() + UNDO_WAIT_MS;
       const look = (): void => {
-        const cast = castsNow.current.find((c) => c.tabId === tabId);
-        if (!cast?.speakerIps.includes(ip) || Date.now() > until) resolve();
-        else setTimeout(look, 100);
+        const cast = castsNow.current.find((c) => c.streamId === streamId);
+        if (cast?.speakerIps.includes(ip) && Date.now() <= until) setTimeout(look, 100);
+        else resolve(cast !== undefined);
       };
       look();
     });
@@ -665,7 +680,7 @@ function MainPopup(): JSX.Element {
    */
   const holderOf = (room: Room): ActiveCast | undefined =>
     casts.find(
-      (cast) => inCast(cast, room) || joining[cast.tabId]?.some((j) => j.roomId === room.id),
+      (cast) => inCast(cast, room) || joining[cast.streamId]?.some((j) => j.roomId === room.id),
     );
 
   // A room another cast takes while it is ticked here is unticked, so that one press does not
@@ -864,7 +879,7 @@ function MainPopup(): JSX.Element {
             : undefined,
       };
     });
-    const joiningRows: GroupVolumeRoom[] = (joining[tabId] ?? [])
+    const joiningRows: GroupVolumeRoom[] = (joining[cast.streamId] ?? [])
       .filter((j) => {
         const room = rooms.find((r) => r.id === j.roomId);
         return !room || !inCast(cast, room);
@@ -877,13 +892,13 @@ function MainPopup(): JSX.Element {
         joining: { level: j.level },
         status: { tone: 'busy', label: t('badge_joining') },
       }));
-    const failedRows: GroupVolumeRoom[] = (joinFailed[tabId] ?? []).flatMap((f) => {
+    const failedRows: GroupVolumeRoom[] = (joinFailed[cast.streamId] ?? []).flatMap((f) => {
       const room = rooms.find((r) => r.id === f.roomId);
       if (!room || inCast(cast, room)) return [];
       const forget = () =>
         setJoinFailed((prev) => ({
           ...prev,
-          [tabId]: (prev[tabId] ?? []).filter((x) => x.roomId !== f.roomId),
+          [cast.streamId]: (prev[cast.streamId] ?? []).filter((x) => x.roomId !== f.roomId),
         }));
       return [
         {
@@ -902,12 +917,12 @@ function MainPopup(): JSX.Element {
                 lead: t('room_join_failed', { name: f.name }),
                 retry: {
                   label: t('try_again'),
-                  onAction: () => addRooms(tabId, [f.roomId], {}),
+                  onAction: () => addRooms(cast, [f.roomId], {}),
                 },
                 onDismiss: () =>
                   setJoinFailed((prev) => ({
                     ...prev,
-                    [tabId]: (prev[tabId] ?? []).map((x) =>
+                    [cast.streamId]: (prev[cast.streamId] ?? []).map((x) =>
                       x.roomId === f.roomId ? { ...x, dismissed: true } : x,
                     ),
                   })),
@@ -946,7 +961,7 @@ function MainPopup(): JSX.Element {
     const addable = addableRooms(
       cast,
       rooms,
-      (joining[tabId] ?? []).map((j) => j.roomId),
+      (joining[cast.streamId] ?? []).map((j) => j.roomId),
     );
     const addList: GroupVolumeAddRoom[] =
       addFor === tabId
@@ -1003,7 +1018,7 @@ function MainPopup(): JSX.Element {
     const rows = rowsOf(cast);
     const single = casts.length === 1;
     const open = single || (tileOpen[cast.tabId] ?? cast.tabId === currentTab?.tabId);
-    const tileNotes = notes[cast.tabId] ?? [];
+    const tileNotes = notes[cast.streamId] ?? [];
     return (
       <CastTileView
         key={cast.tabId}
@@ -1036,7 +1051,7 @@ function MainPopup(): JSX.Element {
           onDismiss: () =>
             setNotes((prev) => ({
               ...prev,
-              [cast.tabId]: (prev[cast.tabId] ?? []).filter((n) => n.id !== note.id),
+              [cast.streamId]: (prev[cast.streamId] ?? []).filter((n) => n.id !== note.id),
             })),
           dismissLabel: t('dismiss'),
         }))}
@@ -1090,7 +1105,7 @@ function MainPopup(): JSX.Element {
           setAddChoice([]);
           setFoldOpen((prev) => ({ ...prev, [addCast.tabId]: true }));
           start.clear(ids);
-          await addRooms(addCast.tabId, ids, levels);
+          await addRooms(addCast, ids, levels);
         }}
       />
     ) : showPicker ? (
@@ -1133,8 +1148,8 @@ function MainPopup(): JSX.Element {
             setToast(null);
             if (!undo) return;
             // Undo pressed before the removal lands would find the room still playing.
-            await leftCast(undo.tabId, undo.ip);
-            await addRooms(undo.tabId, undo.roomIds, undo.levels);
+            if (!(await leftCast(undo.cast.streamId, undo.ip))) return;
+            await addRooms(undo.cast, undo.roomIds, undo.levels);
           },
         }
       }

@@ -7,9 +7,7 @@ import {
   getAwayEvents,
   isPopupOpen,
   markAwaySeen,
-  markConnectionRecovered,
   recordCastEnded,
-  recordConnectionLost,
   recordJoinFailed,
   recordSpeakerLeft,
   recordStopFailed,
@@ -138,22 +136,6 @@ describe('recording', () => {
       ['stop_failed', 'danger', 'Kitchen'],
       ['join_failed', 'danger', 'Study'],
     ]);
-  });
-
-  it('should show a lost connection only once it is back, and only when casts stopped', async () => {
-    await recordConnectionLost(0);
-    expect(await getAwayEvents()).toEqual([]);
-
-    await recordConnectionLost(2);
-    expect(unseenAwayEvents(await getAwayEvents())).toEqual([]);
-
-    await markConnectionRecovered();
-    const [shown] = unseenAwayEvents(await getAwayEvents());
-    expect(shown).toMatchObject({
-      kind: 'connection_lost',
-      recoveredAt: NOW,
-      params: { count: 2 },
-    });
   });
 
   it('should list unseen events newest first and never show one twice', async () => {

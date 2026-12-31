@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEmptySonosState, createEncoderConfig, type ZoneGroup } from '@thaumic-cast/protocol';
+import { createEmptySonosState, createEncoderConfig } from '@thaumic-cast/protocol';
 
 import { resetChromeStub } from '../../test-support/chrome-stub';
 // The broker is mocked for every test file: test-support/offscreen-broker-mock.ts.
@@ -8,6 +8,7 @@ import {
   brokerReplies,
   resetBrokerCalls,
 } from '../../test-support/offscreen-broker-mock';
+import { group } from '../../test-support/sonos-fixtures';
 import { getAwayEvents } from '../away-log';
 import { clearConnectionState, setDesktopApp } from '../connection-state';
 import { clearAllSessions, getActiveCasts, getSession, registerSession } from '../session-manager';
@@ -19,26 +20,6 @@ const KITCHEN = '192.168.1.10';
 const PATIO = '192.168.1.11';
 const STUDY = '192.168.1.12';
 const OFFICE = '192.168.1.13';
-
-/**
- * A Sonos group.
- * @param members - Room names and IPs, the coordinator first
- * @returns The group
- */
-function group(...members: [string, string][]): ZoneGroup {
-  const [coordinatorName, coordinatorIp] = members[0];
-  return {
-    id: `${coordinatorName}:1`,
-    name: coordinatorName,
-    coordinatorUuid: `RINCON_${coordinatorName.toUpperCase()}`,
-    coordinatorIp,
-    members: members.map(([name, ip]) => ({
-      uuid: `RINCON_${name.toUpperCase()}`,
-      ip,
-      zoneName: name,
-    })),
-  };
-}
 
 const add = (roomIds: string[], startLevels?: Record<string, number>) =>
   handleAddRooms({ type: 'ADD_ROOMS', payload: { tabId: 1, roomIds, startLevels } });

@@ -146,20 +146,24 @@ describe('StartPlaybackMessageSchema', () => {
 });
 
 describe('removal reasons', () => {
-  it('should accept cast-level reasons only on CAST_AUTO_STOPPED', () => {
-    const autoStopped = (reason: string) => ({
-      type: 'CAST_AUTO_STOPPED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason,
-    });
-    const removed = (reason: string) => ({
-      type: 'SPEAKER_REMOVED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason,
-    });
+  const autoStopped = (reason: string) => ({
+    type: 'CAST_AUTO_STOPPED',
+    tabId: 4,
+    speakerIp: SPEAKER,
+    reason,
+    rooms: ['Kitchen'],
+    name: 'Kitchen',
+  });
+  const removed = (reason: string) => ({
+    type: 'SPEAKER_REMOVED',
+    tabId: 4,
+    streamId: 'stream-1',
+    speakerIp: SPEAKER,
+    name: 'Kitchen',
+    reason,
+  });
 
+  it('should accept cast-level reasons only on CAST_AUTO_STOPPED', () => {
     expect(CastAutoStoppedMessageSchema.safeParse(autoStopped('stream_ended')).success).toBe(true);
     expect(CastAutoStoppedMessageSchema.safeParse(autoStopped('device_disconnected')).success).toBe(
       true,
@@ -167,82 +171,17 @@ describe('removal reasons', () => {
     expect(SpeakerRemovedMessageSchema.safeParse(removed('stream_ended')).success).toBe(false);
   });
 
-  it('should accept speaker_taken_over on both removal messages', () => {
-    const autoStopped = {
-      type: 'CAST_AUTO_STOPPED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'speaker_taken_over',
-    };
-    const removed = {
-      type: 'SPEAKER_REMOVED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'speaker_taken_over',
-    };
-
-    expect(CastAutoStoppedMessageSchema.safeParse(autoStopped).success).toBe(true);
-    expect(SpeakerRemovedMessageSchema.safeParse(removed).success).toBe(true);
-  });
-
-  it('should accept continuation_failed on both removal messages', () => {
-    const autoStopped = {
-      type: 'CAST_AUTO_STOPPED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'continuation_failed',
-    };
-    const removed = {
-      type: 'SPEAKER_REMOVED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'continuation_failed',
-    };
-
-    expect(CastAutoStoppedMessageSchema.safeParse(autoStopped).success).toBe(true);
-    expect(SpeakerRemovedMessageSchema.safeParse(removed).success).toBe(true);
-  });
-
-  it('should accept speaker_lost on both removal messages', () => {
-    const autoStopped = {
-      type: 'CAST_AUTO_STOPPED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'speaker_lost',
-    };
-    const removed = {
-      type: 'SPEAKER_REMOVED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'speaker_lost',
-    };
-
-    expect(CastAutoStoppedMessageSchema.safeParse(autoStopped).success).toBe(true);
-    expect(SpeakerRemovedMessageSchema.safeParse(removed).success).toBe(true);
-  });
-
-  it('should accept network_lost on both removal messages', () => {
-    const autoStopped = {
-      type: 'CAST_AUTO_STOPPED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'network_lost',
-    };
-    const removed = {
-      type: 'SPEAKER_REMOVED',
-      tabId: 4,
-      speakerIp: SPEAKER,
-      reason: 'network_lost',
-    };
-
-    expect(CastAutoStoppedMessageSchema.safeParse(autoStopped).success).toBe(true);
-    expect(SpeakerRemovedMessageSchema.safeParse(removed).success).toBe(true);
-  });
+  it.each(['speaker_taken_over', 'continuation_failed', 'speaker_lost', 'network_lost'])(
+    'should accept %s on both removal messages',
+    (reason) => {
+      expect(CastAutoStoppedMessageSchema.safeParse(autoStopped(reason)).success).toBe(true);
+      expect(SpeakerRemovedMessageSchema.safeParse(removed(reason)).success).toBe(true);
+    },
+  );
 
   it('should reject a reason neither message knows', () => {
-    const removed = { type: 'SPEAKER_REMOVED', tabId: 4, speakerIp: SPEAKER, reason: 'gremlins' };
-
-    expect(SpeakerRemovedMessageSchema.safeParse(removed).success).toBe(false);
+    expect(CastAutoStoppedMessageSchema.safeParse(autoStopped('gremlins')).success).toBe(false);
+    expect(SpeakerRemovedMessageSchema.safeParse(removed('gremlins')).success).toBe(false);
   });
 });
 

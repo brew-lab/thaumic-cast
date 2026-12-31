@@ -44,6 +44,8 @@ pub struct ConnectionState {
     remote_addr: SocketAddr,
     /// Client-asserted label, when the client sent one. Logs and display only.
     client_id: Option<String>,
+    /// Cancelled when this connection is force-closed.
+    cancel_token: CancellationToken,
 }
 
 impl ConnectionState {
@@ -168,12 +170,11 @@ impl WsConnectionManager {
     ) -> ConnectionGuard {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let conn_id = format!("ws-{}", id);
-        let cancel_token = self.global_cancel.read().child_token();
-
         let state = Arc::new(ConnectionState {
             connection_id: conn_id.clone(),
             remote_addr,
             client_id,
+            cancel_token: self.global_cancel.read().child_token(),
         });
 
         self.connections.insert(conn_id.clone(), Arc::clone(&state));
@@ -188,7 +189,6 @@ impl WsConnectionManager {
         ConnectionGuard {
             state,
             manager: Arc::clone(self),
-            cancel_token,
         }
     }
 
@@ -330,6 +330,19 @@ impl WsConnectionManager {
         }
         count
     }
+
+    /// Force-closes the connection that created each of `stream_ids`. The
+    /// other connections of the same client stay open.
+    pub(crate) fn close_creators_of(&self, stream_ids: &[String]) {
+        for stream_id in stream_ids {
+            let owner = self.stream_owners.get(stream_id);
+            if let Some(StreamOwner::Connection { connection_id, .. }) = owner.as_deref() {
+                if let Some(connection) = self.connections.get(connection_id) {
+                    connection.cancel_token.cancel();
+                }
+            }
+        }
+    }
 }
 
 impl Default for WsConnectionManager {
@@ -345,8 +358,6 @@ impl Default for WsConnectionManager {
 pub struct ConnectionGuard {
     state: Arc<ConnectionState>,
     manager: Arc<WsConnectionManager>,
-    /// Token for this specific connection - cancelled on force-close.
-    cancel_token: CancellationToken,
 }
 
 impl ConnectionGuard {
@@ -422,7 +433,7 @@ impl ConnectionGuard {
     /// }
     /// ```
     pub fn cancel_token(&self) -> &CancellationToken {
-        &self.cancel_token
+        &self.state.cancel_token
     }
 }
 
