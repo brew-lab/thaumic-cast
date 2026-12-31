@@ -187,7 +187,7 @@ impl TcpLinkProbe {
 /// The kernel copies as much of its structure as the caller's length allows
 /// and reports how much that was, so the prefix is stable across kernels and
 /// each later field is trusted only when the reported length covers it.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct TcpInfoPrefix {
@@ -219,7 +219,7 @@ struct TcpInfoPrefix {
 
 // The offsets linux/tcp.h gives these fields; a layout that disagreed would
 // read the wrong counters silently.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const _: () = {
     assert!(std::mem::offset_of!(TcpInfoPrefix, pacing_rate) == 104);
     assert!(std::mem::offset_of!(TcpInfoPrefix, bytes_acked) == 120);
@@ -230,7 +230,7 @@ const _: () = {
     assert!(std::mem::size_of::<TcpInfoPrefix>() == 216);
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl TcpInfoPrefix {
     const RTT: usize = 15; // tcpi_rtt, microseconds
     const TOTAL_RETRANS: usize = 23; // tcpi_total_retrans, segments
@@ -276,11 +276,11 @@ impl TcpInfoPrefix {
 
 /// What the connection had carried before the probe claimed it: every byte
 /// written to it so far.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 type TcpBaseline = u64;
 
 /// Reads `tcp_info`, returning it with the length the kernel filled.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn read_tcp_info(raw_socket: u64) -> Option<(TcpInfoPrefix, usize)> {
     let mut info = TcpInfoPrefix::default();
     let mut len = std::mem::size_of::<TcpInfoPrefix>() as libc::socklen_t;
@@ -298,7 +298,7 @@ fn read_tcp_info(raw_socket: u64) -> Option<(TcpInfoPrefix, usize)> {
     (rc == 0).then_some((info, len as usize))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn read_baseline(raw_socket: u64) -> Option<TcpBaseline> {
     let (info, len) = read_tcp_info(raw_socket)?;
     info.bytes_written(len)
@@ -307,7 +307,7 @@ fn read_baseline(raw_socket: u64) -> Option<TcpBaseline> {
 /// Samples the connection, counting acknowledged bytes from `baseline`. An
 /// earlier response still unacknowledged when the probe claimed the
 /// connection holds the count at zero until its bytes are, never above.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn sample_raw(
     raw_socket: u64,
     baseline: Option<TcpBaseline>,
@@ -464,15 +464,15 @@ fn sample_raw(
     })
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 type TcpBaseline = ();
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 fn read_baseline(_raw_socket: u64) -> Option<TcpBaseline> {
     None
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 fn sample_raw(
     _raw_socket: u64,
     _baseline: Option<TcpBaseline>,
@@ -482,7 +482,7 @@ fn sample_raw(
     None
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
