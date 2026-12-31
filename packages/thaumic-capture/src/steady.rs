@@ -717,7 +717,7 @@ mod tests {
             let source = Arc::new(Hands::default());
             let session = services
                 .stream_coordinator
-                .start_capture_stream(Arc::clone(&source) as _, 200, 10, None)
+                .start_capture_stream(Arc::clone(&source) as _, 200, 10, false, None)
                 .unwrap();
             let stream = services.stream_coordinator.get_stream(&session.stream_id);
             let (_, mut frames) = stream.unwrap().subscribe();

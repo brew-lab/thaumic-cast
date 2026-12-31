@@ -299,6 +299,13 @@ impl ChainStats {
         }
     }
 
+    /// Takes a pipeline snapshot as the live edge does: it holds nothing back.
+    #[cfg(test)]
+    pub(crate) fn sample_live_edge(&self) {
+        let mut sampler = PipelineSampler::new(self);
+        (0..50).for_each(|_| sampler.tick(self, None, 0));
+    }
+
     /// The pipeline snapshots taken in the last `window`, oldest first.
     pub(crate) fn recent_pipeline(&self, window: Duration) -> Vec<PipelineSample> {
         let since_ms = (self.reference_time.elapsed().saturating_sub(window)).as_millis() as u64;

@@ -39,6 +39,7 @@ use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::traits::SonosVolumeControl;
 use crate::sonos::types::{HouseholdTopology, ZoneGroup, ZoneGroupMember, ZoneGroupSnapshot};
 use crate::sonos::zone_groups::group_name;
+use crate::stream::StreamRegistry;
 
 /// The groups namespace, whose events say the household regrouped.
 pub const GROUPS: &str = "groups:1";
@@ -87,28 +88,26 @@ pub struct LanClient {
     pub(super) sync_rooms: OnceLock<Arc<SubscriptionArbiter>>,
     /// Streams set and not played yet, by coordinator IP.
     pub(super) set: Mutex<HashMap<String, super::playback::SetStream>>,
-    /// Whether the low-delay mode is on (see
-    /// [`crate::StreamingConfig::low_delay`]).
-    pub(super) low_delay: bool,
+    /// The streams casts play: how a cast's segments are cut is on its stream.
+    pub(super) streams: Arc<StreamRegistry>,
 }
 
 impl LanClient {
     /// A client whose sockets and requests go through `connector`, with
-    /// queues and a route of its own.
+    /// queues, a route and streams of its own.
     #[must_use]
     pub fn new(connector: Arc<dyn LanConnector>) -> Self {
-        Self::with_casting(connector, Arc::default(), Arc::default(), false)
+        Self::with_casting(connector, Arc::default(), Arc::default(), Arc::default())
     }
 
-    /// A client that loads casts from `queues`, which the API serves, and
-    /// holds `route` on port 1443 while one is live. `low_delay` is whether the
-    /// low-delay mode is on.
+    /// A client that loads casts of `streams` from `queues`, which the API
+    /// serves, and holds `route` on port 1443 while one is live.
     #[must_use]
     pub fn with_casting(
         connector: Arc<dyn LanConnector>,
         queues: Arc<CloudQueues>,
         route: Arc<HouseholdRoute>,
-        low_delay: bool,
+        streams: Arc<StreamRegistry>,
     ) -> Self {
         Self {
             hub: LanHub::new(Arc::clone(&connector)),
@@ -125,7 +124,7 @@ impl LanClient {
             unleft: Mutex::new(Vec::new()),
             sync_rooms: OnceLock::new(),
             set: Mutex::new(HashMap::new()),
-            low_delay,
+            streams,
         }
     }
 

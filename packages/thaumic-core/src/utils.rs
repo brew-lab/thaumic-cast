@@ -2,8 +2,6 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::model::parse_speaker_monitor_switch;
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Time Utilities
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,26 +159,6 @@ pub fn priority_boost_disabled() -> bool {
     env_switch(NO_PRIORITY_BOOST_ENV)
 }
 
-/// Environment variable that turns the low-delay mode on for the whole
-/// companion: `on` or `off` (also `true`/`false`, `1`/`0`, `yes`/`no`).
-pub const LOW_DELAY_ENV: &str = "THAUMIC_LOW_DELAY";
-
-/// Whether the low-delay mode has been switched on for this process (see
-/// [`crate::StreamingConfig::low_delay`]).
-pub fn low_delay_enabled() -> bool {
-    std::env::var(LOW_DELAY_ENV).is_ok_and(|raw| turns_low_delay_on(&raw))
-}
-
-/// Whether `raw`, the value of [`LOW_DELAY_ENV`], turns the mode on. One that
-/// cannot be read as on or off is ignored with a warning.
-fn turns_low_delay_on(raw: &str) -> bool {
-    let on = parse_speaker_monitor_switch(raw);
-    if on.is_none() && !raw.trim().is_empty() {
-        log::warn!("Ignoring {LOW_DELAY_ENV}={raw:?}: expected on or off");
-    }
-    on.unwrap_or(false)
-}
-
 /// Whether the environment variable `name` is set to anything but an empty
 /// value or `0`.
 pub(crate) fn env_switch(name: &str) -> bool {
@@ -190,16 +168,6 @@ pub(crate) fn env_switch(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn low_delay_is_on_only_for_a_value_that_says_so() {
-        for on in ["1", "on", "true"] {
-            assert!(turns_low_delay_on(on), "{on:?}");
-        }
-        for off in ["", " ", "0", "off", "false", "maybe"] {
-            assert!(!turns_low_delay_on(off), "{off:?}");
-        }
-    }
 
     #[test]
     fn a_speaker_ip_is_read_out_of_what_was_typed_or_pasted() {

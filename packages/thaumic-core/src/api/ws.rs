@@ -243,6 +243,9 @@ struct EncoderConfig {
     /// Frame size in samples per channel.
     /// Server derives exact duration: duration_ms = samples * 1000 / sample_rate
     frame_size_samples: Option<u32>,
+    /// Whether the client asks for low delay. Absent from clients that do not.
+    #[serde(default)]
+    low_delay: bool,
 }
 
 /// Handshake request payload from client.
@@ -1356,6 +1359,9 @@ struct StreamConfig {
     audio_format: AudioFormat,
     jitter_buffer_ms: u64,
     frame_duration_ms: u32,
+    /// Whether the client asks for low delay. It gets it only if
+    /// [`Config::gives_low_delay`](crate::state::Config::gives_low_delay).
+    low_delay: bool,
 }
 
 /// Parses and validates stream configuration from a handshake request.
@@ -1461,6 +1467,7 @@ fn parse_stream_config(payload: &HandshakeRequest) -> Result<StreamConfig, Strin
         audio_format: AudioFormat::new(sample_rate, channels as u16, bits_per_sample),
         jitter_buffer_ms,
         frame_duration_ms,
+        low_delay: payload.encoder_config.as_ref().is_some_and(|c| c.low_delay),
     })
 }
 
@@ -1506,14 +1513,18 @@ fn handle_handshake(
         Err(e) => return HandshakeResult::Error(e),
     };
 
+    let low_delay = config.low_delay && state.config.read().gives_low_delay();
+
     log::info!(
         "[WS] Creating stream: codec={:?}, format={:?}, bitrate={}, buffer={}ms, frame={}ms, \
-         conn={}, remote={}, clientId={}",
+         low delay asked={} given={}, conn={}, remote={}, clientId={}",
         config.codec,
         config.audio_format,
         describe_bitrate(payload.encoder_config.as_ref().and_then(|c| c.bitrate)),
         config.jitter_buffer_ms,
         config.frame_duration_ms,
+        config.low_delay,
+        low_delay,
         conn.id(),
         conn.remote_addr(),
         conn.state().client_id().unwrap_or("<none>")
@@ -1524,6 +1535,7 @@ fn handle_handshake(
         config.audio_format,
         config.jitter_buffer_ms,
         config.frame_duration_ms,
+        low_delay,
     ) {
         Ok(id) => HandshakeResult::Success(id),
         Err(e) => HandshakeResult::Error(e.to_string()),
@@ -1684,8 +1696,9 @@ async fn handle_start_browser_capture(
         ..Default::default()
     };
 
-    // Only the buffering parameters apply: the wire format (PCM at the
-    // source's negotiated rate and channel count) is decided by the source.
+    // Only the buffering parameters and the low delay apply: the wire format
+    // (PCM at the source's negotiated rate and channel count) is decided by
+    // the source.
     //
     // Starting the source blocks until the platform has negotiated a format
     // (WASAPI activation and initialization can take seconds when an endpoint
@@ -1693,9 +1706,16 @@ async fn handle_start_browser_capture(
     let coordinator = Arc::clone(&state.stream_coordinator);
     let jitter_buffer_ms = stream_config.jitter_buffer_ms;
     let frame_duration_ms = stream_config.frame_duration_ms;
+    let low_delay = stream_config.low_delay && state.config.read().gives_low_delay();
     let started = tokio::task::spawn_blocking(move || {
         coordinator
-            .start_capture_stream(source, jitter_buffer_ms, frame_duration_ms, Some(metadata))
+            .start_capture_stream(
+                source,
+                jitter_buffer_ms,
+                frame_duration_ms,
+                low_delay,
+                Some(metadata),
+            )
             .map_err(|e| e.to_string())
     })
     .await
@@ -2877,6 +2897,9 @@ mod tests {
         assert_eq!(config.audio_format.sample_rate, 48000);
         assert_eq!(config.jitter_buffer_ms, 300);
         assert_eq!(config.frame_duration_ms, 20);
+        assert!(config.low_delay);
+        // A client that does not ask leaves the field out.
+        assert!(!stream_config(&handshake_for("pcm")).low_delay);
     }
 
     #[test]
@@ -3888,6 +3911,7 @@ mod tests {
                 head_start_fixed: false,
                 speaker_monitor: true,
                 drift_compensation: crate::services::speaker_monitor::DriftMode::Observe,
+                low_delay: false,
             },
             timestamp: 0,
         });

@@ -406,12 +406,16 @@ external emitter, which the desktop shell uses for its window.
 
 ## Settings ownership
 
-| Owner     | Settings                                                                                                                      | Where they live                                                                                                  | When they take effect             |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Per cast  | Codec, bitrate, sample rate, channels, bit depth, smoothing (jitter buffer), frame size; rooms, video sync, start level limit | Stored by the extension, resolved by `lib/audio-resolver.ts`, sent in `HANDSHAKE` and `START_PLAYBACK`           | The cast they are sent with       |
-| Companion | Speaker monitor, speaker head start, drift correction                                                                         | `core::Config`, resolved by `companion_settings.rs`                                                              | Each speaker's next connection    |
-| Companion | Port, advertised address, topology refresh, artwork, data directory, strict stream access                                     | The server's config (`apps/server/src/config.rs`); the desktop app uses core's defaults                          | Start-up                          |
-| Client    | Companion address, theme, language, capture mode, keep tab audible, whether video sync controls show, dismissed notices       | `chrome.storage.local` in the extension (`lib/settings.ts`); the desktop window keeps its theme in local storage | Immediately, for that client only |
+| Owner     | Settings                                                                                                                                 | Where they live                                                                                                  | When they take effect             |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Per cast  | Codec, bitrate, sample rate, channels, bit depth, smoothing (jitter buffer), low delay, frame size; rooms, video sync, start level limit | Stored by the extension, resolved by `lib/audio-resolver.ts`, sent in `HANDSHAKE` and `START_PLAYBACK`           | The cast they are sent with       |
+| Companion | Speaker monitor, speaker head start, drift correction                                                                                    | `core::Config`, resolved by `companion_settings.rs`                                                              | Each speaker's next connection    |
+| Companion | Port, advertised address, topology refresh, artwork, data directory, strict stream access                                                | The server's config (`apps/server/src/config.rs`); the desktop app uses core's defaults                          | Start-up                          |
+| Client    | Companion address, theme, language, capture mode, keep tab audible, whether video sync controls show, dismissed notices                  | `chrome.storage.local` in the extension (`lib/settings.ts`); the desktop window keeps its theme in local storage | Immediately, for that client only |
+
+Low delay is also stored by the desktop window, in its local storage, which sends it with
+`start_app_cast`, and by the Android app, which sends it in `HANDSHAKE`. Core decides once, as it
+creates the stream, whether the cast gets it; rooms added later join that stream.
 
 The three speaker settings can each come from a flag (server only), an environment variable, a file
 or the default, in that order. `CompanionSettings::load` settles them once at start-up, records

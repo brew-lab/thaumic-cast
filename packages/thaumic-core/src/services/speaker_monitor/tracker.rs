@@ -526,6 +526,9 @@ pub struct ReserveTracker {
     /// How many more times a low-delay connection's reserve is to be measured
     /// outright (see [`Self::settles`]).
     settles_left: u32,
+    /// Whether the latest such measurement came to something and still holds
+    /// good: there was no segment break since, nor was the speaker told to play.
+    settled: bool,
     /// The [`LowDelay::changes`] last followed.
     changes_seen: u32,
 }
@@ -567,6 +570,7 @@ impl ReserveTracker {
         self.unclocked = None;
         self.switch_outcome = None;
         self.settles_left = 0;
+        self.settled = false;
         self.changes_seen = 0;
         self.connection = ConnectionStats {
             breaks_before: SegmentBreak::ALL.map(|r| self.segment.count(r)),
@@ -705,6 +709,7 @@ impl ReserveTracker {
                 locked: self.last.is_some_and(|e| e.locked()),
             });
         }
+        self.settled = false;
         self.clear();
     }
 
@@ -870,6 +875,7 @@ impl ReserveTracker {
             // offset of any size ahead of the audio, says nothing about this
             // one, and the other way round.
             self.start_over();
+            self.settled = false;
             self.settles_left = if by_itself(next.entry) {
                 SETTLE_ROUNDS
             } else {
@@ -921,7 +927,22 @@ impl ReserveTracker {
             0
         };
         self.follow(low_delay);
+        self.settled = held_ms.is_some();
         corrects
+    }
+
+    /// Whether a low-delay connection's reserve was measured outright, and that
+    /// still holds good.
+    pub fn is_settled(&self) -> bool {
+        self.settled
+    }
+
+    /// Whether the speaker of a low-delay connection reports its position ahead
+    /// of the audio, by an amount not known: on any item but one it moved on to
+    /// by itself, and as long as its item is not known.
+    pub fn reads_ahead(&self) -> bool {
+        let by_itself = |(on, _): (PlayoutTimeline, f64)| on.entry == TimelineEntry::Next;
+        self.is_low_delay() && !self.timeline.is_some_and(by_itself)
     }
 
     /// Holds the reserve of a low-delay connection where `low_delay` says, and
@@ -2366,6 +2387,26 @@ mod tests {
         }
     }
 
+    /// A segment the speaker was told to play, starting at output byte `n`.
+    fn told(n: u64) -> PlayoutTimeline {
+        PlayoutTimeline {
+            entry: TimelineEntry::Played,
+            ..next(n)
+        }
+    }
+
+    /// Has `tracker` see the speaker on `timeline` at `ts`.
+    fn poll_on(tracker: &mut ReserveTracker, ts: f64, timeline: PlayoutTimeline) {
+        let obs = PollObservation {
+            ts,
+            tr: ts,
+            rel_ms: ts as u64,
+            d_ts_ms: ts,
+            d_tr_ms: ts,
+        };
+        tracker.observe_on(&obs, URI, false, Some(timeline));
+    }
+
     /// One report of a switch scenario.
     #[derive(Debug, Clone, Copy)]
     struct SwitchReport {
@@ -2945,28 +2986,18 @@ mod tests {
     /// cast's audio only begins after it.
     #[test]
     fn a_low_delay_connection_is_measured_a_few_times_at_most() {
-        let on = |tracker: &mut ReserveTracker, ts: f64, timeline: PlayoutTimeline| {
-            let obs = PollObservation {
-                ts,
-                tr: ts,
-                rel_ms: 0,
-                d_ts_ms: ts,
-                d_tr_ms: ts,
-            };
-            tracker.observe_on(&obs, URI, false, Some(timeline));
-        };
         let moved_on = || {
             let mut tracker = ReserveTracker::new();
             tracker.start_connection(true, LOW_DELAY);
-            on(&mut tracker, 1_000.0, SEG0);
+            poll_on(&mut tracker, 1_000.0, SEG0);
             assert!(!tracker.settles());
-            on(&mut tracker, 31_000.0, next(1 << 32));
+            poll_on(&mut tracker, 31_000.0, next(1 << 32));
             assert!(tracker.settles());
             tracker
         };
         let mut tracker = ReserveTracker::new();
         tracker.start_connection(true, LOW_DELAY);
-        on(&mut tracker, 31_000.0, next(1 << 32));
+        poll_on(&mut tracker, 31_000.0, next(1 << 32));
         assert!(tracker.settles(), "first seen on the next item");
         let mut tracker = moved_on();
         let low_delay = LowDelay::default();
@@ -2991,24 +3022,62 @@ mod tests {
         assert_eq!(tracker.target_ms(), None);
 
         let mut tracker = moved_on();
-        let told = PlayoutTimeline {
-            entry: TimelineEntry::Played,
-            ..next(2 << 32)
-        };
-        on(&mut tracker, 40_000.0, told);
+        poll_on(&mut tracker, 40_000.0, told(2 << 32));
         assert!(!tracker.settles());
 
         let mut tracker = moved_on();
         for (after, settles) in [(SETTLE_WITHIN_MS, true), (SETTLE_WITHIN_MS + 1.0, false)] {
-            on(&mut tracker, 31_000.0 + after, next(1 << 32));
+            poll_on(&mut tracker, 31_000.0 + after, next(1 << 32));
             assert_eq!(tracker.settles(), settles, "{after} ms on");
         }
 
         let mut ordinary = ReserveTracker::new();
         ordinary.start_connection(true, H500);
-        on(&mut ordinary, 1_000.0, SEG0);
-        on(&mut ordinary, 31_000.0, next(1 << 32));
+        poll_on(&mut ordinary, 1_000.0, SEG0);
+        poll_on(&mut ordinary, 31_000.0, next(1 << 32));
         assert!(!ordinary.settles());
+    }
+
+    /// What a low-delay speaker was measured to hold is gone by until something
+    /// may have changed it.
+    #[test]
+    fn a_measurement_holds_good_until_a_break() {
+        type Then<'a> = (&'a str, &'a dyn Fn(&mut ReserveTracker, &LowDelay));
+        let ends: [Then<'_>; 4] = [
+            ("paused", &|t, _| t.break_segment(SegmentBreak::NotPlaying)),
+            ("told to play", &|t, _| {
+                poll_on(t, 50_000.0, told(2 << 32));
+                assert!(t.reads_ahead());
+                poll_on(t, 90_000.0, next(3 << 32));
+                assert!(!t.reads_ahead());
+            }),
+            ("another connection", &|t, _| {
+                t.start_connection(true, LOW_DELAY)
+            }),
+            ("measured in vain", &|t, low| {
+                t.settle(low, None);
+            }),
+        ];
+        for (end, happens) in ends {
+            let low_delay = LowDelay::default();
+            let mut tracker = ReserveTracker::new();
+            tracker.start_connection(true, LOW_DELAY);
+            assert!(tracker.reads_ahead(), "on nothing yet");
+            poll_on(&mut tracker, 1_000.0, SEG0);
+            assert!(tracker.reads_ahead());
+            poll_on(&mut tracker, 41_000.0, next(1 << 32));
+            assert!(!tracker.reads_ahead());
+            assert!(!tracker.is_settled());
+
+            assert!(tracker.settle(&low_delay, Some(300.0)));
+            assert!(tracker.is_settled());
+            low_delay.corrected(120.0);
+            tracker.follow(&low_delay);
+            assert!(tracker.is_settled(), "corrected");
+
+            happens(&mut tracker, &low_delay);
+            assert!(!tracker.is_settled(), "{end}");
+        }
     }
 
     #[test]

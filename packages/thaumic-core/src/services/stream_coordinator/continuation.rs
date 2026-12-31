@@ -1653,7 +1653,7 @@ mod tests {
     use crate::sonos::subscription_arbiter::SubscriptionArbiter;
     use crate::sonos::traits::SonosPlayback;
     use crate::sonos::types::PositionInfo;
-    use crate::state::{SonosState, StreamingConfig};
+    use crate::state::SonosState;
     use crate::stream::tap::test_support::started_low_delay_tap;
     use crate::stream::{
         AudioCodec, AudioFormat, ChainParts, ChainStats, ConnectionTap, LoggingStreamGuard,
@@ -1915,11 +1915,11 @@ mod tests {
                 Arc::clone(&state),
                 NetworkContext::for_test(),
                 Arc::clone(&emitter) as Arc<dyn EventEmitter>,
-                StreamingConfig::default(),
+                Arc::default(),
                 Arc::new(SubscriptionArbiter::new(Arc::new(gena))),
             ));
             let stream_id = coordinator
-                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10)
+                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10, false)
                 .unwrap();
             let base = format!("http://127.0.0.1:49400/stream/{stream_id}/live");
             coordinator.insert_test_session(PlaybackSession {

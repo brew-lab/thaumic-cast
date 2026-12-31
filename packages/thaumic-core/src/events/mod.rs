@@ -222,6 +222,9 @@ pub struct CompanionAudio {
     /// The clock drift correction mode new connections run under: `off`
     /// whenever the speaker monitor is.
     pub drift_compensation: crate::model::DriftMode,
+    /// Whether a cast that asks for low delay gets it (see
+    /// [`crate::state::Config::gives_low_delay`]).
+    pub low_delay: bool,
 }
 
 impl CompanionAudio {
@@ -239,6 +242,7 @@ impl CompanionAudio {
             head_start_fixed: config.setting_origins.pcm_connect_burst_ms == SettingOrigin::Env,
             speaker_monitor,
             drift_compensation: drift_compensation_mode(config.drift_compensation, speaker_monitor),
+            low_delay: config.gives_low_delay(),
         }
     }
 }
@@ -461,9 +465,11 @@ pub enum TopologyEvent {
 #[serde(rename_all = "camelCase")]
 pub enum PlayoutSource {
     /// Not measured yet (or measured afresh): the head start sent plus the
-    /// speaker's calibration, as its past connections settled.
+    /// speaker's calibration, as its past connections settled, or on a
+    /// low-delay connection what the speaker will be left holding.
     Prior,
-    /// The speaker's measured reserve, locked and not mid-switch.
+    /// The speaker's measured reserve, locked and not mid-switch, or on a
+    /// low-delay connection measured outright.
     Reserve,
 }
 
@@ -488,7 +494,8 @@ pub struct PlayoutLatency {
     pub source: PlayoutSource,
     /// Starts at 1 and steps whenever the estimate may have stepped: a new
     /// connection, a change of `source` or a break in the speaker's
-    /// measurements. Never for routine wobble.
+    /// measurements. Never for routine wobble, nor where a low-delay speaker
+    /// is corrected: the estimate is the level after that all along.
     pub epoch: u32,
     /// The cadence queue, median over the last few seconds, in ms.
     pub queue_ms: u32,
@@ -852,6 +859,7 @@ mod tests {
                 head_start_fixed: true,
                 speaker_monitor: false,
                 drift_compensation: crate::model::DriftMode::Off,
+                low_delay: false,
             },
             timestamp: 2,
         });
@@ -864,6 +872,7 @@ mod tests {
                 "headStartFixed": true,
                 "speakerMonitor": false,
                 "driftCompensation": "off",
+                "lowDelay": false,
                 "timestamp": 2,
             })
         );

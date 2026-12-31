@@ -32,7 +32,8 @@ use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
 use crate::sonos::types::{TransportState, ZoneGroup};
 use crate::sonos::SonosPlayback;
-use crate::state::{SonosState, StreamingConfig};
+use crate::state::SonosState;
+use crate::stream::live_edge::STOPPED_AFTER_MS;
 use crate::stream::{
     apply_fade_in, create_fade_out_frame, crossfade_samples, extract_last_sample_pair, same_stream,
     AudioCodec, AudioFormat, HeldAtStart, LowDelay, NowPlaying, StreamMetadata, StreamRegistry,
@@ -80,8 +81,7 @@ struct StreamSinkBridge {
     ready_notify: Arc<Notify>,
     /// Fade length applied to the first packet after a discontinuity.
     fade_samples: usize,
-    /// Most silence (in audio frames) backfilled for one loss: one jitter
-    /// buffer, so a long source pause costs at most that much extra latency.
+    /// Most silence (in audio frames) backfilled for one loss.
     backfill_cap_frames: u64,
     /// Rate limit for backfill logging (once per second).
     last_backfill_log: Mutex<Option<std::time::Instant>>,
@@ -110,7 +110,7 @@ impl StreamSinkBridge {
         coordinator: Arc<StreamCoordinator>,
         ready_notify: Arc<Notify>,
         audio_format: &AudioFormat,
-        jitter_buffer_ms: u64,
+        backfill_cap_ms: u64,
     ) -> Self {
         let tap =
             tap_dir_from_env().and_then(|dir| match WavTap::open(&dir, &stream_id, audio_format) {
@@ -139,7 +139,7 @@ impl StreamSinkBridge {
             ready_notified: AtomicBool::new(false),
             ready_notify,
             fade_samples: crossfade_samples(audio_format.sample_rate),
-            backfill_cap_frames: jitter_buffer_ms * audio_format.sample_rate as u64 / 1000,
+            backfill_cap_frames: backfill_cap_ms * audio_format.sample_rate as u64 / 1000,
             last_backfill_log: Mutex::new(None),
             last_sample_pair: Mutex::new(None),
             backfill_residual: Mutex::new(0),
@@ -603,18 +603,17 @@ impl StreamCoordinator {
     /// * `sonos_state` - Sonos state for UUID lookups
     /// * `network` - Network configuration (port, local IP)
     /// * `emitter` - Event emitter for broadcasting stream events
-    /// * `streaming_config` - Streaming configuration (concurrency, buffering, channel capacity)
+    /// * `stream_registry` - The streams it creates and removes, shared with the Sonos client
     /// * `arbiter` - Subscription arbiter for RenderingControl/GroupRenderingControl conflict resolution
     pub fn new(
         sonos: Arc<dyn SonosPlayback>,
         sonos_state: Arc<SonosState>,
         network: NetworkContext,
         emitter: Arc<dyn EventEmitter>,
-        streaming_config: StreamingConfig,
+        stream_registry: Arc<StreamRegistry>,
         arbiter: Arc<SubscriptionArbiter>,
     ) -> Self {
         let sessions = Arc::new(PlaybackSessionStore::new());
-        let stream_registry = Arc::new(StreamRegistry::new(streaming_config));
         let sync_group = SyncGroupManager::new(
             Arc::clone(&sessions),
             Arc::clone(&sonos),
@@ -953,6 +952,8 @@ impl StreamCoordinator {
     /// * `audio_format` - Audio format configuration (sample rate, channels, bit depth)
     /// * `jitter_buffer_ms` - Jitter buffer size in milliseconds (0-1000, 0 is smoothing off)
     /// * `frame_duration_ms` - Frame duration in milliseconds for cadence timing
+    /// * `low_delay` - Whether to play it with low delay, if its audio can be (see
+    ///   [`StreamRegistry::create_stream`])
     ///
     /// Returns the stream ID on success. Broadcasts a `StreamEvent::Created` event.
     pub fn create_stream(
@@ -961,12 +962,14 @@ impl StreamCoordinator {
         audio_format: AudioFormat,
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
+        low_delay: bool,
     ) -> Result<String, TooManyStreams> {
         let stream_id = self.stream_registry.create_stream(
             codec,
             audio_format,
             jitter_buffer_ms,
             frame_duration_ms,
+            low_delay,
         )?;
 
         // Broadcast stream created event
@@ -985,9 +988,9 @@ impl StreamCoordinator {
     /// The wire format is dictated by the source, not the client: the codec
     /// is always PCM and the sample rate and channel count come from the
     /// format the source negotiated (so the source is started first, before
-    /// the stream exists). Only `jitter_buffer_ms` comes from the client;
-    /// `frame_duration_ms` must match the source's packet duration and is
-    /// overridden with a warning when it does not.
+    /// the stream exists). Only `jitter_buffer_ms` and `low_delay` come from
+    /// the client; `frame_duration_ms` must match the source's packet duration
+    /// and is overridden with a warning when it does not.
     ///
     /// Returns a [`CaptureStreamSession`] with the stream ID, capture handle,
     /// and a `Notify` that fires when the first audio frame arrives.
@@ -996,6 +999,7 @@ impl StreamCoordinator {
         source: Arc<dyn AudioSource>,
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
+        low_delay: bool,
         metadata: Option<StreamMetadata>,
     ) -> Result<CaptureStreamSession, CaptureStreamError> {
         // The source negotiates its format on start, so start it against a
@@ -1028,6 +1032,7 @@ impl StreamCoordinator {
             audio_format,
             jitter_buffer_ms,
             frame_duration_ms,
+            low_delay,
         ) {
             Ok(id) => id,
             Err(e) => {
@@ -1040,13 +1045,23 @@ impl StreamCoordinator {
             self.update_metadata(&stream_id, meta);
         }
 
+        let backfill_cap_ms = if self.is_low_delay(&stream_id) {
+            // From there on the live edge sends silence itself. Left to it, a
+            // shorter loss would take about a second to make good, and the
+            // speaker has no reserve for that.
+            STOPPED_AFTER_MS as u64
+        } else {
+            // A long source pause then costs at most one jitter buffer of
+            // extra latency.
+            jitter_buffer_ms
+        };
         let ready_notify = Arc::new(Notify::new());
         let bridge = Arc::new(StreamSinkBridge::new(
             stream_id.clone(),
             Arc::clone(self),
             Arc::clone(&ready_notify),
             &audio_format,
-            jitter_buffer_ms,
+            backfill_cap_ms,
         ));
         let sounded = Arc::clone(&bridge.sounded);
         sink.bind(bridge);
@@ -1448,8 +1463,7 @@ impl StreamCoordinator {
 
     /// Whether `stream_id` is a low-delay stream.
     fn is_low_delay(&self, stream_id: &str) -> bool {
-        self.get_stream(stream_id)
-            .is_some_and(|stream| stream.low_delay)
+        self.stream_registry.is_low_delay(stream_id)
     }
 
     /// The name of the way `leader` starts to play a cast to `rooms` now: what
@@ -3021,7 +3035,7 @@ mod tests {
         use crate::sonos::subscription_arbiter::SubscriptionArbiter;
         use crate::sonos::traits::SonosPlayback;
         use crate::sonos::types::{PositionInfo, ZoneGroup, ZoneGroupMember};
-        use crate::state::{SonosState, StreamingConfig};
+        use crate::state::SonosState;
         use crate::stream::{AudioCodec, AudioFormat};
         use async_trait::async_trait;
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3255,7 +3269,7 @@ mod tests {
                 sonos_state,
                 NetworkContext::for_test(),
                 emitter,
-                StreamingConfig::default(),
+                Arc::default(),
                 arbiter,
             )
         }
@@ -3271,7 +3285,7 @@ mod tests {
             );
             let id = coord
                 .stream_registry
-                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 20, false)
                 .expect("a free place");
             let mut changes = coord.watch_now_playing();
             let song = StreamMetadata {
@@ -3311,7 +3325,7 @@ mod tests {
 
             // Create stream so get_stream() works
             let stream_id = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             // Set up sessions with matching stream_id
@@ -3416,7 +3430,7 @@ mod tests {
                 Arc::clone(&emitter) as Arc<dyn EventEmitter>,
             );
             let stream_id = coord
-                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 20, false)
                 .unwrap();
             let base = format!("http://192.168.1.2:49400/stream/{stream_id}/live");
             let segment = |n| crate::stream::pcm_segment_uri(&base, n);
@@ -3508,7 +3522,7 @@ mod tests {
             );
 
             let stream_id = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             coord.insert_test_session(PlaybackSession {
@@ -3563,7 +3577,7 @@ mod tests {
             );
 
             let stream_id = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             coord.insert_test_session(PlaybackSession {
@@ -3721,7 +3735,7 @@ mod tests {
             );
 
             let stream_id = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             // Slave session has old_group: None (was standalone before streaming)
@@ -3786,10 +3800,10 @@ mod tests {
             );
 
             let stream_a = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
             let stream_b = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             let (a, b) = tokio::join!(
@@ -3839,10 +3853,10 @@ mod tests {
             );
 
             let displaced = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
             let taker = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             coord
@@ -3930,10 +3944,10 @@ mod tests {
             );
 
             let displaced = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
             let group = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             coord
@@ -3994,13 +4008,13 @@ mod tests {
             );
 
             let incumbent = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
             let solo = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
             let group = coord
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .unwrap();
 
             coord
@@ -4083,7 +4097,7 @@ mod tests {
             ));
             let format = AudioFormat::new(48000, 2, 16);
             let stream_id = coord
-                .create_stream(AudioCodec::Pcm, format, jitter_buffer_ms, 10)
+                .create_stream(AudioCodec::Pcm, format, jitter_buffer_ms, 10, false)
                 .unwrap();
             let (_, rx) = coord.get_stream(&stream_id).unwrap().subscribe();
             let bridge = Arc::new(StreamSinkBridge::new(
@@ -4194,6 +4208,64 @@ mod tests {
             let frames = drain(&mut rx);
             assert_eq!(frames.len(), 2, "one backfill packet + audio");
             assert_eq!(&frames[0][1918..], &[0, 0]);
+        }
+
+        /// A capture whose audio the test pushes itself.
+        #[derive(Default)]
+        struct HandFed(Mutex<Option<Arc<dyn AudioSink>>>);
+
+        impl AudioSource for HandFed {
+            fn start(&self, sink: Arc<dyn AudioSink>) -> Result<CaptureHandle, CaptureError> {
+                *self.0.lock().unwrap() = Some(sink);
+                let (_, errors) = tokio::sync::mpsc::channel(1);
+                let thread = std::thread::spawn(|| {});
+                Ok(CaptureHandle::new(errors, Default::default(), thread))
+            }
+
+            fn name(&self) -> &str {
+                "Hand-fed capture"
+            }
+
+            fn format(&self) -> AudioFormat {
+                AudioFormat::new(48_000, 2, 32)
+            }
+        }
+
+        /// Proves: what a low-delay capture loses is backfilled whatever
+        /// smoothing its client asks for, up to where the live edge sends
+        /// silence itself. Any other is backfilled up to its smoothing.
+        #[tokio::test]
+        async fn a_low_delay_capture_is_backfilled_whatever_its_smoothing() {
+            let coord = Arc::new(create_coordinator_with(
+                Arc::new(TrackingSonosPlayback::new()),
+                create_sonos_state_with_members(&[]),
+                Arc::new(CollectingEventEmitter::new()),
+            ));
+            for (low_delay, smoothing_ms, lost_ms, backfilled_ms) in [
+                (true, 0, 100, 100),
+                (true, 0, 1_000, 250),
+                (true, 500, 1_000, 250),
+                (false, 0, 100, 0),
+                (false, 500, 1_000, 500),
+            ] {
+                let source = Arc::new(HandFed::default());
+                let session = coord
+                    .start_capture_stream(source.clone(), smoothing_ms, 10, low_delay, None)
+                    .unwrap();
+                let stream = coord.get_stream(&session.stream_id).unwrap();
+                let (_, mut rx) = stream.subscribe();
+                let flags = BufferFlags {
+                    lost_frames: lost_ms * 48,
+                    ..BufferFlags::default()
+                };
+                let sink = source.0.lock().unwrap().take().unwrap();
+                sink.push_audio(&packet(), 480, 2, flags);
+                assert_eq!(
+                    drain(&mut rx).len() as u32,
+                    backfilled_ms / 10 + 1,
+                    "low delay {low_delay}, smoothing {smoothing_ms}, lost {lost_ms}"
+                );
+            }
         }
 
         /// The extension shows these words.

@@ -321,9 +321,9 @@ async fn a_speaker_starting_beside_listeners_starts_as_it_always_has() {
     .await;
 }
 
-/// Proves: with the low-delay mode on, a listener is still served by the
-/// cadence, which sends silence from its first ticks on. The live edge would
-/// have waited a quarter of a second for audio first.
+/// Proves: a listener to a low-delay cast is still served by the cadence, which
+/// sends silence from its first ticks on. The live edge would have waited a
+/// quarter of a second for audio first.
 #[tokio::test]
 async fn listen_keeps_the_cadence() {
     within("low-delay listener", async {

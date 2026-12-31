@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { AudioCodecSchema } from './audio.js';
 import {
   createEncoderConfig,
+  type EncoderConfig,
   EncoderConfigSchema,
   getDefaultBitrate,
   getValidBitrates,
@@ -155,13 +156,16 @@ describe('IMPLEMENTED_CODECS', () => {
 });
 
 describe('toWireEncoderConfig', () => {
-  const config = createEncoderConfig({
-    codec: 'pcm',
-    latencyMode: 'realtime',
-    jitterBufferMs: 300,
-    frameDurationMs: 20,
-    frameSizeSamples: 960,
-  });
+  const config: EncoderConfig = {
+    ...createEncoderConfig({
+      codec: 'pcm',
+      latencyMode: 'realtime',
+      jitterBufferMs: 300,
+      frameDurationMs: 20,
+      frameSizeSamples: 960,
+    }),
+    lowDelay: true,
+  };
 
   it('should strip frameDurationMs and latencyMode and nothing else', () => {
     const wire = toWireEncoderConfig(config);

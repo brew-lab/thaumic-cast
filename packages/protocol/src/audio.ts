@@ -276,5 +276,11 @@ export const CompanionAudioSchema = z.object({
    * correction; degraded to `undefined` for a mode this build does not know.
    */
   driftCompensation: z.enum(['on', 'observe', 'off']).optional().catch(undefined),
+  /**
+   * Whether a cast that asks for low delay (`lowDelay` in its encoder config)
+   * gets it: only with clock drift correction on. Absent from companions that
+   * do not know the field.
+   */
+  lowDelay: z.boolean().optional().catch(undefined),
 });
 export type CompanionAudio = z.infer<typeof CompanionAudioSchema>;

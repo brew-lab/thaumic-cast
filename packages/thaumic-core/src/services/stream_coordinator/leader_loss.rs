@@ -273,7 +273,7 @@ mod tests {
     use crate::sonos::subscription_arbiter::SubscriptionArbiter;
     use crate::sonos::traits::{NextItem, SonosPlayback};
     use crate::sonos::types::{PositionInfo, TransportState, ZoneGroup, ZoneGroupMember};
-    use crate::state::{SonosState, StreamingConfig};
+    use crate::state::SonosState;
     use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
 
     /// A real connection refused error: a connect to a loopback port that is
@@ -579,11 +579,11 @@ mod tests {
                 sonos_state,
                 NetworkContext::for_test(),
                 Arc::clone(&stops) as Arc<dyn EventEmitter>,
-                StreamingConfig::default(),
+                Arc::default(),
                 Arc::clone(&arbiter),
             ));
             let stream_id = coordinator
-                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20)
+                .create_stream(AudioCodec::Aac, AudioFormat::default(), 200, 20, false)
                 .expect("stream");
             coordinator.insert_test_session(PlaybackSession {
                 stream_id: stream_id.clone(),
