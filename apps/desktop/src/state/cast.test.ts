@@ -83,6 +83,7 @@ const aCast = (name: string, rest: Partial<AppCast> = {}): AppCast => ({
   streamId: `${name}-stream`,
   sounding: true,
   heard: true,
+  lowDelay: false,
   ...rest,
 });
 /** A start, none of whose rooms has played. */

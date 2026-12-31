@@ -61,6 +61,18 @@ async function until(probe, ms = 6000) {
 }
 
 /**
+ * Checks that what is seen comes to be what is wanted.
+ * @param {string} what - What is looked at
+ * @param {() => Promise<string>} read - Looks at it
+ * @param {string} wanted - What it should come to be
+ */
+async function comesTo(what, read, wanted) {
+  let seen;
+  const came = await until(async () => (seen = await read()) === wanted);
+  check(`${what}: ${wanted}`, came, seen);
+}
+
+/**
  * The casts running on the real core.
  * @returns {Promise<object[]>} Its playback sessions
  */
@@ -326,20 +338,14 @@ async function checkLowDelay(a) {
   const low = a.page.getByRole('switch', { name: lib.t('low_delay_enable') });
   const drift = a.page.getByRole('switch', { name: lib.t('settings.drift') });
   const note = a.page.getByText(lib.t('low_delay_needs_drift'));
-  const comesTo = async (what, wanted) => {
-    let seen;
-    const came = await until(async () => {
-      seen = [
-        (await low.isChecked()) ? 'on' : 'off',
-        ...((await low.isDisabled()) ? ['disabled'] : []),
-        ...((await note.isVisible()) ? ['says why'] : []),
-      ].join(', ');
-      return seen === wanted;
-    });
-    check(`Low delay ${what}: ${wanted}`, Boolean(came), seen);
-  };
+  const shows = async () =>
+    [
+      (await low.isChecked()) ? 'on' : 'off',
+      ...((await low.isDisabled()) ? ['disabled'] : []),
+      ...((await note.isVisible()) ? ['says why'] : []),
+    ].join(', ');
   await a.goto('/settings');
-  await comesTo('at first', 'off');
+  await comesTo('Low delay at first', shows, 'off');
   await low.click();
   const { promise: known, resolve: tell } = Promise.withResolvers();
   // Once: in WebKit a route slows every request, and a later step would cut some short.
@@ -352,17 +358,50 @@ async function checkLowDelay(a) {
     { times: 1 },
   );
   await a.page.reload();
-  await comesTo('after a reload, drift correction not known yet', 'on, disabled');
+  await comesTo('Low delay after a reload, drift correction not known yet', shows, 'on, disabled');
   tell();
-  await comesTo('once it is known', 'on');
+  await comesTo('Low delay once it is known', shows, 'on');
   await low.scrollIntoViewIfNeeded();
   await a.shot(`12-settings-low-delay-${tag}`);
   await drift.click();
-  await comesTo('without drift correction', 'off, disabled, says why');
+  await comesTo('Low delay without drift correction', shows, 'off, disabled, says why');
   await low.scrollIntoViewIfNeeded();
   await a.shot(`12-settings-low-delay-blocked-${tag}`);
   await drift.click();
-  await comesTo('with it again', 'on');
+  await comesTo('Low delay with it again', shows, 'on');
+}
+
+/**
+ * Settings' word on what waits for the next cast (DESIGN.md §11 call 103), while one app's cast
+ * plays without low delay and the Switch has just been turned on: Casting says it, and Speakers
+ * only while a setting differs from what the playing speaker connected with.
+ * @param {import('./lib.mjs').App} a - The app, on Settings
+ */
+async function checkNextCast(a) {
+  const notice = a.page.getByText(lib.t('next_cast_notice', { count: 1 }));
+  const casting = lib.t('device.streaming');
+  const speakers = lib.t('settings.speakers');
+  const says = async () => {
+    const said = [];
+    for (const name of [casting, speakers]) {
+      const section = a.page.getByRole('region', { name });
+      if ((await section.locator(notice).count()) > 0) said.push(name);
+    }
+    return said.join(' and ');
+  };
+  const waits = 'what waits for the next cast';
+  await comesTo(`${waits}, low delay turned on`, says, casting);
+  await notice.scrollIntoViewIfNeeded();
+  await a.shot(`14-settings-next-cast-low-delay-${tag}`);
+  const headStart = a.page.locator('#settings-head-start');
+  const before = await headStart.inputValue();
+  await headStart.selectOption('1000');
+  await comesTo(`${waits}, the head start changed too`, says, `${casting} and ${speakers}`);
+  await notice.last().scrollIntoViewIfNeeded();
+  await a.shot(`14-settings-next-cast-speakers-${tag}`);
+  await checkAxe(a, 'Settings with what waits for the next cast');
+  await headStart.selectOption(before);
+  await comesTo(`${waits}, the head start put back`, says, casting);
 }
 
 /**
@@ -1288,6 +1327,7 @@ try {
     check('an app casts to the room chosen', first === 'Kitchen', first);
     await go('nav.settings');
     await a.page.getByRole('switch', { name: lib.t('low_delay_enable') }).click();
+    await checkNextCast(a);
     await go('start_casting');
     await button(lib.t('cast.another')).click();
     const second = await start('VLC', ['Office']);

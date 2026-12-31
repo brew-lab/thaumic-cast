@@ -29,9 +29,9 @@ use super::delivery::{LoggingStreamGuard, PipelineSample};
 use super::low_delay::LowDelay;
 use super::manager::PlaybackEpoch;
 use super::playout::MappedPosition;
-use super::rate_adapter::{drift_active, RateControl};
+use super::rate_adapter::{drift_active, RateAdapter, RateControl};
 use super::{AudioCodec, AudioFormat};
-use crate::events::LinkQuality;
+use crate::events::{CompanionAudio, LinkQuality};
 use crate::model::DriftMode;
 
 /// Length of the WAV header every PCM connection starts with.
@@ -81,6 +81,9 @@ pub struct ConnectionTap {
     /// once per connection like `monitor` (see
     /// [`crate::model::drift_compensation_mode`]).
     drift_mode: DriftMode,
+    /// Whether drift correction can be applied to the connection's audio: PCM
+    /// in a format that can be resampled.
+    correctable: bool,
     /// Where the monitor leaves the connection's rate command, when drift
     /// correction is on for a PCM connection whose format can be resampled.
     rate_control: Option<Arc<RateControl>>,
@@ -174,6 +177,7 @@ impl ConnectionTap {
             monitor,
             sample_rate: audio_format.sample_rate,
             drift_mode: DriftMode::Off,
+            correctable: codec.facts().paced && RateAdapter::supports(audio_format),
             rate_control: None,
             stats,
             connection: None,
@@ -259,6 +263,27 @@ impl ConnectionTap {
     /// has any effect.
     pub(crate) fn set_head_start(&self, head_start: HeadStart) {
         let _ = self.head_start.set(head_start);
+    }
+
+    /// Whether `next`, what a connection made now gets, differs from what
+    /// this one was made with. Only what this connection uses counts: its
+    /// format may not be corrected, a compressed codec gets no head start,
+    /// and low delay goes without one.
+    pub(crate) fn keeps_other_settings_than(&self, next: &CompanionAudio) -> bool {
+        // Named one by one, so that a new setting is weighed here too.
+        let &CompanionAudio {
+            speaker_monitor,
+            drift_compensation,
+            head_start_ms,
+            head_start_fixed: _,
+            low_delay: _,
+        } = next;
+        let corrected = self.correctable && drift_compensation == DriftMode::On;
+        self.monitor != speaker_monitor
+            || self.rate_control.is_some() != corrected
+            || self
+                .head_start()
+                .is_some_and(|had| !had.low_delay && had.configured_ms != head_start_ms)
     }
 
     /// What is known of the speaker's surplus, if this is a low-delay

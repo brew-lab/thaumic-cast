@@ -43,6 +43,7 @@ import {
 } from '@thaumic-cast/ui';
 import { PROTOCOL_VERSION } from '@thaumic-cast/protocol';
 import { createLogger, DOWNLOAD_URL } from '@thaumic-cast/shared';
+import { LowDelayNotice, SpeakerSettingsNotice } from '../components/NextCastNotice';
 import i18n, { resources, SupportedLocale } from '../lib/i18n';
 import { hasLanguageChoice } from '../lib/language-choice';
 import { type ThemeMode, getTheme, saveTheme, applyTheme } from '../lib/theme';
@@ -290,6 +291,7 @@ export function Settings() {
   const monitorOverrideKey = speakerMonitorOverrideKey(speakerMonitor);
   const driftToggle = driftToggleState(drift, monitorOn);
   const driftOn = drift && speakerMonitor ? driftToggle.checked : null;
+  const lowDelayOn = lowDelay.value && driftOn !== false;
 
   return (
     <>
@@ -350,6 +352,7 @@ export function Settings() {
 
       {canCastApps.value && (
         <SettingsSection id="casting" title={t('device.streaming')}>
+          {driftOn !== null && <LowDelayNotice next={lowDelayOn} />}
           <SettingsRow
             control={
               <Switch
@@ -375,7 +378,7 @@ export function Settings() {
             label={t('low_delay_enable')}
             description={t('low_delay_description')}
             note={driftOn === false ? t('low_delay_needs_drift') : undefined}
-            checked={lowDelay.value && driftOn !== false}
+            checked={lowDelayOn}
             onChange={setLowDelay}
             disabled={driftOn !== true}
           />
@@ -383,6 +386,7 @@ export function Settings() {
       )}
 
       <SettingsSection id="speakers" title={t('settings.speakers')}>
+        <SpeakerSettingsNotice saved={[speakerMonitor, headStart, drift]} />
         <Switch
           label={t('settings.speaker_monitor')}
           description={t('settings.speaker_monitor_description')}

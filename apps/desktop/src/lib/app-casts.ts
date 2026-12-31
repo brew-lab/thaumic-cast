@@ -46,6 +46,8 @@ export interface AppCast {
   sounding: boolean;
   /** The app has made a sound since the cast began. */
   heard: boolean;
+  /** The cast has low delay. Settled once there is a {@link streamId}. */
+  lowDelay: boolean;
 }
 
 /** A cast that played and is over. */

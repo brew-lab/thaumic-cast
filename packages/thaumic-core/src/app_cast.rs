@@ -135,6 +135,8 @@ pub struct AppCast {
     pub sounding: bool,
     /// The app has made a sound since the cast began.
     pub heard: bool,
+    /// The cast has low delay. Settled once there is a `stream_id`.
+    pub low_delay: bool,
 }
 
 /// How far a cast has come.
@@ -361,6 +363,7 @@ struct Cast {
     playing: AtomicBool,
     sounding: AtomicBool,
     heard: AtomicBool,
+    low_delay: AtomicBool,
     /// Why it ends. The first reason stays. Set only under the [`Casts`] lock.
     reason: OnceLock<EndReason>,
     /// Cancelled as soon as the end is decided.
@@ -382,6 +385,7 @@ impl Cast {
             playing: AtomicBool::new(false),
             sounding: AtomicBool::new(false),
             heard: AtomicBool::new(false),
+            low_delay: AtomicBool::new(false),
             reason: OnceLock::new(),
             ending: CancellationToken::new(),
             finished: CancellationToken::new(),
@@ -427,6 +431,7 @@ impl Cast {
             stream_id: self.stream_id.get().cloned(),
             sounding: self.sounding.load(Ordering::SeqCst),
             heard: self.heard.load(Ordering::SeqCst),
+            low_delay: self.low_delay.load(Ordering::SeqCst),
         }
     }
 }
@@ -948,6 +953,9 @@ impl AppCasts {
             sounded,
             ..
         } = session;
+        let stream = self.services.stream_coordinator.get_stream(&stream_id);
+        let low_delay = stream.is_some_and(|stream| stream.low_delay);
+        cast.low_delay.store(low_delay, Ordering::SeqCst);
         self.change(|_| cast.stream_id.set(stream_id.clone())).ok();
         if let Some(errors) = handle.errors.take() {
             self.end_with_capture(&cast, errors);

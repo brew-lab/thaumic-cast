@@ -510,6 +510,14 @@ pub fn get_speaker_setting_defaults() -> DesktopSettings {
     DesktopSettings::default()
 }
 
+/// Whether a speaker that plays, in any client's cast, still has other speaker
+/// settings than the ones saved, which it takes as it next connects.
+#[tauri::command]
+pub fn speaker_settings_wait(state: tauri::State<'_, AppState>) -> bool {
+    let coordinator = &state.services.stream_coordinator;
+    coordinator.speaker_settings_wait(&state.config.read())
+}
+
 /// Tells every client the speaker-side audio settings new connections now
 /// get, so what they show about them never goes stale.
 fn broadcast_companion_audio(state: &AppState) {
