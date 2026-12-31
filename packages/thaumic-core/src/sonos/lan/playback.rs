@@ -77,8 +77,8 @@ use crate::sonos::traits::{NextItem, SonosPlayback};
 use crate::sonos::types::{PositionInfo, TransportState};
 use crate::sonos::utils::build_sonos_stream_uri;
 use crate::stream::{
-    low_delay, parse_stream_uri, uri_for_log, AudioCodec, AudioFormat, PcmContinuation,
-    PcmHttpSwitches, SegmentLayout, StreamMetadata,
+    parse_stream_uri, uri_for_log, AudioCodec, AudioFormat, PcmContinuation, PcmHttpSwitches,
+    SegmentLayout, StreamMetadata,
 };
 use crate::utils::now_millis;
 
@@ -782,6 +782,9 @@ impl LanClient {
             .pcm_segment()
             .ok_or_else(|| transport_error(code::BAD_REPLY, format!("not a PCM segment: {uri}")))?;
         let stream_id = parsed.stream_id.to_string();
+        // The stream's own answer, as what serves it goes by: the length
+        // declared for a segment has to be the one it is served with.
+        let low_delay = self.streams.is_low_delay(&stream_id);
         let gen = self.queues.next_gen();
         let queue_url = format!(
             "http://{}{PATH_PREFIX}/{stream_id}/{gen}/{API_VERSION}/",
@@ -795,10 +798,7 @@ impl LanClient {
                 .to_string(),
             first: segment,
             continues: continues(),
-            layout: segment_layout(
-                audio_format,
-                self.low_delay && low_delay::applies_to(codec, audio_format),
-            ),
+            layout: segment_layout(audio_format, low_delay),
             track: TrackInfo {
                 content_type: "audio/wav".into(),
                 title: metadata

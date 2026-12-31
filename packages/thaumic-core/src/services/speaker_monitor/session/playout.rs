@@ -15,6 +15,14 @@
 //!   relative to it (the drift controller's calibration history), or
 //!   [`PRIOR_CALIB_MS`] with no history.
 //!
+//! A low-delay connection has no head start. Its prior is what the speaker
+//! will hold once it has been corrected, not what it holds until then: a page
+//! that followed it down would have its sound cut once more. Once that was
+//! measured, the same figure counts as the reserve until an estimate locks. An
+//! estimate does not count while the speaker is on an item it was told to play:
+//! there it reports its position ahead of the audio, by an amount not known
+//! (see [`crate::stream::low_delay`]).
+//!
 //! While a continuation switch is being measured the tracker's estimate is
 //! the one from before the switch, carried along the clock and the
 //! correction, and held locked. It stays the reserve here: in simulation it
@@ -42,12 +50,16 @@
 //! the source falls back to the prior until a locked estimate is made after
 //! it. An epoch step alone therefore never means the figure is fresh.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::events::{PlayoutLatency, PlayoutSource};
 use crate::services::speaker_monitor::session::SpeakerSession;
-use crate::services::speaker_monitor::{ReserveEstimate, SegmentBreak};
-use crate::stream::HeadStart;
+use crate::services::speaker_monitor::{
+    DriftController, ReserveEstimate, ReserveTracker, SegmentBreak,
+};
+use crate::stream::low_delay::SLACK_MS;
+use crate::stream::{HeadStart, LowDelay};
 
 /// Where a speaker with no past connection is expected to settle relative to
 /// the head start it was sent, in ms, for the prior. The middle of the field
@@ -79,17 +91,47 @@ pub(crate) struct PlayoutInputs<'a> {
     /// The tracker's latest reserve estimate of the current segment
     /// (carried across a continuation switch while it is measured).
     pub estimate: Option<ReserveEstimate>,
-    /// Whether `estimate` was made before the latest segment break, so says
-    /// nothing about the reserve now.
+    /// Whether `estimate` says nothing about the reserve now: it was made
+    /// before the latest segment break, or the speaker
+    /// [reads ahead](ReserveTracker::reads_ahead).
     pub stale: bool,
+    /// Whether the prior was measured (see [`ReserveTracker::is_settled`]).
+    pub measured: bool,
     /// The median of the speaker's past connections' `target − H`, if any. On
     /// a low-delay connection, which past ones say nothing about and which has
-    /// no head start, what the speaker holds (see [`LowDelay::expected_ms`]).
+    /// no head start, what the speaker is left holding (see
+    /// [`LowDelay::expected_ms`]).
     pub bias_ms: Option<f64>,
     /// Cadence queue lengths over [`QUEUE_WINDOW`], in frames.
     pub queue_frames: &'a [usize],
     /// The stream's frame length, in ms.
     pub frame_ms: u32,
+}
+
+impl<'a> PlayoutInputs<'a> {
+    /// For the connection `tracker` and `drift` follow. `low_delay` is its
+    /// playout's, if it is a low-delay one.
+    pub(crate) fn new(
+        tracker: &ReserveTracker,
+        drift: &DriftController,
+        low_delay: Option<&Arc<LowDelay>>,
+        queue_frames: &'a [usize],
+        frame_ms: u32,
+    ) -> Self {
+        Self {
+            pcm: tracker.is_pcm(),
+            head_start: tracker.head_start(),
+            estimate: tracker.last_estimate().copied(),
+            stale: tracker.pre_break().is_some() || tracker.reads_ahead(),
+            measured: tracker.is_settled(),
+            bias_ms: match low_delay {
+                Some(low_delay) => Some(low_delay.expected_ms()),
+                None => drift.state().bias_ms(),
+            },
+            queue_frames,
+            frame_ms,
+        }
+    }
 }
 
 /// One playout estimate, before it is given an epoch.
@@ -130,15 +172,13 @@ pub(crate) fn estimate(inputs: &PlayoutInputs<'_>) -> Option<PlayoutFigures> {
     let u_queue = frame_ms + (percentile(&queue, 0.9) - percentile(&queue, 0.1)) / 2.0;
 
     let calib_ms = inputs.bias_ms.unwrap_or(PRIOR_CALIB_MS);
+    let prior_ms = f64::from(head_start.sent_ms) + calib_ms;
     let (source, reserve_ms, u_reserve) = match inputs.estimate {
         Some(e) if e.locked() && !inputs.stale => {
             (PlayoutSource::Reserve, e.reserve_ms, e.half_width_ms)
         }
-        _ => (
-            PlayoutSource::Prior,
-            f64::from(head_start.sent_ms) + calib_ms,
-            PRIOR_UNCERTAINTY_MS,
-        ),
+        _ if inputs.measured => (PlayoutSource::Reserve, prior_ms, SLACK_MS),
+        _ => (PlayoutSource::Prior, prior_ms, PRIOR_UNCERTAINTY_MS),
     };
     Some(PlayoutFigures {
         companion_ms: queue_ms + reserve_ms,
@@ -278,30 +318,21 @@ impl SpeakerSession {
             .map(|s| s.queue_len)
             .collect();
         let connection_epoch = self.last_epoch_id();
-        // What a low-delay speaker holds steps where it is corrected, too.
-        let low_delay = tap.low_delay();
-        let breaks = segment_breaks(|r| self.tracker.connection_breaks(r))
-            + low_delay.map_or(0, |low| low.changes());
-        let last = self.tracker.last_estimate().copied();
+        let breaks = segment_breaks(|r| self.tracker.connection_breaks(r));
+        let mut inputs = PlayoutInputs::new(
+            &self.tracker,
+            &self.drift,
+            tap.low_delay(),
+            &queue_frames,
+            frame_ms,
+        );
         // The tracker's own mark (cleared by the next locked estimate) is
         // kept only when the report before the break had an acknowledged
         // reserve; the break count catches the rest.
-        let stale = self.tracker.pre_break().is_some()
-            | self
-                .playout_tracker
-                .stale(connection_epoch, breaks, last.as_ref());
-        let figures = estimate(&PlayoutInputs {
-            pcm: self.pcm,
-            head_start: tap.head_start(),
-            estimate: last,
-            stale,
-            bias_ms: match low_delay {
-                Some(low_delay) => Some(low_delay.expected_ms()),
-                None => self.drift.state().bias_ms(),
-            },
-            queue_frames: &queue_frames,
-            frame_ms,
-        })?;
+        inputs.stale |=
+            self.playout_tracker
+                .stale(connection_epoch, breaks, inputs.estimate.as_ref());
+        let figures = estimate(&inputs)?;
         Some(
             self.playout_tracker
                 .step(connection_epoch, breaks, &figures),
@@ -360,6 +391,7 @@ mod tests {
             head_start: Some(HeadStart::new(500, 500)),
             estimate: None,
             stale: false,
+            measured: false,
             bias_ms: None,
             queue_frames: queue,
             frame_ms: 10,
@@ -453,6 +485,33 @@ mod tests {
         .expect("estimate");
         assert_eq!(f.source, PlayoutSource::Prior);
         assert_eq!(f.reserve_ms, 520.0);
+    }
+
+    #[test]
+    fn what_was_measured_outright_stands_in_until_an_estimate_locks() {
+        let locked = reserve(195.0, 28.0, LockReason::Tight);
+        let unlocked = reserve(195.0, 140.0, LockReason::Unlocked);
+        for (tracked, stale, reserve_ms, off_by) in [
+            (None, false, 180.0, SLACK_MS),
+            (Some(unlocked), false, 180.0, SLACK_MS),
+            (Some(locked), true, 180.0, SLACK_MS),
+            (Some(locked), false, 195.0, 28.0),
+        ] {
+            let f = estimate(&PlayoutInputs {
+                head_start: Some(HeadStart::new(0, 0)),
+                estimate: tracked,
+                stale,
+                measured: true,
+                bias_ms: Some(180.0),
+                ..inputs(&QUEUE)
+            })
+            .expect("estimate");
+            assert_eq!(
+                (f.source, f.reserve_ms),
+                (PlayoutSource::Reserve, reserve_ms)
+            );
+            assert!((f.uncertainty_ms - f64::hypot(off_by, 20.0)).abs() < 1e-9);
+        }
     }
 
     fn reserve_at(at: f64) -> ReserveEstimate {

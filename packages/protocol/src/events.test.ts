@@ -246,6 +246,7 @@ describe('StreamEventSchema', () => {
       headStartMs: 750,
       headStartFixed: true,
       speakerMonitor: false,
+      lowDelay: false,
       timestamp: NOW,
     } satisfies StreamEvent;
     expect(StreamEventSchema.parse(event)).toEqual(event);

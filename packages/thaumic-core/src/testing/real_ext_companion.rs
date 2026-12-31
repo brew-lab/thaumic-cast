@@ -14,12 +14,17 @@
 //! `GET /state`, `GET /log`, and `POST` to `/volume?room=&v=`,
 //! `/play_music?room=`, `/regroup?member=&coordinator=`, `/standalone?room=`,
 //! `/vanish?room=`, `/slow?room=&action=&ms=`, `/refuse?room=&action=`,
-//! `/refresh`, `/app_cast?room=&app=`, `/stop_all`, `/disconnect` and
+//! `/refresh`, `/plays_in_time?room=`, `/app_cast?room=&app=`, `/stop_all`,
+//! `/disconnect` and
 //! `/knobs?initial_rc=0|1&initial_grc=0|1&initial_avt=0|1&zgt_delay=ms`.
 //! `/app_cast` casts an app of the fake computer ([`super::fake_desk`]) to a
 //! room, such as `app=Spotify:1`, and `/stop_all` ends every cast; the
 //! desktop's companion has its own commands for both. `/disconnect` closes
 //! every connection, as the desktop app's "Disconnect extensions" does.
+//! `/plays_in_time` has a room play what it is cast from then on in time, as a
+//! real speaker does; then `GET /heard?room=` says how much it holds, how often
+//! it ran dry and when, by the wall clock, it plays each mark (see
+//! [`super::fake_sonos`]).
 //! `/slow` makes a room answer one SOAP action only after `ms` (0 undoes it),
 //! as a slow speaker does: a room joining a cast stays "Joining…" that long.
 //! `/refuse` makes it answer that action with a fault no call is retried for,
@@ -47,7 +52,7 @@ use std::time::Duration;
 
 use axum::extract::{Query, State};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Json, Router};
 
 use super::fake_desk::{FakeDesk, APPS};
 use super::fake_sonos::Failure;
@@ -452,6 +457,19 @@ pub(super) fn control_routes() -> Router<Arc<TestSystem>> {
             post(|State(sys): Sys| async move {
                 sys.services.ws_manager.close_all();
                 "ok\n"
+            }),
+        )
+        .route(
+            "/plays_in_time",
+            post(|State(sys): Sys, Query(q): Params| async move {
+                sys.fake.speaker_named(param(&q, "room")).plays_in_time();
+                "ok\n"
+            }),
+        )
+        .route(
+            "/heard",
+            get(|State(sys): Sys, Query(q): Params| async move {
+                Json(sys.fake.speaker_named(param(&q, "room")).heard())
             }),
         )
         .route(

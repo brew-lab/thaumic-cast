@@ -16,7 +16,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::DriftMode;
+use crate::model::{drift_compensation_mode, DriftMode};
 use crate::sonos::types::{HouseholdTopology, TransportState, ZoneGroup};
 
 /// Configuration for audio streaming behavior.
@@ -39,16 +39,6 @@ pub struct StreamingConfig {
 
     /// Capacity of the broadcast channel for audio frames.
     pub channel_capacity: usize,
-
-    /// Whether 16-bit stereo PCM casts are played with as little delay as the
-    /// speakers allow, with no smoothing and no head start.
-    ///
-    /// Never read from or written to a config file: only the environment
-    /// turns it on (see [`crate::utils::LOW_DELAY_ENV`]). Whether a given
-    /// cast is one of those is on its stream (see
-    /// [`crate::stream::StreamState::low_delay`]).
-    #[serde(skip)]
-    pub low_delay: bool,
 }
 
 impl StreamingConfig {
@@ -66,7 +56,6 @@ impl StreamingConfig {
             max_concurrent_streams,
             buffer_frames,
             channel_capacity,
-            low_delay: false,
         };
         config.validate()?;
         Ok(config)
@@ -101,7 +90,6 @@ impl Default for StreamingConfig {
             max_concurrent_streams: 10,
             buffer_frames: 50,
             channel_capacity: 500,
-            low_delay: false,
         }
     }
 }
@@ -232,6 +220,16 @@ fn default_speaker_monitor() -> bool {
 /// The PCM connect burst is on unless switched off.
 fn default_pcm_connect_burst_ms() -> u64 {
     crate::protocol_constants::DEFAULT_PCM_CONNECT_BURST_MS
+}
+
+impl Config {
+    /// Whether a cast that asks for low delay gets it: only while drift
+    /// correction, which steers by the speaker monitor, is in force. Nothing
+    /// else keeps so thin a reserve from running dry.
+    #[must_use]
+    pub fn gives_low_delay(&self) -> bool {
+        drift_compensation_mode(self.drift_compensation, self.speaker_monitor) == DriftMode::On
+    }
 }
 
 impl Default for Config {
@@ -707,22 +705,22 @@ mod tests {
         assert!(StreamingConfig::new(10, MAX_RING_FRAMES + 1, 100).is_err());
     }
 
-    /// The low-delay mode is hidden: a config file can neither switch it on
-    /// nor learn of it.
     #[test]
-    fn a_settings_file_cannot_turn_low_delay_on() {
-        let config: StreamingConfig = serde_json::from_str(
-            r#"{"max_concurrent_streams":10,"buffer_frames":50,"channel_capacity":500,"low_delay":true}"#,
-        )
-        .expect("parses");
-        assert!(!config.low_delay);
-
-        let on = StreamingConfig {
-            low_delay: true,
-            ..config
-        };
-        let saved = serde_json::to_string(&on).expect("serialises");
-        assert!(!saved.contains("low_delay"), "{saved}");
+    fn low_delay_is_given_only_with_drift_correction_in_force() {
+        assert!(Config::default().gives_low_delay(), "as shipped");
+        for (drift_compensation, speaker_monitor, given) in [
+            (DriftMode::On, true, true),
+            (DriftMode::On, false, false),
+            (DriftMode::Observe, true, false),
+            (DriftMode::Off, true, false),
+        ] {
+            let config = Config {
+                drift_compensation,
+                speaker_monitor,
+                ..Config::default()
+            };
+            assert_eq!(config.gives_low_delay(), given, "{config:?}");
+        }
     }
 
     #[test]

@@ -310,9 +310,9 @@ pub struct StreamState {
     /// Used to calculate cadence queue size for PCM streams.
     pub jitter_buffer_ms: u64,
     /// Whether this cast is played with as little delay as the speakers
-    /// allow. Decided in [`StreamRegistry::create_stream`]; port 1443's client
-    /// goes by the same rule for the lengths it declares (see
-    /// [`low_delay::applies_to`]).
+    /// allow, to those that connect while drift correction is in force.
+    /// Decided in [`StreamRegistry::create_stream`]; port 1443's client goes by
+    /// it for the lengths it declares.
     pub low_delay: bool,
     /// Frame duration in milliseconds for cadence timing.
     /// Determines silence frame duration and cadence tick interval.
@@ -730,6 +730,7 @@ pub struct TooManyStreams;
 /// Provides keyed storage and concurrency-limited creation of [`StreamState`]
 /// instances. This is a low-level data structure — high-level orchestration
 /// (playback, speaker control, events) lives in [`StreamCoordinator`].
+#[derive(Default)]
 pub struct StreamRegistry {
     streams: DashMap<String, Arc<StreamState>>,
     /// Held while a stream is created, so that two at once cannot both take
@@ -757,15 +758,17 @@ impl StreamRegistry {
     /// # Arguments
     /// * `codec` - Output codec for HTTP Content-Type (what Sonos receives)
     /// * `audio_format` - Audio format configuration (sample rate, channels, bit depth)
-    /// * `jitter_buffer_ms` - Jitter buffer size in milliseconds (0-1000, 0 is smoothing off);
-    ///   taken as 0 for a low-delay cast
+    /// * `jitter_buffer_ms` - Jitter buffer size in milliseconds (0-1000, 0 is smoothing off)
     /// * `frame_duration_ms` - Frame duration in milliseconds for cadence timing
+    /// * `low_delay` - Whether to play it with as little delay as the speakers allow, if its
+    ///   audio is of a kind that can be (see [`low_delay::applies_to`])
     pub fn create_stream(
         &self,
         codec: AudioCodec,
         audio_format: AudioFormat,
         jitter_buffer_ms: u64,
         frame_duration_ms: u32,
+        low_delay: bool,
     ) -> Result<String, TooManyStreams> {
         let _creating = self.creating.lock();
         if self.streams.len() >= self.config.max_concurrent_streams {
@@ -774,14 +777,14 @@ impl StreamRegistry {
 
         let id = Uuid::new_v4().to_string();
         let buffer_frames = ring_frames(codec, self.config.buffer_frames, frame_duration_ms);
-        let low_delay = self.config.low_delay && low_delay::applies_to(codec, &audio_format);
+        let low_delay = low_delay && low_delay::applies_to(codec, &audio_format);
         let mut state = StreamState::new(
             id.clone(),
             codec,
             audio_format,
             buffer_frames,
             self.config.channel_capacity,
-            if low_delay { 0 } else { jitter_buffer_ms },
+            jitter_buffer_ms,
             frame_duration_ms,
         );
         state.low_delay = low_delay;
@@ -792,6 +795,12 @@ impl StreamRegistry {
     /// Retrieves an active stream by its ID.
     pub fn get_stream(&self, id: &str) -> Option<Arc<StreamState>> {
         self.streams.get(id).map(|r| Arc::clone(r.value()))
+    }
+
+    /// Whether `id` is a low-delay stream.
+    #[must_use]
+    pub fn is_low_delay(&self, id: &str) -> bool {
+        self.streams.get(id).is_some_and(|stream| stream.low_delay)
     }
 
     /// Removes a stream from the manager.
@@ -877,7 +886,13 @@ mod tests {
                     .map(|_| {
                         scope.spawn(|| {
                             ready.wait();
-                            registry.create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10)
+                            registry.create_stream(
+                                AudioCodec::Pcm,
+                                AudioFormat::default(),
+                                200,
+                                10,
+                                false,
+                            )
                         })
                     })
                     .collect();
@@ -891,36 +906,27 @@ mod tests {
         }
     }
 
-    /// A stream created with the low-delay mode switched on, asking for
-    /// 200 ms of smoothing.
-    fn created_in_low_delay(codec: AudioCodec, bits_per_sample: u16) -> Arc<StreamState> {
-        let registry = StreamRegistry::new(StreamingConfig {
-            low_delay: true,
-            ..StreamingConfig::default()
-        });
-        let format = AudioFormat::new(48_000, 2, bits_per_sample);
-        let id = registry.create_stream(codec, format, 200, 10).unwrap();
-        registry.get_stream(&id).unwrap()
-    }
-
     #[test]
-    fn low_delay_zeroes_the_jitter_buffer_of_16_bit_pcm() {
-        let state = created_in_low_delay(AudioCodec::Pcm, 16);
-        assert!(state.low_delay);
-        assert_eq!(state.jitter_buffer_ms, 0);
-    }
-
-    #[test]
-    fn other_codecs_and_24_bit_ignore_low_delay() {
-        for (codec, bits) in [
-            (AudioCodec::Pcm, 24),
-            (AudioCodec::Aac, 16),
-            (AudioCodec::Mp3, 16),
-            (AudioCodec::Flac, 16),
+    fn only_16_bit_stereo_pcm_that_asks_has_low_delay() {
+        let registry = StreamRegistry::default();
+        for (codec, channels, bits, asked, given) in [
+            (AudioCodec::Pcm, 2, 16, true, true),
+            (AudioCodec::Pcm, 2, 16, false, false),
+            (AudioCodec::Pcm, 2, 24, true, false),
+            (AudioCodec::Pcm, 1, 16, true, false),
+            (AudioCodec::Aac, 2, 16, true, false),
+            (AudioCodec::Mp3, 2, 16, true, false),
+            (AudioCodec::Flac, 2, 16, true, false),
         ] {
-            let state = created_in_low_delay(codec, bits);
-            assert!(!state.low_delay, "{codec:?} {bits}-bit");
-            assert_eq!(state.jitter_buffer_ms, 200, "{codec:?} {bits}-bit");
+            let format = AudioFormat::new(48_000, channels, bits);
+            let id = registry
+                .create_stream(codec, format, 200, 10, asked)
+                .expect("create stream");
+            assert_eq!(
+                registry.is_low_delay(&id),
+                given,
+                "{codec:?} {format:?}, asked {asked}"
+            );
         }
     }
 
@@ -959,10 +965,10 @@ mod tests {
         use crate::stream::tap::test_support::started_tap;
         let registry = StreamRegistry::new(StreamingConfig::default());
         let fetched = registry
-            .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10)
+            .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10, false)
             .unwrap();
         let other = registry
-            .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10)
+            .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10, false)
             .unwrap();
         let speaker: IpAddr = "192.168.2.204".parse().unwrap();
         let mapped: IpAddr = "::ffff:192.168.2.204".parse().unwrap();
@@ -1131,10 +1137,10 @@ mod tests {
         let registry = StreamRegistry::new(StreamingConfig::default());
         let format = AudioFormat::new(48_000, 2, 16);
         let pcm = registry
-            .create_stream(AudioCodec::Pcm, format, MAX_JITTER_BUFFER_MS, 10)
+            .create_stream(AudioCodec::Pcm, format, MAX_JITTER_BUFFER_MS, 10, false)
             .expect("created");
         let aac = registry
-            .create_stream(AudioCodec::Aac, format, MAX_JITTER_BUFFER_MS, 10)
+            .create_stream(AudioCodec::Aac, format, MAX_JITTER_BUFFER_MS, 10, false)
             .expect("created");
         let pcm = registry.get_stream(&pcm).expect("pcm");
         let aac = registry.get_stream(&aac).expect("aac");

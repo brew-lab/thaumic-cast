@@ -40,7 +40,7 @@ pub(super) const NEEDED_MS: f64 = 180.0;
 
 /// How far from what it needs a speaker may be found and be left as it is, in
 /// ms: a measurement is about half as far off, and each correction is heard.
-const SLACK_MS: f64 = 30.0;
+pub(crate) const SLACK_MS: f64 = 30.0;
 
 /// Length of the frames [`NEEDED_MS`] was found with, in ms. Longer ones leave
 /// a speaker shorter just before the next, and so do several sent at once.
@@ -118,6 +118,14 @@ impl Inner {
             .then(|| surplus.max(-self.left_out_ms))
             .filter(|ms| *ms != 0.0)
     }
+
+    /// See [`LowDelay::expected_ms`].
+    fn expected_ms(&self) -> f64 {
+        self.holds_ms.map_or_else(
+            || self.needs_ms(),
+            |holds_ms| holds_ms - self.wanted_ms.unwrap_or(0.0),
+        )
+    }
 }
 
 impl LowDelay {
@@ -181,7 +189,7 @@ impl LowDelay {
 
     /// The speaker has begun to play afresh, or may have: it holds whatever it
     /// waited for this time, and that is not how it started.
-    pub(super) fn restarted(&self) {
+    pub(crate) fn restarted(&self) {
         let mut inner = self.0.lock();
         *inner = Inner {
             changes: inner.changes + 1,
@@ -220,10 +228,10 @@ impl LowDelay {
         self.0.lock().holds_ms
     }
 
-    /// What the speaker holds, in ms, or what it needs until that is known.
+    /// What the speaker is left holding, in ms, once the correction wanted has
+    /// been made, or what it needs until it is known what it holds.
     pub fn expected_ms(&self) -> f64 {
-        let inner = self.0.lock();
-        inner.holds_ms.unwrap_or_else(|| inner.needs_ms())
+        self.0.lock().expected_ms()
     }
 
     /// Where drift correction is to hold what the speaker holds, in ms: at
@@ -231,10 +239,9 @@ impl LowDelay {
     /// `None` until it was measured in this playout.
     pub fn level_ms(&self) -> Option<f64> {
         let inner = self.0.lock();
-        let kept = inner.holds_ms.filter(|_| inner.wanted_ms.is_none());
         inner
             .measured
-            .then(|| kept.unwrap_or(0.0).max(inner.needs_ms()))
+            .then(|| inner.expected_ms().max(inner.needs_ms()))
     }
 
     /// How often what the speaker holds, or what is known of it, has changed.
@@ -415,7 +422,7 @@ mod tests {
         assert_eq!(playout.needs_ms(), 230.0);
         assert_eq!(playout.expected_ms(), 230.0, "until it is measured");
         assert!(playout.measured(300.0));
-        assert_eq!(playout.expected_ms(), 300.0);
+        assert_eq!(playout.expected_ms(), 230.0, "once that is corrected");
         assert_eq!(correct(&playout), Some(70.0));
         assert!(!playout.measured(236.0));
         assert_eq!(playout.level_ms(), Some(236.0));
@@ -445,6 +452,31 @@ mod tests {
         playout.comes_in_blocks(110.0);
         assert_eq!(correct(&playout), None);
         assert!(!playout.correcting());
+    }
+
+    /// What a speaker is expected to hold is the level a correction brings it
+    /// to, from the moment it is wanted.
+    #[test]
+    fn a_correction_is_expected_before_it_is_made() {
+        let playout = start(&started_with(&[300.0, 300.0]));
+        assert_eq!(playout.expected_ms(), 180.0);
+        assert_eq!(correct(&playout), Some(120.0));
+        assert_eq!(playout.expected_ms(), 180.0);
+
+        for (held, left_with) in [(300.0, 180.0), (190.0, 190.0), (90.0, 90.0)] {
+            let playout = start(&Arc::default());
+            assert_eq!(playout.expected_ms(), 180.0);
+            playout.measured(held);
+            assert_eq!(playout.expected_ms(), left_with);
+            correct(&playout);
+            assert_eq!(playout.expected_ms(), left_with);
+
+            for lose in [LowDelay::lost_track, LowDelay::restarted] {
+                playout.measured(held);
+                lose(&playout);
+                assert_eq!(playout.expected_ms(), 180.0);
+            }
+        }
     }
 
     /// A speaker that moved to another segment, but neither by itself nor as

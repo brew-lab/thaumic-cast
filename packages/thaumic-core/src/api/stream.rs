@@ -33,7 +33,6 @@ use crate::protocol_constants::{APP_NAME, ICY_METAINT};
 use crate::services::speaker_monitor::control::{
     drift_compensation_mode, drift_force_ppm, DriftMode, DRIFT_FORCE_PPM_ENV,
 };
-use crate::services::StreamCoordinator;
 use crate::stream::link::AcceptedSocket;
 use crate::stream::manager::TimestampedFrame;
 use crate::stream::tap::pcm_header;
@@ -297,6 +296,7 @@ async fn serve_stream(
         speaker_monitor,
         connect_burst_ms,
         drift_compensation,
+        low_delay,
         access,
         mut reader_slot,
     } = admit(id, segment, &state, remote_addr, &headers, query.as_deref())?;
@@ -361,23 +361,22 @@ async fn serve_stream(
     // SKIP on resume: Sonos closes the connection within milliseconds if we
     // delay. The ring buffer already has frames from before the pause.
     //
-    // A low-delay cast gets no head start, whatever is configured.
-    let connect_burst_ms = if stream_state.low_delay {
-        0
+    // Low delay has no smoothing and no head start, whatever is configured.
+    let (smoothing_ms, connect_burst_ms) = if low_delay {
+        (0, 0)
     } else {
-        pcm_connect_burst_ms(connect_burst_ms)
+        (
+            stream_state.jitter_buffer_ms,
+            pcm_connect_burst_ms(connect_burst_ms),
+        )
     };
     let since_first_frame = stream_state.timing.first_frame_at().map(|t| t.elapsed());
-    let prefill_delay = pcm_prefill_delay(
-        stream_state.jitter_buffer_ms,
-        connect_burst_ms,
-        since_first_frame,
-    );
+    let prefill_delay = pcm_prefill_delay(smoothing_ms, connect_burst_ms, since_first_frame);
     let mut first_wait = None;
     if stream_state.codec.facts().paced && !prefill_delay.is_zero() && !is_resume {
         let wait = FirstConnectionWait {
             waited_ms: prefill_delay.as_millis() as u64,
-            smoothing_ms: stream_state.jitter_buffer_ms,
+            smoothing_ms,
             head_start_ms: connect_burst_ms,
         };
         log::info!(
@@ -470,6 +469,7 @@ async fn serve_stream(
         access,
         speaker_monitor,
         drift_compensation,
+        low_delay,
         &stream_state,
         remote_ip,
         &id,
@@ -530,9 +530,8 @@ async fn serve_stream(
 /// listener has none to continue. A `Range` is therefore ignored and answered
 /// `200` from the live edge, with `Accept-Ranges: none` so a player knows not
 /// to seek. AAC, FLAC and MP3 are served as to any extra reader: the codec's
-/// own subscription, with ICY metadata when asked for. A listener to a
-/// low-delay cast keeps its head start but gets no smoothing, as the stream
-/// has none.
+/// own subscription, with ICY metadata when asked for. Low delay is for
+/// speakers alone.
 ///
 /// This machine is always served; any other peer as an unlisted reader of the
 /// live routes (see [`decide_listen_access`]). Logs one line when the listener
@@ -706,6 +705,10 @@ struct Admission {
     connect_burst_ms: u64,
     /// The drift correction setting as it stood at this fetch.
     drift_compensation: DriftMode,
+    /// Whether the peer is a speaker that is given low delay. By the settings
+    /// at this fetch: in a low-delay cast too, one that connects while they do
+    /// not allow it is served as in any other cast.
+    low_delay: bool,
     /// What the peer is to this stream.
     access: StreamAccess,
     /// The unlisted-reader budget slot, for a reader that draws on one. The
@@ -769,13 +772,14 @@ fn admit_as(
     // peer is one of the devices the stream is actually for. Derived per
     // request; see `decide_stream_access`.
     let allowed_ips = state.stream_coordinator.allowed_reader_ips(&id);
-    let (strict, speaker_monitor, connect_burst_ms, drift_compensation) = {
+    let (strict, speaker_monitor, connect_burst_ms, drift_compensation, gives_low_delay) = {
         let config = state.config.read();
         (
             config.strict_stream_access,
             config.speaker_monitor,
             config.pcm_connect_burst_ms,
             config.drift_compensation,
+            config.gives_low_delay(),
         )
     };
     // An embedded host (the phone) cannot take "this machine" on trust: any
@@ -855,11 +859,12 @@ fn admit_as(
 
     Ok(Admission {
         id,
-        stream_state,
         remote_ip,
         speaker_monitor,
         connect_burst_ms,
         drift_compensation,
+        low_delay: stream_state.low_delay && gives_low_delay && access.monitors_playback(),
+        stream_state,
         access,
         reader_slot,
     })
@@ -1190,6 +1195,7 @@ fn playback_hooks(
     access: StreamAccess,
     speaker_monitor: bool,
     drift_compensation: DriftMode,
+    low_delay: bool,
     stream_state: &Arc<StreamState>,
     remote_ip: IpAddr,
     id: &str,
@@ -1255,12 +1261,19 @@ fn playback_hooks(
             monitor,
         )
         .with_drift(drift, rate_control);
-        let low_delay = stream_state.low_delay.then(|| {
-            let from_the_top = new_segment
-                .as_ref()
-                .is_some_and(|(_, start)| start.is_from_the_top());
-            low_delay_start(&state.stream_coordinator, &tap, from_the_top)
+        // Asked for whether low delay is given or not: this playout is the
+        // first, and what is known is of no use to a later one.
+        let known = stream_state.low_delay.then(|| {
+            state
+                .stream_coordinator
+                .take_low_delay_start(id, &remote_ip.to_string())
         });
+        let from_the_top = new_segment
+            .as_ref()
+            .is_some_and(|(_, start)| start.is_from_the_top());
+        let low_delay = known
+            .filter(|_| low_delay)
+            .map(|known| low_delay_start(known, &tap, from_the_top));
         let tap = tap.with_low_delay(low_delay.map(Arc::new));
         // A connection that is its own playout holds its record for as long
         // as the tap lives; a segmented playout finds the connection it is
@@ -1286,20 +1299,14 @@ fn playback_hooks(
     PlaybackHooks { tap, epoch_hook }
 }
 
-/// What is known of the surplus `tap`'s speaker holds, on a low-delay playout
-/// now starting (see [`LowDelay`]).
+/// What to go by of the surplus `known` of `tap`'s speaker, on a low-delay
+/// playout now starting (see [`LowDelay`]).
 ///
 /// Nothing is known of one that does not begin `from_the_top` of the stream:
 /// that speaker may be going on from audio it holds. Nor is anything left out
-/// where drift correction does not steer the playout, as the speaker's clock
-/// would run so thin a reserve dry.
-fn low_delay_start(
-    coordinator: &StreamCoordinator,
-    tap: &ConnectionTap,
-    from_the_top: bool,
-) -> LowDelay {
-    // Asked first: this playout is the first whether it is told or not.
-    let known = coordinator.take_low_delay_start(&tap.stream_id, &tap.speaker_ip.to_string());
+/// where a rate is forced on the playout and drift correction does not steer
+/// it, as the speaker's clock would run so thin a reserve dry.
+fn low_delay_start(known: LowDelay, tap: &ConnectionTap, from_the_top: bool) -> LowDelay {
     let steered = tap.rate_control().is_some_and(|c| c.is_steered());
     if !steered {
         log::info!(
@@ -1865,9 +1872,15 @@ fn pcm_cadence_stream(
 ) -> AudioStream {
     let frame_duration_ms = stream_state.frame_duration_ms;
     let available_frames = prefill_frames.len();
+    let low_delay = tap.and_then(ConnectionTap::low_delay);
     let config = CadenceConfig::new(
         stream_state.audio_format.silence_frame(frame_duration_ms),
-        stream_state.jitter_buffer_ms,
+        // The live edge keeps no queue.
+        if low_delay.is_some() {
+            0
+        } else {
+            stream_state.jitter_buffer_ms
+        },
         burst_ms.max(catch_up_ms),
         frame_duration_ms,
         stream_state.audio_format,
@@ -1889,7 +1902,7 @@ fn pcm_cadence_stream(
         &config,
     );
     let shared = shares_stream_state.then(|| Arc::downgrade(stream_state));
-    match tap.and_then(|tap| tap.low_delay()) {
+    match low_delay {
         Some(low_delay) => Box::pin(create_live_edge_stream(
             rx,
             stats,
@@ -2913,9 +2926,9 @@ mod tests {
         assert_eq!(catch_up_for(Some(2500), 2000, 1000), 2000);
     }
 
-    /// A low-delay connection sends nothing before audio arrives and then
-    /// each frame as it does, except that a second in it leaves out what its
-    /// speaker is known not to need.
+    /// A low-delay connection sends what it is to catch up by and then each
+    /// frame as it arrives, whatever smoothing the cast asks for, except that a
+    /// second in it leaves out what its speaker is known not to need.
     #[tokio::test(start_paused = true)]
     async fn a_low_delay_connection_leaves_out_the_surplus() {
         let mut state = StreamState::new(
@@ -2924,22 +2937,26 @@ mod tests {
             AudioFormat::default(),
             crate::protocol_constants::pcm_ring_frames(10),
             64,
-            0,
+            200,
             10,
         );
         state.low_delay = true;
         let state = Arc::new(state);
-        let (mut body, _tap) = pcm_connection(&state, ip("192.168.1.50"), 0);
-        assert_eq!(ready_now(&mut body).await.len(), 1, "the WAV header");
+        let _keepalive = state.tx.subscribe();
+        push_tagged(&state, 0, 40);
+        let (mut body, _tap) = pcm_connection(&state, ip("192.168.1.50"), 100);
+        let mut tags: Vec<u8> = ready_now(&mut body).await[1..]
+            .iter()
+            .map(|f| f[f.len() - 1])
+            .collect();
 
-        let mut tags = Vec::new();
-        for i in 0..200 {
+        for i in 40..200 {
             push_tagged(&state, i, i + 1);
             // The last byte: the first frame after the gap is ramped in.
             tags.extend(ready_now(&mut body).await.iter().map(|f| f[f.len() - 1]));
             tokio::time::advance(Duration::from_millis(10)).await;
         }
-        assert_eq!(tags, (0..100).chain(112..200).collect::<Vec<u8>>());
+        assert_eq!(tags, (30..140).chain(152..200).collect::<Vec<u8>>());
     }
 
     /// Only a PCM connection made with drift correction on, in a format the

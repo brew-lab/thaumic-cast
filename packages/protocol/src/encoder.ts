@@ -173,6 +173,12 @@ const EncoderConfigFieldsSchema = z.object({
     .min(FRAME_SIZE_SAMPLES_MIN)
     .max(FRAME_SIZE_SAMPLES_MAX)
     .optional(),
+  /**
+   * Whether the cast asks for low delay: played with as little delay as the
+   * speakers allow, with no smoothing and no speaker head start. Sent only when
+   * true. A companion that cannot give it plays the cast as usual.
+   */
+  lowDelay: z.boolean().optional(),
 });
 
 /**

@@ -596,18 +596,13 @@ impl SimSpeaker {
                     .take(snapshots_per_window)
                     .map(|s| s.queue_len)
                     .collect();
-                let playout = playout::estimate(&PlayoutInputs {
-                    pcm: true,
-                    head_start: tracker.head_start(),
-                    estimate: tracker.last_estimate().copied(),
-                    stale: tracker.pre_break().is_some(),
-                    bias_ms: match &low_delay {
-                        Some(low_delay) => Some(low_delay.expected_ms()),
-                        None => controller.state().bias_ms(),
-                    },
-                    queue_frames: &queue_frames,
+                let playout = playout::estimate(&PlayoutInputs::new(
+                    &tracker,
+                    &controller,
+                    low_delay.as_ref(),
+                    &queue_frames,
                     frame_ms,
-                });
+                ));
                 let queue_now_ms = queue_frames
                     .first()
                     .map_or(0.0, |&n| n as f64 * f64::from(frame_ms));

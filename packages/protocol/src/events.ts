@@ -183,8 +183,10 @@ export type StreamEvent = z.infer<typeof StreamEventSchema>;
  * Where a playout estimate took the speaker's share of the delay from.
  *
  * - `prior`: not measured yet (or measured afresh): the head start sent plus
- *   the speaker's calibration, as its past connections settled.
- * - `reserve`: the speaker's measured reserve, locked.
+ *   the speaker's calibration, as its past connections settled. For a cast with
+ *   low delay, what the speaker will be left holding.
+ * - `reserve`: the speaker's measured reserve, locked. For a cast with low delay
+ *   also as measured outright, before that.
  */
 export const PlayoutSourceSchema = z.enum(['prior', 'reserve']);
 export type PlayoutSource = z.infer<typeof PlayoutSourceSchema>;
@@ -210,7 +212,8 @@ export const PlayoutLatencySchema = z.object({
   /**
    * Starts at 1 and steps whenever the estimate may have stepped: a new
    * connection, a change of `source` or a break in the speaker's
-   * measurements. Never for routine wobble.
+   * measurements. Never for routine wobble, nor where a speaker is corrected in a
+   * cast with low delay: the estimate is the level after that all along.
    */
   epoch: z.number().int().positive(),
   /** The cadence queue, median over the last few seconds, in milliseconds */

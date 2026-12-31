@@ -1,17 +1,26 @@
-//! The low-delay mode, end to end against the fake household: what a
-//! speaker's playout is given, and when what an earlier cast measured of the
+//! Low delay, end to end against the fake household: which casts get it, what
+//! a speaker's playout is given, and when what an earlier cast measured of the
 //! speaker is gone by.
 
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::api::http::create_router;
+use crate::api::serve;
+use crate::capture::{AudioSource, CaptureError, CaptureSourceFactory};
 use crate::model::DriftMode;
+use crate::sonos::lan::queue::CloudQueues;
 use crate::sonos::Route;
 use crate::stream::{pcm_segment_uri, AudioCodec, AudioFormat, ConnectionTap, StreamState};
 
+use super::fake_desk::{FakeApp, FakeDesk};
 use super::fake_sonos::Failure;
-use super::harness::{fetch, within, TestSystem, TestSystemBuilder};
+use super::harness::{both_routes, fetch, within, TestSystem, TestSystemBuilder};
 
 /// Milliseconds in a frame of the streams.
 const FRAME_MS: u32 = 20;
@@ -19,7 +28,7 @@ const FRAME_MS: u32 = 20;
 /// Bytes in a second of the streams: 16-bit stereo at 48 kHz.
 const BYTES_PER_SECOND: u32 = 192_000;
 
-/// Two rooms with the low-delay mode on.
+/// Two rooms whose casts ask for low delay.
 fn household() -> TestSystemBuilder {
     TestSystem::builder()
         .speakers(["Kitchen", "Office"])
@@ -69,6 +78,19 @@ async fn playing(
     }
 }
 
+/// Has the Kitchen, whose playout is `before`, fetch `stream` anew, and returns
+/// the tap of the playout that begins.
+async fn played_again(
+    sys: &TestSystem,
+    stream: &StreamState,
+    before: &Arc<ConnectionTap>,
+) -> Arc<ConnectionTap> {
+    let chain = stream.playout.get(kitchen(sys)).expect("a playout");
+    chain.retire("test");
+    let _fetched = fetch(&sys.stream_url(&stream.id), &sys.ip("Kitchen"), None).await;
+    playing(sys, stream, Some(before)).await
+}
+
 /// Casts to both rooms twice, and each time has the Kitchen, of which nothing
 /// is known, measured to hold `held_ms`: that is known from then on, if what
 /// the casts began with was certain.
@@ -96,9 +118,8 @@ async fn known_at_start_of(sys: &TestSystem, stream: Arc<StreamState>) -> Option
     tap.low_delay().expect("a low-delay playout").holds_ms()
 }
 
-/// Proves: with the low-delay mode on, a speaker gets no head start from a
-/// stream that holds plenty of audio, though smoothing and a head start are
-/// both asked for.
+/// Proves: in a low-delay cast, a speaker gets no head start from a stream that
+/// holds plenty of audio, though smoothing and a head start are both asked for.
 #[tokio::test]
 async fn low_delay_serves_no_head_start() {
     within("low-delay start", async {
@@ -167,7 +188,7 @@ async fn a_start_at_another_sample_rate_is_not_known() {
         let format = AudioFormat::new(44_100, 2, 16);
         let id = sys
             .coordinator()
-            .create_stream(AudioCodec::Pcm, format, 200, FRAME_MS)
+            .create_stream(AudioCodec::Pcm, format, 200, FRAME_MS, true)
             .expect("create stream");
         let stream = sys.coordinator().get_stream(&id).expect("the stream");
         assert_eq!(known_at_start_of(&sys, stream).await, None);
@@ -224,10 +245,7 @@ async fn only_the_first_playout_goes_by_what_is_known() {
         let first = playing(&sys, &stream, None).await;
         assert_eq!(first.low_delay().unwrap().holds_ms(), Some(300.0));
 
-        let chain = stream.playout.get(kitchen(&sys)).expect("a playout");
-        chain.retire("test");
-        let _fetched = fetch(&sys.stream_url(&stream.id), &sys.ip("Kitchen"), None).await;
-        let second = playing(&sys, &stream, Some(&first)).await;
+        let second = played_again(&sys, &stream, &first).await;
         assert_eq!(second.low_delay().unwrap().holds_ms(), None);
     })
     .await;
@@ -255,30 +273,49 @@ async fn a_failed_start_leaves_nothing_behind() {
     .await;
 }
 
-/// Proves: with nothing to hold a thin reserve against the speaker's clock,
-/// none is made, while the playout is in the low-delay mode all the same.
+/// Proves: low delay goes by the settings as a speaker connects. Without drift
+/// correction in force nothing holds a thin reserve against the speaker's
+/// clock, so it is played as usual, also in a cast that has low delay. One that
+/// connects once correction is back is not taken for known: that was its start.
 #[tokio::test]
-async fn a_speaker_is_left_whole_without_drift_correction() {
-    for (drift, monitor) in [
+async fn a_speaker_that_connects_without_drift_correction_is_played_as_usual() {
+    let on = (DriftMode::On, true);
+    // What is known of the speaker if it gets low delay, and its head start.
+    let as_usual = (None, 500);
+    for off in [
         (DriftMode::Off, true),
         (DriftMode::Observe, true),
         (DriftMode::On, false),
     ] {
-        within("low-delay start", async {
-            let sys = household().build().await;
-            learn(&sys, 300.0).await;
-            {
-                let mut config = sys.app_state.config.write();
-                config.drift_compensation = drift;
-                config.speaker_monitor = monitor;
-            }
-            assert_eq!(
-                known_at_start(&sys).await,
-                None,
-                "{drift:?}, monitor {monitor}"
-            );
-        })
-        .await;
+        for playouts in [
+            [(on, (Some(Some(300.0)), 0)), (off, as_usual)],
+            [(off, as_usual), (on, (Some(None), 0))],
+        ] {
+            within("two playouts", async {
+                let sys = household().build().await;
+                learn(&sys, 300.0).await;
+                let stream = new_stream(&sys);
+                let mut before = None;
+                for ((drift, monitor), expected) in playouts {
+                    {
+                        let mut config = sys.app_state.config.write();
+                        config.drift_compensation = drift;
+                        config.speaker_monitor = monitor;
+                    }
+                    let tap = if let Some(before) = &before {
+                        played_again(&sys, &stream, before).await
+                    } else {
+                        start_both(&sys, &stream).await;
+                        playing(&sys, &stream, None).await
+                    };
+                    let known = tap.low_delay().map(|low_delay| low_delay.holds_ms());
+                    let head_start = tap.head_start().expect("recorded").configured_ms;
+                    assert_eq!((known, head_start), expected, "{drift:?}, {monitor}");
+                    before = Some(tap);
+                }
+            })
+            .await;
+        }
     }
 }
 
@@ -315,39 +352,185 @@ async fn seconds_told(body: &mut reqwest::Response) -> u32 {
     bytes / BYTES_PER_SECOND
 }
 
-/// Proves: only a low-delay cast's first segment is short, so that the speaker
-/// soon moves on by itself and can be measured. Without the mode every segment
-/// has the ordinary length, and so it has with it for a player on this
-/// machine, which has only the first.
-#[tokio::test]
-async fn only_a_low_delay_cast_begins_with_a_short_segment() {
-    for low_delay in [true, false] {
-        within("a cast", async {
-            let builder = TestSystem::builder().speakers(["Kitchen", "Office"]);
-            let builder = builder.codec(AudioCodec::Pcm);
-            let sys = if low_delay {
-                builder.low_delay().build().await
-            } else {
-                builder.build().await
-            };
-            let stream = new_stream(&sys);
-            start_both(&sys, &stream).await;
-            let _tap = playing(&sys, &stream, None).await;
+/// How many queues `room` was told to load on port 1443, and how long the
+/// first two segments of the last one are by that queue, in seconds.
+fn queues_loaded(sys: &TestSystem, room: &str) -> (usize, [u32; 2]) {
+    let mut loads = sys.fake.lan_calls();
+    loads.retain(|call| call.speaker_ip == sys.ip(room) && call.command == "loadCloudQueue");
+    let last = loads.last().expect("a queue");
+    let queue = last.body["queueVersion"].as_str().expect("its id");
+    let seconds = [0, 1].map(|segment| {
+        let item_id = CloudQueues::item_id(queue, segment);
+        let (item, _) = sys.services.cloud_queues.item(&item_id).expect("an item");
+        (item.duration_ms.expect("a length") / 1000) as u32
+    });
+    (loads.len(), seconds)
+}
 
-            // Each fetch is told the length of its segment first.
-            let live = sys.stream_url(&stream.id);
-            let mut seconds = Vec::new();
-            for url in [0, 1].map(|segment| pcm_segment_uri(&live, segment)) {
-                let mut body = fetch(&url, &sys.ip("Kitchen"), None).await;
-                seconds.push(seconds_told(&mut body).await);
+both_routes! {
+/// Proves: a cast that asks for low delay has it, and one beside it that does
+/// not is played as usual. Only the first one's first segment is short, so that
+/// the speaker soon moves on by itself and can be measured, and not for a player
+/// on this machine, which has only the first. On port 1443 each speaker is told
+/// the lengths of the segments it is served, also when the cast is started on it
+/// again.
+async fn only_a_cast_that_asks_has_low_delay(route) {
+    within("two casts", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .codec(AudioCodec::Pcm)
+            .route(route)
+            .build()
+            .await;
+        let casts = [("Kitchen", true), ("Office", false)].map(|(room, asks)| {
+            let format = AudioFormat::default();
+            let id = sys
+                .coordinator()
+                .create_stream(AudioCodec::Pcm, format, 200, FRAME_MS, asks)
+                .expect("create stream");
+            let stream = sys.coordinator().get_stream(&id).expect("the stream");
+            for _ in 0..100 {
+                stream.push_frame(format.silence_frame(FRAME_MS));
             }
-            let ordinary = seconds[1];
-            assert!(ordinary > 3_600, "{seconds:?}");
-            let first = if low_delay { 40 } else { ordinary };
-            assert_eq!(seconds[0], first, "low delay {low_delay}");
-            let mut body = fetch(&live, "127.0.0.1", None).await;
-            assert_eq!(seconds_told(&mut body).await, ordinary, "a player here");
+            (room, asks, stream)
+        });
+        for (room, _, stream) in &casts {
+            let results = sys.start(&stream.id, &[*room], false).await;
+            assert!(results[0].success, "{results:?}");
+        }
+        for starts in 1..=2 {
+            if starts == 2 {
+                // As when the household moves to port 1443: every cast is
+                // started on its speaker again.
+                sys.coordinator().rehome_casts().await;
+            }
+            for (room, asks, stream) in &casts {
+                assert_eq!(stream.low_delay, *asks);
+                let live = sys.stream_url(&stream.id);
+                let mut served = [0; 2];
+                for (segment, seconds) in (0..).zip(&mut served) {
+                    let url = pcm_segment_uri(&live, segment);
+                    let mut body = fetch(&url, &sys.ip(room), None).await;
+                    *seconds = seconds_told(&mut body).await;
+                }
+                assert!(served[1] > 3_600, "{served:?}");
+                let first = if *asks { 40 } else { served[1] };
+                assert_eq!(served[0], first, "{room}, start {starts}");
+                let mut body = fetch(&live, "127.0.0.1", None).await;
+                assert_eq!(seconds_told(&mut body).await, served[1], "a player here");
+                if route == Route::Lan {
+                    assert_eq!(queues_loaded(&sys, room), (starts, served), "{room}");
+                }
+            }
+        }
+    })
+    .await;
+}
+}
+
+/// Sends `message` as a client on this machine would, to the companion on
+/// `port`, and returns the stream made for it with the connection that keeps
+/// it.
+async fn client_cast(
+    sys: &TestSystem,
+    port: u16,
+    message: Value,
+) -> (Arc<StreamState>, impl Sized) {
+    let url = format!("ws://127.0.0.1:{port}/ws");
+    let (mut ws, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("a connection");
+    ws.send(Message::text(message.to_string()))
+        .await
+        .expect("sent");
+    loop {
+        let answer = ws.next().await.expect("an answer").expect("a message");
+        let answer: Value = serde_json::from_str(&answer.to_string()).unwrap_or_default();
+        if answer["type"] == "HANDSHAKE_ACK" {
+            let id = answer["payload"]["streamId"].as_str().expect("a stream id");
+            let stream = sys.coordinator().get_stream(id).expect("the stream");
+            return (stream, ws);
+        }
+    }
+}
+
+/// Proves: a client's cast that asks for low delay gets it only while clock
+/// drift correction is in force. Otherwise it is played as one that does not
+/// ask: with its smoothing and the head start.
+#[tokio::test]
+async fn a_client_gets_low_delay_only_with_drift_correction_in_force() {
+    for (drift, asks, given) in [
+        (DriftMode::On, true, true),
+        (DriftMode::On, false, false),
+        (DriftMode::Off, true, false),
+    ] {
+        within("a client's cast", async {
+            let sys = TestSystem::builder().codec(AudioCodec::Pcm).build().await;
+            sys.app_state.config.write().drift_compensation = drift;
+            let mut encoder = json!({ "codec": "pcm", "jitterBufferMs": 200 });
+            if asks {
+                encoder["lowDelay"] = true.into();
+            }
+            let message = json!({ "type": "HANDSHAKE", "payload": { "encoderConfig": encoder } });
+            let port = sys.services.network.get_port();
+            let (stream, _connection) = client_cast(&sys, port, message).await;
+            let case = format!("{drift:?}, asks {asks}");
+            assert_eq!(stream.low_delay, given, "{case}");
+
+            let results = sys.start(&stream.id, &["Kitchen"], false).await;
+            assert!(results[0].success, "{results:?}");
+            let tap = playing(&sys, &stream, None).await;
+            let head_start = tap.head_start().expect("recorded");
+            let expected = if given { 0 } else { 500 };
+            assert_eq!(head_start.configured_ms, expected, "{case}");
         })
         .await;
     }
+}
+
+/// A browser on this machine whose sound is that of an app.
+struct Browser(Arc<FakeApp>);
+
+impl CaptureSourceFactory for Browser {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn create_source(&self, _browser: &'static str) -> Result<Arc<dyn AudioSource>, CaptureError> {
+        Ok(Arc::clone(&self.0) as _)
+    }
+}
+
+/// Proves: a cast of the whole browser that asks for low delay gets it as a
+/// tab's does. It goes by the audio captured, which is in stereo here, not by
+/// what the client declares.
+#[tokio::test]
+async fn a_browser_wide_cast_can_ask_for_low_delay() {
+    within("browser-wide casts", async {
+        let sys = TestSystem::builder().build().await;
+        let desk = FakeDesk::new(&sys.fake, &["Browser"]);
+        let mut state = sys.app_state.clone();
+        state.capture_factory = Some(Arc::new(Browser(Arc::clone(desk.app("Browser:1")))));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let server = tokio::spawn(serve(listener, create_router(state)));
+
+        for (drift, asks, given) in [
+            (DriftMode::On, true, true),
+            (DriftMode::On, false, false),
+            (DriftMode::Off, true, false),
+        ] {
+            sys.app_state.config.write().drift_compensation = drift;
+            let message = json!({ "type": "START_BROWSER_CAPTURE", "payload": {
+                "browserName": "chrome.exe",
+                "encoderConfig": { "codec": "pcm", "channels": 1, "lowDelay": asks },
+            } });
+            let (stream, _connection) = client_cast(&sys, port, message).await;
+            assert_eq!(stream.low_delay, given, "{drift:?}, asks {asks}");
+        }
+        server.abort();
+    })
+    .await;
 }

@@ -1027,6 +1027,7 @@ impl AppCasts {
                 source,
                 DEFAULT_JITTER_BUFFER_MS,
                 CAPTURE_PACKET_DURATION_MS,
+                false,
                 Some(metadata(&asked)),
             )?;
             // Before any speaker is told of the stream, and with it any client.

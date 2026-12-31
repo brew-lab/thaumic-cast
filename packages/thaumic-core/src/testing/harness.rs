@@ -239,7 +239,7 @@ pub(crate) struct TestSystemBuilder {
     app_info: AppInfo,
     /// The route the household starts on.
     route: Route,
-    /// Whether the low-delay mode is on.
+    /// Whether [`TestSystem::new_stream`] asks for low delay.
     low_delay: bool,
 }
 
@@ -302,7 +302,7 @@ impl TestSystemBuilder {
         self
     }
 
-    /// Turns the low-delay mode on, as the environment would.
+    /// Has [`TestSystem::new_stream`] ask for low delay.
     pub fn low_delay(mut self) -> Self {
         self.low_delay = true;
         self
@@ -349,14 +349,10 @@ impl TestSystemBuilder {
             Arc::clone(fake.household_id()),
         ));
 
-        // As in production, only the services are told of the low-delay mode,
-        // not the config the API reads.
         let config = Config::default();
-        let mut services_config = config.clone();
-        services_config.streaming.low_delay = self.low_delay;
         let network = NetworkContext::explicit(0, IpAddr::V4(Ipv4Addr::LOCALHOST));
         let services = bootstrap_services_with_speaker_port(
-            &services_config,
+            &config,
             network,
             tokio::runtime::Handle::current(),
             fake.port(),
@@ -410,6 +406,7 @@ impl TestSystemBuilder {
             events,
             lan,
             codec: self.codec,
+            low_delay: self.low_delay,
             tasks: vec![server, collector],
         };
         system.refresh_topology().await;
@@ -431,6 +428,7 @@ pub(crate) struct TestSystem {
     /// identity each connection expected.
     pub lan: Arc<PlainConnector>,
     codec: AudioCodec,
+    low_delay: bool,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -485,10 +483,12 @@ impl TestSystem {
         build_sonos_stream_uri(&self.stream_url(stream_id), self.codec)
     }
 
-    /// Creates a stream with the builder's codec and default timing.
+    /// Creates a stream with the builder's codec and default timing, asking for
+    /// low delay if the builder does.
     pub fn new_stream(&self) -> String {
+        let format = AudioFormat::default();
         self.coordinator()
-            .create_stream(self.codec, AudioFormat::default(), 200, 20)
+            .create_stream(self.codec, format, 200, 20, self.low_delay)
             .expect("create stream")
     }
 

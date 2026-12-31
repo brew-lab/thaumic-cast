@@ -60,6 +60,9 @@
 //!   A `SetAVTransportURI` or leaving a group empties the queue, and the
 //!   AVTransport NOTIFY reports it as `NextAVTransportURI`, empty when
 //!   nothing is queued.
+//! * A speaker can be told to play in time ([`FakeSpeaker::plays_in_time`]):
+//!   it then plays what it was sent by the clock and reports the position it
+//!   has come to (see `playhead`). Any other always says it is at 0:00:05.
 //! * The local Control API (port 1443 on hardware) is served on the same
 //!   port: the player's description of itself and the WebSocket, answering
 //!   `getGroups` from the same model (see `lan`). Its commands have their
@@ -77,7 +80,7 @@
 //!
 //! Not modelled: bridges, group volume propagation to members,
 //! transport transitions over time (a speaker that plays a stream out never
-//! reports `STOPPED` by itself, and its position does not advance), the
+//! reports `STOPPED` by itself), the
 //! header-only fetch a Play:1 makes of a queued item the moment it is queued,
 //! and the 1400/1410 device-description
 //! probe (`probe_speaker_by_ip` hard-codes those ports, so the description
@@ -97,16 +100,19 @@ use tokio_util::sync::CancellationToken;
 
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
+use crate::utils::now_millis;
 
 use super::clock::run_on_steady_clock;
 
 mod lan;
 mod lan_cast;
+mod playhead;
 mod server;
 mod xml;
 
 pub(crate) use lan::{LanCall, FAKE_HOUSEHOLD_ID};
 pub(crate) use lan_cast::QueueRead;
+use playhead::{Heard, Playhead};
 
 /// How long a room handed a paused cast looks at the stream.
 const LOOK_AT_STREAM: Duration = Duration::from_millis(30);
@@ -262,6 +268,8 @@ struct SpeakerState {
     /// While set, it cannot connect to the companion, and gives up trying
     /// after this long (see [`FakeSonosSystem::firewall`]).
     firewalled: Option<Duration>,
+    /// Its place in the stream, if it plays in time.
+    playhead: Option<Playhead>,
 }
 
 /// A cloud queue item loaded over the local Control API (see `lan`).
@@ -343,6 +351,7 @@ impl FakeSpeaker {
                 fetch: None,
                 fetches: Vec::new(),
                 firewalled: None,
+                playhead: None,
             }),
             fetcher,
             plug: Mutex::new(CancellationToken::new()),
@@ -416,6 +425,23 @@ impl FakeSpeaker {
         }
     }
 
+    /// Has it play the streams it is told to from now on in time.
+    pub fn plays_in_time(&self) {
+        self.state.lock().playhead = Some(Playhead::default());
+    }
+
+    /// What it has played of the stream it was last told to play, if it plays
+    /// in time.
+    pub fn heard(&self) -> Option<Heard> {
+        self.playhead(Playhead::heard)
+    }
+
+    /// Asks or tells its playhead something, if it plays in time.
+    fn playhead<T>(&self, f: impl FnOnce(&mut Playhead, f64) -> T) -> Option<T> {
+        let mut state = self.state.lock();
+        state.playhead.as_mut().map(|p| f(p, now_millis() as f64))
+    }
+
     /// Every stream fetch this speaker has made, oldest first.
     pub fn fetches(&self) -> Vec<FetchRecord> {
         self.state.lock().fetches.clone()
@@ -459,6 +485,7 @@ impl FakeSpeaker {
             state.fetch = Some(trying);
             return;
         }
+        self.playhead(|p, _| p.play(&url));
         let response = self.fetch_once(system, url).await;
         let drain = response.map(|response| {
             tokio::spawn(Arc::clone(self).drain_and_follow_queue(Arc::downgrade(system), response))
@@ -515,7 +542,9 @@ impl FakeSpeaker {
                     () = deaf.cancelled() => std::future::pending().await,
                 };
                 match chunk {
-                    Ok(Some(_)) => {}
+                    Ok(Some(body)) => {
+                        self.playhead(|p, now| p.receive(&body, now));
+                    }
                     Ok(None) => break,
                     // The connection broke: not the end of the track.
                     Err(_) => return,
@@ -535,6 +564,7 @@ impl FakeSpeaker {
             let Some(url) = stream_fetch_url(&next) else {
                 return;
             };
+            self.playhead(|p, _| p.move_on(&url));
             match self.fetch_once(&system, url).await {
                 Some(next_response) if next_response.status().is_success() => {
                     response = next_response;
@@ -678,13 +708,17 @@ impl FakeSpeaker {
                 vec![]
             }
             (SonosService::AVTransport, "GetPositionInfo") => {
-                let uri = self.current_uri();
+                let (uri, s) = self
+                    .playhead(Playhead::position)
+                    .flatten()
+                    .unwrap_or_else(|| (self.current_uri(), 5));
+                let rel_time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
                 pairs(&[
                     ("Track", "1"),
                     ("TrackDuration", "0:00:00"),
                     ("TrackMetaData", ""),
                     ("TrackURI", &uri),
-                    ("RelTime", "0:00:05"),
+                    ("RelTime", &rel_time),
                     ("AbsTime", "NOT_IMPLEMENTED"),
                     ("RelCount", "2147483647"),
                     ("AbsCount", "2147483647"),

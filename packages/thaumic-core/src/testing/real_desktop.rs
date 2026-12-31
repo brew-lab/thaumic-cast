@@ -408,7 +408,7 @@ async fn cast(State(sys): Sys, Query(q): Params) -> Result<String, (StatusCode, 
     }
     let stream_id = sys
         .coordinator()
-        .create_stream(codec, AudioFormat::default(), 200, 20)
+        .create_stream(codec, AudioFormat::default(), 200, 20, false)
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     let given = |name: &str| Some(param(&q, name).to_string()).filter(|s| !s.is_empty());
     sys.coordinator().update_metadata(

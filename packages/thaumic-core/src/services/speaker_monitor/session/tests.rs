@@ -163,12 +163,12 @@ mod polling {
     use tokio_util::sync::CancellationToken;
 
     use crate::error::SoapResult;
-    use crate::events::{EventEmitter, LatencyEvent};
+    use crate::events::{EventEmitter, LatencyEvent, PlayoutLatency, PlayoutSource};
     use crate::events::{NetworkEvent, SonosEvent, StreamEvent, TopologyEvent};
     use crate::protocol_constants::POSITION_POLL_TIMEOUT_MS;
     use crate::runtime::TokioSpawner;
     use crate::services::speaker_monitor::monitor::{
-        apply_poll_result, elapsed_with_inserted, LeaderLossSignal, SpeakerMonitor,
+        apply_poll_result, elapsed_with_inserted, LeaderLossSignal, SpeakerMonitor, HELD_MEASURE,
     };
     use crate::services::speaker_monitor::session::report::SPEAKER_REPORT_INTERVAL;
     use crate::services::speaker_monitor::{GenaTransport, TimelineEntry, TransportStateView};
@@ -180,7 +180,7 @@ mod polling {
         started_tap_with_drift,
     };
     use crate::stream::StreamRegistry;
-    use crate::stream::{AudioCodec, AudioFormat, StreamMetadata};
+    use crate::stream::{AudioCodec, AudioFormat, LowDelay, StreamMetadata};
     use async_trait::async_trait;
 
     const HUNG_IPS: [&str; 3] = ["192.168.1.10", "192.168.1.12", "192.168.1.13"];
@@ -361,7 +361,7 @@ mod polling {
         async fn start(cancel: &CancellationToken) -> Self {
             let registry = Arc::new(StreamRegistry::new(StreamingConfig::default()));
             let stream_id = registry
-                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10)
+                .create_stream(AudioCodec::Pcm, AudioFormat::default(), 200, 10, false)
                 .expect("stream");
             let speakers = FakeSpeakers::new(&stream_id);
             let events = Arc::new(NetworkEvents::default());
@@ -1394,11 +1394,14 @@ mod polling {
     }
 
     /// A speaker cast to in the low-delay mode: it holds what it holds, says
-    /// it is further than that on the item it was told to play, and moves on to
+    /// it is further than that on an item it was told to play, and moves on to
     /// the next after its first segment. Its body leaves out what it is asked to.
     struct Player {
         tap: Arc<ConnectionTap>,
         holds_ms: parking_lot::Mutex<f64>,
+        /// The items sent: where each begins, in ms of audio, and how the
+        /// speaker comes to it.
+        items: parking_lot::Mutex<Vec<(u64, TimelineEntry)>>,
         /// Whether it no longer answers.
         gone: std::sync::atomic::AtomicBool,
     }
@@ -1407,23 +1410,28 @@ mod polling {
         const FIRST_MS: u64 = FIRST_SEGMENT.as_millis() as u64;
         const AHEAD_MS: u64 = 210;
 
-        /// The healthy speaker of `harness`, which holds `holds_ms`, with its
-        /// connection registered.
-        fn new(harness: &Harness, holds_ms: f64, steered: bool) -> Arc<Self> {
-            let tap = started_low_delay_tap(&harness.stream_id, HEALTHY_IP);
-            let playout = &tap.stats().playout;
-            playout.set_byte_rate(192_000);
-            playout.push_start(0, 0, TimelineEntry::Played);
+        /// One that plays what is sent over `tap`, once it holds `holds_ms`.
+        fn on(tap: Arc<ConnectionTap>, holds_ms: f64, steered: bool) -> Self {
+            tap.stats().playout.set_byte_rate(192_000);
             tap.record_body_bytes(crate::stream::tap::WAV_HEADER_BYTES as usize);
             if steered {
                 tap.rate_control().expect("a rate control").mark_engaged();
             }
-            harness.monitor.registrar().register(&tap);
-            let player = Arc::new(Self {
+            let player = Self {
                 tap,
                 holds_ms: parking_lot::Mutex::new(holds_ms),
+                items: parking_lot::Mutex::default(),
                 gone: std::sync::atomic::AtomicBool::new(false),
-            });
+            };
+            player.next_item(TimelineEntry::Played);
+            player
+        }
+
+        /// The healthy speaker of `harness`, with its connection registered.
+        fn new(harness: &Harness, holds_ms: f64, steered: bool) -> Arc<Self> {
+            let tap = started_low_delay_tap(&harness.stream_id, HEALTHY_IP);
+            let player = Arc::new(Self::on(tap, holds_ms, steered));
+            harness.monitor.registrar().register(&player.tap);
             *harness.speakers.player.lock() = Some(Arc::clone(&player));
             player
         }
@@ -1432,12 +1440,40 @@ mod polling {
             *self.holds_ms.lock()
         }
 
+        fn sent_ms(&self) -> u64 {
+            self.tap.delivered_ms().expect("PCM")
+        }
+
+        fn low_delay(&self) -> &LowDelay {
+            self.tap.low_delay().expect("a low-delay playout")
+        }
+
+        /// Another item begins with the audio to come.
+        fn next_item(&self, entry: TimelineEntry) {
+            let mut items = self.items.lock();
+            let start = self.tap.audio_bytes_sent();
+            let playout = &self.tap.stats().playout;
+            playout.push_start(items.len() as u32, start, entry);
+            items.push((self.sent_ms(), entry));
+        }
+
         fn position(&self) -> PositionInfo {
-            let sent = self.tap.delivered_ms().expect("PCM") as f64;
-            let played = (sent - self.holds_ms()).max(0.0) as u64;
-            let (item, ms) = match played.checked_sub(Self::FIRST_MS) {
-                Some(ms) => ("live/1.wav", ms),
-                None => ("live.wav", played + Self::AHEAD_MS),
+            let played = (self.sent_ms() as f64 - self.holds_ms()).max(0.0) as u64;
+            let items = self.items.lock();
+            let (on, ms) = items
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(on, &(start, entry))| match entry {
+                    TimelineEntry::Played => {
+                        Some((on, played.saturating_sub(start) + Self::AHEAD_MS))
+                    }
+                    _ => Some((on, played.checked_sub(start)?)),
+                })
+                .expect("the first item");
+            let item = match on {
+                0 => "live.wav".to_string(),
+                _ => format!("live/{on}.wav"),
             };
             PositionInfo {
                 track_uri: format!("http://10.0.0.1:1400/stream/{}/{item}", self.tap.stream_id),
@@ -1445,24 +1481,31 @@ mod polling {
             }
         }
 
+        /// Its body has left out `ms`.
+        fn corrected(&self, ms: f64) {
+            *self.holds_ms.lock() -= ms;
+            self.low_delay().corrected(ms);
+        }
+
+        /// Sends it one frame.
+        fn frame(&self) {
+            self.tap.record_body_bytes(1920);
+            self.tap.stats().set_position(self.tap.audio_bytes_sent());
+            if self.sent_ms() == Self::FIRST_MS {
+                self.next_item(TimelineEntry::Next);
+            }
+        }
+
         /// Sends it audio for `length`, frame by frame.
         async fn play(&self, length: Duration) {
-            let stats = self.tap.stats();
-            let low_delay = self.tap.low_delay().expect("a low-delay playout");
             let end = tokio::time::Instant::now() + length;
             while tokio::time::Instant::now() < end {
                 tokio::time::sleep(Duration::from_millis(10)).await;
-                if let Some(ms) = low_delay.take_correction() {
+                if let Some(ms) = self.low_delay().take_correction() {
                     tokio::time::sleep(Duration::from_secs_f64(ms / 1000.0)).await;
-                    *self.holds_ms.lock() -= ms;
-                    low_delay.corrected(ms);
+                    self.corrected(ms);
                 }
-                self.tap.record_body_bytes(1920);
-                let sent = self.tap.audio_bytes_sent();
-                stats.set_position(sent);
-                if sent == Self::FIRST_MS * 192 {
-                    stats.playout.push_start(1, sent, TimelineEntry::Next);
-                }
+                self.frame();
             }
         }
     }
@@ -1564,6 +1607,142 @@ mod polling {
             assert_eq!(session.measures_held(&tap), second <= 301, "at {second} s");
         }
         assert_eq!(session.polls_since_report, 40);
+    }
+
+    /// A low-delay cast with video sync on, in simulated time: a speaker, the
+    /// session that follows it, and what its events tell the page.
+    struct SyncedCast {
+        player: Player,
+        session: SpeakerSession,
+        /// Time since the cast began, in ms.
+        now: u64,
+        /// The poll under way, and when it is over.
+        poll: Option<(u64, PollResult)>,
+        next_poll: u64,
+        said: Vec<PlayoutLatency>,
+    }
+
+    impl SyncedCast {
+        /// Of a speaker that starts to play once it holds `holds_ms`.
+        fn new(holds_ms: f64) -> Self {
+            let player = Player::on(started_low_delay_tap("stream", HUNG_IP), holds_ms, true);
+            let mut session = SpeakerSession::new(true, holds_ms as u64);
+            session.frame_duration_ms = Some(10);
+            session.attach(&player.tap);
+            Self {
+                player,
+                session,
+                now: 0,
+                poll: None,
+                next_poll: 1_000,
+                said: Vec::new(),
+            }
+        }
+
+        /// The speaker is paused and played in the Sonos app: it starts afresh,
+        /// once it holds `holds_ms` again.
+        fn played_again(&mut self, holds_ms: f64) {
+            self.player.low_delay().restarted();
+            *self.player.holds_ms.lock() = holds_ms;
+            self.player.next_item(TimelineEntry::Played);
+        }
+
+        /// Asks the speaker where it is, which takes it 10 ms to say, and if it
+        /// is time for that, measures what it holds.
+        fn ask(&mut self) {
+            let tap = &self.player.tap;
+            let at = |ms: u64| tap.connected_at + Duration::from_millis(ms);
+            let sent_ms = self.player.sent_ms();
+            let measures = self.session.measures_held(tap);
+            let asked = PollResult {
+                epoch_id: tap.epoch().expect("started").id,
+                sent_at: at(self.now),
+                answered_at: at(self.now + 10),
+                delivered_ms_at_send: Some(sent_ms),
+                delivered_ms_at_answer: Some(sent_ms + 10),
+                held: measures.then(|| Ok(Some(self.player.holds_ms()))),
+                ..poll(self.now, Ok(self.player.position()))
+            };
+            self.session.in_flight = Some(asked.poll_id);
+            self.session.mark_polled(1);
+            self.next_poll = self.now + self.session.next_poll_after.as_millis() as u64;
+            let lasts = if measures {
+                HELD_MEASURE
+            } else {
+                Duration::ZERO
+            };
+            self.poll = Some((self.now + lasts.as_millis() as u64, asked));
+        }
+
+        /// The cast goes on for `seconds`.
+        fn play(&mut self, seconds: u64) {
+            let tap = Arc::clone(&self.player.tap);
+            let every = |ms: u64, from: u64, to: u64| from / ms != to / ms;
+            let end = self.now + seconds * 1000;
+            while self.now < end {
+                let from = self.now;
+                self.now += 10;
+                if let Some(ms) = self.player.low_delay().take_correction() {
+                    self.now += ms as u64;
+                    self.player.corrected(ms);
+                }
+                self.player.frame();
+                if every(500, from, self.now) {
+                    tap.stats().sample_live_edge();
+                    self.session.follow_low_delay(&tap);
+                }
+                if every(30_000, from, self.now) {
+                    let now = tap.connected_at + Duration::from_millis(self.now);
+                    self.session
+                        .report("stream", tap.speaker_ip, &tap, now, &NoEvents);
+                }
+                if self.poll.is_none() && self.now >= self.next_poll {
+                    self.ask();
+                }
+                let over = self.poll.as_ref().is_some_and(|(at, _)| self.now >= *at);
+                if let Some((_, answered)) = over.then(|| self.poll.take()).flatten() {
+                    apply_poll_result(&mut self.session, answered, &NoEvents, None);
+                    self.said.extend(self.session.playout_latency());
+                }
+            }
+        }
+    }
+
+    /// Each new lead cuts the page's sound, and one that is too long lets the
+    /// speaker be heard before the picture. So the page of a low-delay cast is
+    /// told from the start what the speaker is left with once corrected, however
+    /// much it starts with, and when that has been measured only that it was.
+    /// After a pause in the Sonos app nothing is measured any more, and it is
+    /// told so.
+    #[test]
+    fn video_sync_has_one_lead_for_a_low_delay_cast() {
+        use PlayoutSource::{Prior, Reserve};
+        for holds_ms in [180.0, 280.0, 415.0, 510.0] {
+            let mut cast = SyncedCast::new(holds_ms);
+            cast.play(60);
+            let measured = cast.said.last().map(|said| said.source);
+            assert_eq!(measured, Some(Reserve), "{holds_ms}");
+            cast.play(40);
+            let mut steps: Vec<_> = cast.said.iter().map(|s| (s.epoch, s.source)).collect();
+            steps.dedup();
+            assert_eq!(steps, [(1, Prior), (2, Reserve)], "{holds_ms}");
+
+            let before = cast.said.len();
+            cast.played_again(holds_ms);
+            // Long enough for an estimate to lock.
+            cast.play(200);
+            let after = &cast.said[before..];
+            assert!(after.iter().all(|s| s.source == Prior), "{holds_ms}");
+
+            // The speaker never holds less than 180 ms, so it is never heard
+            // more than 30 ms early.
+            let leads = || cast.said.iter().map(|s| s.companion_ms);
+            let (least, most) = (leads().min(), leads().max());
+            assert!(
+                least >= Some(150) && most <= Some(210),
+                "{holds_ms}: {least:?} {most:?}"
+            );
+        }
     }
 
     #[test]

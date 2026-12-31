@@ -35,7 +35,7 @@ use super::StreamState;
 /// How long no audio may arrive before silence is sent, in ms. A speaker
 /// comes back to its delay by itself after a gap of up to 300 ms, and silence
 /// sent sooner would take the place of audio that is only late.
-const STOPPED_AFTER_MS: f64 = 250.0;
+pub(crate) const STOPPED_AFTER_MS: f64 = 250.0;
 
 /// How long the frames are watched before they are judged, in ms: long enough
 /// to hold some that came in good time even when a source sends 100 ms at

@@ -168,17 +168,20 @@ reports, so with `speaker_monitor` off it runs as `off`, and the server says so 
 
 ### Low delay (experimental)
 
-`THAUMIC_LOW_DELAY=on` plays a PCM cast with as little delay as the speaker can take. It is an environment variable
-only: there is no config key and no flag. It covers 16-bit stereo PCM at 44.1 or 48 kHz; every other cast plays as
-usual.
+A PCM cast can play with as little delay as the speaker can take. Each app has its own switch for it, **Low delay
+(experimental)**, for the casts started from that app: under Finer points in the extension's Settings, and under
+Casting in those of the desktop app and the Android app. Nothing needs setting here. It covers 16-bit stereo PCM at
+44.1 or 48 kHz; every other cast plays as usual.
 
 Audio is passed on as it arrives, without smoothing and without the speaker head start, whatever the extension or
 `pcm_connect_burst_ms` asks for. About 50 seconds into a cast the server measures how much audio the speaker holds,
 and leaves out what it does not need, which is usually heard as one short skip. After two casts in a row that were both
 measured and began alike, the next one is close to its lowest delay from its first second. The server forgets this
-when it stops. Measuring needs `speaker_monitor` on and `drift_compensation` `on`. Without them the speaker is left as
-it started: the delay is lower than usual, but not at its lowest. The same goes for a speaker that is paused after the
-skip and resumed from the Sonos app, until the next cast.
+when it stops. A speaker that is paused after the skip and resumed from the Sonos app is left as it started until the
+next cast: its delay is lower than usual, but not at its lowest.
+
+All of this needs `speaker_monitor` on and `drift_compensation` `on`. A speaker that connects while either is not is
+played as usual, in a cast with low delay too.
 
 It has been tried on Play:1s and a Playbar in one home, and on no other model. There an ordinary PCM cast was heard
 about 950 ms after the computer's own speakers. With low delay on, that was between 310 ms (one Play:1) and 540 ms (a
@@ -189,18 +192,8 @@ be heard as a gap, and the apps show no speaker notices for the cast. The first 
 seconds long, and a speaker that does not move on from it without a gap pauses there for a few seconds and is not
 measured.
 
-To turn it on for the systemd service, run `sudo systemctl edit thaumic-server`, add these lines, and then run
-`sudo systemctl restart thaumic-server`:
-
-```ini
-[Service]
-Environment=THAUMIC_LOW_DELAY=on
-```
-
-With Docker, create the container again with `-e THAUMIC_LOW_DELAY=on` added. At the default log level, the log then
-says `[Bootstrap] Low-delay mode is on for 16-bit stereo PCM casts` at start-up, and
-`low delay: the speaker holds ...ms and needs ...ms` for each speaker it measures. To turn it off, take the variable
-out again the same way; it is read once, when the server starts.
+At the default log level, the log says `low delay: the speaker holds ...ms and needs ...ms` for each speaker it
+measures.
 
 ### Environment variables
 
@@ -216,7 +209,6 @@ out again the same way; it is read once, when the server starts.
 | `THAUMIC_PCM_CONNECT_BURST_MS`      | Speaker head start for PCM casts in ms, 0 (off) to 2000; adds that much delay                |
 | `THAUMIC_DRIFT_COMPENSATION`        | `on`, `observe` or `off`: clock drift correction for PCM casts; needs speaker monitoring     |
 | `THAUMIC_STRICT_STREAM_ACCESS`      | `true` refuses audio fetches from addresses the cast is not playing on                       |
-| `THAUMIC_LOW_DELAY`                 | Experimental: `on` or `off` (default): 16-bit stereo PCM with as little delay as possible    |
 | `THAUMIC_PCM_HTTP_FRAMING`          | `chunked` (default); experimental: `length` or `close`: how a PCM stream's body is delimited |
 | `THAUMIC_PCM_CONTENT_LENGTH`        | Experimental: the `Content-Length` PCM declares with `length` framing (default `4294967295`) |
 | `THAUMIC_PCM_WAV_DATA_SIZE`         | Experimental: the WAV header's data size, 0 to 4294967295 (default `4294967295`)             |
