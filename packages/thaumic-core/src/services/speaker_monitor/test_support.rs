@@ -32,8 +32,8 @@ impl Lcg {
 /// Delivery runs at our clock in whole 10 ms frames from `t = 0`; the
 /// speaker starts playing at `start_ms` and plays at `1 + ppm·1e-6` of our
 /// clock, so its reserve starts at about `start_ms` and changes by `−ppm`
-/// microseconds per millisecond. It is polled every two seconds plus up to a
-/// second of dither, each poll taking a random round trip and reading the
+/// microseconds per millisecond. It is polled every `poll_every_ms` plus up to
+/// a second of dither, each poll taking a random round trip and reading the
 /// playhead at a random moment inside it.
 #[derive(Debug, Clone)]
 pub(crate) struct PollGen {
@@ -41,6 +41,8 @@ pub(crate) struct PollGen {
     pub ppm: f64,
     /// When the speaker starts playing (its initial reserve).
     pub start_ms: f64,
+    /// The shortest time from one poll to the next.
+    pub poll_every_ms: f64,
     /// Round trip of each poll, drawn uniformly from this range.
     pub rtt_ms: (f64, f64),
     /// Uniform jitter, ± this, on the moment the speaker's reported second
@@ -70,6 +72,7 @@ impl PollGen {
         Self {
             ppm: 0.0,
             start_ms: 600.0,
+            poll_every_ms: 2000.0,
             rtt_ms: (5.0, 40.0),
             tick_jitter_ms: 0.0,
             round: false,
@@ -131,7 +134,7 @@ impl PollGen {
             seconds = (seconds + off).max(0);
         }
         self.index += 1;
-        self.next_at = ts + 2000.0 + self.rng.unit() * 1000.0;
+        self.next_at = ts + self.poll_every_ms + self.rng.unit() * 1000.0;
         PollObservation {
             ts,
             tr: ts + rtt,

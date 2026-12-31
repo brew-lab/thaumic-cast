@@ -117,6 +117,9 @@ pub(crate) struct SimSpeaker {
     pub poll_loss: Option<(f64, f64)>,
     /// How the polls are dithered.
     pub dither: SimDither,
+    /// Whether video sync follows the speaker, which is then polled every
+    /// second on average instead of every two and a half.
+    pub video_sync: bool,
     /// Poll counts at which to take an extra estimate, into
     /// [`SimReport::at_polls`]. It is taken on a copy of the tracker, so it
     /// does not disturb the 30 s estimates.
@@ -168,6 +171,7 @@ impl Default for SimSpeaker {
             stall: None,
             poll_loss: None,
             dither: SimDither::Random,
+            video_sync: false,
             estimate_at_polls: Vec::new(),
             format: AudioFormat::default(),
             frame_ms: FRAME_MS,
@@ -548,7 +552,7 @@ impl SimSpeaker {
                     }
                 };
                 next_poll =
-                    now + if self.low_delay {
+                    now + if self.low_delay || self.video_sync {
                         POLL_INTERVAL_MS as f64
                     } else {
                         2000.0
@@ -1397,18 +1401,10 @@ mod tests {
     ///   all of them.
     /// - Later switches are left alone. One is measured Steady (its reading
     ///   within measuring error), or now and then not measured at all when
-    ///   the polls before it happen to give no tight reference (twice in a
+    ///   the polls before it happen to give no tight reference (once in a
     ///   hundred casts of seventeen switches). The two come to the same thing
     ///   at a later switch: nothing is absorbed, and the new segment's polls
     ///   join the window as they are.
-    /// - Now and then the first switch, ten minutes in, finds no reference
-    ///   (one seed in 320): the reserve is still being brought to its target
-    ///   along a clock not yet known, and the newest polls before the switch
-    ///   lie on one side of the reference, as after a step. The offset is
-    ///   then left unabsorbed, taken for an offset step later, and the
-    ///   reserve steered about 200 ms low. With segments of the default six
-    ///   hours the first switch finds the reserve long settled. None of the
-    ///   seeds here does.
     /// - The clock fit runs on across later switches and ends within 3 ppm
     ///   of the speaker's, and from two hours on the integral is within
     ///   15 ppm of it. From the first hour on, no report's error moves the
@@ -1536,6 +1532,99 @@ mod tests {
         }
         let truth_rms = (truth_sq.iter().sum::<f64>() / truth_sq.len() as f64).sqrt();
         assert!(truth_rms <= 40.0, "{truth_rms:.0} ms RMS from the truth");
+    }
+
+    /// A speaker cast to with the head start off that moves on to its second
+    /// segment 40 minutes in, once its clock is known, having reported its
+    /// position `ahead` ms ahead of the audio until then.
+    fn moving_on(ahead: f64, held: f64, video_sync: bool, seed: u64) -> SimSpeaker {
+        SimSpeaker {
+            prebuffer_ms: held,
+            connect_burst_ms: 0,
+            reporting_offset_ms: ahead,
+            segment_ms: Some(40.0 * MINUTE),
+            video_sync,
+            ..playbar(20.0, DriftMode::On, seed)
+        }
+    }
+
+    /// The first thing a continuation switch came to.
+    fn first_switch(report: &SimReport) -> SwitchOutcome {
+        report
+            .estimates
+            .iter()
+            .find_map(|e| e.switch_outcome)
+            .expect("a switch")
+    }
+
+    /// How far ahead of the audio a speaker reports its position on the item
+    /// it was told to play is not known beforehand: 436 ms was measured on two
+    /// Play:1s grouped before the cast. However far it was, the jump when it
+    /// moves on is not extra audio (issue 553): what the speaker holds stays,
+    /// and so does the figure video sync gets.
+    #[test]
+    fn a_first_switch_costs_no_audio_however_far_ahead_the_speaker_reported() {
+        let mut casts = Vec::new();
+        for video_sync in [false, true] {
+            for (ahead, held) in [(436.0, 510.0), (700.0, 800.0)] {
+                for seed in 5_530..5_532 {
+                    casts.push((ahead, held, video_sync, seed));
+                }
+            }
+        }
+        let speakers = casts
+            .iter()
+            .map(|&(ahead, held, video_sync, seed)| moving_on(ahead, held, video_sync, seed));
+        let reports = run_all(speakers.collect(), 79.0);
+        for (cast, report) in casts.iter().zip(&reports) {
+            let &(ahead, held, ..) = cast;
+            let outcome = first_switch(report);
+            assert!(
+                matches!(outcome, SwitchOutcome::Absorbed { offset_ms }
+                    if (offset_ms - ahead).abs() <= 60.0),
+                "{cast:?}: {outcome:?}"
+            );
+            assert!(report.estimates.iter().all(|e| e.brk.is_none()), "{cast:?}");
+            let last = report.estimates.last().expect("estimates");
+            let lost = held - last.true_reserve_ms;
+            assert!(lost.abs() <= 80.0, "{cast:?}: {lost:.0} ms of audio lost");
+            // The figure reads low by how far ahead the speaker reported from
+            // the start, and must go on doing so.
+            let figure = last.playout.expect("a figure").reserve_ms;
+            let off = figure + ahead - last.true_reserve_ms;
+            assert!(off.abs() <= 80.0, "{cast:?}: figure {off:+.0} ms off");
+        }
+    }
+
+    /// A group runs dry a minute before its first switch and holds 250 ms more
+    /// from then on. Whatever becomes of those, the 436 ms it reported ahead
+    /// by must not be taken off it as well, or it runs dry again.
+    #[test]
+    fn an_underrun_before_the_first_switch_does_not_cost_the_jump_as_well() {
+        let mut casts = Vec::new();
+        for video_sync in [false, true] {
+            for seed in 5_640..5_642 {
+                casts.push((video_sync, seed));
+            }
+        }
+        let speakers = casts.iter().map(|&(video_sync, seed)| SimSpeaker {
+            stall: Some((39.0 * MINUTE, 760.0)),
+            ..moving_on(436.0, 510.0, video_sync, seed)
+        });
+        let reports = run_all(speakers.collect(), 150.0);
+        for (cast, report) in casts.iter().zip(&reports) {
+            assert!(
+                matches!(report.underruns[..], [at] if at < 40.0 * MINUTE),
+                "{cast:?}: {:?}",
+                report.underruns
+            );
+            let held = report.estimates.last().expect("estimates").true_reserve_ms;
+            assert!(
+                held >= 510.0 - 80.0,
+                "{cast:?}: {held:.0} ms left of 510, {:?}",
+                first_switch(report)
+            );
+        }
     }
 
     /// If the monitor stops, nothing refreshes the command and the
