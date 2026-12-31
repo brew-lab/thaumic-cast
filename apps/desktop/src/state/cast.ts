@@ -68,8 +68,10 @@ import {
 import {
   lastApp,
   lastRooms,
+  loadLowDelay,
   loadStartLimit,
   rememberCast,
+  saveLowDelay,
   saveStartLimit,
   saveToldEndings,
   toldEndings,
@@ -217,6 +219,9 @@ export const spoken = signal<Words | null>(null);
 
 /** "Start no louder than". */
 export const startLimit = signal<StartLimit>(loadStartLimit());
+
+/** Casts from here ask for low delay. The core decides whether they get it. */
+export const lowDelay = signal<boolean>(loadLowDelay());
 
 /** The levels known, by speaker IP. */
 const levels = signal<Record<string, Partial<RoomVolume>>>({});
@@ -766,7 +771,12 @@ export async function startCast(): Promise<void> {
   toast.value = null;
   try {
     const volume = startVolumeOf(ids, limitNow.peek() ?? undefined, start.levels);
-    const { castId, rooms: results } = await startAppCast(app.id, castRooms(ids), volume);
+    const { castId, rooms: results } = await startAppCast(
+      app.id,
+      castRooms(ids),
+      volume,
+      lowDelay.peek(),
+    );
     const refused = refusedIps(results);
     if (refused.length === results.length) {
       noneBegan(results, app.name);
@@ -932,6 +942,15 @@ export async function setMute(on: boolean): Promise<void> {
 export function setStartLimit(limit: StartLimit): void {
   startLimit.value = limit;
   saveStartLimit(limit);
+}
+
+/**
+ * Sets and keeps whether casts from here ask for low delay, from the next one on.
+ * @param on - On
+ */
+export function setLowDelay(on: boolean): void {
+  lowDelay.value = on;
+  saveLowDelay(on);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

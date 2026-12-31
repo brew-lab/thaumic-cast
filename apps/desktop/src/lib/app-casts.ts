@@ -136,14 +136,16 @@ export const getAppCasts = (): Promise<AppCastsState> => invoke('get_app_casts')
  * @param appId - The app, from the last list
  * @param rooms - The rooms
  * @param startVolume - The levels they start at
+ * @param lowDelay - Ask for low delay, which the core gives only while it corrects clock drift
  * @returns The cast, and what each room did
  */
 export const startAppCast = (
   appId: string,
   rooms: CastRoom[],
-  startVolume?: StartVolume,
+  startVolume: StartVolume | undefined,
+  lowDelay: boolean,
 ): Promise<{ castId: string; rooms: PlaybackResult[] }> =>
-  invoke('start_app_cast', { appId, rooms, startVolume });
+  invoke('start_app_cast', { appId, rooms, startVolume, lowDelay });
 
 /**
  * Stops a cast, one that is starting too.

@@ -296,8 +296,8 @@ const focusFacts = (app) =>
   });
 
 /**
- * The speaker settings, launch at login, the theme and Show diagnostics as saved, and what a
- * reset must keep (the server's port and the speakers added by IP address).
+ * The speaker settings, launch at login, the theme, Show diagnostics and low delay as saved, and
+ * what a reset must keep (the server's port and the speakers added by IP address).
  * @param {import('./lib.mjs').App} app - The app
  * @returns {Promise<object>} The facts
  */
@@ -311,8 +311,59 @@ const savedSettings = async (app) => ({
   ...(await app.page.evaluate(() => ({
     theme: localStorage.getItem('thaumic-cast-theme'),
     diagnostics: localStorage.getItem('thaumic-cast-diagnostics'),
+    lowDelay: JSON.parse(localStorage.getItem('thaumic-cast-low-delay'))?.on,
   }))),
 });
+
+/**
+ * Settings › Casting's low delay: off until it is turned on, and kept over a reload, where it
+ * shows as it was left before the settings it depends on are known. While clock drift correction
+ * is not in force the Switch is disabled, shows off and says why; the choice comes back with the
+ * correction. Leaves it on.
+ * @param {import('./lib.mjs').App} a - The app, on any view
+ */
+async function checkLowDelay(a) {
+  const low = a.page.getByRole('switch', { name: lib.t('low_delay_enable') });
+  const drift = a.page.getByRole('switch', { name: lib.t('settings.drift') });
+  const note = a.page.getByText(lib.t('low_delay_needs_drift'));
+  const comesTo = async (what, wanted) => {
+    let seen;
+    const came = await until(async () => {
+      seen = [
+        (await low.isChecked()) ? 'on' : 'off',
+        ...((await low.isDisabled()) ? ['disabled'] : []),
+        ...((await note.isVisible()) ? ['says why'] : []),
+      ].join(', ');
+      return seen === wanted;
+    });
+    check(`Low delay ${what}: ${wanted}`, Boolean(came), seen);
+  };
+  await a.goto('/settings');
+  await comesTo('at first', 'off');
+  await low.click();
+  const { promise: known, resolve: tell } = Promise.withResolvers();
+  // Once: in WebKit a route slows every request, and a later step would cut some short.
+  await a.page.route(
+    '**/ipc/get_drift_compensation',
+    async (route) => {
+      await known;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await a.page.reload();
+  await comesTo('after a reload, drift correction not known yet', 'on, disabled');
+  tell();
+  await comesTo('once it is known', 'on');
+  await low.scrollIntoViewIfNeeded();
+  await a.shot(`12-settings-low-delay-${tag}`);
+  await drift.click();
+  await comesTo('without drift correction', 'off, disabled, says why');
+  await low.scrollIntoViewIfNeeded();
+  await a.shot(`12-settings-low-delay-blocked-${tag}`);
+  await drift.click();
+  await comesTo('with it again', 'on');
+}
 
 /**
  * Settings › Reset (DESIGN.md §11 call 101): with settings changed, Reset asks first in the
@@ -396,7 +447,8 @@ async function checkReset(a) {
       after.headStart === defaults.pcmConnectBurstMs &&
       after.drift === defaults.driftCompensation &&
       after.theme === 'auto' &&
-      after.diagnostics === 'off',
+      after.diagnostics === 'off' &&
+      after.lowDelay === false,
     { defaults, after },
   );
   check(
@@ -1095,6 +1147,7 @@ try {
           (await roomCards(a)).find((c) => c.name === 'Kitchen'),
         );
         await stopEverything();
+        await checkLowDelay(a);
         await checkReset(a);
       }
     }
@@ -1195,6 +1248,13 @@ try {
     const a = await openApp('default');
     const button = (name) => a.page.getByRole('button', { name, exact: true });
     const mute = a.page.getByRole('switch', { name: lib.t('cast.mute') });
+    // By the rail and not by a reload, which would cut a request short.
+    const go = (name) => a.page.getByRole('link', { name: lib.t(name) }).click();
+    const askedLowDelay = [];
+    a.page.on('request', (request) => {
+      if (!request.url().endsWith('/ipc/start_app_cast')) return;
+      askedLowDelay.push(request.postDataJSON().lowDelay);
+    });
     const casts = async () => (await lib.ipc('get_app_casts')).casts;
     const stops = (title) => button(lib.t('stop_cast_named', { title }));
     // The rooms an app plays in, by the account of the core.
@@ -1226,9 +1286,17 @@ try {
     await checkAxe(a, 'Cast');
     const first = await start('Spotify', ['Kitchen']);
     check('an app casts to the room chosen', first === 'Kitchen', first);
+    await go('nav.settings');
+    await a.page.getByRole('switch', { name: lib.t('low_delay_enable') }).click();
+    await go('start_casting');
     await button(lib.t('cast.another')).click();
     const second = await start('VLC', ['Office']);
     check('a second app casts beside it, to its own', second === 'Office', second);
+    check(
+      'a cast asks for low delay only once that is turned on',
+      askedLowDelay.join() === 'false,true',
+      askedLowDelay,
+    );
     check(
       'each has its own tile',
       Boolean(
@@ -1304,8 +1372,6 @@ try {
     await button(lib.t('cancel')).click();
 
     // ── What plays, on the Rooms cards ──
-    // By the rail and not by a reload, which would cut a request short.
-    const go = (name) => a.page.getByRole('link', { name: lib.t(name) }).click();
     await go('nav.speakers');
     for (const size of ['default', 'narrow']) {
       await a.page.setViewportSize(SIZES[size]);

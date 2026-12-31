@@ -29,6 +29,9 @@ export const THEME_DEFAULT: ThemeMode = 'auto';
 /** Show diagnostics is off until the user turns it on. */
 export const DIAGNOSTICS_DEFAULT = false;
 
+/** Low delay is off until the user turns it on. */
+export const LOW_DELAY_DEFAULT = false;
+
 /**
  * The settings a reset puts back, as the Settings view holds them. Not here, so a reset never
  * touches them: the server's address and ports, the speakers added by IP address (removing one
@@ -44,6 +47,8 @@ export interface ResettableSettings {
   diagnostics: boolean;
   /** "Start no louder than", for the apps cast from here. */
   startLimit: StartLimit;
+  /** Low delay, for the apps cast from here: the choice, also while nothing can have it. */
+  lowDelay: boolean;
   /** Speaker monitoring, as the core holds it. */
   speakerMonitor: SpeakerMonitorSetting;
   /** The speaker head start, as the core holds it. */
@@ -66,6 +71,8 @@ export interface ResetActions {
   setDiagnostics: (on: boolean) => void;
   /** Saves "Start no louder than". */
   setStartLimit: (limit: StartLimit) => void;
+  /** Saves low delay. */
+  setLowDelay: (on: boolean) => void;
   /** Saves speaker monitoring. */
   setSpeakerMonitor: (enabled: boolean) => Promise<SpeakerMonitorSetting>;
   /** Saves the head start. */
@@ -94,6 +101,7 @@ export function isAtDefaults(
     current.theme === THEME_DEFAULT &&
     current.diagnostics === DIAGNOSTICS_DEFAULT &&
     isStartLimitDefault(current.startLimit) &&
+    current.lowDelay === LOW_DELAY_DEFAULT &&
     (speakerMonitor.envOverride !== null || speakerMonitor.enabled === defaults.speakerMonitor) &&
     (headStart.envOverride !== null || headStart.ms === defaults.pcmConnectBurstMs) &&
     (drift.envOverride !== null || drift.mode === defaults.driftCompensation)
@@ -141,6 +149,12 @@ export async function resetSettings(
     await attempt(() => {
       actions.setStartLimit(START_LIMIT_DEFAULT);
       next.startLimit = START_LIMIT_DEFAULT;
+    });
+  }
+  if (current.lowDelay !== LOW_DELAY_DEFAULT) {
+    await attempt(() => {
+      actions.setLowDelay(LOW_DELAY_DEFAULT);
+      next.lowDelay = LOW_DELAY_DEFAULT;
     });
   }
   if (current.autostart !== AUTOSTART_DEFAULT) {

@@ -109,6 +109,7 @@ mod tests {
             rooms: Vec::new(),
             start_volume: None,
             artwork_url: String::new(),
+            low_delay: false,
         };
         let casts = casts.get().expect("offered");
         casts.start(request).await.unwrap_err()

@@ -1,6 +1,6 @@
 /**
- * What this window keeps about casting: the last app and rooms, "Start no louder than", and
- * which endings it has told. The mute is never kept.
+ * What this window keeps about casting: the last app and rooms, "Start no louder than", low
+ * delay, and which endings it has told. The mute is never kept.
  */
 import {
   EMPTY_ROOM_SETS,
@@ -13,6 +13,7 @@ import type { AppChoice } from './cast-apps';
 const LAST_APP_KEY = 'thaumic-cast-last-app';
 const ROOM_SETS_KEY = 'thaumic-cast-room-sets';
 const START_LIMIT_KEY = 'thaumic-cast-start-limit';
+const LOW_DELAY_KEY = 'thaumic-cast-low-delay';
 const TOLD_KEY = 'thaumic-cast-told-endings';
 
 /** "Start no louder than". */
@@ -103,6 +104,19 @@ export function loadStartLimit(): StartLimit {
  * @returns Nothing
  */
 export const saveStartLimit = (limit: StartLimit): void => write(kept, START_LIMIT_KEY, limit);
+
+/**
+ * Reads whether casts from here ask for low delay.
+ * @returns True once the user has turned it on
+ */
+export const loadLowDelay = (): boolean => read(kept, LOW_DELAY_KEY)?.on === true;
+
+/**
+ * Keeps whether casts from here ask for low delay.
+ * @param on - On
+ * @returns Nothing
+ */
+export const saveLowDelay = (on: boolean): void => write(kept, LOW_DELAY_KEY, { on });
 
 /**
  * Reads which endings were told, so that a reloaded window does not tell them again.

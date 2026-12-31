@@ -73,7 +73,7 @@
   "settings.speaker_monitor_env_off": "THAUMIC_SPEAKER_MONITOR sets this to off, and an environment variable outranks a setting.",
   "settings.speaker_monitor_legacy_env": "THAUMIC_SPEAKER_DIAGNOSTICS sets this to on, and an environment variable outranks a setting.",
   "settings.head_start": "Speaker head start",
-  "settings.head_start_description": "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay, which video sync allows for. Raise it if one speaker cuts out. Takes effect when a speaker next connects. PCM casts only.",
+  "settings.head_start_description": "Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls. It adds the same delay, which video sync allows for. Raise it if one speaker cuts out. A cast with low delay goes without it. Takes effect when a speaker next connects. PCM casts only.",
   "settings.head_start_off": "Off",
   "settings.head_start_ms": "{{value}} ms",
   "settings.head_start_custom": "Custom ({{value}} ms)",
@@ -336,5 +336,8 @@
   "speaker_removed_network_lost": "This computer lost its network, and {{name}} could not be started again. The cast carries on without it.",
 
   "start_ceiling_enable": "Start no louder than",
-  "start_ceiling_description": "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started."
+  "start_ceiling_description": "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.",
+  "low_delay_enable": "Low delay (experimental)",
+  "low_delay_description": "For watching video: the sound keeps closer to the picture, but the speakers cut out more easily. Leave it off for music, which has nothing to be late for. Takes effect when you next start a cast.",
+  "low_delay_needs_drift": "Needs clock drift correction, which keeps the speakers from running dry."
 }

@@ -3,6 +3,7 @@ import { effect } from '@preact/signals';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import type { AppCast, AppCastEnded, AppCastsState, CastableApp } from '../lib/app-casts';
+import { loadLowDelay } from '../lib/cast-memory';
 import { availabilityOf } from '../lib/cast-rooms';
 import type { CastView } from './cast';
 import type { ToastMessage } from './store';
@@ -206,6 +207,7 @@ describe('a start', () => {
         { uuid: 'Office', ip: 'ip-Office' },
       ],
       startVolume: { limit: 30, rooms: { Kitchen: 45 } },
+      lowDelay: false,
     });
     await state({ casts: [starting] });
     expect(view().newest).toBe('Spotify-cast');
@@ -224,6 +226,17 @@ describe('a start', () => {
       key: 'rooms_joined',
       params: { count: 2, names: ['Kitchen', 'Office'] },
     });
+  });
+
+  it('should ask for low delay once that is turned on, which is kept', async () => {
+    expect(loadLowDelay()).toBe(false);
+    cast.setLowDelay(true);
+    expect(loadLowDelay()).toBe(true);
+    const start = cast.startCast();
+    cast.setLowDelay(false);
+    asked.start_app_cast!.reject('app_gone');
+    await start;
+    expect(asked.start_app_cast!.args.lowDelay).toBe(true);
   });
 
   it('should start a room at the level set for it when it is tried again', async () => {

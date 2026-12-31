@@ -324,6 +324,7 @@ async fn ipc(State(sys): Sys, Path(command): Path<String>, body: Bytes) -> IpcRe
                 rooms: arg(&args, "rooms")?,
                 start_volume: arg(&args, "startVolume")?,
                 artwork_url: sys.artwork_url(),
+                low_delay: arg(&args, "lowDelay")?,
             };
             json!(casts.start(request).await.map_err(refuse)?)
         }

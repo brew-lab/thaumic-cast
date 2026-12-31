@@ -22,6 +22,7 @@ use crate::app_cast::{
 use crate::capture::CaptureError;
 use crate::error::ErrorCode;
 use crate::events::{SpeakerRemovalReason, StreamEvent};
+use crate::model::DriftMode;
 use crate::services::{GroupRole, PlaybackResult};
 use crate::sonos::types::TransportState;
 
@@ -80,6 +81,7 @@ impl Rig {
             rooms: self.rooms(names),
             start_volume: None,
             artwork_url: self.sys.artwork_url(),
+            low_delay: false,
         }
     }
 
@@ -1325,6 +1327,33 @@ async fn a_silent_speaker_does_not_hold_up_the_sound() {
         stop.await.unwrap();
         assert!(began.elapsed() >= Duration::from_secs(2));
         assert!(rig.state().casts.is_empty(), "gone once the stop returns");
+    })
+    .await;
+}
+
+/// Proves: a cast that asks for low delay gets it only while clock drift
+/// correction is in force.
+#[tokio::test]
+async fn an_app_cast_gets_low_delay_only_with_drift_correction_in_force() {
+    within("casts", async {
+        let rig = Rig::new().await;
+        for (drift, asks, given) in [
+            (DriftMode::On, true, true),
+            (DriftMode::On, false, false),
+            (DriftMode::Off, true, false),
+        ] {
+            rig.sys.app_state.config.write().drift_compensation = drift;
+            let request = AppCastRequest {
+                low_delay: asks,
+                ..rig.request(SPOTIFY, &["Kitchen"])
+            };
+            let started = rig.casts.start(request).await.expect("a start");
+            let stream = rig.stream(&started.cast_id);
+            let stream = rig.sys.coordinator().get_stream(&stream);
+            let low_delay = stream.expect("the stream").low_delay;
+            assert_eq!(low_delay, given, "{drift:?}, asks {asks}");
+            rig.casts.stop(&started.cast_id).await;
+        }
     })
     .await;
 }

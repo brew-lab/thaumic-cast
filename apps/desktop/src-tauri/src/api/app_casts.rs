@@ -46,6 +46,7 @@ pub async fn start_app_cast(
     app_id: String,
     rooms: Vec<CastRoom>,
     start_volume: Option<StartVolumeRequest>,
+    low_delay: bool,
     state: State<'_, AppState>,
 ) -> Result<AppCastStarted, CommandError> {
     let request = AppCastRequest {
@@ -53,6 +54,7 @@ pub async fn start_app_cast(
         rooms,
         start_volume,
         artwork_url: state.artwork_metadata_url(),
+        low_delay,
     };
     Ok(state.casts()?.start(request).await?)
 }

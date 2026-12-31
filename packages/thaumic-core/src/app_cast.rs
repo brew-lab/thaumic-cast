@@ -87,6 +87,9 @@ pub struct AppCastRequest {
     pub start_volume: Option<StartVolumeRequest>,
     /// The artwork URL to show on the speakers, as it is now.
     pub artwork_url: String,
+    /// Whether to play it with low delay, which it gets only if
+    /// [`Config::gives_low_delay`].
+    pub low_delay: bool,
 }
 
 /// What the desktop app is casting. The payload of `app-casts-changed`.
@@ -930,7 +933,7 @@ impl AppCasts {
     /// back.
     async fn run(self: Arc<Self>, cast: Arc<Cast>, request: AppCastRequest, answer: Answer) {
         let events = self.services.broadcast_tx.subscribe();
-        let session = match self.open(&cast).await {
+        let session = match self.open(&cast, request.low_delay).await {
             Ok(session) => session,
             Err(e) => {
                 let told = self.give_up(&cast, Err(e));
@@ -1016,6 +1019,7 @@ impl AppCasts {
     async fn open(
         self: &Arc<Self>,
         cast: &Arc<Cast>,
+        low_delay: bool,
     ) -> Result<CaptureStreamSession, AppCastError> {
         let (this, asked) = (Arc::clone(self), Arc::clone(cast));
         let mut opening = Box::pin(blocking(move || {
@@ -1023,11 +1027,12 @@ impl AppCasts {
             if asked.ending.is_cancelled() {
                 return Err(AppCastError::Stopped);
             }
+            let low_delay = low_delay && this.config.read().gives_low_delay();
             let session = this.services.stream_coordinator.start_capture_stream(
                 source,
                 DEFAULT_JITTER_BUFFER_MS,
                 CAPTURE_PACKET_DURATION_MS,
-                false,
+                low_delay,
                 Some(metadata(&asked)),
             )?;
             // Before any speaker is told of the stream, and with it any client.

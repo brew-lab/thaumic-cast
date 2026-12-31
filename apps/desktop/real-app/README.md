@@ -62,10 +62,11 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
   Stop Dialogs, focus on a control after Stop;
 - Settings: every section's controls on one edge, the rules between items, About's readout
   (its value regular, on the card's end edge, beside its term), Show diagnostics
-  disabled without speaker monitoring, and the reserve Meter on a casting card after an injected
+  disabled without speaker monitoring, the reserve Meter on a casting card after an injected
   reading (`POST /health`; the fake speakers have no playout clock, so the monitor never measures
-  one here), and Reset all settings: with settings changed it asks first in the Dialog, Cancel
-  changes nothing and gives focus back, Reset puts every setting back to its default (read back
+  one here), Low delay's Switch (kept over a reload; without clock drift correction disabled, off
+  and saying why, and back as it was with it), and Reset all settings: with settings changed it
+  asks first in the Dialog, Cancel changes nothing and gives focus back, Reset puts every setting back to its default (read back
   through the commands) and keeps the port and the speakers added by IP address;
 - About's Show again: the onboarding at once, over the window, at step 1; Skip goes back to the
   window on its first page (Cast where apps can be cast, else Rooms) with the onboarding marked skipped, and no setting changed;
