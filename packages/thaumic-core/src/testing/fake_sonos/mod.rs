@@ -608,6 +608,9 @@ impl FakeSpeaker {
                     }
                     None => TransportState::Stopped,
                 };
+                if joining.is_some() {
+                    system.knows_of_its_move(self);
+                }
                 let mut state = self.state.lock();
                 state.transport = transport;
                 state.coordinator_uuid = joining.unwrap_or_else(|| self.uuid.clone());
@@ -642,6 +645,7 @@ impl FakeSpeaker {
             }
             (SonosService::AVTransport, "BecomeCoordinatorOfStandaloneGroup") => {
                 system.leave_group(self, None);
+                system.knows_of_its_move(self);
                 vec![]
             }
             (SonosService::AVTransport, "DelegateGroupCoordinationTo") => {
@@ -1310,14 +1314,31 @@ impl FakeSonosSystem {
         *self.held_grouping.lock() = Some(self.zone_group_state_xml());
     }
 
-    /// Has `name` alone go on answering `GetZoneGroupState` with the
-    /// grouping as it is now, as a speaker that trails a change made
-    /// elsewhere in the household does while others already show it.
+    /// Has `name` alone go on answering with the grouping as it is now, on
+    /// either route, as a speaker that trails a change made elsewhere in the
+    /// household does while others already show it. Until it moves at our word.
     pub fn hold_grouping_on(&self, name: &str) {
         let uuid = self.speaker_named(name).uuid.clone();
         self.held_views
             .lock()
             .insert(uuid, self.zone_group_state_xml());
+        self.hold_lan_groups_on(name);
+    }
+
+    /// Ends what [`Self::hold_grouping_on`] does for `speaker`, which has just
+    /// moved at our word: hardware is right about itself at once.
+    fn knows_of_its_move(&self, speaker: &FakeSpeaker) {
+        self.held_views.lock().remove(&speaker.uuid);
+        self.lan.held_groups.lock().remove(&speaker.uuid);
+    }
+
+    /// Makes every read of the grouping from `name` fail as `failure` from now
+    /// on, on either route.
+    pub fn fail_grouping_on(&self, name: &str, failure: Failure) {
+        let ip = self.speaker_named(name).ip.to_string();
+        for read in ["GetZoneGroupState", "groups:1 getGroups"] {
+            self.fail(&ip, read, failure);
+        }
     }
 
     /// Like [`Self::hold_grouping`], but with no coordinator named for the
@@ -1345,12 +1366,13 @@ impl FakeSonosSystem {
             })
     }
 
-    /// Has every speaker answer `GetZoneGroupState` with the grouping as it
-    /// is again (see [`Self::hold_grouping`] and
-    /// [`Self::hold_grouping_on`]).
+    /// Has every speaker answer with the grouping as it is again, on either
+    /// route (see [`Self::hold_grouping`], [`Self::hold_grouping_on`] and
+    /// [`Self::hold_lan_groups_on`]).
     pub fn release_grouping(&self) {
         *self.held_grouping.lock() = None;
         self.held_views.lock().clear();
+        self.lan.held_groups.lock().clear();
     }
 
     /// Has every new SUBSCRIBE to `service` on the speaker at `speaker_ip`

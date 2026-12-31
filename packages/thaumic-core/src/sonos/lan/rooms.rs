@@ -41,7 +41,7 @@ impl LanClient {
             .hub()
             .wait_for_groups(ip, &household_id, CONFIRM_WITHIN, done)
             .await?;
-        self.keep_groups(&groups);
+        self.keep_groups(ip, &groups);
         Ok(())
     }
 
@@ -60,20 +60,21 @@ impl LanClient {
             g.group_of(&player)
                 .is_some_and(|group| group.coordinator_id == coordinator_uuid)
         };
+        // Only the coordinator's address: the room can go on listing it where
+        // it was.
         let coordinator_ip = groups
-            .group_of(coordinator_uuid)
-            .filter(|group| group.coordinator_id == coordinator_uuid)
-            .and_then(|_| groups.ip_of(coordinator_uuid))
+            .ip_of(coordinator_uuid)
             .ok_or_else(|| {
                 transport_error(
                     code::BAD_REPLY,
-                    format!("{coordinator_uuid} leads no group to join"),
+                    format!("{coordinator_uuid} is not in the household"),
                 )
             })?
             .to_string();
         // The room can say it is in the group while the coordinator does not
         // have it, and then plays nothing (2026-12-22).
-        if joined(&groups) && joined(&self.fresh_groups(&coordinator_ip).await?) {
+        let listed = joined(&self.fresh_groups(&coordinator_ip).await?);
+        if joined(&groups) && listed {
             return Ok(());
         }
         self.on_group(
@@ -83,7 +84,10 @@ impl LanClient {
             json!({ "playerIdsToAdd": [&player], "playerIdsToRemove": [] }),
         )
         .await?;
-        self.confirm(&coordinator_ip, joined).await
+        // A coordinator that still lists the room from before shows nothing:
+        // the room itself knows once it has moved.
+        let by = if listed { ip } else { &coordinator_ip };
+        self.confirm(by, joined).await
     }
 
     /// The addresses of the rooms in one group with the room at `ip`.

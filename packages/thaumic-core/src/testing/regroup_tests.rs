@@ -17,9 +17,7 @@ use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 
 use super::fake_sonos::{Call, Failure};
-use super::harness::{within, TestSystem};
-
-const MUSIC: &str = "x-sonos-spotify:spotify%3atrack%3a1";
+use super::harness::{within, TestSystem, MUSIC};
 
 fn limit(level: u8) -> StartVolumeRequest {
     StartVolumeRequest {
@@ -476,15 +474,14 @@ async fn two_regroups_at_once_take_turns() {
         );
         sys.fake.assert_no_grouped_coordinator_joined();
 
-        // One fresh read per regroup, and every join of the first to run
-        // lands before the second reads the grouping.
+        // The last read is the second regroup's: every join of the first to
+        // run lands before it.
         let calls = sys.fake.calls_since(seq);
-        let reads: Vec<usize> = calls
+        let last_read = calls
             .iter()
-            .filter(|call| call.action == "GetZoneGroupState")
-            .map(|call| call.seq)
-            .collect();
-        assert_eq!(reads.len(), 2, "{}", sys.fake.format_log());
+            .rfind(|call| call.action == "GetZoneGroupState")
+            .expect("a read")
+            .seq;
         let joins: Vec<(usize, String)> = calls
             .iter()
             .filter_map(|call| {
@@ -495,12 +492,12 @@ async fn two_regroups_at_once_take_turns() {
             .collect();
         let before: Vec<&String> = joins
             .iter()
-            .filter(|(s, _)| *s < reads[1])
+            .filter(|(s, _)| *s < last_read)
             .map(|(_, u)| u)
             .collect();
         let after: Vec<&String> = joins
             .iter()
-            .filter(|(s, _)| *s > reads[1])
+            .filter(|(s, _)| *s > last_read)
             .map(|(_, u)| u)
             .collect();
         assert_eq!(

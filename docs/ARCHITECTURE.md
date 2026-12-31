@@ -316,6 +316,9 @@ controlled over the speakers' local Control API, a WebSocket with TLS on port 14
   (`api/cloud_queue.rs`), which answers only the speakers of that cast. Each item is one PCM segment
   at the URL that a UPnP cast would use, so the audio is served the same way. AAC and MP3 are loaded
   by their stream URL. FLAC does not play over this connection, and a FLAC cast is refused.
+- **Commands for a group** name the group's id, which is taken only from the group's leader
+  (`LanClient::group_led_by`). A group keeps its id when its leader leaves it, so an id from another
+  speaker's old list would send the command to the room that leads that group now.
 - **Events** come over the same WebSocket and are handed on in GENA's form (`sonos/lan/events.rs`).
 - **UPnP switched off during a cast**: the casts are started again on port 1443
   (`StreamCoordinator::rehome_casts`). One that cannot be (FLAC, or paused) ends and says why.
@@ -344,11 +347,22 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   then play). Every other room goes standalone, gets its start level, then joins with
   `x-rincon:`, so no coordinator that still has members is ever told to join. A room whose join
   fails is put back at once; the others play on.
+- **Where a room is, it says itself**: a room knows of its own move at once, while another speaker
+  can list it where it was for many seconds (13 s, 2026-12-30). So before the plan is made, the
+  chosen rooms and the rooms listed with one are asked too, all at once, and each is placed where it
+  says it is (`as_rooms_say`). One that does not answer within 0.5 s stays where the list has it,
+  unless a room that did says the two moved together. Over port 1443 a room's word does not count
+  when the leader it names denies it: there a room can say it is in a group whose leader does not
+  have it, and then plays nothing. A known limit: when that room answers the first read, the list is
+  its own, so it is still taken to be there and is shown as playing. Removing, stopping and taking in
+  a room go by the same rule.
 - **The guarded restore** (Stop, Remove, a failed join; `plan_restore`) reads the grouping again and
-  puts a room back only if it is still in the cast's group, rejoining its old partners' current
-  coordinator with `rejoin_group` (`SetAVTransportURI` without Play, which the hardware plays on its
-  own). Two whole groups merged for a cast are rebuilt from a fixed anchor. Nothing is put back after
-  a source change or a takeover, and restores at shutdown get 3 s in all.
+  sends a room back to its old partners' current coordinator with `rejoin_group`
+  (`SetAVTransportURI` without Play, which the hardware plays on its own). Stop and Remove put back
+  only a room that is still in the cast's group; a follower that the read has elsewhere is asked
+  itself. A failed join asks no room, and no restore asks the old partners: they are taken to be
+  where the read has them. Two whole groups merged for a cast are rebuilt from a fixed anchor.
+  Nothing is put back after a source change or a takeover, and restores at shutdown get 3 s in all.
 - **Regroups in the Sonos app**: a room reporting a track other than the one its session expects
   is a source change, and its session (with its followers') ends, unless the track still plays the
   cast: the cast's own stream, while playing (it leads its group now, as when the leader leaves or
@@ -362,16 +376,16 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   The room given the stream plays on at the group's pace and asks for it from the byte after the
   audio it holds, so its connect burst is as long as it is behind the old leader
   (`handover_catch_up_ms` in `api/stream.rs`); the usual head start would leave it short for good.
-- **A room added in the Sonos app**: after each topology read, `StreamCoordinator::follow_household`
-  looks for rooms in a cast leader's group that the cast has no session for. One that a fresh read a
-  second later still has there becomes a room of the cast, and clients hear `playbackStarted` for it.
-  Nothing is sent to the room, and when the cast stops it stays in the group. The second read keeps
-  out a room the companion has just removed, which Sonos lists in its old group for a moment. A cast
-  by an older client, which names a speaker for its whole group, gains no rooms. The same look ends
-  the session of a room taken out of the group that has stopped, whose own report may name no track,
-  and of one moved straight into the group of a room outside the cast, which reports nothing. The
-  grouping can trail the companion's own join and look the same, so the second counts only once a
-  read has shown the join.
+- **A room added or taken out in the Sonos app**: after each topology read,
+  `StreamCoordinator::follow_household` looks for rooms in a cast leader's group that the cast has no
+  session for, and for rooms of a cast that the read has elsewhere. A second later each is asked
+  where it is, as above; one that does not answer within 0.5 s waits for the next topology read. One
+  that is in the group becomes a room of the cast, and clients hear `playbackStarted` for it. So a
+  room the companion has just removed stays out, though its old leader can go on listing it. Nothing
+  is sent to the room, and when the cast stops it stays in the group. A cast by an older client,
+  which names a speaker for its whole group, gains no rooms. One that is elsewhere leaves the cast if
+  it has stopped, as its own report may name no track, or if it follows a room outside the cast, as
+  it reports nothing then. So a room that has just joined stays, though others list it where it was.
 - **The extension**: the plan names the chosen rooms that leave their groups (`leaving`) and the
   unchosen rooms whose playing group's coordinator is chosen, whose music Sonos restarts from the
   top (`restarting`); the CastBar says both before Cast. `ADD_ROOMS` sends the new rooms the same

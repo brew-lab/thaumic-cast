@@ -10,9 +10,7 @@ use crate::events::{BroadcastEvent, SonosEvent, TopologyEvent};
 use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 
-use super::harness::{both_routes, within, TestSystem};
-
-const MUSIC: &str = "x-sonos-spotify:spotify%3atrack%3a1";
+use super::harness::{both_routes, within, TestSystem, MUSIC};
 
 both_routes! {
 /// Proves: a household built pre-grouped, with a home theatre, reads back
