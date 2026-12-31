@@ -371,8 +371,8 @@ export class LeadController {
   }
 
   /**
-   * Follows another speaker (the first one left the cast). Its estimate is
-   * awaited afresh and the first one applies at once.
+   * Follows another speaker. Its estimate is awaited afresh and the first one
+   * applies at once.
    * @param speaker - The speaker and its trim
    */
   follow(speaker: FollowedSpeaker): void {

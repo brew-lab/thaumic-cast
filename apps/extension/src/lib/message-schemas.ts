@@ -913,13 +913,14 @@ export const SetVideoSyncEnabledMessageSchema = z.object({
 export type SetVideoSyncEnabledMessage = z.infer<typeof SetVideoSyncEnabledMessageSchema>;
 
 /**
- * Sets the trim for the speaker a cast's video sync follows (popup →
- * background). Stored per speaker.
+ * Sets a speaker's trim (popup → background): the one the popup showed as
+ * followed, which may have changed by the time this arrives.
  */
 export const SetVideoSyncTrimMessageSchema = z.object({
   type: z.literal('SET_VIDEO_SYNC_TRIM'),
   payload: z.object({
     tabId: TabIdSchema,
+    speakerIp: SpeakerIpSchema,
     trimMs: VideoSyncTrimSchema,
   }),
 });

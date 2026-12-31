@@ -4,6 +4,7 @@ import {
   createEncoderConfig,
   type LatencyBroadcastEvent,
   type PlayoutLatency,
+  type ZoneGroup,
 } from '@thaumic-cast/protocol';
 
 import type { BackgroundToPopupMessage } from '../../lib/messages';
@@ -14,7 +15,10 @@ import {
   tabMessages,
   tabUrls,
 } from '../../test-support/chrome-stub';
+import { installFakeClock, type FakeClock } from '../../test-support/fake-clock';
+import { group } from '../../test-support/sonos-fixtures';
 import { VIDEO_SYNC_ORIGINS } from '../../lib/video-sync-access';
+import { LEAD_REFRESH_MS } from '../../video-sync-hook/protocol';
 import { notificationService } from '../notification-service';
 import { clearAllSessions, getSession, registerSession, removeSession } from '../session-manager';
 import { setSonosState } from '../sonos-state';
@@ -118,6 +122,17 @@ function cast(codec: 'pcm' | 'aac-lc' = 'pcm', videoSync = true): void {
   );
 }
 
+const KITCHEN: [string, string] = ['Kitchen', SPEAKER];
+const DEN: [string, string] = ['Den', OTHER];
+
+/**
+ * Sets the Sonos groups.
+ * @param groups - The groups
+ */
+function setGroups(...groups: ZoneGroup[]): void {
+  setSonosState({ ...createEmptySonosState(), groups });
+}
+
 const notifications: BackgroundToPopupMessage[] = [];
 let unsubscribe = (): void => {};
 
@@ -125,18 +140,7 @@ beforeEach(() => {
   resetChromeStub();
   resetVideoSyncService();
   clearAllSessions();
-  setSonosState({
-    ...createEmptySonosState(),
-    groups: [
-      {
-        id: 'g1',
-        name: 'Kitchen',
-        coordinatorUuid: 'RINCON_KITCHEN',
-        coordinatorIp: SPEAKER,
-        members: [{ uuid: 'RINCON_KITCHEN', ip: SPEAKER, zoneName: 'Kitchen' }],
-      },
-    ],
-  });
+  setGroups(group(KITCHEN, DEN));
   for (const origin of VIDEO_SYNC_ORIGINS) grantedOrigins.add(origin);
   tabs.sendMessage = stubSend;
   initVideoSyncService();
@@ -170,12 +174,71 @@ describe('video sync service', () => {
     });
   });
 
-  it('should follow only the first speaker', async () => {
+  it('should follow only one speaker', async () => {
     relaysAnswer();
     cast();
     await handleVideoSyncLatency(updated({ companionMs: 2000 }, OTHER));
     await settle();
     expect(leads().filter((m) => (m as { leadMs: number }).leadMs > 0)).toEqual([]);
+  });
+
+  it('should follow the room that leads the group, whichever comes first by name', async () => {
+    relaysAnswer();
+    setGroups(group(DEN, KITCHEN));
+    cast();
+    await handleCaptureDelay(TAB, 0);
+    // Only the room that leads fetches the sound, so only it is ever measured.
+    await handleVideoSyncLatency(updated({ companionMs: 700 }, OTHER));
+    await settle();
+    expect(leads()).toContainEqual({ type: 'VIDEO_SYNC_LEAD', enabled: true, leadMs: 660 });
+    expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: OTHER, speakerName: 'Den' });
+  });
+
+  describe('when the groups change during the cast', () => {
+    let clock: FakeClock;
+
+    beforeEach(() => {
+      clock = installFakeClock();
+    });
+
+    afterEach(() => {
+      resetVideoSyncService();
+      clock.restore();
+    });
+
+    it('should move to the room that leads once the group is known', async () => {
+      // As it is when a cast starts: the rooms are not yet known to be one group.
+      setGroups(group(KITCHEN), group(DEN));
+      cast();
+      expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: SPEAKER });
+      setGroups(group(DEN, KITCHEN));
+      await clock.advance(LEAD_REFRESH_MS);
+      expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: OTHER, speakerName: 'Den' });
+
+      // Set while the popup still showed the first room.
+      const status = await setVideoSyncTrim(TAB, SPEAKER, 200);
+      expect(status).toMatchObject({ speakerIp: OTHER, trimMs: 0 });
+      expect(chromeStorageData.local.videoSyncTrimBySpeaker).toEqual({ RINCON_KITCHEN: 200 });
+    });
+
+    it('should stay with the room that leads while a room is on its way in', async () => {
+      setGroups(group(DEN));
+      cast();
+      expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: OTHER });
+      // The new room still leads a group of its own, and comes first by name.
+      setGroups(group(KITCHEN), group(DEN));
+      await clock.advance(LEAD_REFRESH_MS);
+      expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: OTHER });
+    });
+
+    it('should stay with its room while no room of the cast is known to lead', async () => {
+      setGroups(group(DEN, KITCHEN));
+      cast();
+      expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: OTHER });
+      setGroups();
+      await clock.advance(LEAD_REFRESH_MS);
+      expect(await getVideoSyncStatus(TAB)).toMatchObject({ speakerIp: OTHER });
+    });
   });
 
   it('should send nothing for an AAC cast and say PCM only', async () => {
@@ -242,7 +305,7 @@ describe('video sync service', () => {
     await handleCaptureDelay(TAB, 0);
     await handleVideoSyncLatency(updated({ companionMs: 700 }));
     await settle();
-    const status = await setVideoSyncTrim(TAB, -100);
+    const status = await setVideoSyncTrim(TAB, SPEAKER, -100);
     await settle();
     expect(status?.trimMs).toBe(-100);
     expect(chromeStorageData.local.videoSyncTrimBySpeaker).toEqual({ RINCON_KITCHEN: -100 });
@@ -305,7 +368,7 @@ describe('video sync service', () => {
     };
     await handleCaptureDelay(TAB, 0);
     await handleVideoSyncLatency(updated({ companionMs: 700 }));
-    await setVideoSyncTrim(TAB, 100);
+    await setVideoSyncTrim(TAB, SPEAKER, 100);
     const stopped = stopVideoSync(TAB);
     release();
     await stopped;

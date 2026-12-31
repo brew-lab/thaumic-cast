@@ -26,15 +26,15 @@ import { z } from 'zod';
 import { LEAD_REFRESH_MS } from '../../video-sync-hook/protocol';
 import { hasVideoSyncHostAccess } from '../../lib/video-sync-access';
 import { loadSpeakerTrim, saveSpeakerTrim } from '../../lib/video-sync-trim';
-import { getSession, getSessionByStreamId, setVideoSyncOn } from '../session-manager';
-import { getSonosState } from '../sonos-state';
-import { notifyPopup } from '../notification-service';
 import {
-  LeadController,
-  type FollowedSpeaker,
-  type LeadCommand,
-  type LeadSnapshot,
-} from './controller';
+  getSession,
+  getSessionByStreamId,
+  setVideoSyncOn,
+  type ActiveCastSession,
+} from '../session-manager';
+import { getSonosState, getSpeakerGroups } from '../sonos-state';
+import { notifyPopup } from '../notification-service';
+import { LeadController, type LeadCommand, type LeadSnapshot } from './controller';
 import { forgetTab, getTabHookStatus, onHookStatus, setTabLead } from './lead-api';
 
 const log = createLogger('VideoSync');
@@ -98,19 +98,24 @@ export function initVideoSyncService(): void {
 }
 
 /**
- * The session's followed speaker: the first one.
- * @param session - The session
- * @param session.speakerIps - Its speakers
- * @param session.speakerNames - Their names
- * @returns The speaker's address and name, or null when it has none
+ * The speaker to follow. Only one that leads a Sonos group fetches the cast's sound and is
+ * measured, so those come first. The one followed so far is kept if it is among them, or if none
+ * is known to lead.
+ * @param session - The cast
+ * @param followedIp - The address of the speaker followed so far, if any
+ * @returns The speaker's address and name, or null when the cast has none
  */
-function firstSpeaker(session: {
-  speakerIps: string[];
-  speakerNames: string[];
-}): { ip: string; name: string } | null {
-  const ip = session.speakerIps[0];
+function speakerToFollow(
+  session: ActiveCastSession,
+  followedIp?: string,
+): { ip: string; name: string } | null {
+  const { speakerIps, speakerNames } = session;
+  const groups = getSpeakerGroups();
+  const leading = speakerIps.filter((ip) => groups.findByCoordinatorIp(ip));
+  const from = leading.length > 0 ? leading : speakerIps;
+  const ip = from.find((c) => c === followedIp) ?? from[0];
   if (!ip) return null;
-  return { ip, name: session.speakerNames[0] ?? ip };
+  return { ip, name: speakerNames[speakerIps.indexOf(ip)] ?? ip };
 }
 
 /**
@@ -168,7 +173,7 @@ async function ensureEntry(tabId: number): Promise<Entry | null> {
   if (inFlight) return inFlight;
 
   const made = (async (): Promise<Entry | null> => {
-    const speaker = firstSpeaker(session);
+    const speaker = speakerToFollow(session);
     if (!speaker) return null;
     const groups = getSonosState().groups;
     const trimMs = await loadSpeakerTrim(speaker.ip, groups);
@@ -342,12 +347,13 @@ async function refresh(entry: Entry): Promise<void> {
     await retire(entry);
     return;
   }
-  const first = firstSpeaker(session);
-  if (first && first.ip !== entry.controller.followed().ip) {
-    const trimMs = await loadSpeakerTrim(first.ip, getSonosState().groups);
+  const { ip } = entry.controller.followed();
+  const speaker = speakerToFollow(session, ip);
+  if (speaker && speaker.ip !== ip) {
+    const trimMs = await loadSpeakerTrim(speaker.ip, getSonosState().groups);
     // The cast may have stopped while the trim was read.
     if (entries.get(entry.tabId) !== entry) return;
-    entry.controller.follow({ ...first, trimMs });
+    entry.controller.follow({ ...speaker, trimMs });
   }
   pump(entry);
   await send(entry, entry.controller.keepAlive());
@@ -416,23 +422,23 @@ export async function setVideoSyncEnabled(
 }
 
 /**
- * Sets the trim for a cast's followed speaker, stores it for that speaker
- * and applies it at once.
+ * Stores a speaker's trim, and applies it at once if the cast follows that speaker.
  * @param tabId - The cast's tab
+ * @param speakerIp - The speaker's address
  * @param trimMs - The trim, in ms
  * @returns The status afterwards, or null when the tab has no cast with video sync
  */
 export async function setVideoSyncTrim(
   tabId: number,
+  speakerIp: string,
   trimMs: number,
 ): Promise<VideoSyncStatus | null> {
   const entry = await ensureEntry(tabId);
   if (!entry) return null;
-  const speaker: FollowedSpeaker = entry.controller.followed();
-  const stored = await saveSpeakerTrim(speaker.ip, getSonosState().groups, trimMs);
+  const stored = await saveSpeakerTrim(speakerIp, getSonosState().groups, trimMs);
   // Kept for the speaker either way; applied only if the cast still runs.
   if (entries.get(tabId) !== entry) return null;
-  entry.controller.setTrim(stored);
+  if (entry.controller.followed().ip === speakerIp) entry.controller.setTrim(stored);
   pump(entry);
   return entry.controller.status();
 }

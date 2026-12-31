@@ -417,7 +417,7 @@ describe('video sync controls and status', () => {
   it('should accept a trim on the slider range only', () => {
     const msg = (trimMs: number) => ({
       type: 'SET_VIDEO_SYNC_TRIM',
-      payload: { tabId: 3, trimMs },
+      payload: { tabId: 3, speakerIp: '192.168.1.20', trimMs },
     });
     expect(SetVideoSyncTrimMessageSchema.safeParse(msg(-500)).success).toBe(true);
     expect(SetVideoSyncTrimMessageSchema.safeParse(msg(500)).success).toBe(true);

@@ -49,7 +49,7 @@ export function registerVideoSyncRoutes(): void {
   );
 
   registerValidatedRoute('SET_VIDEO_SYNC_TRIM', SetVideoSyncTrimMessageSchema, (msg) =>
-    answer(setVideoSyncTrim(msg.payload.tabId, msg.payload.trimMs)),
+    answer(setVideoSyncTrim(msg.payload.tabId, msg.payload.speakerIp, msg.payload.trimMs)),
   );
 
   registerValidatedRoute('VIDEO_SYNC_REARM', VideoSyncRearmMessageSchema, (msg) =>
