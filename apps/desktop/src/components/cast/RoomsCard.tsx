@@ -5,7 +5,7 @@ import { Card, RoomPicker } from '@thaumic-cast/ui';
 import type { CastWords } from '../../hooks/useCastWords';
 import { toggled } from '../../lib/cast-rooms';
 import { castView, chosenRooms, patchCast, rooms } from '../../state/cast';
-import { roomsSearched } from '../../state/store';
+import { searching } from '../../state/store';
 import styles from './Cast.module.css';
 import { pickRow } from './pick-row';
 
@@ -61,7 +61,7 @@ export function RoomsCard({ words }: { words: CastWords }): JSX.Element {
           onFoldChange={(open) => patchCast({ pickerFold: open })}
           query={query}
           onQuery={(next) => patchCast({ query: next })}
-          state={rooms.value.length > 0 ? 'ready' : roomsSearched.value ? 'empty' : 'loading'}
+          state={rooms.value.length > 0 ? 'ready' : searching.value ? 'loading' : 'empty'}
           strings={words.picker}
         />
       </div>

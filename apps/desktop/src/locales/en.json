@@ -9,7 +9,7 @@
   "speakers.summary_rooms_one": "{{count}} room",
   "speakers.summary_rooms_other": "{{count}} rooms",
   "speakers.summary_streaming": "{{count}} casting",
-  "speakers.none": "The network was asked for Sonos speakers and returned none.",
+  "speakers.none": "The network was asked and no speaker answered.",
   "speakers.scan_hint": "Check they are switched on and on this network, then ask again.",
   "speakers.manual_add_hint": "If asking gets nowhere, a speaker can be <0>added by its IP address</0>.",
   "speakers.scan": "Ask again",

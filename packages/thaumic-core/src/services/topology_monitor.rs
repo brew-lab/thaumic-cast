@@ -78,7 +78,10 @@ struct Rereads {
     due: Option<tokio::time::Instant>,
 }
 
-/// Current network health state with reason.
+/// Current network health state with reason. Clients take `Ok` without rooms
+/// for a search still running, so one that finds no speaker, or none that can
+/// be read, must report a problem. One that finds a speaker without any groups
+/// need not: they are read again soon (`REREAD_DELAYS`), then at each refresh.
 #[derive(Debug, Clone)]
 pub struct NetworkHealthState {
     /// Current health status.

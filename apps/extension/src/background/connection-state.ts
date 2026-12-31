@@ -261,11 +261,13 @@ export function setNetworkHealth(health: NetworkHealthStatus, reason: string | n
 
 /**
  * Forgets that "No reply" was dismissed in the popup, unless it still lasts. Call it only on
- * news of the speakers: a companion that has just started says `ok` before it has any.
+ * news of the speakers, or once the server has changed: a companion that has just started says
+ * `ok` before it has any. An open popup hears of `false`, as it does not of a removal
+ * (`useStorageListener`).
  */
 export function forgetNoReplyDismissal(): void {
   if (state.networkHealthReason === 'speakers_not_responding') return;
-  chrome.storage.local.remove(NO_REPLY_DISMISSED_KEY).catch(() => undefined);
+  chrome.storage.local.set({ [NO_REPLY_DISMISSED_KEY]: false }).catch(() => undefined);
 }
 
 /**

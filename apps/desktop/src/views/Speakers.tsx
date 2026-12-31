@@ -10,6 +10,7 @@ import {
   noRoomsExplained,
   fetchGroups,
   refreshTopology,
+  searching,
   anythingCasting,
   showDiagnostics,
   speakerNoticeReadings,
@@ -84,15 +85,19 @@ export function Speakers() {
       {cards.length === 0 ? (
         !noRoomsExplained.value && (
           <Card>
-            <EmptyState
-              body={`${t('speakers.none')} ${t('speakers.scan_hint')}`}
-              link={
-                <Trans
-                  i18nKey="speakers.manual_add_hint"
-                  components={[<Link key={0} href="/settings#speakers" />]}
-                />
-              }
-            />
+            {searching.value ? (
+              <EmptyState kind="searching" body={t('loading_speakers')} />
+            ) : (
+              <EmptyState
+                body={`${t('speakers.none')} ${t('speakers.scan_hint')}`}
+                link={
+                  <Trans
+                    i18nKey="speakers.manual_add_hint"
+                    components={[<Link key={0} href="/settings#speakers" />]}
+                  />
+                }
+              />
+            )}
           </Card>
         )
       ) : (

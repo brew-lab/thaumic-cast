@@ -1,8 +1,11 @@
 import { useEffect } from 'preact/hooks';
 import { WizardStep, DescriptionList, EmptyState, Notice } from '@thaumic-cast/ui';
+import { SPEAKERS_UPNP_DISABLED } from '@thaumic-cast/protocol';
 import { useTranslation } from 'react-i18next';
+import { useConnectionStatus } from '../../hooks/useConnectionStatus';
 import { useSonosState } from '../../hooks/useSonosState';
 import { useRooms } from '../../hooks/useRooms';
+import { pickerState } from '../../../lib/picker-state';
 
 interface SpeakerStepProps {
   /** Callback when speakers are found */
@@ -22,6 +25,8 @@ export function SpeakerStep({ onSpeakersFound }: SpeakerStepProps): preact.JSX.E
   const { t } = useTranslation();
   const { state, loading } = useSonosState();
   const rooms = useRooms(state);
+  const { phase, networkHealth, networkHealthReason } = useConnectionStatus();
+  const shows = pickerState({ phase, networkHealth, loading, rooms: rooms.length, chosen: true });
 
   useEffect(() => {
     onSpeakersFound(rooms.length > 0);
@@ -33,7 +38,7 @@ export function SpeakerStep({ onSpeakersFound }: SpeakerStepProps): preact.JSX.E
       subtitle={t('onboarding.speakers.subtitle')}
       glyph="speaker"
     >
-      {loading ? (
+      {shows === 'loading' ? (
         <EmptyState kind="searching" body={t('onboarding.speakers.loading')} />
       ) : rooms.length > 0 ? (
         // The found rooms are checklist lines under the count, as on the desktop.
@@ -53,7 +58,15 @@ export function SpeakerStep({ onSpeakersFound }: SpeakerStepProps): preact.JSX.E
           ]}
         />
       ) : (
-        <Notice tone="warning" text={t('onboarding.speakers.none_found')} />
+        // With UPnP off the speakers answered, with a refusal.
+        <Notice
+          tone="warning"
+          text={t(
+            networkHealthReason === SPEAKERS_UPNP_DISABLED
+              ? 'network.speakers_upnp_disabled'
+              : 'onboarding.speakers.none_found',
+          )}
+        />
       )}
     </WizardStep>
   );

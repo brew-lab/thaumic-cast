@@ -73,6 +73,7 @@ export function resetBrokerCalls(): void {
 
 mock.module('../background/offscreen-broker', () => ({
   offscreenBroker: {
+    async disconnectWebSocket(): Promise<void> {},
     async connectWebSocket(url: string): Promise<void> {
       brokerCalls.connectedUrls.push(url);
     },
