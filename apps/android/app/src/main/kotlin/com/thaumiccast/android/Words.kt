@@ -191,6 +191,10 @@ class Words(private val res: Resources) {
     val onboardingReadyTitle: String get() = res.getString(R.string.onboarding_ready_title)
     /** `onboarding.ready.subtitle`: "That was all of it". */
     val onboardingReadySubtitle: String get() = res.getString(R.string.onboarding_ready_subtitle)
+    /** `low_delay_enable`: "Low delay (experimental)". */
+    val lowDelayEnable: String get() = res.getString(R.string.low_delay_enable)
+    /** `low_delay_description`: "For watching video: the sound keeps closer to the picture, but the speakers cut out more easily. Leave it off for music, which has nothing to be late for. Takes effect when you next start a cast.". */
+    val lowDelayDescription: String get() = res.getString(R.string.low_delay_description)
     /** `start_ceiling_enable`: "Start no louder than". */
     val startCeilingEnable: String get() = res.getString(R.string.start_ceiling_enable)
     /** `start_ceiling_description`: "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.". */

@@ -6,19 +6,19 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** [value] as Kotlin maps and lists, which compare by content whatever the key order. */
+internal fun plain(value: Any?): Any? = when (value) {
+    is JSONObject -> value.keys().asSequence().associateWith { plain(value.get(it)) }
+    is JSONArray -> (0 until value.length()).map { plain(value.get(it)) }
+    else -> value
+}
+
 class StartPlaybackTest {
     private val kitchen = ChosenRoom("RINCON_K01400", "Kitchen", "192.168.150.22")
 
     /** [actual] holds exactly [expected]'s keys and values, in any order. */
     private fun assertJson(expected: String, actual: JSONObject) =
         assertEquals(plain(JSONObject(expected)), plain(actual))
-
-    /** [value] as Kotlin maps and lists, which compare by content whatever the key order. */
-    private fun plain(value: Any?): Any? = when (value) {
-        is JSONObject -> value.keys().asSequence().associateWith { plain(value.get(it)) }
-        is JSONArray -> (0 until value.length()).map { plain(value.get(it)) }
-        else -> value
-    }
 
     private val study = ChosenRoom("RINCON_S01400", "Study", "192.168.150.24")
 
