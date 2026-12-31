@@ -108,14 +108,15 @@ function leads(): unknown[] {
  * Registers a cast.
  * @param codec - Its codec
  * @param videoSync - Whether it started with video sync on
+ * @param lowDelay - Whether it asked for low delay
  */
-function cast(codec: 'pcm' | 'aac-lc' = 'pcm', videoSync = true): void {
+function cast(codec: 'pcm' | 'aac-lc' = 'pcm', videoSync = true, lowDelay = false): void {
   registerSession(
     TAB,
     STREAM,
     [SPEAKER, OTHER],
     ['Kitchen', 'Den'],
-    createEncoderConfig({ codec }),
+    { ...createEncoderConfig({ codec }), lowDelay },
     false,
     'tab',
     videoSync,
@@ -310,6 +311,25 @@ describe('video sync service', () => {
     expect(status?.trimMs).toBe(-100);
     expect(chromeStorageData.local.videoSyncTrimBySpeaker).toEqual({ RINCON_KITCHEN: -100 });
     expect(leads().at(-1)).toEqual({ type: 'VIDEO_SYNC_LEAD', enabled: true, leadMs: 560 });
+  });
+
+  it('should keep the trims of low-delay casts and of ordinary ones apart', async () => {
+    relaysAnswer();
+    chromeStorageData.local.videoSyncTrimBySpeaker = { RINCON_KITCHEN: 150 };
+    for (const [lowDelay, kept, set] of [
+      [true, 0, -20],
+      [false, 150, 100],
+      [true, -20, -30],
+    ] as const) {
+      resetVideoSyncService();
+      cast('pcm', true, lowDelay);
+      expect((await getVideoSyncStatus(TAB))?.trimMs).toBe(kept);
+      await setVideoSyncTrim(TAB, SPEAKER, set);
+    }
+    expect(chromeStorageData.local).toMatchObject({
+      videoSyncTrimBySpeaker: { RINCON_KITCHEN: 100 },
+      videoSyncTrimBySpeakerLowDelay: { RINCON_KITCHEN: -30 },
+    });
   });
 
   it('should take the lead off and remember the choice on the session', async () => {

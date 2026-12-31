@@ -50,9 +50,10 @@ items and none under a heading or round a Notice, every row's control on the car
 first in Finer points, the readouts (Audio's and About's) ruled with every value on the card's end
 edge, Bespoke with Advanced open (its rows on one control column, the readout's values on the
 Selects' edge), "Enter the address" with nothing saved (the warning Notice keeps its own padding,
-its glyph inside it, the section's gap round it), nothing moving when a setting saves, the Toast's
-bar (0 tall without a Toast, sticky with one, never over focus), Reset all settings (it asks
-first in the Dialog, Cancel changes nothing, Reset puts the defaults back and keeps the companion's
+its glyph inside it, the section's gap round it), nothing moving when a setting saves, Low delay's
+Switch (Audio's readout and Smoothing following it, free with Video sync on, and why it is disabled
+in mono), the Toast's bar (0 tall without a Toast, sticky with one, never over focus), Reset all
+settings (it asks first in the Dialog, Cancel changes nothing, Reset puts the defaults back and keeps the companion's
 address), About's Check for updates (unpacked, it opens the download page; a stand-in store install, its
 manifest given an `update_url` and `requestUpdateCheck` answering from a list, says each answer
 and offers Restart, never pressed), About's Show again (the onboarding reset and nothing else, the
@@ -79,11 +80,34 @@ FAIL per check and exits 1 on any failure. A check on a link that opens a tab re
 the tab was opened with, from the browser's own target events, so it needs no network and never
 loads the website.
 
+- `VIDEO_SYNC=1` runs the video sync pass below, and only that.
 - `SKIP_BUILD=1` reuses `dist/` (the companion binary is always rebuilt, which is quick when
   nothing changed).
 - `CARGO_TARGET_DIR` is honoured, for a worktree with its own target directory.
 
 When a review finds something the pass missed, add a check for it to `check.mjs`.
+
+## The video sync pass
+
+```sh
+VIDEO_SYNC=1 apps/extension/real-ext/run.sh
+```
+
+Run it for any change to video sync or to Low delay, on either side. `video-sync.mjs` casts a film
+(`film.html`, its sound and its picture in buffers of their own, as sites play theirs) to two rooms
+in one group, where the room that leads comes second by name. That room is a fake speaker that plays
+in time: it starts once it holds 415 ms, and at first reports its position 210 ms ahead of the audio,
+as a Play:1 does. The film's sound has a note every second and the speaker notes
+when it plays one, so what is checked is how late the sound arrives, and not only what the
+extension says. With Low delay and Video sync on: the popup says "Locking on…" until the companion
+has measured the speaker and left out what it holds too much, then "In step"; the page is given one
+lead for the whole cast; the sound comes earlier by that lead, and in step it arrives with the
+picture; the speaker never runs dry; and Fine-tune starts at 0, while casts without Low delay keep
+theirs. It takes about a minute and a half, since such a speaker is first measured 50 s into the
+cast, so it is no part of the default run.
+
+"With the picture" is by the film's own player clock. When a screen really shows a frame, and when a
+real speaker is heard after it says so, it cannot tell.
 
 ## Exploring by hand
 
@@ -110,12 +134,18 @@ curl -X POST '127.0.0.1:49499/vanish?room=Office'        # drops off the network
 curl -X POST '127.0.0.1:49499/slow?room=Kitchen&action=SetAVTransportURI&ms=6000'  # 0 undoes it
 curl -X POST '127.0.0.1:49499/knobs?initial_rc=0'         # lose each room's first level event
 curl -X POST '127.0.0.1:49499/knobs?initial_grc=0&initial_avt=0'  # and its group's, and its transport's
+curl -X POST '127.0.0.1:49499/plays_in_time?room=Kitchen'  # what it is cast from now on
+curl '127.0.0.1:49499/heard?room=Kitchen'                 # what it holds, and when it played each note
 curl 127.0.0.1:49499/state
 ```
 
 `REALEXT_ROOMS`, `REALEXT_GROUPS` (`Coordinator+Member;...`), `REALEXT_VERSION` and
 `REALEXT_APPTYPE=desktop` shape the household and the companion it claims to be.
 `REALEXT_LOG=debug` prints the companion's log on stderr.
+
+Chromium plays nothing on this computer: it is started without audio output and without a sound
+server, and a tab's sound reaches only the cast. A film needs access to every site for video sync;
+`env.allowAllSites()` gives the extension that, as "Allow" in the browser's prompt does.
 
 ## What it does not cover
 

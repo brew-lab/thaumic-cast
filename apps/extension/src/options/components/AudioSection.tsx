@@ -34,7 +34,7 @@ import {
 } from '@thaumic-cast/protocol';
 import type { ExtensionSettings, AudioMode } from '../../lib/settings';
 import { getDynamicPresets } from '../../lib/presets';
-import { resolveAudio, type CompanionCapability } from '../../lib/audio-resolver';
+import type { ResolvedAudio } from '../../lib/audio-resolver';
 import { pcmAudioRows, type PcmRowsContext } from '../../lib/pcm-audio-rows';
 import { showNextCastNotice } from '../../lib/next-cast';
 import { useCombinationSupport } from '../hooks/useCombinationSupport';
@@ -49,27 +49,23 @@ interface AudioSectionProps {
   onUpdate: (partial: Partial<ExtensionSettings>) => Promise<void>;
   codecSupport: SupportedCodecsResult;
   codecLoading: boolean;
+  /** The settings resolved exactly as a cast would; null while the codecs are unknown. */
+  resolved: ResolvedAudio | null;
   /** The companion's speaker-side settings and type, for the head start rows. */
   companion: PcmRowsContext;
-  /** What the connected companion can do, passed to the resolver as a cast passes it. */
-  capability: CompanionCapability;
 }
 
 /**
  * Audio quality settings section.
  * Allows user to select quality mode and custom settings. Which controls show
- * comes from the same resolver the cast uses: smoothing for any PCM cast, frame
- * size for a PCM tab cast, bit depth where the codec offers a choice, and the
- * fall-behind choice in the one place the resolver names for it. For PCM
- * the summary shows the speaker head start the companion adds and the delay
- * the two add together.
+ * comes from the resolver the cast uses.
  * @param root0
  * @param root0.settings
  * @param root0.onUpdate
  * @param root0.codecSupport
  * @param root0.codecLoading
+ * @param root0.resolved
  * @param root0.companion
- * @param root0.capability
  * @returns The audio section element
  */
 export function AudioSection({
@@ -77,42 +73,11 @@ export function AudioSection({
   onUpdate,
   codecSupport,
   codecLoading,
+  resolved,
   companion,
-  capability,
 }: AudioSectionProps): JSX.Element {
   const { t } = useTranslation();
   const [advancedOpen, setAdvancedOpen] = useState(() => location.hash === ADVANCED_HASH);
-
-  // Resolve the settings exactly as a cast would
-  const resolved = useMemo(() => {
-    if (codecLoading || codecSupport.availableCodecs.length === 0) {
-      return null;
-    }
-    try {
-      return resolveAudio(
-        {
-          audioMode: settings.audioMode,
-          customAudioSettings: settings.customAudioSettings,
-          pcmSmoothingMs: settings.pcmSmoothingMs,
-          pcmFrameDurationMs: settings.pcmFrameDurationMs,
-          captureMode: settings.captureMode,
-        },
-        codecSupport,
-        capability,
-      );
-    } catch {
-      return null;
-    }
-  }, [
-    settings.audioMode,
-    settings.customAudioSettings,
-    settings.pcmSmoothingMs,
-    settings.pcmFrameDurationMs,
-    settings.captureMode,
-    codecSupport,
-    codecLoading,
-    capability,
-  ]);
 
   // A running cast keeps the settings it started with: say so while they differ from what a
   // cast started now would send (DESIGN.md §11 call 103).
@@ -133,6 +98,8 @@ export function AudioSection({
   const showFrameSize = resolved?.controls.frameSize ?? false;
   const showBitDepth = resolved?.controls.bitDepth ?? false;
   const fallBehindPlacement = resolved?.controls.fallBehind ?? null;
+  const showAdvanced = showSmoothing || showFrameSize || fallBehindPlacement === 'advanced';
+  const lowDelay = resolved?.config.lowDelay ?? false;
 
   // Ask the browser about the exact combination a tab cast would encode.
   const combinationSupported = useCombinationSupport(resolvedConfig);
@@ -146,10 +113,10 @@ export function AudioSection({
       setAdvancedOpen(true);
       document.getElementById(ADVANCED_ID)?.scrollIntoView({ block: 'start' });
     };
-    if (showSmoothing) reveal();
+    if (showAdvanced) reveal();
     window.addEventListener('hashchange', reveal);
     return () => window.removeEventListener('hashchange', reveal);
-  }, [showSmoothing]);
+  }, [showAdvanced]);
 
   // Get dynamic presets for showing resolved codec/bitrate per tier
   const dynamicPresets = useMemo(() => {
@@ -360,15 +327,14 @@ export function AudioSection({
 
   const isCustomMode = settings.audioMode === 'custom';
 
-  // PCM rows: sample rate follows capture, then smoothing, head start and delay.
   const pcmRows = useMemo(() => {
     if (!isPcm || !resolvedConfig) return [];
-    return pcmAudioRows(resolvedConfig.jitterBufferMs, companion).map((row) => ({
+    return pcmAudioRows(resolvedConfig.jitterBufferMs, companion, lowDelay).map((row) => ({
       key: row.key,
       label: t(row.labelKey),
       value: t(row.value.key, row.value.params),
     }));
-  }, [isPcm, resolvedConfig, companion, t]);
+  }, [isPcm, resolvedConfig, companion, lowDelay, t]);
 
   const resolvedRows = useMemo(() => {
     if (!resolvedConfig) return [];
@@ -606,7 +572,7 @@ export function AudioSection({
                   ),
                 })}
 
-              {/* PCM summary: sample rate, smoothing, head start, added delay */}
+              {/* PCM summary */}
               {pcmRows.length > 0 && (
                 <DescriptionList
                   kind="readout"
@@ -652,36 +618,35 @@ export function AudioSection({
             />
           )}
 
-          {/* Advanced: smoothing for any PCM cast; frame size and, in Bespoke, falling behind
-              for a PCM tab cast */}
-          {showSmoothing && (
+          {showAdvanced && (
             <Disclosure
               id={ADVANCED_ID}
               label={t('audio_advanced')}
               open={advancedOpen}
               onOpenChange={setAdvancedOpen}
             >
-              {selectRow({
-                label: t('audio_smoothing'),
-                help: t('audio_smoothing_hint'),
-                select: (describedBy) => (
-                  <Select
-                    id="audio-smoothing"
-                    label={t('audio_smoothing')}
-                    hideLabel
-                    value={settings.pcmSmoothingMs}
-                    options={PCM_SMOOTHING_OPTIONS.map((ms) => ({
-                      value: ms,
-                      label:
-                        ms === 0
-                          ? t('audio_smoothing_off')
-                          : optionLabel(ms, PCM_SMOOTHING_DEFAULT_MS),
-                    }))}
-                    onChange={(ms) => handleSmoothingChange(ms as PcmSmoothingMs)}
-                    aria-describedby={describedBy}
-                  />
-                ),
-              })}
+              {showSmoothing &&
+                selectRow({
+                  label: t('audio_smoothing'),
+                  help: t('audio_smoothing_hint'),
+                  select: (describedBy) => (
+                    <Select
+                      id="audio-smoothing"
+                      label={t('audio_smoothing')}
+                      hideLabel
+                      value={settings.pcmSmoothingMs}
+                      options={PCM_SMOOTHING_OPTIONS.map((ms) => ({
+                        value: ms,
+                        label:
+                          ms === 0
+                            ? t('audio_smoothing_off')
+                            : optionLabel(ms, PCM_SMOOTHING_DEFAULT_MS),
+                      }))}
+                      onChange={(ms) => handleSmoothingChange(ms as PcmSmoothingMs)}
+                      aria-describedby={describedBy}
+                    />
+                  ),
+                })}
 
               {showFrameSize &&
                 selectRow({

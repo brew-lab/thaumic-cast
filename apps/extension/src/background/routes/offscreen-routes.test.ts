@@ -199,10 +199,18 @@ describe('SONOS_EVENT route (notice-related stream events)', () => {
       headStartMs: 750,
       headStartFixed: false,
       speakerMonitor: true,
+      driftCompensation: 'on',
+      lowDelay: true,
       timestamp: NOW,
     });
 
-    const audio = { headStartMs: 750, headStartFixed: false, speakerMonitor: true };
+    const audio = {
+      headStartMs: 750,
+      headStartFixed: false,
+      speakerMonitor: true,
+      driftCompensation: 'on' as const,
+      lowDelay: true,
+    };
     expect(getConnectionState().companionAudio).toEqual(audio);
     expect(notifications).toEqual([{ type: 'COMPANION_AUDIO_CHANGED', audio }]);
   });

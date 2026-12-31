@@ -175,12 +175,18 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
     // Resolve the config this cast sends, through the resolver the options
     // page renders from. PCM is always supported, so this will always succeed.
     // What discovery just learned about the companion answers for it here,
-    // whether or not the control connection is up yet.
-    const { appType, browserCapture } = getConnectionState();
+    // whether or not the control connection is up yet. Its audio settings come
+    // over that connection, so without it they are not known.
+    const { connected, appType, browserCapture, companionAudio } = getConnectionState();
     const { config: encoderConfig, captureRefused } = resolveAudio(
       settings,
       codecSupport,
-      companionCapability({ connected: true, appType, browserCapture }),
+      companionCapability({
+        connected: true,
+        appType,
+        browserCapture,
+        companionAudio: connected ? companionAudio : undefined,
+      }),
     );
     if (captureRefused) {
       // Not stopped here: what the companion said at discovery may be out of
@@ -330,12 +336,16 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
 
       // The chosen rooms whose target began playing.
       const castRooms = plan.rooms.filter((room) => successfulIps.includes(plan.targetOf[room.id]));
+      // The session keeps what the cast plays with. Low delay was asked for if the companion had
+      // not been heard yet, but one heard by now to refuse it did not give it. Not heard yet
+      // either, it stays as asked.
+      const refused = companionCapability(getConnectionState()).lowDelay === false;
       registerSession(
         tabId,
         captureResponse.streamId,
         successfulIps,
         successfulNames,
-        encoderConfig,
+        refused ? { ...encoderConfig, lowDelay: undefined } : encoderConfig,
         regroup,
         captureMode,
         settings.videoSyncEnabled,

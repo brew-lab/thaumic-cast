@@ -4,7 +4,12 @@ import { EncoderConfigSchema } from '@thaumic-cast/protocol';
 
 import { getDefaultExtensionSettings, type AudioMode } from './settings';
 import { resolveAudioMode } from './presets';
-import { resolveAudio, type AudioControls, type AudioResolverSettings } from './audio-resolver';
+import {
+  resolveAudio,
+  type AudioControls,
+  type AudioResolverSettings,
+  type LowDelayBlock,
+} from './audio-resolver';
 
 const AAC_BITRATES = [96, 128, 160, 192, 256] as const;
 
@@ -58,6 +63,7 @@ function stored(overrides: Partial<AudioResolverSettings>): AudioResolverSetting
     pcmSmoothingMs: 300,
     pcmFrameDurationMs: 40,
     captureMode: 'tab',
+    lowDelay: false,
     ...overrides,
   };
 }
@@ -334,5 +340,62 @@ describe('resolveAudio under browser-wide capture', () => {
     resolveAudio(settings, SUPPORT.flac);
 
     expect(settings).toEqual(before);
+  });
+});
+
+describe('resolveAudio for low delay', () => {
+  const monoPcm = {
+    audioMode: 'custom' as const,
+    customAudioSettings: { ...CUSTOM.pcm, channels: 1 as const },
+  };
+
+  /** What keeps low delay from each cast. One that nothing keeps it from asks for it. */
+  const CASES: { settings: Partial<AudioResolverSettings>; blocked: LowDelayBlock | null }[] = [
+    { settings: { audioMode: 'high' }, blocked: null },
+    { settings: { audioMode: 'mid' }, blocked: 'format' },
+    { settings: { audioMode: 'low' }, blocked: 'format' },
+    { settings: monoPcm, blocked: 'format' },
+    // The companion captures the browser as PCM whatever Quality says.
+    { settings: { audioMode: 'high', captureMode: 'browser' }, blocked: null },
+    { settings: { audioMode: 'low', captureMode: 'browser' }, blocked: null },
+    { settings: { ...monoPcm, captureMode: 'browser' }, blocked: null },
+  ];
+
+  it('should ask for it wherever the cast can have it, and name what is in the way elsewhere', () => {
+    for (const { settings, blocked } of CASES) {
+      const asks = blocked === null;
+      const on = resolveAudio(stored({ ...settings, lowDelay: true }), SUPPORT.flac);
+      expect([settings, on.config.lowDelay ?? false]).toEqual([settings, asks]);
+      expect([settings, on.lowDelayBlocked]).toEqual([settings, blocked]);
+      // An ordinary cast's config does not mention it.
+      expect('lowDelay' in on.config).toBe(asks);
+      // Smoothing does nothing for a cast with low delay.
+      expect(on.controls.smoothing).toBe(on.config.codec === 'pcm' && !asks);
+      expect(EncoderConfigSchema.safeParse(on.config).success).toBe(true);
+    }
+  });
+
+  it('should not ask while it is off, and still say what is in the way', () => {
+    for (const { settings, blocked } of CASES) {
+      const off = resolveAudio(stored(settings), SUPPORT.flac);
+      expect('lowDelay' in off.config).toBe(false);
+      expect(off.lowDelayBlocked).toBe(blocked);
+      expect(off.controls.smoothing).toBe(off.config.codec === 'pcm');
+    }
+  });
+
+  it('should ask nothing of a companion that cannot, and name it first', () => {
+    for (const { settings } of CASES) {
+      const on = stored({ ...settings, lowDelay: true });
+      const refused = resolveAudio(on, SUPPORT.flac, { lowDelay: false });
+      expect(refused.lowDelayBlocked).toBe('companion');
+      // The cast plays as with the switch off, its smoothing included.
+      const off = resolveAudio(stored(settings), SUPPORT.flac);
+      expect(refused.config).toEqual(off.config);
+      expect(refused.controls).toEqual(off.controls);
+      expect(resolveAudio(on, SUPPORT.flac, { lowDelay: true })).toEqual(
+        resolveAudio(on, SUPPORT.flac),
+      );
+    }
   });
 });

@@ -6,6 +6,7 @@
 #   apps/extension/real-ext/run.sh                 # 100 % light, then 125 % dark
 #   RUNS="1:light" apps/extension/real-ext/run.sh  # one run
 #   SKIP_BUILD=1 ...                               # reuse dist/ and the companion binary
+#   VIDEO_SYNC=1 ...                               # only the video sync pass
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -19,6 +20,11 @@ fi
 BIN=$(cd "$ROOT" && cargo test -p thaumic-core --lib --no-run --message-format=json 2>/dev/null |
   sed -n 's/.*"executable":"\([^"]*thaumic_core[^"]*\)".*/\1/p' | tail -1)
 [ -n "$BIN" ] || { echo "could not build the thaumic-core test binary" >&2; exit 1; }
+
+if [ -n "${VIDEO_SYNC:-}" ]; then
+  export BIN
+  exec xvfb-run -a -s "-screen 0 1400x1000x24" node "$HERE/video-sync.mjs"
+fi
 
 status=0
 for run in $RUNS; do

@@ -1,0 +1,129 @@
+<!doctype html>
+<!--
+  A film for the video sync pass (video-sync.mjs): made here and played as a site's own player
+  does it, with the sound and the picture in buffers of their own, a second at a time. With each
+  second a short loud note begins, over a hum that is next to nothing. `film.clock` says where the
+  player was when, by the wall clock.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Test film</title>
+  </head>
+  <body>
+    <h1>Test film</h1>
+    <video width="640" height="360"></video>
+    <script type="module">
+      const SECONDS = 120;
+      const RATE = 48000;
+      /** How far ahead of the picture the player keeps its buffers, in seconds. */
+      const AHEAD = 20;
+
+      // WebM, only what a SourceBuffer needs.
+      const uint = (v, n) =>
+        Array.from({ length: n }, (_, i) => Math.floor(v / 256 ** (n - 1 - i)) % 256);
+      const hex = (s) => s.match(/../g).map((h) => parseInt(h, 16));
+      const ascii = (s) => [...new TextEncoder().encode(s)];
+      const el = (id, ...parts) => {
+        const body = parts.flat();
+        return [...hex(id), 1, ...uint(body.length, 7), ...body];
+      };
+      const init = (codec, type, ...track) => [
+        ...el('1a45dfa3', el('4282', ascii('webm'))),
+        // A Segment of unknown size: its Clusters come one by one.
+        ...hex('1853806701ffffffffffffff'),
+        ...el('1549a966'),
+        ...el(
+          '1654ae6b',
+          el('ae', el('d7', [1]), el('83', [type]), el('86', ascii(codec)), ...track),
+        ),
+      ];
+
+      /** Encodes what `second` gives for each second, as one Cluster each. */
+      const encode = async (Encoder, config, second) => {
+        const clusters = Array.from({ length: SECONDS }, (_, s) => [el('e7', uint(s * 1000, 4))]);
+        const encoder = new Encoder({
+          output: (chunk) => {
+            const at = Math.round(chunk.timestamp / 1000);
+            const data = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(data);
+            const head = [0x81, ...uint(at % 1000, 2), 0x80];
+            clusters[Math.floor(at / 1000)]?.push(el('a3', head, [...data]));
+          },
+          error: console.error,
+        });
+        encoder.configure(config);
+        for (let s = 0; s < SECONDS; s++) encoder.encode(second(s * 1e6, s), { keyFrame: true });
+        await encoder.flush();
+        return clusters.map((c) => el('1f43b675', ...c));
+      };
+
+      const samples = Float32Array.from({ length: RATE }, (_, i) => {
+        const [loud, hz] = i < RATE / 20 ? [0.8, 1000] : [0.01, 330];
+        return loud * Math.cos((2 * Math.PI * hz * i) / RATE);
+      });
+      const sound = await encode(
+        AudioEncoder,
+        { codec: 'opus', sampleRate: RATE, numberOfChannels: 1 },
+        (timestamp) =>
+          new AudioData({
+            format: 'f32-planar',
+            sampleRate: RATE,
+            numberOfFrames: RATE,
+            numberOfChannels: 1,
+            timestamp,
+            data: samples,
+          }),
+      );
+      const canvas = new OffscreenCanvas(160, 90);
+      const g = canvas.getContext('2d');
+      const picture = await encode(
+        VideoEncoder,
+        { codec: 'vp8', width: 160, height: 90 },
+        (timestamp, s) => {
+          g.fillStyle = s % 2 ? 'teal' : 'gold';
+          g.fillRect(0, 0, 160, 90);
+          return new VideoFrame(canvas, { timestamp });
+        },
+      );
+      sound.unshift(
+        init(
+          'A_OPUS',
+          2,
+          el('63a2', ascii('OpusHead'), hex('0101380180bb0000000000')),
+          // 48000 as a float.
+          el('e1', el('b5', hex('473b8000')), el('9f', [1])),
+        ),
+      );
+      picture.unshift(
+        init(
+          'V_VP8',
+          1,
+          // Each frame lasts a second.
+          el('23e383', uint(1e9, 4)),
+          el('e0', el('b0', [160]), el('ba', [90])),
+        ),
+      );
+
+      const video = document.querySelector('video');
+      const source = new MediaSource();
+      video.src = URL.createObjectURL(source);
+      await new Promise((r) => source.addEventListener('sourceopen', r, { once: true }));
+      const tracks = [
+        [source.addSourceBuffer('audio/webm; codecs="opus"'), sound],
+        [source.addSourceBuffer('video/webm; codecs="vp8"'), picture],
+      ];
+      setInterval(() => {
+        for (const [buffer, left] of tracks) {
+          const next = SECONDS - left.length;
+          if (left.length && !buffer.updating && next < video.currentTime + AHEAD) {
+            buffer.appendBuffer(new Uint8Array(left.shift()));
+          }
+        }
+      }, 50);
+      await video.play();
+      const film = (window.film = { clock: [] });
+      setInterval(() => film.clock.push([Date.now(), video.currentTime * 1000]), 100);
+    </script>
+  </body>
+</html>

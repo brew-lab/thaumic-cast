@@ -59,9 +59,20 @@ describe('pcmAudioRows', () => {
     );
   });
 
+  it('should say low delay is on in place of the delays it does away with', () => {
+    expect(pcmAudioRows(200, ctx(), true)).toEqual([
+      {
+        key: 'sample-rate',
+        labelKey: 'audio_sample_rate',
+        value: { key: 'audio_sample_rate_follows_capture' },
+      },
+      { key: 'low-delay', labelKey: 'audio_low_delay', value: { key: 'audio_low_delay_on' } },
+    ]);
+  });
+
   it('should use keys that exist in the locale', () => {
     const strings = en as Record<string, string>;
-    for (const row of pcmAudioRows(200, ctx())) {
+    for (const row of [...pcmAudioRows(200, ctx()), ...pcmAudioRows(200, ctx(), true)]) {
       expect(strings[row.labelKey]).toBeDefined();
       expect(strings[row.value.key]).toBeDefined();
     }

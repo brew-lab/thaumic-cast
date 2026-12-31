@@ -278,5 +278,10 @@ export function describeEncoderConfig(config: EncoderConfig): string {
   const channelStr = config.channels === 1 ? 'Mono' : 'Stereo';
   const bitrateStr = config.bitrate === 0 ? 'Lossless' : `${config.bitrate} kbps`;
 
-  return `${codecMeta.label} • ${bitrateStr} • ${channelStr} • ${config.sampleRate / 1000}kHz`;
+  const lowDelayStr = config.lowDelay ? ' • Low delay' : '';
+
+  return (
+    `${codecMeta.label} • ${bitrateStr} • ${channelStr} • ${config.sampleRate / 1000}kHz` +
+    lowDelayStr
+  );
 }

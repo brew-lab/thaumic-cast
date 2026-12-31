@@ -141,12 +141,16 @@ describe('LeadController: the lead', () => {
     expect(c.next(2 * LEAD_STEP_MIN_INTERVAL_MS)?.leadMs).toBe(860);
   });
 
-  it('should send at once when the epoch steps, whatever the size of the move', () => {
+  it('should not wait out the five seconds when the epoch steps, and hold a small move all the same', () => {
     const c = reachedController();
     c.onPlayout(playout(700));
     c.next(0);
-    c.onPlayout(playout(710, { epoch: 2 }));
-    expect(c.next(100)).toEqual({ enabled: true, leadMs: 670 });
+    c.onPlayout(playout(740, { epoch: 2 }));
+    expect(c.next(100)).toBeNull();
+    c.onPlayout(playout(745, { epoch: 2 }));
+    expect(c.next(200)).toEqual({ enabled: true, leadMs: 705 });
+    c.onPlayout(playout(800, { epoch: 2 }));
+    expect(c.next(300)).toBeNull();
   });
 
   it('should apply a trim at once', () => {
@@ -214,7 +218,9 @@ describe('LeadController: the lead', () => {
     c.onPlayout(playout(720, { epoch: 3 }));
     expect(c.next(0)).toBeNull();
     c.onPlayout(playout(720, { epoch: 4 }));
-    expect(c.next(0)?.leadMs).toBe(680);
+    expect(c.next(0)).toBeNull();
+    c.onPlayout(playout(750, { epoch: 4 }));
+    expect(c.next(0)?.leadMs).toBe(710);
   });
 
   it('should await a fresh estimate for a new speaker and apply it at once', () => {

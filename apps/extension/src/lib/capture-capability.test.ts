@@ -11,12 +11,23 @@ import en from '../locales/en.json';
 
 const strings = en as Record<string, string>;
 
+/** A connected desktop app of which nothing more is known, but for `overrides`. */
+function companion(overrides: Partial<CaptureCompanion> = {}): CaptureCompanion {
+  return {
+    connected: true,
+    appType: 'desktop',
+    browserCapture: null,
+    companionAudio: undefined,
+    ...overrides,
+  };
+}
+
 /** The four companions the control has to be right about. */
 const COMPANIONS: Record<string, CaptureCompanion> = {
-  unknown: { connected: false, appType: null, browserCapture: null },
-  'desktop-local': { connected: true, appType: 'desktop', browserCapture: true },
-  'desktop-remote': { connected: true, appType: 'desktop', browserCapture: false },
-  server: { connected: true, appType: 'server', browserCapture: false },
+  unknown: companion({ connected: false, appType: null }),
+  'desktop-local': companion({ browserCapture: true }),
+  'desktop-remote': companion({ browserCapture: false }),
+  server: companion({ appType: 'server', browserCapture: false }),
 };
 
 function toggle(
@@ -31,7 +42,14 @@ function toggle(
 describe('companionCapability', () => {
   it('should know nothing about a companion that is not connected', () => {
     expect(
-      companionCapability({ connected: false, appType: 'server', browserCapture: false }),
+      companionCapability(
+        companion({
+          connected: false,
+          appType: 'server',
+          browserCapture: false,
+          companionAudio: null,
+        }),
+      ),
     ).toEqual({});
   });
 
@@ -42,15 +60,35 @@ describe('companionCapability', () => {
   });
 
   it('should treat a companion that does not report the capability as unknown, unless it is a server', () => {
+    expect(companionCapability(companion())).toEqual({});
+    expect(companionCapability(companion({ appType: null }))).toEqual({});
+    expect(companionCapability(companion({ appType: 'server' }))).toEqual({
+      browserCapture: false,
+    });
+  });
+});
+
+describe('companionCapability for low delay', () => {
+  const audio = { headStartMs: 500, headStartFixed: false, speakerMonitor: true };
+  const lowDelay = (overrides: Partial<CaptureCompanion>): boolean | undefined =>
+    companionCapability(companion(overrides)).lowDelay;
+
+  it('should take the companion at its word', () => {
+    expect(lowDelay({ companionAudio: { ...audio, lowDelay: true } })).toBe(true);
     expect(
-      companionCapability({ connected: true, appType: 'desktop', browserCapture: null }),
-    ).toEqual({});
-    expect(companionCapability({ connected: true, appType: null, browserCapture: null })).toEqual(
-      {},
-    );
-    expect(
-      companionCapability({ connected: true, appType: 'server', browserCapture: null }),
-    ).toEqual({ browserCapture: false });
+      lowDelay({ companionAudio: { ...audio, driftCompensation: 'off', lowDelay: false } }),
+    ).toBe(false);
+  });
+
+  it('should rule it out for a companion that does not know of it', () => {
+    expect(lowDelay({ companionAudio: { ...audio, driftCompensation: 'on' } })).toBe(false);
+    expect(lowDelay({ companionAudio: null })).toBe(false);
+  });
+
+  it('should know nothing before the companion has been heard from', () => {
+    const companionAudio = { ...audio, lowDelay: false };
+    expect(lowDelay({ connected: false, companionAudio })).toBeUndefined();
+    expect(lowDelay({ companionAudio: undefined })).toBeUndefined();
   });
 });
 
@@ -99,12 +137,11 @@ describe('captureToggleState', () => {
   });
 
   it('should leave the control alone against a desktop app that does not report the capability', () => {
-    const old: CaptureCompanion = { connected: true, appType: 'desktop', browserCapture: null };
-    expect(toggle('tab', old)).toEqual({ visible: true, disabled: false, noteKeys: [] });
+    expect(toggle('tab', companion())).toEqual({ visible: true, disabled: false, noteKeys: [] });
   });
 
   it('should name the companion when its type is unknown and it reports it cannot capture', () => {
-    const untyped: CaptureCompanion = { connected: true, appType: null, browserCapture: false };
+    const untyped = companion({ appType: null, browserCapture: false });
     expect(toggle('tab', untyped)).toEqual({
       visible: true,
       disabled: true,
@@ -127,7 +164,7 @@ describe('captureToggleState', () => {
   });
 
   it('should have a string for every note it can show', () => {
-    const untyped: CaptureCompanion = { connected: true, appType: null, browserCapture: false };
+    const untyped = companion({ appType: null, browserCapture: false });
     const keys = [...Object.values(COMPANIONS), untyped].flatMap((companion) =>
       (['tab', 'browser'] as const).flatMap((stored) =>
         [true, false].flatMap((supported) => toggle(stored, companion, supported).noteKeys),

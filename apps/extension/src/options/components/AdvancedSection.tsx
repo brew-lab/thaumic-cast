@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 import { useTranslation } from 'react-i18next';
 import type { AppType } from '@thaumic-cast/protocol';
 import { SettingsRow, SettingsSection, Slider, Switch } from '@thaumic-cast/ui';
-import type { CompanionCapability } from '../../lib/audio-resolver';
+import type { CompanionCapability, LowDelayBlock } from '../../lib/audio-resolver';
 import { detectBrowserExecutable } from '../../lib/browser-detect';
 import { captureToggleState } from '../../lib/capture-capability';
 import { isWindowsPlatform, type ExtensionSettings } from '../../lib/settings';
@@ -16,21 +16,31 @@ interface AdvancedSectionProps {
   appType: AppType | null;
   /** What the connected companion can do. */
   capability: CompanionCapability;
+  /** What keeps low delay from the next cast; null when nothing does, or it is unknown. */
+  lowDelayBlocked: LowDelayBlock | null;
 }
+
+/** What the low delay Switch says while something keeps it from the next cast. */
+const LOW_DELAY_NOTES: Record<LowDelayBlock, string> = {
+  companion: 'low_delay_needs_companion',
+  format: 'low_delay_needs_pcm',
+};
 
 /** Browser capture requires WASAPI (Windows only). */
 const isWindows = isWindowsPlatform();
 
 /**
  * Settings › Finer points: the start level limit first ("Start no louder than", with its Slider
- * while it is on), then video sync, keeping the tab awake and browser-wide capture. A control that
- * cannot act is disabled and says why: keeping the tab awake under browser-wide capture, and
- * browser-wide capture in a browser, or against a companion, that rules it out.
+ * while it is on), then video sync, low delay, keeping the tab awake and browser-wide capture. A
+ * control that cannot act is disabled and says why: low delay for a cast that cannot have it,
+ * keeping the tab awake under browser-wide capture, and browser-wide capture in a browser, or
+ * against a companion, that rules it out.
  * @param props - Component props
  * @param props.settings - Current extension settings
  * @param props.onUpdate - Callback to update settings
  * @param props.appType - Which companion is connected
  * @param props.capability - What the connected companion can do
+ * @param props.lowDelayBlocked - What keeps low delay from the next cast
  * @returns The advanced section element
  */
 export function AdvancedSection({
@@ -38,6 +48,7 @@ export function AdvancedSection({
   onUpdate,
   appType,
   capability,
+  lowDelayBlocked,
 }: AdvancedSectionProps): JSX.Element {
   const { t } = useTranslation();
 
@@ -75,6 +86,10 @@ export function AdvancedSection({
     setVideoSyncNeedsAccess(!granted);
     if (granted) await onUpdate({ videoSyncEnabled: true });
   }, [settings.videoSyncEnabled, onUpdate]);
+
+  const handleLowDelayToggle = useCallback(async () => {
+    await onUpdate({ lowDelay: !settings.lowDelay });
+  }, [settings.lowDelay, onUpdate]);
 
   const handleKeepTabAudibleToggle = useCallback(async () => {
     await onUpdate({ keepTabAudible: !settings.keepTabAudible });
@@ -134,6 +149,15 @@ export function AdvancedSection({
         }
         checked={settings.videoSyncEnabled}
         onChange={handleVideoSyncToggle}
+      />
+
+      <Switch
+        label={t('low_delay_enable')}
+        description={t('low_delay_description')}
+        note={lowDelayBlocked ? t(LOW_DELAY_NOTES[lowDelayBlocked]) : undefined}
+        checked={settings.lowDelay}
+        onChange={handleLowDelayToggle}
+        disabled={lowDelayBlocked !== null}
       />
 
       <Switch

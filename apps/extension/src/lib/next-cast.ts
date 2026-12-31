@@ -32,19 +32,20 @@ type StreamFields = Partial<Record<keyof EncoderConfig | 'captureMode', unknown>
 /**
  * Takes a cast's config down to the fields that reach its stream.
  *
- * - Browser-wide capture: only the smoothing. The companion captures and core
- *   sends 16-bit PCM in 10 ms frames at the device's rate and channel count, so
- *   the Quality choice's codec, rate, channels and fall-behind choice do nothing.
+ * - Browser-wide capture: only the smoothing and low delay. The companion
+ *   captures and core sends 16-bit PCM in 10 ms frames at the device's rate and
+ *   channel count, so the Quality choice's codec, rate, channels and fall-behind
+ *   choice do nothing.
  * - A tab cast: codec, bitrate, channels, bit depth and the fall-behind choice;
- *   for PCM the smoothing and frame size (its rate follows the capture), and for
- *   the codecs the browser encodes the sample rate.
+ *   for PCM the smoothing, frame size and low delay (its rate follows the
+ *   capture), and for the codecs the browser encodes the sample rate.
  * @param config - The cast's encoder config
  * @param captureMode - The cast's capture mode
  * @returns The fields that reach the stream
  */
 export function streamFields(config: EncoderConfig, captureMode: 'tab' | 'browser'): StreamFields {
   if (captureMode === 'browser') {
-    return { captureMode, jitterBufferMs: config.jitterBufferMs };
+    return { captureMode, jitterBufferMs: config.jitterBufferMs, lowDelay: config.lowDelay };
   }
   const fields: StreamFields = {
     captureMode,
@@ -57,6 +58,7 @@ export function streamFields(config: EncoderConfig, captureMode: 'tab' | 'browse
   if (config.codec === 'pcm') {
     fields.jitterBufferMs = config.jitterBufferMs;
     fields.frameDurationMs = config.frameDurationMs;
+    fields.lowDelay = config.lowDelay;
   } else {
     fields.sampleRate = config.sampleRate;
   }
