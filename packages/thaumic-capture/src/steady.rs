@@ -2,7 +2,8 @@
 //!
 //! Core plays one packet per 10 ms, so a packet of any other size plays too
 //! fast or too slow. WASAPI delivers that size and goes on while an app is
-//! paused. Elsewhere blocks come in any size, and may stop with the sound.
+//! paused. What it leaves out all the same, `packet_times` tells. Elsewhere
+//! blocks come in any size, and may stop with the sound.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,16 +23,23 @@ pub(crate) const PACKET_FRAMES: usize = (SAMPLE_RATE * CAPTURE_PACKET_DURATION_M
 const PACKET_SAMPLES: usize = PACKET_FRAMES * CHANNELS as usize;
 
 /// The most silence pushed for one gap. Core holds this much and has played
-/// silence of its own for the rest, so more would only make the cast later.
+/// silence of its own for the rest, so more would only make the cast later. With
+/// low delay it holds nothing, and leaves out what comes too late.
 pub(crate) const MAX_FILL: Duration = Duration::from_millis(DEFAULT_JITTER_BUFFER_MS);
 
 /// The longest that silence is held back for the block that may come next: half
-/// of what core holds, so that it does not run dry. A longer block is a device
-/// catching up, and says nothing about the next.
+/// of the 200 ms that core holds, or with low delay the speaker nearly as much,
+/// so that neither runs dry. A longer block is a device catching up, and says
+/// nothing about the next.
 const MAX_HOLD: Duration = Duration::from_millis(DEFAULT_JITTER_BUFFER_MS / 2);
 
+/// How long the longest block is remembered: this second of audio and the one
+/// before. At least ten of the longest blocks fit in one, so the usual length is
+/// always among them, and a device that caught up once is soon forgotten.
+const SECOND: Duration = Duration::from_secs(1);
+
 /// How far a device's count may run ahead of the clock and still be a loss:
-/// 100 ms, for blocks that came late, as on Windows. More is a new count.
+/// 100 ms, for blocks that came late. More is a new count.
 const AHEAD_OF_CLOCK: Duration = Duration::from_millis(100);
 
 /// The frames over which a cut is softened: 2 ms, as in core.
@@ -55,8 +63,13 @@ pub(crate) struct Steady {
     lost: u32,
     /// The moment up to which audio and silence have been taken.
     through: Instant,
-    /// The longest block so far, up to [`MAX_HOLD`].
-    longest: Duration,
+    /// The longest block of this second of audio and of the one before it, each
+    /// up to [`MAX_HOLD`]. One long block must not hold back the silence of every
+    /// later pause, nor a short one before a pause hide how long the rest are.
+    longest: [Duration; 2],
+    /// The audio taken in this second. Pauses do not count, or one short block
+    /// could be all that a second knows of.
+    taken: Duration,
     /// Whether silence was the last thing taken.
     idle: bool,
     /// The device position the next block should have, where that is known.
@@ -73,7 +86,8 @@ impl Steady {
             last: [0.0; CHANNELS as usize],
             lost: 0,
             through: now,
-            longest: Duration::ZERO,
+            longest: [Duration::ZERO; 2],
+            taken: Duration::ZERO,
             idle: false,
             expected: None,
         }
@@ -98,7 +112,12 @@ impl Steady {
             }
         }
         let length = time_of(frames);
-        self.longest = self.longest.max(length.min(MAX_HOLD));
+        if self.taken >= SECOND {
+            self.longest = [Duration::ZERO, self.longest[0]];
+            self.taken = Duration::ZERO;
+        }
+        self.taken += length;
+        self.longest[0] = self.longest[0].max(length.min(MAX_HOLD));
         let mut cut = false;
         if self.idle {
             // The last bit of the gap, up to where this block began.
@@ -146,7 +165,8 @@ impl Steady {
     pub(crate) fn idle(&mut self, now: Instant) {
         self.idle = true;
         self.expected = None;
-        self.fill_until(now.checked_sub(self.longest));
+        let [this, before] = self.longest;
+        self.fill_until(now.checked_sub(this.max(before)));
     }
 
     /// `None` is a time before the clock's own start, so nothing is missing.
@@ -605,6 +625,40 @@ mod tests {
         rig.pushed();
         rig.idle(1150 * MS);
         assert_eq!(silent(&rig.pushed()), [false, true, true, true, true]);
+    }
+
+    #[test]
+    fn a_long_block_does_not_hold_back_the_silence_of_later_pauses() {
+        let mut rig = Rig::new();
+        rig.audio(4800, None, 100 * MS);
+        // Of the pause right after it, it does.
+        rig.idle(199 * MS);
+        assert_eq!(rig.pushed().len(), 10);
+        for block in 1..=100 {
+            rig.audio(960, None, (180 + block * 20) * MS);
+        }
+        rig.pushed();
+        rig.idle(2220 * MS);
+        assert_eq!(rig.pushed().len(), 2);
+    }
+
+    /// Else silence would take the place of audio that is still to come, and
+    /// the cast would be later for good.
+    #[test]
+    fn short_blocks_do_not_hide_how_long_the_others_are() {
+        let mut rig = Rig::new();
+        for block in 1..=50 {
+            rig.audio(960, None, block * 20 * MS);
+        }
+        // The first one begins a second of audio, and each is alone between two
+        // pauses of more than a second.
+        for at in [1001, 2500, 4000] {
+            rig.audio(48, None, at * MS);
+            rig.pushed();
+            rig.idle((at + 19) * MS);
+            assert_eq!(rig.pushed().len(), 0, "{at}");
+            rig.idle((at + 1200) * MS);
+        }
     }
 
     #[test]

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use crate::steady::{CHANNELS, SAMPLE_RATE};
 
 /// How long a stream may send nothing before the others stop waiting for it.
-/// Blocks are asked for every 20 ms, and core holds 200 ms, so this waits for
-/// a late one and still leaves the rooms something to play.
+/// Blocks are asked for every 20 ms, and core holds 200 ms, or with low delay
+/// the speaker nearly as much, so this waits for a late one and still leaves the
+/// rooms something to play.
 const PATIENCE: Duration = Duration::from_millis(100);
 
 /// The most that waits of one stream: what the others can be late by.
