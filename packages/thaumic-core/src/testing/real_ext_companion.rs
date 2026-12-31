@@ -131,6 +131,7 @@ async fn real_ext_companion() {
             rooms: vec![room],
             start_volume: None,
             artwork_url: sys.artwork_url(),
+            low_delay: false,
         };
         match casts.start(request).await {
             Ok(_) => "ok\n".to_string(),

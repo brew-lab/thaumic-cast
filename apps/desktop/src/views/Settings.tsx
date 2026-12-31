@@ -19,7 +19,7 @@ import {
   type HeadStartSetting,
   type SpeakerMonitorSetting,
 } from '../state/store';
-import { canCastApps, setStartLimit, startLimit } from '../state/cast';
+import { canCastApps, lowDelay, setLowDelay, setStartLimit, startLimit } from '../state/cast';
 import { headStartOptions } from '../lib/speaker-notices';
 import { driftModeForToggle, driftToggleState } from '../lib/drift-setting';
 import { speakerMonitorOverrideKey } from '../lib/speaker-monitor-setting';
@@ -69,7 +69,7 @@ const LANGUAGE_NAMES: Record<SupportedLocale, string> = {
  * - Autostart on login
  * - Language selection, once there is more than one language
  * - Theme (auto/light/dark)
- * - Start no louder than, where apps can be cast from here
+ * - Start no louder than and low delay, where apps can be cast from here
  * - Speaker monitoring, the speaker head start, clock drift correction, Show
  *   diagnostics and speakers added by IP address
  * - Reset all settings, which asks first in a Dialog, as Disconnect does, and puts
@@ -234,6 +234,7 @@ export function Settings() {
           theme: currentTheme,
           diagnostics: showDiagnostics.value,
           startLimit: startLimit.value,
+          lowDelay: lowDelay.value,
           speakerMonitor,
           headStart,
           drift,
@@ -252,6 +253,7 @@ export function Settings() {
         },
         setDiagnostics: setShowDiagnostics,
         setStartLimit,
+        setLowDelay,
         setSpeakerMonitor,
         setHeadStart,
         setDrift: setDriftCompensation,
@@ -287,6 +289,7 @@ export function Settings() {
   const monitorOn = speakerMonitor ? (speakerMonitor.envOverride ?? speakerMonitor.enabled) : null;
   const monitorOverrideKey = speakerMonitorOverrideKey(speakerMonitor);
   const driftToggle = driftToggleState(drift, monitorOn);
+  const driftOn = drift && speakerMonitor ? driftToggle.checked : null;
 
   return (
     <>
@@ -366,6 +369,15 @@ export function Settings() {
                 />
               )
             }
+          />
+
+          <Switch
+            label={t('low_delay_enable')}
+            description={t('low_delay_description')}
+            note={driftOn === false ? t('low_delay_needs_drift') : undefined}
+            checked={lowDelay.value && driftOn !== false}
+            onChange={setLowDelay}
+            disabled={driftOn !== true}
           />
         </SettingsSection>
       )}

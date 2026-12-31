@@ -3552,6 +3552,7 @@ mod tests {
             }],
             start_volume: None,
             artwork_url: sys.artwork_url(),
+            low_delay: false,
         };
         casts.start(request).await.expect("a cast");
 
