@@ -401,6 +401,8 @@ class MainActivity : ComponentActivity() {
                     awaitIdle()
                     settingsComposed = true
                 }
+                // Apart from the rest of the cast, whose changes would recompose Settings while it is hidden.
+                val startedWith by remember { derivedStateOf { cast.startedWith } }
                 val settled by remember { derivedStateOf { swap.value == if (settingsOpen) 1f else 0f } }
                 // The screen the swap last came to rest on (true: Settings). It stays on screen
                 // through a back gesture given up, so nothing on it is said twice.
@@ -478,11 +480,7 @@ class MainActivity : ComponentActivity() {
                                     version,
                                     added,
                                     lastTry,
-                                    onChange = { change ->
-                                        val before = settings.headStartMs
-                                        val next = Settings.update(this@MainActivity, change)
-                                        if (next.headStartMs != before) CoreHost.headStart(next.headStartMs)
-                                    },
+                                    onChange = { Settings.update(this@MainActivity, it) },
                                     onAdd = { AddedSpeakers.add(applicationContext, it) },
                                     onRemove = { AddedSpeakers.remove(applicationContext, it) },
                                     arrival = titleFocus,
@@ -502,6 +500,7 @@ class MainActivity : ComponentActivity() {
                                         replaying = true
                                         onboarding = true
                                     },
+                                    startedWith = startedWith,
                                 )
                                 MotionTrace.endSection()
                             }

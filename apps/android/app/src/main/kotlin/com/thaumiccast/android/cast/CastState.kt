@@ -3,6 +3,7 @@ package com.thaumiccast.android.cast
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.named
+import com.thaumiccast.android.settings.AppSettings
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -140,6 +141,7 @@ internal fun CastNote.given(playing: List<ChosenRoom>): CastNote? {
  * @property heard whether any sound has been captured since the cast began, as the desktop app's
  *   casts have it: until then the screen says there is none.
  * @property note the latest line about the live cast's rooms, or null.
+ * @property startedWith the settings as the live cast read them to start, or null until it has.
  */
 data class CastState(
     val phase: CastPhase = CastPhase.IDLE,
@@ -149,6 +151,7 @@ data class CastState(
     val problem: CastProblem? = null,
     val heard: Boolean = false,
     val note: CastNote? = null,
+    val startedWith: AppSettings? = null,
 ) {
     /** A cast is running, starting or playing. */
     val live: Boolean get() = phase != CastPhase.IDLE
@@ -214,6 +217,11 @@ data class CastState(
          */
         internal fun renamed(found: List<Room>) {
             current.update { if (it.live) it.copy(rooms = named(it.rooms, found), joining = named(it.joining, found)) else it }
+        }
+
+        /** The live cast started with [settings]. Ignored once it has ended. */
+        internal fun startedWith(settings: AppSettings) {
+            current.update { if (it.live) it.copy(startedWith = settings) else it }
         }
 
         /** The live cast has captured its first sound. Ignored once the cast has ended. */
