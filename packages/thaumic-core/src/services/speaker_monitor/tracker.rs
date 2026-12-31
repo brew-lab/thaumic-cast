@@ -27,20 +27,20 @@
 //! [`crate::stream::playout`]), and the monitor counts RelTime on each from
 //! the playout's start, so a switch of segment is neither a new track nor
 //! RelTime going backwards. But a speaker reports RelTime on the first item
-//! it was told to play about 0.1-0.2 s ahead of the audio (by how much
-//! depends on the model), and on an item it moved on to gaplessly from the
-//! audio itself. So at the first continuation switch the reserve reads that
-//! much higher though nothing was heard, and a window straddling the switch
-//! ramps across the step. The tracker measures the step instead (see
+//! it was told to play some 0.1-0.4 s ahead of the audio (by how much depends
+//! on the model and the group), and on an item it moved on to gaplessly from
+//! the audio itself. So at the first continuation switch the reserve reads
+//! that much higher though nothing was heard, and a window straddling the
+//! switch ramps across the step. The tracker measures the step instead (see
 //! [`ReserveTracker::observe_on`]) and absorbs it, the drift controller
 //! steering meanwhile by the reserve from before the switch, carried on.
 
 use super::bounds::PollObservation;
 use super::clock_fit::{ClockEstimate, ClockFit};
 use super::control::EstimateCarry;
-use super::reserve::{LockReason, ReserveEstimate, ReserveEstimator, RESERVE_WINDOW_MS, TRIM_RANK};
+use super::reserve::{LockReason, ReserveEstimate, ReserveEstimator, RESERVE_WINDOW_MS};
 use super::rollup::WindowStats;
-use super::segment::{Segment, SegmentBreak, OFFSET_STEP_LAG_MS, OFFSET_STEP_MIN_MS};
+use super::segment::{Segment, SegmentBreak, OFFSET_STEP_MIN_MS};
 use crate::stream::{HeadStart, LowDelay};
 
 pub use crate::model::timeline::{PlayoutTimeline, TimelineEntry};
@@ -70,19 +70,15 @@ pub const CLOCK_SHIFT_MAX_SE_PPM: f64 = 50.0;
 /// from 64 ms to 59).
 pub const RECLOCK_MAX_SE_PPM: f64 = 20.0;
 
-/// Largest step at the first continuation switch after the speaker was told
-/// to play, in ms, taken for the speaker counting RelTime differently on the
-/// new item and absorbed (about 110 ms on a Playbar and 210 ms on a Play:1
-/// were measured). A larger one is taken for something heard, an underrun or
-/// a skip, and ends the segment as an offset step.
-pub const CONTINUATION_OFFSET_MAX_MS: f64 = 400.0;
-
 /// Most the reserve may read lower after the first continuation switch, in
 /// ms, and the step still be absorbed. The first item reports ahead of the
-/// audio, so a genuine reporting offset only ever raises the reserve, as an
-/// underrun does too; a reserve reading lower is the playhead jumping
-/// forward, a skip. A step down this small is within what two estimates'
-/// errors allow, and the step detector would not tell it from noise either.
+/// audio, so a genuine reporting offset only ever raises the reserve; a
+/// reserve reading lower is the playhead jumping forward, a skip. A step down
+/// this small is within what two estimates' errors allow, and the step
+/// detector would not tell it from noise either.
+///
+/// There is no such limit upwards, since an offset and an underrun cannot be
+/// told apart by size (see [`ReserveTracker::observe_on`]).
 pub const CONTINUATION_OFFSET_MIN_MS: f64 = -OFFSET_STEP_MIN_MS;
 
 /// Largest step either way at a continuation switch away from a segment the
@@ -122,52 +118,15 @@ pub const CONTINUATION_MEASURE_MS: f64 = 2.0 * RESERVE_WINDOW_MS;
 /// then.
 pub const CONTINUATION_SETTLE_MAX_MS: f64 = 15.0 * 60_000.0;
 
-/// Most the reserve window's latest tight estimate may be older than a
-/// continuation switch, in ms, for the reserve before the switch to be
-/// measured: as long as the reference itself spans. A window that has not
-/// been tight for longer may be straddling something.
-///
-/// It was a window's worth, and a steady speaker's window went that long
-/// without a tight estimate about once in 350 reports in simulation (at
-/// 25-100 ms of tick jitter), which would have left a first switch
-/// unmeasured; it never went six minutes. An older tight estimate lets no
-/// step through: made before the step, it disagrees with the reference by
-/// more, not less.
-pub const SWITCH_REFERENCE_MAX_AGE_MS: f64 = CONTINUATION_MEASURE_MS;
-
-/// Most the reserve over the [`CONTINUATION_MEASURE_MS`] before a
-/// continuation switch may differ from the reserve window's latest tight
-/// estimate, in ms, for it to be the reference the switch is measured from.
-/// The two agreed within 25 ms in simulation at 25 ms of tick jitter.
-pub const SWITCH_REFERENCE_MAX_DISAGREEMENT_MS: f64 = OFFSET_STEP_MIN_MS / 2.0;
-
-/// The stretch before a continuation switch, in ms, whose polls are checked
-/// for a step the reserve windows have not turned over to yet: as long as the
-/// step detector takes to confirm one (see [`OFFSET_STEP_LAG_MS`]), so every
-/// step before a switch is either found by it or caught here.
-///
-/// A window straddling a step reads somewhere between its two levels, often
-/// consistent and tight, and the reserve window just before the switch
-/// agrees with it: an underrun a minute before a switch moved them both by
-/// only a third of the step, or nothing, in simulation. What gives the step
-/// away is the few polls the trimmed estimate sets aside. For a steady
-/// speaker those disagree with it on either side, scattered through the
-/// window; after a step the newest of them all lie on the side of the new
-/// level. [`TRIM_RANK`] of the newest in a row on one side is taken for a
-/// step. In simulation that caught every underrun of 200 ms or more from 60
-/// to 240 s before a switch, and no steady speaker at 25 or 50 ms of tick
-/// jitter (200 runs each); at 100 ms, one switch in thirteen was left
-/// unmeasured. An underrun in the last half minute before a switch leaves
-/// too few polls to tell from one at the switch.
-pub const SWITCH_REFERENCE_RECENT_MS: f64 = OFFSET_STEP_LAG_MS;
-
 /// Why a continuation switch's offset was not measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SwitchUnmeasured {
     /// The segment switched away from was played for less than
     /// [`CONTINUATION_MIN_SEGMENT_MS`].
     ShortSegment,
-    /// No tight estimate of the playing before the switch to measure from.
+    /// Nothing before the switch to measure from: too few polls since the
+    /// last segment break, or, at a later switch, no tight and consistent
+    /// estimate.
     NoReference,
     /// A segment break (or a new connection) came first.
     SegmentBreak,
@@ -210,7 +169,8 @@ pub enum SwitchOutcome {
         /// The step measured, in ms: measuring error.
         offset_ms: f64,
     },
-    /// The step was too large to be a reporting offset: it ended the segment
+    /// The step was too far down to be a reporting offset, or at a later
+    /// switch too far either way to be measuring error: it ended the segment
     /// as an offset step.
     Rejected {
         /// The step, in ms.
@@ -248,12 +208,10 @@ struct UnclockedOffset {
 struct PendingSwitch {
     /// When the first poll on the new segment was sent.
     at: f64,
-    /// The steps, in ms, that are not taken for an underrun or a skip: which
-    /// depends on how the speaker came to the segment it left.
-    bounds: (f64, f64),
-    /// Whether a step within `bounds` is a reporting offset, absorbed, or
-    /// measuring error, left alone: only a switch away from the item the
-    /// speaker was told to play can have an offset.
+    /// Whether the segment left was the item the speaker was told to play: the
+    /// step is then a reporting offset, absorbed unless it is further down than
+    /// [`CONTINUATION_OFFSET_MIN_MS`]. Otherwise it is measuring error, left
+    /// alone within ±[`LATER_SWITCH_OFFSET_MAX_MS`].
     absorbs: bool,
     /// The reserve just before the switch, over the
     /// [`CONTINUATION_MEASURE_MS`] of polls before it.
@@ -516,9 +474,6 @@ pub struct ReserveTracker {
     /// Whether any connection has started yet.
     started: bool,
     last: Option<ReserveEstimate>,
-    /// The latest tight estimate the reserve window made on the current
-    /// segment, or the one a continuation switch was measured by.
-    last_tight: Option<ReserveEstimate>,
     /// Whether [`Self::last`] was made by the latest call to
     /// [`Self::estimate`], and so may be combined with the acknowledgement
     /// lag of the same window.
@@ -596,7 +551,6 @@ impl ReserveTracker {
         self.head_start = head_start.filter(|_| pcm);
         self.first_segment = true;
         self.last = None;
-        self.last_tight = None;
         self.last_fresh = false;
         self.last_acked = None;
         self.last_stall_ms = None;
@@ -698,9 +652,6 @@ impl ReserveTracker {
         self.reserve_offset_ms += by_ms;
         self.reserve.shift(-by_ms);
         self.reference.shift(-by_ms);
-        if let Some(last) = self.last_tight.as_mut() {
-            last.reserve_ms -= by_ms;
-        }
         self.switch_outcome = Some(SwitchOutcome::Reclocked {
             offset_ms: self.reserve_offset_ms,
             by_ms,
@@ -737,7 +688,6 @@ impl ReserveTracker {
         self.clock.break_segment();
         self.target_pending = None;
         self.first_segment = false;
-        self.last_tight = None;
         self.reference.clear();
         if self.switch.take().is_some() {
             self.switch_outcome = Some(SwitchOutcome::Unmeasured(SwitchUnmeasured::SegmentBreak));
@@ -782,19 +732,19 @@ impl ReserveTracker {
     /// tight, the reserve before the switch is reported, carried forward
     /// along the clock and the correction, held (and [`Self::settling`] says
     /// so); the drift controller steers by it (see [`Self::carry`]). Once it
-    /// is tight, the offset between the two, if it is within
-    /// [`CONTINUATION_OFFSET_MIN_MS`]..=[`CONTINUATION_OFFSET_MAX_MS`] at the
-    /// first switch after the speaker was told to play, is taken off the new
-    /// segment's polls (these and all later ones), they join the old window
-    /// and the reserve carries on as if nothing had happened. At a later
-    /// switch no reporting offset is expected, and one within
+    /// is tight, the offset between the two, at the first switch after the
+    /// speaker was told to play, is taken off the new segment's polls (these
+    /// and all later ones), they join the old window and the reserve carries
+    /// on as if nothing had happened; only a step further down than
+    /// [`CONTINUATION_OFFSET_MIN_MS`] ends the segment as an offset step. At
+    /// a later switch no reporting offset is expected, and one within
     /// ±[`LATER_SWITCH_OFFSET_MAX_MS`] is measuring error: the polls join the
-    /// window as they are. A larger one, at either, ends the segment as an
-    /// offset step. The clock fit starts a new segment of its own at the
-    /// switch away from the item the speaker was told to play, since RelTime
-    /// steps there, but runs on across a switch between items it moved on to
-    /// by itself (see [`Self::begin_switch`]). [`Self::take_switch_outcome`]
-    /// says what each switch came to.
+    /// window as they are. A larger one ends the segment as an offset step.
+    /// The clock fit starts a new segment of its own at the switch away from
+    /// the item the speaker was told to play, since RelTime steps there, but
+    /// runs on across a switch between items it moved on to by itself (see
+    /// [`Self::begin_switch`]). [`Self::take_switch_outcome`] says what each
+    /// switch came to.
     ///
     /// The reference kept is the first segment's: the reserve measured while
     /// the speaker plays the item it was told to play reads the reporting
@@ -805,21 +755,32 @@ impl ReserveTracker {
     /// restart onto a later segment ([`TimelineEntry::Played`]) returns to
     /// counting RelTime as it is.
     ///
-    /// A real underrun or skip at the first switch (or in the half minute
-    /// before it) that is no larger than a reporting offset is absorbed with
-    /// it; one that happens while the new segment's polls settle is measured
-    /// into the offset. One in the minutes before the switch leaves no
-    /// reference to measure from (see [`SWITCH_REFERENCE_RECENT_MS`]).
+    /// A real underrun at the first switch, in the last few minutes before it
+    /// or while the new segment's polls settle is taken in with the offset,
+    /// wholly or in part, and often not reported: both raise the reserve by an
+    /// amount not known beforehand (the offset was 110 ms on a Playbar, 210 ms
+    /// on a Play:1 and 436 ms on two Play:1s grouped before the cast), so the
+    /// two cannot be told apart. The speaker then holds that much more than the
+    /// reserve says for the rest of the connection. The opposite mistake, an
+    /// offset taken for an underrun, costs real audio: the drift controller
+    /// removes as much of it as the speaker had reported ahead. A skip there is
+    /// taken in too, unless it outweighs the offset. At a later switch an
+    /// underrun in the last few minutes before it may go unreported as well,
+    /// the reference reading somewhere between its two levels, but nothing is
+    /// absorbed.
     ///
     /// A switch left unmeasured (no reference, or a pause or other segment
     /// break while it settles) is left as it always was: the new segment's
     /// polls keep their RelTime as it is, so a reporting offset reads as that
     /// much more reserve against the target learnt before, and reaches the
-    /// drift controller once the estimate locks again. The log says which
-    /// switches went unmeasured. So does a switch after a segment shorter
-    /// than [`CONTINUATION_MIN_SEGMENT_MS`]; the clock fit is broken there
-    /// all the same when RelTime steps, away from the item the speaker was
-    /// told to play.
+    /// drift controller once the estimate locks again. An offset of more than
+    /// about 600 ms can come to that by itself with video sync on: its polls
+    /// can be so close together that the step reads as RelTime going
+    /// backwards, which leaves no reference. The log says which switches went
+    /// unmeasured. So does a switch after a segment shorter than
+    /// [`CONTINUATION_MIN_SEGMENT_MS`]; the clock fit is broken there all the
+    /// same when RelTime steps, away from the item the speaker was told to
+    /// play.
     ///
     /// None of this is for a low-delay connection's first switch, where the
     /// reserve is what has to be known: from there on RelTime counts from the
@@ -1007,25 +968,24 @@ impl ReserveTracker {
             self.switch_outcome = Some(SwitchOutcome::Unmeasured(SwitchUnmeasured::ShortSegment));
             return;
         }
-        let Some(carried) = self.switch_reference(ts) else {
+        // Only the item the speaker was told to play reports ahead of the
+        // audio; between items it moved on to gaplessly nothing should step.
+        let absorbs = left == TimelineEntry::Played;
+        // At a later switch there is no offset to miss, and against a poor
+        // reference a steady reserve can read as stepped. At the first there
+        // is one, and a poor reference misses it by less than none does. Not
+        // every time: from the 8 to 24 polls since an underrun it came out
+        // some 50 ms off in simulation, but one time in ten 120 ms or more,
+        // when leaving in the smallest offset known costs 110 ms of audio.
+        let Some(carried) = self
+            .reserve_before(ts)
+            .filter(|e| absorbs || (e.tight() && !e.inconsistent))
+        else {
             self.switch_outcome = Some(SwitchOutcome::Unmeasured(SwitchUnmeasured::NoReference));
             return;
         };
-        // Only the item the speaker was told to play reports ahead of the
-        // audio; between items it moved on to gaplessly nothing should step.
-        let (bounds, absorbs) = match left {
-            TimelineEntry::Played => (
-                (CONTINUATION_OFFSET_MIN_MS, CONTINUATION_OFFSET_MAX_MS),
-                true,
-            ),
-            TimelineEntry::Next | TimelineEntry::Other => (
-                (-LATER_SWITCH_OFFSET_MAX_MS, LATER_SWITCH_OFFSET_MAX_MS),
-                false,
-            ),
-        };
         self.switch = Some(PendingSwitch {
             at: ts,
-            bounds,
             absorbs,
             inserted_ms: 0.0,
             inserted_at: carried.at,
@@ -1036,64 +996,13 @@ impl ReserveTracker {
     }
 
     /// The reserve just before a continuation switch whose first poll was
-    /// sent at `ts`, measured over the last [`CONTINUATION_MEASURE_MS`] of
-    /// the segment's polls, if it can be trusted as the level the new
-    /// segment's polls are compared with.
-    ///
-    /// Its own lock says little: it is made once, by an estimator with no
-    /// history, so a window straddling a step (whose bounds cross, and whose
-    /// half-width is then only the jitter allowance) would pass as tight. An
-    /// underrun in the last few minutes before the switch is exactly that,
-    /// and the step detector would not have confirmed it yet (it compares
-    /// with an estimate [`OFFSET_STEP_LAG_MS`] old). Taken as the reference,
-    /// its midpoint would put most of the underrun into the offset and never
-    /// report it. So no jump may be awaiting confirmation, the reference must
-    /// be consistent, its newest set-aside polls must not crowd onto one side
-    /// (see [`SWITCH_REFERENCE_RECENT_MS`]), and it must agree with the
-    /// reserve window's latest tight estimate, made within
-    /// [`SWITCH_REFERENCE_MAX_AGE_MS`], to within
-    /// [`SWITCH_REFERENCE_MAX_DISAGREEMENT_MS`]. Otherwise the switch is
-    /// left unmeasured and its polls join the window as they are, where a
-    /// step shows up as it always did (and a reporting offset too small for
-    /// the step detector reaches the drift controller, as before).
-    ///
-    /// A steady speaker is refused now and then too: its six minutes of
-    /// polls may come out too wide to be tight, as any estimate may. That
-    /// left one switch in 340 unmeasured in simulation (twenty three-hour
-    /// casts in ten-minute segments at 50 ms of tick jitter). At a later
-    /// switch it costs nothing, since a measured one absorbs nothing either;
-    /// a first switch it leaves unabsorbed, with its reporting offset read
-    /// as surplus reserve.
-    fn switch_reference(&self, ts: f64) -> Option<ReserveEstimate> {
-        if self.segment.step_pending() {
-            return None;
-        }
-        let ppm = self.shift_ppm();
-        let last = self
-            .last_tight
-            .filter(|e| ts - e.at <= SWITCH_REFERENCE_MAX_AGE_MS)?;
+    /// sent at `ts`, over the last [`CONTINUATION_MEASURE_MS`] of the
+    /// segment's polls.
+    fn reserve_before(&self, ts: f64) -> Option<ReserveEstimate> {
         // Estimated afresh at the jitter the reserve window has learnt.
-        let mut reference = self.reserve.fresh(CONTINUATION_MEASURE_MS);
-        reference.absorb(&self.reference, 0.0);
-        let reference = reference
-            .estimate(ts, ppm)
-            .filter(|e| e.tight() && !e.inconsistent)?;
-        // The trimmed estimate ignores a few polls that disagree with it,
-        // scattered outliers; as many crowded into the last stretch, all on
-        // one side, are a new level the window has not turned over to yet.
-        let crowded = self.reference.newest_beyond(
-            ts,
-            ppm,
-            ts - SWITCH_REFERENCE_RECENT_MS,
-            reference.reserve_ms,
-        );
-        if crowded >= TRIM_RANK {
-            return None;
-        }
-        // Delivery runs at our clock and the playhead at the speaker's.
-        let expected = last.reserve_ms - ppm * 1e-6 * (ts - last.at);
-        ((reference.reserve_ms - expected).abs() <= SWITCH_REFERENCE_MAX_DISAGREEMENT_MS)
-            .then_some(reference)
+        let mut before = self.reserve.fresh(CONTINUATION_MEASURE_MS);
+        before.absorb(&self.reference, 0.0);
+        before.estimate(ts, self.shift_ppm())
     }
 
     /// Gives up measuring the pending continuation switch, if any, for
@@ -1133,26 +1042,22 @@ impl ReserveTracker {
         if let Some(probe) = probe.filter(|p| measured && p.tight()) {
             let switch = self.switch.take()?;
             let offset_ms = probe.reserve_ms - expected;
-            if (switch.bounds.0..=switch.bounds.1).contains(&offset_ms) {
-                // The probe's estimate is a tight one of the level the window
-                // carries on at: with ten-minute segments the window itself
-                // may make none in the four minutes before the next switch,
-                // which would then find no reference to measure from.
+            let fits = if switch.absorbs {
+                offset_ms >= CONTINUATION_OFFSET_MIN_MS
+            } else {
+                offset_ms.abs() <= LATER_SWITCH_OFFSET_MAX_MS
+            };
+            if fits {
                 if !switch.absorbs {
                     // Measuring error, a few tens of ms either way: absorbed
                     // at every switch it would add up, a switch at a time.
                     self.reserve.absorb(&switch.probe, 0.0);
                     self.reference.absorb(&switch.probe, 0.0);
-                    self.last_tight = Some(probe);
                     self.switch_outcome = Some(SwitchOutcome::Steady { offset_ms });
                     return None;
                 }
                 self.reserve.absorb(&switch.probe, -offset_ms);
                 self.reference.absorb(&switch.probe, -offset_ms);
-                self.last_tight = Some(ReserveEstimate {
-                    reserve_ms: probe.reserve_ms - offset_ms,
-                    ..probe
-                });
                 self.reserve_offset_ms += offset_ms;
                 self.unclocked = (!reclocked).then_some(UnclockedOffset {
                     clock_ppm,
@@ -1199,6 +1104,9 @@ impl ReserveTracker {
         };
         self.last = Some(est);
         self.last_fresh = true;
+        // Carried from polls since the latest break, so it stands for what the
+        // speaker holds now.
+        self.pre_break = None;
         Some((Some(est), None))
     }
 
@@ -1289,9 +1197,6 @@ impl ReserveTracker {
         }
         self.last = Some(est);
         self.last_fresh = true;
-        if est.tight() {
-            self.last_tight = Some(est);
-        }
         if est.locked() {
             self.pre_break = None;
             let c = &mut self.connection;
@@ -2497,14 +2402,25 @@ mod tests {
         minutes: f64,
         answered: impl Fn(f64, usize) -> bool,
     ) -> Vec<SwitchReport> {
+        let mut gen = PollGen::new(seed);
+        gen.tick_jitter_ms = 25.0;
+        switching_polled(gen, switches, minutes, answered)
+    }
+
+    /// [`switching_answered`], polled as often as `gen` says and with its tick
+    /// jitter.
+    fn switching_polled(
+        mut gen: PollGen,
+        switches: &[(f64, PlayoutTimeline, f64)],
+        minutes: f64,
+        answered: impl Fn(f64, usize) -> bool,
+    ) -> Vec<SwitchReport> {
         use super::super::control::{
             ControlInput, DriftController, DriftMode, SpeakerControlState,
         };
-        let mut gen = PollGen::new(seed);
         gen.start_ms = 500.0;
         gen.ppm = 19.0;
         gen.inserted_per_ms = 19e-6;
-        gen.tick_jitter_ms = 25.0;
         gen.steps = switches
             .iter()
             .map(|(at, _, offset)| (*at, -*offset))
@@ -2684,6 +2600,33 @@ mod tests {
         }
     }
 
+    /// A steady speaker's first switch is measured at either pace of polling,
+    /// video sync's and the ordinary one (issue 554). Tick jitter makes some
+    /// polls disagree with the reserve before the switch, more of them the more
+    /// often the speaker is polled, and that says nothing against it. At the
+    /// 25 ms of [`switching`] too few do for this test to notice.
+    #[test]
+    fn a_steady_speaker_has_its_first_switch_measured_at_either_pace() {
+        const MINUTE: f64 = 60_000.0;
+        let switch = (40.0 * MINUTE + 7_000.0, next(1 << 32), 110.0);
+        for poll_every_ms in [500.0, 2000.0] {
+            let missed: Vec<(u64, Option<SwitchOutcome>)> = (5_540..5_604)
+                .map(|seed| {
+                    let mut gen = PollGen::new(seed);
+                    gen.poll_every_ms = poll_every_ms;
+                    gen.tick_jitter_ms = 50.0;
+                    let reports = switching_polled(gen, &[switch], 47.0, |_, _| true);
+                    (seed, reports.iter().find_map(|r| r.outcome))
+                })
+                .filter(|(_, first)| !matches!(first, Some(SwitchOutcome::Absorbed { .. })))
+                .collect();
+            assert!(
+                missed.is_empty(),
+                "polled every {poll_every_ms} ms: {missed:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_later_switch_with_no_offset_changes_nothing() {
         const MINUTE: f64 = 60_000.0;
@@ -2708,36 +2651,35 @@ mod tests {
     }
 
     #[test]
-    fn a_step_beyond_a_reporting_offset_at_a_switch_is_not_absorbed() {
+    fn a_skip_at_the_first_switch_is_not_absorbed() {
         const MINUTE: f64 = 60_000.0;
+        const STEP_MS: f64 = -300.0;
         let switch_at = 40.0 * MINUTE + 7_000.0;
-        for (seed, offset) in [(960, 500.0), (961, -300.0)] {
-            let reports = switching(seed, &[(switch_at, next(1 << 32), offset)], 60.0);
-            let outcomes: Vec<SwitchOutcome> = reports.iter().filter_map(|r| r.outcome).collect();
-            assert!(
-                matches!(outcomes[..], [SwitchOutcome::Rejected { offset_ms }]
-                    if (offset_ms - offset).abs() < 60.0),
-                "{offset}: {outcomes:?}"
-            );
-            let breaks: Vec<SegmentBreak> = reports.iter().filter_map(|r| r.brk).collect();
-            assert_eq!(breaks, [SegmentBreak::OffsetStep], "{offset}");
-            // Measured afresh from the polls since the switch: the reserve
-            // reads the step at once (and the controller then steers it).
-            let before = mean_reserve(&reports, 20.0 * MINUTE, switch_at);
-            let broke = reports.iter().position(|r| r.brk.is_some()).unwrap();
-            let after = reports[broke + 1..]
-                .iter()
-                .find_map(|r| r.est.filter(|e| e.locked()))
-                .expect("locked again");
-            assert!(
-                after.at - reports[broke].at <= 30_000.0,
-                "{offset}: locked again only at {after:?}"
-            );
-            assert!(
-                (after.reserve_ms - before - offset).abs() < 60.0,
-                "{offset}: {before:.0} then {after:?}"
-            );
-        }
+        let reports = switching(961, &[(switch_at, next(1 << 32), STEP_MS)], 60.0);
+        let outcomes: Vec<SwitchOutcome> = reports.iter().filter_map(|r| r.outcome).collect();
+        assert!(
+            matches!(outcomes[..], [SwitchOutcome::Rejected { offset_ms }]
+                if (offset_ms - STEP_MS).abs() < 60.0),
+            "{outcomes:?}"
+        );
+        let breaks: Vec<SegmentBreak> = reports.iter().filter_map(|r| r.brk).collect();
+        assert_eq!(breaks, [SegmentBreak::OffsetStep]);
+        // Measured afresh from the polls since the switch: the reserve reads
+        // the step at once (and the controller then steers it).
+        let before = mean_reserve(&reports, 20.0 * MINUTE, switch_at);
+        let broke = reports.iter().position(|r| r.brk.is_some()).unwrap();
+        let after = reports[broke + 1..]
+            .iter()
+            .find_map(|r| r.est.filter(|e| e.locked()))
+            .expect("locked again");
+        assert!(
+            after.at - reports[broke].at <= 30_000.0,
+            "locked again only at {after:?}"
+        );
+        assert!(
+            (after.reserve_ms - before - STEP_MS).abs() < 60.0,
+            "{before:.0} then {after:?}"
+        );
     }
 
     #[test]
@@ -2829,51 +2771,6 @@ mod tests {
                 matches!(breaks[..], [(at, SegmentBreak::OffsetStep)] if at > second),
                 "seed {seed}: {breaks:?}"
             );
-        }
-    }
-
-    #[test]
-    fn an_underrun_just_before_a_switch_is_still_an_offset_step() {
-        // An underrun in the minutes before the first switch, too recent for
-        // the step detector to have confirmed it: the reserve over the polls
-        // before the switch straddles it and is no reference, so the switch
-        // is left unmeasured and the step is found as it always was. Once the
-        // detector has confirmed it (after about 4 min), the switch is
-        // measured afresh after the break, and only the reporting offset is
-        // absorbed. Either way the underrun is reported.
-        const MINUTE: f64 = 60_000.0;
-        let switch_at = 40.0 * MINUTE + 7_000.0;
-        for lead_s in [60.0, 120.0, 180.0, 240.0, 300.0] {
-            for step in [200.0, 250.0] {
-                for seed in 1100..1106 {
-                    let reports = switching(
-                        seed,
-                        &[
-                            (switch_at - lead_s * 1000.0, SEG0, step),
-                            (switch_at, next(1 << 32), 110.0),
-                        ],
-                        60.0,
-                    );
-                    let ctx = format!("{step} ms {lead_s} s before, seed {seed}");
-                    let outcomes: Vec<SwitchOutcome> =
-                        reports.iter().filter_map(|r| r.outcome).collect();
-                    assert!(
-                        outcomes.iter().all(|o| match o {
-                            SwitchOutcome::Absorbed { offset_ms } => {
-                                (offset_ms - 110.0).abs() < 60.0
-                            }
-                            _ => true,
-                        }),
-                        "{ctx}: {outcomes:?}"
-                    );
-                    let breaks: Vec<SegmentBreak> = reports.iter().filter_map(|r| r.brk).collect();
-                    // The detector itself misses this one 200 ms underrun,
-                    // switch or none (see `most_200ms_underruns_are_suspected`).
-                    if (lead_s, step, seed) != (300.0, 200.0, 1102) {
-                        assert_eq!(breaks, [SegmentBreak::OffsetStep], "{ctx}: {outcomes:?}");
-                    }
-                }
-            }
         }
     }
 
@@ -3239,6 +3136,42 @@ mod tests {
             tracker.observe_ack_lag(&mut []);
         }
         assert_eq!(tracker.carry(), EstimateCarry::Measured);
+    }
+
+    /// An underrun confirmed a minute before the first switch: the reserve is
+    /// carried across from the polls since, so it says what the speaker holds
+    /// now, and video sync need not wait for the switch to be measured.
+    #[test]
+    fn a_reserve_carried_across_a_switch_is_from_after_the_break_before_it() {
+        let mut gen = PollGen::new(992);
+        gen.start_ms = 500.0;
+        gen.steps = vec![(30.0 * 60_000.0, -300.0)];
+        let mut tracker = ReserveTracker::new();
+        tracker.start_connection(true, H500);
+        let mut t = 0.0;
+        let mut estimate_after_30_s = |tracker: &mut ReserveTracker, timeline| {
+            t += 30_000.0;
+            gen.run_until(t, |p| {
+                tracker.observe_on(p, URI, false, Some(timeline));
+            });
+            let (est, brk) = tracker.estimate(t);
+            tracker.observe_ack_lag(&mut []);
+            assert!(t < 40.0 * 60_000.0, "the underrun is confirmed");
+            (est, brk)
+        };
+        while estimate_after_30_s(&mut tracker, SEG0).1.is_none() {}
+        for _ in 0..2 {
+            estimate_after_30_s(&mut tracker, SEG0);
+        }
+        assert!(tracker.pre_break().is_some(), "not locked again yet");
+
+        let (carried, _) = estimate_after_30_s(&mut tracker, next(1 << 32));
+        assert!(tracker.settling());
+        assert!(
+            carried.is_some_and(|e| e.locked() && (e.reserve_ms - 800.0).abs() < 100.0),
+            "{carried:?}"
+        );
+        assert_eq!(tracker.pre_break(), None);
     }
 
     #[test]
