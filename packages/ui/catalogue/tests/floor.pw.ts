@@ -8,7 +8,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { AXE_GROUPS, AXE_TEST_MS, expectNoViolations, nameOf, WHOLE_PAGE_RULES } from './axe';
-import { openOnly, openSections, SECTION_IDS } from './open';
+import { box, openOnly, openSections, SECTION_IDS } from './open';
 import { matchesItsScreenshot } from './shots';
 
 /** The floor's address, in dark. */
@@ -72,5 +72,23 @@ test.describe('on the sections it names', () => {
     const select = page.locator('#select [data-scheme="light"] select').first();
     expect(await select.evaluate((el) => getComputedStyle(el).appearance)).not.toBe('base-select');
     await expect(select.locator('button')).toHaveCount(0);
+  });
+
+  test('a hint placed without an anchor stays over its trigger as the page scrolls', async ({
+    page,
+  }) => {
+    const hint = page.locator('#tooltip [data-scheme="light"] [role="tooltip"][data-open]').first();
+    const trigger = hint.locator('xpath=..').getByRole('button');
+    await trigger.scrollIntoViewIfNeeded();
+    for (const by of [60, -40]) {
+      await page.evaluate((y) => scrollBy(0, y), by);
+      await expect
+        .poll(async () => {
+          const [tip, button] = [await box(hint), await box(trigger)];
+          const gap = button.y - (tip.y + tip.height);
+          return gap > 0 && gap < 16;
+        })
+        .toBe(true);
+    }
   });
 });
