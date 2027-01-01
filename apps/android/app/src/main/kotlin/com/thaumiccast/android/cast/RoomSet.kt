@@ -22,7 +22,8 @@ import com.thaumiccast.android.rooms.ChosenRoom
  *
  * [choice] is what the user asked for, which the tile casts to next: the rooms added, less those
  * removed, those that did not join and those a move left. A room that stops playing by itself
- * stays in it. A room added to the cast's group in the Sonos app plays the cast too ([joined]).
+ * stays in it, and one that did not join is back in it if it plays after all. A room added to the
+ * cast's group in the Sonos app plays the cast too ([joined]).
  */
 internal class RoomSet {
     private val playingRooms = mutableListOf<ChosenRoom>()
@@ -36,6 +37,12 @@ internal class RoomSet {
 
     /** The player UUIDs of the rooms added in the Sonos app, not asked for here ([joined]). */
     private val unasked = mutableSetOf<String>()
+
+    /**
+     * The player UUIDs of the rooms asked for that did not join: core reports one that plays
+     * after all as it does a room added in the Sonos app, and only this tells them apart.
+     */
+    private val refused = mutableSetOf<String>()
 
     /** The player UUIDs of the rooms the pending move stops once its room plays. */
     private var onlyOthers: Set<String> = emptySet()
@@ -96,8 +103,9 @@ internal class RoomSet {
         for (room in rooms) {
             drop.remove(room.id)
             onlyOthers = onlyOthers - room.id
-            if (chosen.none { it.id == room.id }) chosen += room
+            choose(room)
             unasked.remove(room.id)
+            refused.remove(room.id)
             if (plays(room.id) || room.id in asked()) continue
             waiting += room
             startLevels[room.id]?.let { levels[room.id] = it }
@@ -126,6 +134,7 @@ internal class RoomSet {
      * (it is stopped once it answers) or waiting (it is never asked for).
      */
     fun remove(room: ChosenRoom): List<String>? {
+        refused.remove(room.id)
         val playingRoom = playingRooms.firstOrNull { it.id == room.id }
         val stops = when {
             waiting.any { it.id == room.id } -> {
@@ -158,7 +167,8 @@ internal class RoomSet {
     fun only(room: ChosenRoom): List<String> {
         val before = onlyId
         if (before != null && before != room.id && !plays(before) && before in asked()) drop += before
-        onlyOthers = (playingRooms.map { it.id } + asked()).toSet() - room.id
+        // With those that did not join: one may play after all before [room] does.
+        onlyOthers = playingRooms.map { it.id }.toSet() + asked() + refused - room.id
         chosen.clear()
         if (plays(room.id)) {
             chosen += room
@@ -194,6 +204,7 @@ internal class RoomSet {
                 }
                 else -> {
                     failed += room
+                    refused += room.id
                     chosen.removeAll { it.id == room.id }
                 }
             }
@@ -219,14 +230,18 @@ internal class RoomSet {
 
     /**
      * Core says [room] plays the cast. @return whether that is news: a room that plays already,
-     * was asked for (its answer says so too) or is being stopped is not. One nobody asked for
-     * was added to the cast's group in the Sonos app. It plays from now on, but is not part of
-     * the [choice].
+     * was asked for (its answer says so too) or is being stopped is not. It plays from now on. One
+     * that was asked for and did not join at first is back in the [choice]; any other was added to
+     * the cast's group in the Sonos app, and is not part of it.
      */
     fun joined(room: ChosenRoom): Boolean {
         if (knows(room.ip)) return false
         playingRooms += room
-        unasked += room.id
+        when {
+            !refused.remove(room.id) -> unasked += room.id
+            // One the pending move leaves is chosen again only if the move fails ([answered]).
+            room.id !in onlyOthers -> choose(room)
+        }
         return true
     }
 
@@ -251,7 +266,7 @@ internal class RoomSet {
         val room = stopping.remove(ip) ?: return null
         if (sessionGone || plays(room.id)) return null
         playingRooms += room
-        if (room.id !in unasked && chosen.none { it.id == room.id }) chosen += room
+        if (room.id !in unasked) choose(room)
         return room
     }
 
@@ -264,6 +279,7 @@ internal class RoomSet {
     private fun keepOnly(id: String): List<String> {
         val leaving = onlyOthers
         onlyOthers = emptySet()
+        refused -= leaving
         val leader = playingRooms.firstOrNull()
         val others = playingRooms.filter { it.id != id && it.id in leaving }.sortedBy { it == leader }
         playingRooms.removeAll(others)
@@ -272,6 +288,11 @@ internal class RoomSet {
         for (rooms in calls.values) rooms.filter { it.id != id && it.id in leaving }.forEach { drop += it.id }
         chosen.removeAll { it.id != id && it.id in leaving }
         return others.map { it.ip }
+    }
+
+    /** Puts [room] in the [choice], once. */
+    private fun choose(room: ChosenRoom) {
+        if (chosen.none { it.id == room.id }) chosen += room
     }
 
     private fun plays(id: String): Boolean = playingRooms.any { it.id == id }

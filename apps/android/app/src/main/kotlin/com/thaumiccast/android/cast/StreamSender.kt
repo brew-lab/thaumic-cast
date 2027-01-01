@@ -353,8 +353,8 @@ internal class StreamSender(
 
     /**
      * Core reported that a stream plays in a room ([message], `playbackStarted`). A room of this
-     * cast that this sender did not ask for was added to its group in the Sonos app, and is one
-     * of the cast's rooms from now on.
+     * cast that this sender is not asking for was added to its group in the Sonos app, or joined
+     * after core said it did not. It is one of the cast's rooms from now on.
      */
     private fun streamStarted(message: JSONObject) {
         val ip = message.optString("speakerIp")
@@ -369,7 +369,7 @@ internal class StreamSender(
             }
             if (!set.joined(room)) return
             roomPlays(room)
-            Log.i(TAG, "cast: ${room.name} ($ip) was added on the Sonos side; it is in the cast")
+            Log.i(TAG, "cast: ${room.name} ($ip) was added on the Sonos side, or joined late; it is in the cast")
             events.rooms(set.now(), emptyList())
         }
     }
