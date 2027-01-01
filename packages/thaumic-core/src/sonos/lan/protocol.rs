@@ -347,7 +347,9 @@ pub struct Groups {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
-    /// The group id (`RINCON_…:N`). It changes when membership changes.
+    /// The group id (`RINCON_…:N`). It stays the same when rooms join or leave,
+    /// and when the leader leaves, the room promoted in its place keeps it. A
+    /// room that leaves gets a new one.
     pub id: String,
     /// The group's display name.
     #[serde(default)]

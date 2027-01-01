@@ -593,7 +593,7 @@ async fn a_cast_is_not_loaded_on_a_group_its_leader_has_left() {
                 builder = builder.low_delay();
             }
             let sys = builder.build().await;
-            sys.fake.hold_left_group_on("Den", "Kitchen", "Office");
+            sys.fake.hold_lan_groups_on("Den");
             sys.fake.make_standalone_externally("Kitchen");
             // Den answers last.
             sys.fake
@@ -630,7 +630,8 @@ async fn a_cast_leaves_alone_the_group_its_leader_has_left() {
                 .route(Route::Lan)
                 .build()
                 .await;
-            let old_group = sys.fake.hold_left_group_on("Den", "Kitchen", "Office");
+            sys.fake.hold_lan_groups_on("Den");
+            let old_group = sys.fake.lan_group("Kitchen");
             let first = cast(&sys, &["Kitchen"]).await;
             sys.fake.take_over_unseen("Office");
 
@@ -1213,13 +1214,12 @@ async fn a_room_does_not_join_strangers_while_an_old_partner_is_silent(route) {
 }
 }
 
+both_routes! {
 /// Proves: two rooms of a group go back to each other while the third does not
-/// say where it is. On UPnP only: a cast does not get both out of their group
-/// at once over port 1443.
-#[tokio::test]
-async fn rooms_go_back_to_each_other_while_an_old_partner_is_silent() {
+/// say where it is.
+async fn rooms_go_back_to_each_other_while_an_old_partner_is_silent(route) {
     within("a silent partner of two", async {
-        let sys = four_rooms(Route::Upnp, &[&["Kitchen", "Den", "Hall"]]).await;
+        let sys = four_rooms(route, &[&["Kitchen", "Den", "Hall"]]).await;
         let stream = cast(&sys, &["Office", "Kitchen", "Den"]).await;
         sys.fake.hold_view_on("Office", KITCHEN_LEADS_TWO);
         sys.fake.fail_grouping_on("Hall", Failure::Hang);
@@ -1233,6 +1233,20 @@ async fn rooms_go_back_to_each_other_while_an_old_partner_is_silent() {
         );
     })
     .await;
+}
+}
+
+both_routes! {
+/// Proves: a cast starts in every room though it splits a ready-made group:
+/// the room that led it leaves at the same moment as another one.
+async fn a_cast_takes_the_leader_and_another_room_out_of_a_group(route) {
+    within("a group split", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Den", "Hall"]]).await;
+        cast(&sys, &["Office", "Kitchen", "Den"]).await;
+        assert_eq!(sys.fake.grouping(), [vec!["Den", "Kitchen", "Office"], vec!["Hall"]]);
+    })
+    .await;
+}
 }
 
 /// Proves: a stop with a list that is up to date asks no other room.
