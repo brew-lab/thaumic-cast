@@ -104,6 +104,8 @@ export interface ActiveCastSession {
    * means nothing without {@link videoSync}.
    */
   videoSyncOn: boolean;
+  /** Whether the cast was started with Keep the tab awake on. */
+  keepTabAudible: boolean;
 }
 
 /** In-memory storage of active sessions by tab ID */
@@ -162,6 +164,10 @@ const storage = persistenceManager.register<[number, ActiveCastSession][]>(
         if (session.videoSyncOn === undefined) {
           session.videoSyncOn = session.videoSync;
         }
+        // A session stored before this field existed is taken to have had the default
+        if (session.keepTabAudible === undefined) {
+          session.keepTabAudible = true;
+        }
         // A session stored before rooms names none
         if (!Array.isArray(session.roomIds)) session.roomIds = [];
         if (!session.roomTargets) session.roomTargets = {};
@@ -197,6 +203,7 @@ const storage = persistenceManager.register<[number, ActiveCastSession][]>(
  * @param captureMode - Whether this session uses tab or browser-wide capture
  * @param videoSync - Whether the cast was started with video sync on
  * @param rooms - The rooms the user chose, and the target each plays through
+ * @param keepTabAudible - Whether the cast was started with Keep the tab awake on
  */
 export function registerSession(
   tabId: number,
@@ -208,6 +215,7 @@ export function registerSession(
   captureMode: 'tab' | 'browser' = 'tab',
   videoSync = false,
   rooms: SessionRooms = { ids: [], targets: {} },
+  keepTabAudible = true,
 ): void {
   const wasEmpty = sessions.size === 0;
   const startedAt = Date.now();
@@ -230,6 +238,7 @@ export function registerSession(
     captureMode,
     videoSync,
     videoSyncOn: videoSync,
+    keepTabAudible,
   });
 
   // Request keep-awake on first session to prevent system throttling
@@ -558,6 +567,7 @@ function toActiveCast(session: ActiveCastSession): ActiveCast {
     startedAt: session.startedAt,
     syncSpeakers: session.syncSpeakers,
     videoSync: session.videoSync,
+    keepTabAudible: session.keepTabAudible,
     captureMode: session.captureMode,
   };
 }

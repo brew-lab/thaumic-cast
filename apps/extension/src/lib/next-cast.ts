@@ -2,94 +2,86 @@
  * Next cast
  *
  * Says whether a running cast is playing with settings other than the ones a
- * cast would start with now. A cast keeps the encoder config and capture mode it
- * started with (the background stores both in its session, so they survive a
- * restored service worker), and the options page says so while the two differ:
- * "The cast playing now keeps its settings. Changes apply from the next cast."
+ * cast would start with now. A cast keeps the settings it started with (the
+ * background stores them in its session, so they survive a restored service
+ * worker), and the options page says so while the two differ: "The cast
+ * playing now keeps its settings. Changes apply from the next cast."
  * (DESIGN.md §11 call 103).
  *
- * Only what reaches the stream counts. Settings that apply at once (theme,
+ * Only what reaches the cast counts. Settings that apply at once (theme,
  * language), or that a running cast reads again (the start level, read when
  * rooms are added), never do.
  */
 
 import type { ActiveCast, EncoderConfig } from '@thaumic-cast/protocol';
+import type { ExtensionSettings } from './settings';
 
-/** What a running cast started with, as the background keeps it. */
-export type StartedCast = Pick<ActiveCast, 'encoderConfig' | 'captureMode'>;
-
-/** What a cast would start with now: the resolver's config and the capture mode. */
-export interface NextCast {
-  /** The config a cast started now would send (`resolveAudio(...).config`). */
-  config: EncoderConfig;
-  /** The capture mode a cast started now would use. */
-  captureMode: 'tab' | 'browser';
-}
-
-/** The parts of a stream a setting can change, keyed by field. */
-type StreamFields = Partial<Record<keyof EncoderConfig | 'captureMode', unknown>>;
+/** The settings a cast keeps from its start: the resolver's config, and those read beside it. */
+export type CastSettings = Pick<
+  ActiveCast,
+  'encoderConfig' | 'captureMode' | 'videoSync' | 'keepTabAudible'
+>;
 
 /**
- * Takes a cast's config down to the fields that reach its stream.
- *
- * - Browser-wide capture: only the smoothing and low delay. The companion
- *   captures and core sends 16-bit PCM in 10 ms frames at the device's rate and
- *   channel count, so the Quality choice's codec, rate, channels and fall-behind
- *   choice do nothing.
- * - A tab cast: codec, bitrate, channels, bit depth and the fall-behind choice;
- *   for PCM the smoothing, frame size and low delay (its rate follows the
- *   capture), and for the codecs the browser encodes the sample rate.
- * @param config - The cast's encoder config
- * @param captureMode - The cast's capture mode
- * @returns The fields that reach the stream
+ * What a cast started now would keep.
+ * @param settings - The stored settings
+ * @param encoderConfig - What the resolver makes of them
+ * @returns The cast's settings
  */
-export function streamFields(config: EncoderConfig, captureMode: 'tab' | 'browser'): StreamFields {
-  if (captureMode === 'browser') {
-    return { captureMode, jitterBufferMs: config.jitterBufferMs, lowDelay: config.lowDelay };
-  }
-  const fields: StreamFields = {
-    captureMode,
-    codec: config.codec,
-    bitrate: config.bitrate,
-    channels: config.channels,
-    bitsPerSample: config.bitsPerSample,
-    latencyMode: config.latencyMode,
+export function nextCastSettings(
+  settings: ExtensionSettings,
+  encoderConfig: EncoderConfig,
+): CastSettings {
+  return {
+    encoderConfig,
+    captureMode: settings.captureMode,
+    videoSync: settings.videoSyncEnabled,
+    keepTabAudible: settings.keepTabAudible,
   };
-  if (config.codec === 'pcm') {
-    fields.jitterBufferMs = config.jitterBufferMs;
-    fields.frameDurationMs = config.frameDurationMs;
-    fields.lowDelay = config.lowDelay;
-  } else {
-    fields.sampleRate = config.sampleRate;
-  }
-  return fields;
+}
+
+/**
+ * Takes a cast's settings down to the fields that reach it. A tab cast leaves its own out by
+ * name, so a field that is new to the config counts.
+ *
+ * - Every cast: the capture mode, and video sync, which decides whether its
+ *   tile has the controls.
+ * - Browser-wide capture: only the smoothing and low delay besides. The
+ *   companion captures and core sends 16-bit PCM in 10 ms frames at the
+ *   device's rate and channel count, so the Quality choice's codec, rate,
+ *   channels and fall-behind choice do nothing, and there is no tab to keep
+ *   awake.
+ * - A tab cast: everything else, but for PCM not the sample rate, which follows
+ *   the capture, and for the codecs the browser encodes not the smoothing, frame
+ *   size and low delay.
+ * @param settings - The cast's settings
+ * @param settings.encoderConfig - Its encoder config
+ * @param settings.captureMode - Its capture mode
+ * @param settings.videoSync - Whether it has video sync
+ * @param settings.keepTabAudible - Whether it keeps the tab awake
+ * @returns The fields that reach the cast
+ */
+function castFields({
+  encoderConfig,
+  captureMode,
+  videoSync,
+  keepTabAudible,
+}: CastSettings): Record<string, unknown> {
+  const { sampleRate, jitterBufferMs, frameDurationMs, lowDelay, ...format } = encoderConfig;
+  if (captureMode === 'browser') return { captureMode, videoSync, jitterBufferMs, lowDelay };
+  const byCodec =
+    format.codec === 'pcm' ? { jitterBufferMs, frameDurationMs, lowDelay } : { sampleRate };
+  return { captureMode, videoSync, keepTabAudible, ...format, ...byCodec };
 }
 
 /**
  * Whether a running cast plays with settings other than the next cast's.
  * @param started - What the cast started with
  * @param next - What a cast would start with now
- * @returns True when a field that reaches the stream differs
+ * @returns True when a field that reaches the cast differs
  */
-export function castKeepsOldSettings(started: StartedCast, next: NextCast): boolean {
-  const was = streamFields(started.encoderConfig, started.captureMode);
-  const now = streamFields(next.config, next.captureMode);
-  const keys = new Set([...Object.keys(was), ...Object.keys(now)]) as Set<keyof StreamFields>;
-  for (const key of keys) {
-    if (was[key] !== now[key]) return true;
-  }
-  return false;
-}
-
-/**
- * Whether the options page shows the next-cast Notice: some cast from this
- * browser is running with settings other than the next cast's. Nothing shows
- * while the next cast's config is unknown (codecs still being detected).
- * @param casts - The running casts from this browser
- * @param next - What a cast would start with now, or null when unknown
- * @returns True when the Notice shows
- */
-export function showNextCastNotice(casts: readonly StartedCast[], next: NextCast | null): boolean {
-  if (!next) return false;
-  return casts.some((cast) => castKeepsOldSettings(cast, next));
+export function castKeepsOldSettings(started: CastSettings, next: CastSettings): boolean {
+  const was = castFields(started);
+  const now = castFields(next);
+  return Object.keys({ ...was, ...now }).some((key) => was[key] !== now[key]);
 }

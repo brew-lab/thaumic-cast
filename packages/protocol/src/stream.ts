@@ -215,6 +215,8 @@ export const ActiveCastSchema = z.object({
    * stands now says nothing about a cast already running.
    */
   videoSync: z.boolean().default(false),
+  /** Whether the cast was started with Keep the tab awake on. */
+  keepTabAudible: z.boolean().default(true),
   /**
    * What the cast captures: one tab, or the whole browser (browser-wide
    * capture). The popup names a browser-wide cast "Whole browser".

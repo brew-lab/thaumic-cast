@@ -14,17 +14,20 @@ import { useSavedSets } from './hooks/useSavedSets';
 import type { RemovedSet } from '../lib/room-sets';
 import { useExtensionSettings } from './hooks/useExtensionSettings';
 import { useCodecSupport } from './hooks/useCodecSupport';
+import { useActiveCasts } from '../popup/hooks/useActiveCasts';
 import { useConnectionStatus } from '../popup/hooks/useConnectionStatus';
 import { resolveAudio } from '../lib/audio-resolver';
 import { companionCapability } from '../lib/capture-capability';
 import { hasLanguageChoice } from '../lib/i18n';
+import { castKeepsOldSettings, nextCastSettings } from '../lib/next-cast';
 
 /**
  * The options page (DESIGN.md L-page): the OptionsShell with its sections in the drawing's
  * order (Appearance, Language while there is a choice, Companion, Audio, Finer points, Saved
  * sets, Reset, About). A failed load or save is one danger Notice for the page, said once and
  * cleared by the next good save; loading shows its words in place of the sections. The bar
- * at the page's end holds the Toast after a removed set.
+ * at the page's end holds the Toast after a removed set, and says when a change waits for the
+ * next cast (DESIGN.md §11 call 103).
  * @returns The options page element
  */
 export function Options(): JSX.Element {
@@ -61,6 +64,11 @@ export function Options(): JSX.Element {
     }
   }, [settings, codecSupport, codecLoading, capability]);
 
+  const { casts } = useActiveCasts();
+  // Until they have loaded, the settings are the defaults.
+  const next = settingsLoading || !resolved ? null : nextCastSettings(settings, resolved.config);
+  const changeWaits = next !== null && casts.some((cast) => castKeepsOldSettings(cast, next));
+
   return (
     <OptionsShell
       title={t('settings_title')}
@@ -81,6 +89,9 @@ export function Options(): JSX.Element {
             dismissLabel={t('dismiss')}
           />
         )
+      }
+      bar={
+        changeWaits && <Notice tone="info" text={t('next_cast_notice', { count: casts.length })} />
       }
     >
       {settingsLoading ? (

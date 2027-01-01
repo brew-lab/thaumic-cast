@@ -279,6 +279,25 @@ describe('getActiveCasts', () => {
     ]);
   });
 
+  it('should say whether each cast was started keeping its tab awake', () => {
+    const rooms = { ids: [], targets: {} };
+    registerSession(
+      1,
+      'stream-1',
+      [KITCHEN],
+      ['Kitchen'],
+      ENCODER,
+      false,
+      'tab',
+      false,
+      rooms,
+      false,
+    );
+    register(2, 'stream-2', [OFFICE]);
+
+    expect(getActiveCasts().map((cast) => cast.keepTabAudible)).toEqual([false, true]);
+  });
+
   it('should start the card toggle on for a video sync cast and store a change', () => {
     registerSession(1, 'stream-1', [KITCHEN], ['Kitchen'], ENCODER, false, 'tab', true);
     expect(getSession(1)?.videoSyncOn).toBe(true);
@@ -324,6 +343,7 @@ describe('restoring persisted sessions', () => {
           captureMode: 'tab',
           videoSync: false,
           videoSyncOn: false,
+          keepTabAudible: true,
           roomIds: [],
           roomTargets: {},
           leftSpeakerIps: [],
