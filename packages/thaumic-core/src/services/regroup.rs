@@ -355,13 +355,14 @@ pub(crate) struct Rejoin {
 ///   cast and in no `busy` group, it rejoins that partner's group under
 ///   whoever coordinates it now (its old coordinator may have left, and Sonos
 ///   promoted another room).
-///   The old coordinator is tried first, then the others in order. One whose
-///   coordinator is not known, or is in the cast, is passed over; if all are,
-///   the room stays alone.
-/// - If all that is left of its old group is cast rooms (two groups merged for
-///   the cast, say), the group is rebuilt among the rooms leaving now: the old
-///   coordinator, else the smallest UUID, stays alone and the rest rejoin it.
-///   Every room of that group picks the same anchor, so nothing loops.
+///   The old coordinator is tried first, then the others in order. If the
+///   first one's coordinator is not known, or is in the cast, the room goes to
+///   the next one that follows an old partner or leads itself. It does not go
+///   after one in a stranger's group: the old group may still be elsewhere.
+/// - If that leaves none (two groups merged for the cast, say), the group is
+///   rebuilt among the rooms leaving now: the old coordinator, else the
+///   smallest UUID, stays alone and the rest rejoin it. Every room of that
+///   group picks the same anchor, so nothing loops.
 /// - Otherwise it stays alone.
 pub(crate) fn plan_restore(
     leaving: &[Leaving],
@@ -388,24 +389,27 @@ pub(crate) fn plan_restore(
                 .filter(|uuid| *uuid != old.coordinator_uuid),
         );
 
+        let leader_of = |uuid: &str| coordinator_of.get(uuid).and_then(Option::as_ref);
         let in_other_cast = |uuid: &str| {
-            let leader = coordinator_of.get(uuid).and_then(Option::as_ref);
-            busy.contains(uuid) || leader.is_some_and(|leader| busy.contains(leader))
+            busy.contains(uuid) || leader_of(uuid).is_some_and(|leader| busy.contains(leader))
         };
         let outside: Vec<&str> = partners
             .iter()
             .copied()
             .filter(|uuid| present(uuid) && !in_cast(uuid) && !in_other_cast(uuid))
             .collect();
-        if !outside.is_empty() {
-            let mut leaders = outside
+        let led_by = |uuid: &&str| leader_of(uuid).filter(|leader| !in_cast(leader));
+        let target = outside.first().and_then(led_by).or_else(|| {
+            outside
                 .iter()
-                .filter_map(|uuid| coordinator_of[*uuid].as_ref());
-            let target = leaders.find(|leader| !in_cast(leader));
-            rejoins.extend(target.map(|target| Rejoin {
+                .filter_map(led_by)
+                .find(|leader| partners.contains(&leader.as_str()))
+        });
+        if let Some(target) = target {
+            rejoins.push(Rejoin {
                 ip: room.ip.clone(),
                 coordinator_uuid: target.clone(),
-            }));
+            });
             continue;
         }
 
