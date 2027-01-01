@@ -3,7 +3,7 @@ import { effect } from '@preact/signals';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import type { AppCast, AppCastEnded, AppCastsState, CastableApp } from '../lib/app-casts';
-import { loadLowDelay } from '../lib/cast-memory';
+import { lastApp, lastRooms, loadLowDelay } from '../lib/cast-memory';
 import { availabilityOf } from '../lib/cast-rooms';
 import type { CastView } from './cast';
 import type { ToastMessage } from './store';
@@ -587,6 +587,191 @@ describe('the rooms of a cast', () => {
     await settle();
     await emit('room-volume-changed', { speakerIp: 'ip-Kitchen', volume: 70, own: false });
     expect(cast.levelAt('ip-Kitchen').volume).toBe(20);
+  });
+});
+
+describe('the last cast', () => {
+  const ips = (names: string[]): string[] => names.map((name) => `ip-${name}`);
+  const on = (...names: string[]): Promise<void> =>
+    state({ casts: [aCast('Spotify', { rooms: ips(names) })] });
+  const stopping = (...names: string[]): Promise<void> =>
+    state({ casts: [aCast('Spotify', { rooms: ips(names), phase: 'stopping' })] });
+  const answer = (name: string, success = true) => ({ ...played(`ip-${name}`), success });
+  /** The names of its rooms, as the window has them and as a new one would read them. */
+  const last = (): string[] => {
+    const names = view().lastRooms.map((room) => room.name);
+    expect(lastRooms().map((room) => room.name)).toEqual(names);
+    return names;
+  };
+  /** Casts to Kitchen and Office, which answer `office`. */
+  const start = async (office = true): Promise<void> => {
+    const starting = cast.startCast();
+    await state({ casts: [aStart('Spotify', ips(['Kitchen', 'Office']))] });
+    await (office ? on('Kitchen', 'Office') : on('Kitchen'));
+    asked.start_app_cast!.resolve({
+      castId: 'Spotify-cast',
+      rooms: [answer('Kitchen'), answer('Office', office)],
+    });
+    await starting;
+  };
+  const add = async (name: string, success = true): Promise<void> => {
+    const adding = cast.addRooms('Spotify-cast', [name], {});
+    asked.add_app_cast_rooms!.resolve([answer(name, success)]);
+    await adding;
+  };
+  const remove = async (name: string): Promise<void> => {
+    const removing = cast.removeRoom('Spotify-cast', `ip-${name}`);
+    asked.remove_app_cast_room!.resolve();
+    await removing;
+  };
+
+  it('should have the rooms added to it and not those taken out', async () => {
+    await start();
+    await add('Bedroom');
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+
+    await remove('Kitchen');
+    expect(last()).toEqual(['Office', 'Bedroom']);
+
+    const undo = main.toast.value!.onUndo!();
+    asked.add_app_cast_rooms!.resolve([answer('Kitchen')]);
+    await undo;
+    expect(last()).toEqual(['Office', 'Bedroom', 'Kitchen']);
+  });
+
+  it('should be what the picker comes back with', async () => {
+    await start();
+    await add('Bedroom');
+    await on('Kitchen', 'Bedroom');
+    await state();
+    expect(view().choice).toEqual(['Kitchen', 'Office', 'Bedroom']);
+  });
+
+  it('should have a room that did not join only once it plays', async () => {
+    await start(false);
+    await add('Bedroom', false);
+    expect(last()).toEqual(['Kitchen']);
+
+    await on('Kitchen', 'Office');
+    expect(last()).toEqual(['Kitchen', 'Office']);
+    expect(cast.tileOf('Spotify-cast').joinFailed).toEqual([
+      { ip: 'ip-Bedroom', dismissed: false },
+    ]);
+  });
+
+  it('should keep a room that left by itself, until it is refused', async () => {
+    await start();
+    await on('Kitchen');
+    await add('Bedroom');
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+
+    await add('Office', false);
+    expect(last()).toEqual(['Kitchen', 'Bedroom']);
+  });
+
+  it('should have every room of a start that Stop cut short', async () => {
+    const starting = cast.startCast();
+    await state({ casts: [aStart('Spotify', ips(['Kitchen', 'Office']))] });
+    await stopping('Kitchen');
+    asked.start_app_cast!.resolve({
+      castId: 'Spotify-cast',
+      rooms: [answer('Kitchen'), answer('Office', false)],
+    });
+    await starting;
+    expect(last()).toEqual(['Kitchen', 'Office']);
+    expect(cast.tileOf('Spotify-cast').joinFailed).toEqual([]);
+  });
+
+  it('should have what was added and taken out just before Stop', async () => {
+    await start();
+    const removing = cast.removeRoom('Spotify-cast', 'ip-Kitchen');
+    const adding = cast.addRooms('Spotify-cast', ['Bedroom'], {});
+    await stopping('Kitchen', 'Office');
+    asked.remove_app_cast_room!.resolve();
+    asked.add_app_cast_rooms!.resolve([answer('Bedroom')]);
+    await Promise.all([removing, adding]);
+    expect(last()).toEqual(['Office', 'Bedroom']);
+  });
+
+  it('should stay as it was when the last room playing is taken out', async () => {
+    await start();
+    await on('Office');
+    await remove('Office');
+    expect(last()).toEqual(['Kitchen', 'Office']);
+  });
+
+  it('should be the rooms that play once none that was asked for is left', async () => {
+    await start();
+    await on('Kitchen', 'Office', 'Bedroom');
+    await remove('Kitchen');
+    await on('Office', 'Bedroom');
+    expect(last()).toEqual(['Office']);
+    await remove('Office');
+    expect(last()).toEqual(['Bedroom']);
+  });
+
+  /** Spotify plays in Kitchen and Office, Office is taken from it, and Bedroom is added. */
+  const loseOffice = async (...others: AppCast[]): Promise<void> => {
+    await start();
+    await state({ casts: [aCast('Spotify', { rooms: ips(['Kitchen', 'Office']) }), ...others] });
+    await emit('playback-stopped', {
+      streamId: 'Spotify-stream',
+      speakerIp: 'ip-Office',
+      reason: 'speaker_taken_over',
+    });
+    await on('Kitchen');
+    await add('Bedroom');
+  };
+
+  it('should keep a room that someone else took', async () => {
+    await loseOffice();
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+  });
+
+  it('should lose a room moved to another cast here', async () => {
+    await loseOffice(aCast('VLC', { rooms: ['ip-Office'], joining: ['ip-Office'] }));
+    expect(last()).toEqual(['Kitchen', 'Bedroom']);
+  });
+
+  it('should not follow a cast while one that began later runs', async () => {
+    await start();
+    const spotify = aCast('Spotify', { rooms: ips(['Kitchen', 'Office']) });
+    await state({ casts: [spotify, aCast('VLC', { rooms: ['ip-Bedroom'] })] });
+    await remove('Office');
+    expect(last()).toEqual(['Kitchen', 'Office']);
+
+    await on('Kitchen');
+    await add('Bedroom');
+    expect(last()).toEqual(['Kitchen', 'Bedroom']);
+  });
+
+  it('should follow a cast while a later one is only starting', async () => {
+    await start();
+    const spotify = aCast('Spotify', { rooms: ips(['Kitchen', 'Office']) });
+    await state({ casts: [spotify, aStart('VLC', ['ip-Bedroom'])] });
+    await remove('Office');
+    expect(last()).toEqual(['Kitchen']);
+  });
+
+  it('should lose a room that an older cast takes from it', async () => {
+    await start();
+    const vlc = aCast('VLC', { rooms: ['ip-Bedroom', 'ip-Office'], joining: ['ip-Office'] });
+    await state({ casts: [vlc, aCast('Spotify', { rooms: ips(['Kitchen', 'Office']) })] });
+    await emit('playback-stopped', {
+      streamId: 'Spotify-stream',
+      speakerIp: 'ip-Office',
+      reason: 'speaker_taken_over',
+    });
+    expect(last()).toEqual(['Kitchen']);
+  });
+
+  it('should go by the rooms that play when the window has reloaded since it began', async () => {
+    await state({
+      casts: [aCast('Spotify', { rooms: ips(['Kitchen', 'Office']), joining: ['ip-Office'] })],
+    });
+    await add('Bedroom');
+    expect(last()).toEqual(['Kitchen', 'Bedroom']);
+    expect(lastApp()).toEqual({ key: 'Spotify', name: 'Spotify' });
   });
 });
 
