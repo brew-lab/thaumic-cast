@@ -111,7 +111,9 @@ export interface CastLine {
   /** The string key (a plural when `params.count` is set). */
   key:
     | 'cast_plays_in'
+    | 'cast_plays_in_low_delay'
     | 'cast_plays_everywhere'
+    | 'cast_plays_everywhere_low_delay'
     | 'cast_leaves_group'
     | 'cast_music_restarts'
     | 'cast_plays_too'
@@ -124,23 +126,31 @@ export interface CastLine {
 
 /**
  * Where a cast to the chosen rooms plays: "Plays in Kitchen and Study.", or "Plays everywhere."
- * for every room from {@link EVERYWHERE_FROM}. It is what there is to say when nothing is known
- * of what the rooms are doing.
+ * for every room from {@link EVERYWHERE_FROM}, and with low delay "Plays in Kitchen and Study
+ * with low delay." It is what there is to say when nothing is known of what the rooms are doing.
  * @param chosen - The chosen rooms
  * @param rooms - Every room
  * @param list - Joins names as a list in the UI language ("Kitchen and Study")
+ * @param lowDelay - Whether the cast is to have low delay
  * @returns The line
  */
 export function castPlaysIn(
   chosen: readonly Room[],
   rooms: readonly Room[],
   list: (names: string[]) => string,
+  lowDelay = false,
 ): CastLine {
   if (chosen.length === rooms.length && rooms.length >= EVERYWHERE_FROM) {
-    return { key: 'cast_plays_everywhere', params: {} };
+    return {
+      key: lowDelay ? 'cast_plays_everywhere_low_delay' : 'cast_plays_everywhere',
+      params: {},
+    };
   }
   const names = [...chosen].sort(byName).map((room) => room.name);
-  return { key: 'cast_plays_in', params: { names: list(names) } };
+  return {
+    key: lowDelay ? 'cast_plays_in_low_delay' : 'cast_plays_in',
+    params: { names: list(names) },
+  };
 }
 
 /**
@@ -164,6 +174,8 @@ export function castPlaysIn(
  * @param options - How it is worded
  * @param options.nameAll - Name every chosen room, for a list that may be scrolled out of view:
  *   when the sentences leave one out, "Plays in …" with all of them leads
+ * @param options.lowDelay - The cast is to have low delay, which "Plays in …" says; the sentences
+ *   about what it does to rooms stay as they are
  * @returns The lines: at most three of what the cast does, as a fourth would be the least of
  *   them, or where it plays; with `nameAll` both when some room would go unnamed
  */
@@ -173,7 +185,7 @@ export function castBarLines(
   doing: (room: Room) => SpeakerAvailability,
   castOf: (room: Room) => unknown,
   list: (names: string[]) => string,
-  { nameAll = false }: { nameAll?: boolean } = {},
+  { nameAll = false, lowDelay = false }: { nameAll?: boolean; lowDelay?: boolean } = {},
 ): CastLine[] {
   const names = (named: Room[]): string => list(named.map((room) => room.name));
   /** What is said, each sentence with the rooms it names. */
@@ -224,5 +236,5 @@ export function castBarLines(
   const lines = shown.map(({ line }) => line);
   const allNamed = plan.rooms.every((room) => shown.some(({ of }) => of.includes(room)));
   if (allNamed || (lines.length > 0 && !nameAll)) return lines;
-  return [castPlaysIn(plan.rooms, rooms, list), ...lines];
+  return [castPlaysIn(plan.rooms, rooms, list, lowDelay), ...lines];
 }

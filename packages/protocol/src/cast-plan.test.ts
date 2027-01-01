@@ -288,7 +288,13 @@ describe('castBarLines with rooms that are busy', () => {
 describe('castBarLines with nothing else to say', () => {
   const doing = (busy: Room[]) => (room: Room) =>
     busy.includes(room) ? ('in_use' as const) : ('available' as const);
-  const lines = (chosen: Room[], busy: Room[] = [], nameAll?: boolean, rooms = ROOMS) =>
+  const lines = (
+    chosen: Room[],
+    busy: Room[] = [],
+    nameAll?: boolean,
+    rooms = ROOMS,
+    lowDelay?: boolean,
+  ) =>
     castBarLines(
       planCast(
         chosen.map((room) => room.id),
@@ -299,7 +305,7 @@ describe('castBarLines with nothing else to say', () => {
       doing(busy),
       none,
       list,
-      { nameAll },
+      { nameAll, lowDelay },
     );
   const playsIn = (names: string) => ({ key: 'cast_plays_in' as const, params: { names } });
   const stops = (names: string) => ({
@@ -344,6 +350,23 @@ describe('castBarLines with nothing else to say', () => {
     // Each is named by what happens to it, so there is nothing to add.
     expect(lines([STUDY], [STUDY], true)).toEqual([stops('Study')]);
     expect(lines([STUDY], [], true)).toEqual([playsIn('Study')]);
+  });
+
+  it('should say low delay where it says the cast plays, and nowhere else', () => {
+    const low = (chosen: Room[], busy: Room[] = [], nameAll = false) =>
+      lines(chosen, busy, nameAll, ROOMS, true);
+    const lowIn = (names: string) => ({
+      key: 'cast_plays_in_low_delay' as const,
+      params: { names },
+    });
+    const lowEverywhere = { key: 'cast_plays_everywhere_low_delay' as const, params: {} };
+    const all = [STUDY, KITCHEN, PATIO, DECK];
+    expect(low([STUDY])).toEqual([lowIn('Study')]);
+    expect(low(all)).toEqual([lowEverywhere]);
+    expect(castPlaysIn([STUDY, KITCHEN], ROOMS, list, true)).toEqual(lowIn('Kitchen and Study'));
+    // What the cast does to the rooms is said as without it, and nothing is added to that.
+    expect(low([STUDY], [STUDY])).toEqual([stops('Study')]);
+    expect(low(all, [STUDY], true)).toEqual([lowEverywhere, stops('Study')]);
   });
 
   it('should count a room whose sentence was the fourth as not named', () => {
