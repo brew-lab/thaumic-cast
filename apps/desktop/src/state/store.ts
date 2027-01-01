@@ -242,7 +242,7 @@ export const fetchGroups = async (): Promise<void> => {
       log.debug('Network health changed:', health);
     }
     networkHealth.value = health;
-    await fetchStats();
+    await Promise.all([fetchStats(), askSpeakerSettingsWait()]);
   } finally {
     isLoading.value = false;
   }
@@ -380,6 +380,12 @@ export interface ToastMessage {
  */
 export const toast = signal<ToastMessage | null>(null);
 
+/**
+ * How many casts play while a changed setting waits for the next one, or 0, for Settings to
+ * say so. Settings keeps it while it is open (`useCastsKeepingSettings`).
+ */
+export const castsKeepingSettings = signal(0);
+
 /** Where Show diagnostics is kept: a view preference of this window, nothing reads it. */
 const DIAGNOSTICS_KEY = 'thaumic-cast-diagnostics';
 
@@ -458,6 +464,36 @@ export const setAutostartEnabled = async (enabled: boolean): Promise<void> => {
 };
 
 /**
+ * Whether a speaker that plays, in any client's cast, still has other speaker settings than the
+ * ones saved. It takes those as it next connects, at the latest in the next cast. Asked again
+ * whenever one is saved and whenever the casts are fetched.
+ */
+export const speakerSettingsWait = signal(false);
+
+const askSpeakerSettingsWait = async (): Promise<void> => {
+  try {
+    speakerSettingsWait.value = await invoke<boolean>('speaker_settings_wait');
+  } catch (error) {
+    log.error('Failed to ask whether the speaker settings wait:', error);
+  }
+};
+
+/**
+ * Saves a speaker setting, and asks whether it waits.
+ * @param command - The backend's command for it
+ * @param args - The command's arguments
+ * @returns The setting as saved
+ */
+const saveSpeakerSetting = async <T>(
+  command: string,
+  args: Record<string, unknown>,
+): Promise<T> => {
+  const saved = await invoke<T>(command, args);
+  void askSpeakerSettingsWait();
+  return saved;
+};
+
+/**
  * Where a speaker setting's value came from. `legacyEnv` is
  * THAUMIC_SPEAKER_DIAGNOSTICS, which only ever turns speaker monitoring on.
  */
@@ -487,7 +523,7 @@ export const getSpeakerMonitor = async (): Promise<SpeakerMonitorSetting> => {
  * @returns The setting as saved
  */
 export const setSpeakerMonitor = async (enabled: boolean): Promise<SpeakerMonitorSetting> => {
-  return invoke<SpeakerMonitorSetting>('set_speaker_monitor', { enabled });
+  return saveSpeakerSetting<SpeakerMonitorSetting>('set_speaker_monitor', { enabled });
 };
 
 /** The speaker head start setting as the backend reports it. */
@@ -512,7 +548,7 @@ export const getHeadStart = async (): Promise<HeadStartSetting> => {
  * @returns The setting as saved
  */
 export const setHeadStart = async (ms: number): Promise<HeadStartSetting> => {
-  return invoke<HeadStartSetting>('set_pcm_connect_burst_ms', { ms });
+  return saveSpeakerSetting<HeadStartSetting>('set_pcm_connect_burst_ms', { ms });
 };
 
 /** A clock drift correction mode, as the backend names it. */
@@ -540,7 +576,7 @@ export const getDriftCompensation = async (): Promise<DriftCompensationSetting> 
  * @returns The setting as saved
  */
 export const setDriftCompensation = async (mode: DriftMode): Promise<DriftCompensationSetting> => {
-  return invoke<DriftCompensationSetting>('set_drift_compensation', { mode });
+  return saveSpeakerSetting<DriftCompensationSetting>('set_drift_compensation', { mode });
 };
 
 /**
@@ -550,13 +586,6 @@ export const setDriftCompensation = async (mode: DriftMode): Promise<DriftCompen
 export const getSpeakerSettingDefaults = async (): Promise<SpeakerSettingDefaults> => {
   return invoke<SpeakerSettingDefaults>('get_speaker_setting_defaults');
 };
-
-/**
- * Asks whether a speaker that plays, in any client's cast, still has other speaker settings than
- * the ones saved. It takes those as it next connects, at the latest in the next cast.
- * @returns True while one does
- */
-export const getSpeakerSettingsWait = (): Promise<boolean> => invoke('speaker_settings_wait');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Speaker Notices

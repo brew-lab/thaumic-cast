@@ -3,7 +3,7 @@ import { useEffect } from 'preact/hooks';
 import { useSignal } from '@preact/signals';
 import { getVersion } from '@tauri-apps/api/app';
 import { useTranslation } from 'react-i18next';
-import { DesktopShell, Rail, Toast, useAnnouncer, type RailItem } from '@thaumic-cast/ui';
+import { DesktopShell, Notice, Rail, Toast, useAnnouncer, type RailItem } from '@thaumic-cast/ui';
 import { CastPageBar } from './components/cast/CastPageBar';
 import { Cast } from './views/Cast';
 import { Speakers } from './views/Speakers';
@@ -19,6 +19,7 @@ import { joinSentences } from './lib/words';
 import { barJob, canCastApps, spoken, startCastListener, watchCanCastApps } from './state/cast';
 import {
   castingSpeakers,
+  castsKeepingSettings,
   loadPlatform,
   platform,
   startNetworkServices,
@@ -121,6 +122,7 @@ export function App() {
 
   const shownToast = toast.value;
   const job = barJob.value;
+  const waiting = castsKeepingSettings.value;
 
   return (
     <DesktopShell
@@ -153,6 +155,9 @@ export function App() {
         )
       }
       bar={canCast && location === '/cast' && job && <CastPageBar job={job} words={words} />}
+      notice={
+        waiting > 0 && <Notice tone="info" text={t('next_cast_notice', { count: waiting })} />
+      }
     >
       <Switch>
         <Route path="/">

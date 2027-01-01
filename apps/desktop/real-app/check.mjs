@@ -372,36 +372,56 @@ async function checkLowDelay(a) {
 }
 
 /**
+ * Finds Settings' word on what waits for the next cast.
+ * @param {import('./lib.mjs').App} a - The app, with one cast
+ * @returns {import('@playwright/test').Locator} The Notice
+ */
+const nextCastNotice = (a) =>
+  a.page.locator('[data-notice]', { hasText: lib.t('next_cast_notice', { count: 1 }) });
+
+/**
  * Settings' word on what waits for the next cast (DESIGN.md §11 call 103), while one app's cast
- * plays without low delay and the Switch has just been turned on: Casting says it, and Speakers
- * only while a setting differs from what the playing speaker connected with.
+ * plays as the settings stand: a changed setting brings one Notice, at the window's end, and
+ * both are in view, though the setting was where the Notice comes. Put back, it goes. Leaves low
+ * delay on.
  * @param {import('./lib.mjs').App} a - The app, on Settings
  */
 async function checkNextCast(a) {
-  const notice = a.page.getByText(lib.t('next_cast_notice', { count: 1 }));
-  const casting = lib.t('device.streaming');
-  const speakers = lib.t('settings.speakers');
-  const says = async () => {
-    const said = [];
-    for (const name of [casting, speakers]) {
-      const section = a.page.getByRole('region', { name });
-      if ((await section.locator(notice).count()) > 0) said.push(name);
-    }
-    return said.join(' and ');
+  const said = (control) => async () =>
+    nextCastNotice(a).evaluateAll(
+      (notices, el) => {
+        if (notices.length !== 1) return `said ${notices.length} times`;
+        const [notice, setting] = [notices[0], el].map((x) => x.getBoundingClientRect());
+        const both =
+          notice.bottom <= innerHeight && setting.top >= 0 && setting.bottom <= notice.top;
+        return both ? 'both in view' : 'not both in view';
+      },
+      await control.elementHandle(),
+    );
+  const low = a.page.getByRole('switch', { name: lib.t('low_delay_enable') });
+  const drift = a.page.getByRole('switch', { name: lib.t('settings.drift') });
+  const headStart = a.page.locator('#settings-head-start');
+  const ms = await headStart.inputValue();
+  const settings = {
+    'low delay': [low, () => low.click(), () => low.click()],
+    'the head start': [
+      headStart,
+      () => headStart.selectOption('1000'),
+      () => headStart.selectOption(ms),
+    ],
+    'drift correction': [drift, () => drift.click(), () => drift.click()],
   };
   const waits = 'what waits for the next cast';
-  await comesTo(`${waits}, low delay turned on`, says, casting);
-  await notice.scrollIntoViewIfNeeded();
-  await a.shot(`14-settings-next-cast-low-delay-${tag}`);
-  const headStart = a.page.locator('#settings-head-start');
-  const before = await headStart.inputValue();
-  await headStart.selectOption('1000');
-  await comesTo(`${waits}, the head start changed too`, says, `${casting} and ${speakers}`);
-  await notice.last().scrollIntoViewIfNeeded();
-  await a.shot(`14-settings-next-cast-speakers-${tag}`);
-  await checkAxe(a, 'Settings with what waits for the next cast');
-  await headStart.selectOption(before);
-  await comesTo(`${waits}, the head start put back`, says, casting);
+  for (const [name, [control, change, putBack]] of Object.entries(settings)) {
+    await control.evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
+    await change();
+    await comesTo(`${waits}, ${name} changed`, said(control), 'both in view');
+    await a.shot(`14-settings-next-cast-${name.replaceAll(' ', '-')}-${tag}`);
+    if (control === low) await checkAxe(a, 'Settings with what waits for the next cast');
+    await putBack();
+    await comesTo(`${waits}, ${name} put back`, said(control), 'said 0 times');
+  }
+  await low.click();
 }
 
 /**
@@ -1326,9 +1346,9 @@ try {
     const first = await start('Spotify', ['Kitchen']);
     check('an app casts to the room chosen', first === 'Kitchen', first);
     await go('nav.settings');
-    await a.page.getByRole('switch', { name: lib.t('low_delay_enable') }).click();
     await checkNextCast(a);
     await go('start_casting');
+    await comesTo('what waits for the next cast, off Settings', () => nextCastNotice(a).count(), 0);
     await button(lib.t('cast.another')).click();
     const second = await start('VLC', ['Office']);
     check('a second app casts beside it, to its own', second === 'Office', second);
