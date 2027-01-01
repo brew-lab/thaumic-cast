@@ -31,6 +31,15 @@
     margin-inline: auto;
   }
 
+  /*
+   * F-shift: a setting can change what a section above it shows (Browser-wide capture adds rows
+   * to Audio). The browser keeps the page still by holding on to the first thing in view, which
+   * would be those rows, so while a section has focus it is the one held on to.
+   */
+  .column:focus-within > :not(:focus-within) {
+    overflow-anchor: none;
+  }
+
   .column > [data-sticky-bar] {
     margin-block-start: var(--space-6);
   }

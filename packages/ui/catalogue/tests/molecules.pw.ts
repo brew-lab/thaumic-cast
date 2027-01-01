@@ -327,8 +327,8 @@ test('a disabled disclosure does not open', async ({ page }) => {
 
 test('a row that needs another setting, or is locked, is aria-disabled', async ({ page }) => {
   const section = light(page, 'settings-row');
-  const rows = section.getByRole('group', { name: 'Speaker head start' });
-  // Narrow, disabled and locked rows, in each of the three cards.
+  const rows = section.getByRole('group', { name: /^(Smoothing|Speaker head start)$/ });
+  // One of each, in each of the three cards, beside the two that are free.
   await expect(rows.and(page.locator('[aria-disabled="true"]'))).toHaveCount(6);
 });
 

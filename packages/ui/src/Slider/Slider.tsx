@@ -59,8 +59,8 @@ export interface SliderProps extends DataAttributes {
 }
 
 /**
- * The range control (DESIGN.md A-slider), for volume (0–100), the start level and trim
- * (±500 ms, centred on 0). It is a native range: a click anywhere on the track sets the
+ * The range control (DESIGN.md A-slider), for volume (0–100), the start level, the speaker head
+ * start and trim (±500 ms, centred on 0). It is a native range: a click anywhere on the track sets the
  * value, so no drag is needed (WCAG 2.5.7), Page Up and Page Down move ten steps, and
  * `aria-valuetext` reads the formatted value. The hit box is `--control-md` tall across the
  * whole track; the handle is a 4 × 28 bar with `--ring-gap` gaps, and it narrows when
@@ -134,7 +134,8 @@ export function Slider({
         aria-valuetext={unknown ? unknownText : valueText(shown)}
         aria-describedby={rest['aria-describedby']}
         onInput={(event) => onChange(read(event))}
-        onChange={(event) => onCommit?.(read(event))}
+        // Not `onChange`: with preact/compat loaded that is `input`, so every step would commit.
+        onChangeCapture={(event) => onCommit?.(read(event))}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
