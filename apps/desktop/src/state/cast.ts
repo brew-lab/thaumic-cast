@@ -6,6 +6,7 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { listen } from '@tauri-apps/api/event';
 import {
+  handSetLevelsOf,
   refOf,
   roomByIp,
   roomsOf,
@@ -70,9 +71,11 @@ import {
   lastRooms,
   loadLowDelay,
   loadStartLimit,
+  loadTiles,
   rememberCast,
   saveLowDelay,
   saveStartLimit,
+  saveTiles,
   saveToldEndings,
   toldEndings,
   type StartLimit,
@@ -118,9 +121,12 @@ export interface TileView {
   open?: boolean;
   /** Its rooms fold is open. */
   fold: boolean;
-  /** The levels its start was given by hand, for the picker that comes back. */
+  /** The start levels set by hand, for the picker that comes back. */
   levels: Record<RoomId, number>;
-  /** The levels given by hand to the rooms last asked for, for their rows while they join. */
+  /**
+   * The levels its rooms were last asked for at, for their rows while they join and to try one
+   * again. Undo's are among them, which nobody set by hand.
+   */
   joinLevels: Record<RoomId, number | undefined>;
   /** Rooms that did not join. */
   joinFailed: RowFailure[];
@@ -132,7 +138,7 @@ export interface TileView {
   taken: string[];
   /**
    * The rooms the user asked it for, as Last cast keeps them (DESIGN.md P-picker). Null until
-   * its start is answered, and when the window has reloaded since: the rooms it has stand in.
+   * its start is answered, and when the window reloaded before that: the rooms it has stand in.
    */
   asked: Room[] | null;
 }
@@ -209,7 +215,7 @@ const firstView = (): CastView => ({
   lastRooms: lastRooms(),
   picking: false,
   adding: null,
-  tiles: {},
+  tiles: loadTiles(),
   newest: null,
   failure: null,
 });
@@ -243,6 +249,7 @@ export function patchCast(
   const next = { ...now, ...(typeof change === 'function' ? change(now) : change) };
   const keys = Object.keys(next) as (keyof CastView)[];
   if (keys.some((key) => next[key] !== now[key])) castView.value = next;
+  if (next.tiles !== now.tiles) saveTiles(next.tiles);
 }
 
 /**
@@ -486,7 +493,7 @@ function changeAsked(castId: string, drop: readonly string[], add: readonly Room
   const staying = without(roomsAt(cast.rooms), drop);
   if (staying.length === 0 && add.length === 0) return;
   const before = tileOf(castId).asked ?? roomsAt(playingRooms(cast));
-  const asked = [...without(before, drop), ...add];
+  const asked = [...without(before, [...drop, ...add.map((room) => room.ip)]), ...add];
   patchTile(castId, { asked });
   // One that is still starting may never play.
   if (appCasts.peek().casts.findLast(({ played }) => played) !== cast) return;
@@ -591,15 +598,20 @@ export function takeCasts(next: AppCastsState): void {
 
 /**
  * Takes a room off a cast's failures once it plays: one can join after it was said not to have.
+ * In a window that has just reloaded it waits until the rooms are known.
  * @param cast - The cast
  */
 function noteJoinedLate(cast: AppCast): void {
   const { castId } = cast;
   const { joinFailed } = tileOf(castId);
-  const late = playingRooms(cast).filter((ip) => joinFailed.some((row) => row.ip === ip));
+  const late = roomsAt(playingRooms(cast)).filter(({ ip }) =>
+    joinFailed.some((row) => row.ip === ip),
+  );
   if (late.length === 0) return;
-  patchTile(castId, { joinFailed: joinFailed.filter(({ ip }) => !late.includes(ip)) });
-  changeAsked(castId, late, roomsAt(late));
+  patchTile(castId, {
+    joinFailed: joinFailed.filter((row) => !late.some(({ ip }) => ip === row.ip)),
+  });
+  changeAsked(castId, [], late);
 }
 
 /**
@@ -613,9 +625,8 @@ function dropCasts(gone: readonly AppCast[], next: AppCastsState, picking: boole
   const { tiles } = castView.peek();
   forgetStreams(gone.map((cast) => cast.streamId));
   debouncedFetchGroups();
-  const ids = gone.map((cast) => cast.castId);
   patchCast({
-    tiles: Object.fromEntries(Object.entries(tiles).filter(([id]) => !ids.includes(id))),
+    tiles: Object.fromEntries(Object.entries(tiles).filter(([id]) => castOf(id))),
   });
   // Free now, so one that is held when the window comes back was taken meanwhile.
   for (const ip of gone.flatMap((cast) => cast.rooms)) heldBefore.delete(ip);
@@ -633,9 +644,6 @@ function dropCasts(gone: readonly AppCast[], next: AppCastsState, picking: boole
 const isBeingTaken = (ip: string): boolean =>
   appCasts.peek().casts.some((cast) => cast.joining.includes(ip));
 
-/** Numbers the notes, so that two for one room are two. */
-let notes = 0;
-
 /**
  * A room left a cast by itself: a note in its tile. The cast's last room is told by its end.
  * @param stopped - What the core says of it
@@ -650,9 +658,11 @@ function noteLeft(stopped: PlaybackStoppedPayload): void {
   }
   if (cast?.phase !== 'casting' || !cast.rooms.some((ip) => ip !== speakerIp)) return;
   if (!isTold(reason) || isBeingTaken(speakerIp)) return;
-  notes += 1;
-  const note = { id: notes, name: roomName(speakerIp), key: `speaker_removed_${reason}` };
-  patchTile(cast.castId, ({ left }) => ({ left: [...left, note] }));
+  const note = { name: roomName(speakerIp), key: `speaker_removed_${reason}` };
+  patchTile(cast.castId, ({ left }) => ({
+    // Numbered, so that two for one room are two.
+    left: [...left, { id: (left.at(-1)?.id ?? 0) + 1, ...note }],
+  }));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -917,6 +927,8 @@ export async function addRooms(
     joinLevels: { ...joinLevels, ...Object.fromEntries(ids.map((id) => [id, set[id]])) },
     taken: taken.filter((ip) => !ips.includes(ip)),
   }));
+  // As they are asked for: the cast may end, or the window reload, before they answer.
+  changeAsked(castId, [], chosen);
   let refused = ips;
   try {
     refused = refusedIps(
@@ -930,7 +942,7 @@ export async function addRooms(
     log.warn('The rooms were not added:', error);
   }
   const failed = failedOf(castId, refused);
-  changeAsked(castId, ips, without(chosen, failed));
+  if (failed.length > 0) changeAsked(castId, failed);
   // The cast has gone or is going, and its tile with it.
   if (!isCasting(castId)) return;
   patchTile(castId, ({ joinFailed }) => ({
@@ -956,7 +968,14 @@ export async function addChosen(): Promise<void> {
   const { castId, choice, startLevels } = adding;
   // "Add a room" takes focus back; with no room left to add, the title does.
   askFocus({ id: tileId(castId) });
-  patchTile(castId, { fold: true });
+  patchTile(castId, ({ levels }) => ({
+    fold: true,
+    levels: {
+      // One added again with no level set has none.
+      ...Object.fromEntries(Object.entries(levels).filter(([id]) => !choice.includes(id))),
+      ...handSetLevelsOf(choice, startLevels),
+    },
+  }));
   setAdding(null);
   await addRooms(castId, choice, startLevels);
 }

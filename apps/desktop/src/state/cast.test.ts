@@ -3,7 +3,7 @@ import { effect } from '@preact/signals';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import type { AppCast, AppCastEnded, AppCastsState, CastableApp } from '../lib/app-casts';
-import { lastApp, lastRooms, loadLowDelay } from '../lib/cast-memory';
+import { lastApp, lastRooms, loadLowDelay, loadTiles } from '../lib/cast-memory';
 import { availabilityOf } from '../lib/cast-rooms';
 import type { CastView } from './cast';
 import type { ToastMessage } from './store';
@@ -31,15 +31,17 @@ const APPS: CastableApp[] = ['Spotify', 'VLC'].map((name) => ({
   blocked: false,
 }));
 
+/** What the window stores: for good, and until the app quits. */
 const store = new Map<string, string>();
-const storage = {
-  getItem: (key: string) => store.get(key) ?? null,
-  setItem: (key: string, value: string) => void store.set(key, value),
-};
+const thisRun = new Map<string, string>();
+const storageOf = (values: Map<string, string>) => ({
+  getItem: (key: string) => values.get(key) ?? null,
+  setItem: (key: string, value: string) => void values.set(key, value),
+});
 const globals: Record<string, unknown> = {
   window: globalThis,
-  localStorage: storage,
-  sessionStorage: storage,
+  localStorage: storageOf(store),
+  sessionStorage: storageOf(thisRun),
   document: { activeElement: null, querySelector: () => null, getElementById: () => null },
   requestAnimationFrame: () => 0,
 };
@@ -65,6 +67,10 @@ let beforeCanCast = (): Promise<void> => Promise.resolve();
 
 /** The Toast as the store started, before the rooms were known and once they were. */
 const toldFirst: (ToastMessage | null)[] = [];
+
+/** A tile kept before the window reloaded, and the tiles it began with. */
+const KEPT = { 'Winamp-cast': { fold: true } };
+let firstTiles: CastView['tiles'];
 
 let cast: typeof import('./cast');
 let main: typeof import('./store');
@@ -135,7 +141,9 @@ beforeAll(async () => {
     },
     { shouldMockEvents: true },
   );
+  thisRun.set('thaumic-cast-tiles', JSON.stringify(KEPT));
   cast = await import('./cast');
+  firstTiles = view().tiles;
   main = await import('./store');
   // As after a reload: the core's casts are known before its rooms.
   await cast.startCastListener();
@@ -158,6 +166,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await state();
   store.clear();
+  thisRun.clear();
   main.toast.value = null;
   main.castingSpeakers.value = new Set();
   main.groups.value = GROUPS;
@@ -647,6 +656,53 @@ describe('the last cast', () => {
     expect(view().choice).toEqual(['Kitchen', 'Office', 'Bedroom']);
   });
 
+  it('should have a room that was still joining as the cast ended', async () => {
+    await start();
+    const adding = cast.addRooms('Spotify-cast', ['Bedroom'], {});
+    await state();
+    expect(view().choice).toEqual(['Kitchen', 'Office', 'Bedroom']);
+    asked.add_app_cast_rooms!.reject('no_cast');
+    await adding;
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+  });
+
+  it('should come back with the start level set last for each room', async () => {
+    const addAt = async (name: string, startLevels: Record<string, number>): Promise<void> => {
+      cast.setAdding('Spotify-cast');
+      cast.patchAdding(() => ({ choice: [name], startLevels }));
+      const adding = cast.addChosen();
+      asked.add_app_cast_rooms!.resolve([answer(name)]);
+      await adding;
+    };
+    cast.patchCast({ startLevels: { Kitchen: 45, Office: 20 } });
+    await start();
+    await addAt('Bedroom', { Bedroom: 50 });
+    await remove('Office');
+    await addAt('Office', {});
+    await state();
+    expect(view().startLevels).toEqual({ Kitchen: 45, Bedroom: 50 });
+  });
+
+  it('should come back without the level that Undo gave a room', async () => {
+    await start();
+    await settle();
+    await emit('room-volume-changed', { speakerIp: 'ip-Kitchen', volume: 61, own: true });
+    await remove('Kitchen');
+    const undo = main.toast.value!.onUndo!();
+    asked.add_app_cast_rooms!.resolve([answer('Kitchen', false)]);
+    await undo;
+    const retry = cast.retryRoom('Spotify-cast', 'Kitchen');
+    expect(asked.add_app_cast_rooms!.args.startVolume).toEqual({
+      limit: 30,
+      rooms: { Kitchen: 61 },
+    });
+    asked.add_app_cast_rooms!.resolve([answer('Kitchen')]);
+    await retry;
+    await state();
+    expect(view().choice).toEqual(['Office', 'Kitchen']);
+    expect(view().startLevels).toEqual({});
+  });
+
   it('should have a room that did not join only once it plays', async () => {
     await start(false);
     await add('Bedroom', false);
@@ -765,7 +821,72 @@ describe('the last cast', () => {
     expect(last()).toEqual(['Kitchen']);
   });
 
-  it('should go by the rooms that play when the window has reloaded since it began', async () => {
+  /** The window forgets its tiles, and reads what it stored. */
+  const reload = (): void => cast.patchCast({ tiles: loadTiles() });
+
+  it('should keep a room that left by itself when the window reloads', async () => {
+    await start();
+    await on('Kitchen');
+    reload();
+    await add('Bedroom');
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+  });
+
+  it('should have a room that was still joining when the window reloads', async () => {
+    await start();
+    void cast.addRooms('Spotify-cast', ['Bedroom'], {});
+    reload();
+    await on('Kitchen', 'Office', 'Bedroom');
+    await state();
+    expect(view().choice).toEqual(['Kitchen', 'Office', 'Bedroom']);
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+  });
+
+  it('should know the start levels and the refused rooms when the window reloads', async () => {
+    expect<object>(firstTiles).toEqual(KEPT);
+    cast.patchCast({ startLevels: { Kitchen: 45 } });
+    await start();
+    await add('Bedroom', false);
+    reload();
+    await on('Kitchen', 'Office', 'Bedroom');
+    await state();
+    expect(view().choice).toEqual(['Kitchen', 'Office', 'Bedroom']);
+    expect(view().startLevels).toEqual({ Kitchen: 45 });
+  });
+
+  it('should have a refused room that joined before the reloaded window knew its rooms', async () => {
+    await start();
+    await add('Bedroom', false);
+    reload();
+    main.groups.value = [];
+    await on('Kitchen', 'Office', 'Bedroom');
+    main.groups.value = GROUPS;
+    await on('Kitchen', 'Office', 'Bedroom');
+    expect(last()).toEqual(['Kitchen', 'Office', 'Bedroom']);
+  });
+
+  it('should not have a room that joined in the Sonos app when the window reloads', async () => {
+    await start();
+    await on('Kitchen', 'Office', 'Bedroom');
+    reload();
+    await remove('Kitchen');
+    expect(last()).toEqual(['Office']);
+    await state();
+    expect(view().choice).toEqual(['Office']);
+  });
+
+  it('should leave nothing of a cast that is over, nor of any once the app quits', async () => {
+    await start();
+    await state({ casts: [aCast('VLC')] });
+    const adding = cast.addRooms('VLC-cast', ['Bedroom'], {});
+    asked.add_app_cast_rooms!.resolve([answer('Bedroom')]);
+    await adding;
+    expect([...thisRun.values()].join()).toContain('VLC-cast');
+    expect([...thisRun.values()].join()).not.toContain('Spotify-cast');
+    expect([...store.values()].join()).not.toContain('-cast');
+  });
+
+  it('should go by the rooms that play when the window reloaded during the start', async () => {
     await state({
       casts: [aCast('Spotify', { rooms: ips(['Kitchen', 'Office']), joining: ['ip-Office'] })],
     });

@@ -1,6 +1,6 @@
 /**
  * What this window keeps about casting: the last app and rooms, "Start no louder than", low
- * delay, and which endings it has told. The mute is never kept.
+ * delay, each cast's tile, and which endings it has told. The mute is never kept.
  */
 import {
   EMPTY_ROOM_SETS,
@@ -8,12 +8,14 @@ import {
   VolumeLevelSchema,
   type RoomRef,
 } from '@thaumic-cast/protocol';
+import type { TileView } from '../state/cast';
 import type { AppChoice } from './cast-apps';
 
 const LAST_APP_KEY = 'thaumic-cast-last-app';
 const ROOM_SETS_KEY = 'thaumic-cast-room-sets';
 const START_LIMIT_KEY = 'thaumic-cast-start-limit';
 const LOW_DELAY_KEY = 'thaumic-cast-low-delay';
+const TILES_KEY = 'thaumic-cast-tiles';
 const TOLD_KEY = 'thaumic-cast-told-endings';
 
 /** "Start no louder than". */
@@ -117,6 +119,21 @@ export const loadLowDelay = (): boolean => read(kept, LOW_DELAY_KEY)?.on === tru
  * @returns Nothing
  */
 export const saveLowDelay = (on: boolean): void => write(kept, LOW_DELAY_KEY, { on });
+
+/**
+ * Reads what was kept for each cast's tile, so that a reloaded window still has it.
+ * @returns The tiles, by the cast's id
+ */
+export const loadTiles = (): Record<string, TileView> =>
+  (read(forThisRun, TILES_KEY) ?? {}) as Record<string, TileView>;
+
+/**
+ * Keeps the tiles.
+ * @param tiles - The tiles, by the cast's id
+ * @returns Nothing
+ */
+export const saveTiles = (tiles: Record<string, TileView>): void =>
+  write(forThisRun, TILES_KEY, tiles);
 
 /**
  * Reads which endings were told, so that a reloaded window does not tell them again.
