@@ -518,9 +518,10 @@ class CaptureService : Service() {
 
     /**
      * Lets the phone sleep ([awake]) and ends the service, unless a cast has started since the stop
-     * [gen] (null if one has already), which keeps it. That waits for core to stop, which tells the
-     * speakers so: Android takes the app off the network 2 s after the service leaves the
-     * foreground. A speaker that does not answer holds it up for [LEAVE_LIMIT_MS] at most.
+     * [gen] (null if one has already), which keeps it. That waits for core to stop, which hears the
+     * speakers out and then tells them so: Android takes the app off the network 2 s after the
+     * service leaves the foreground. A speaker that does not answer holds it up for
+     * [LEAVE_LIMIT_MS] at most.
      */
     private fun leave(awake: PowerManager.WakeLock?, gen: Int?) {
         val leave = Runnable {
@@ -595,8 +596,11 @@ class CaptureService : Service() {
         private const val FRAME_BYTES = StreamSender.FRAME_SAMPLES * StreamSender.CHANNELS * 2
         private const val READER_JOIN_MS = 500L
 
-        /** How long the service waits for core to stop before it leaves the foreground. */
-        private const val LEAVE_LIMIT_MS = 3_000L
+        /**
+         * How long the service waits for core to stop before it leaves the foreground: as long as
+         * core may take to stop the rooms. Android leaves it on the network for 2 s after that.
+         */
+        private const val LEAVE_LIMIT_MS = 4_000L
 
         /** A bound on the wake lock, should a stop ever be missed: longer than any cast. */
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L

@@ -179,6 +179,11 @@ impl DiscoveryService {
         Arc::clone(&self.topology_monitor).start_monitoring();
     }
 
+    /// Stops looking for speakers and subscribing to them.
+    pub fn stop_topology_monitor(&self) {
+        self.topology_monitor.stop_monitoring();
+    }
+
     /// Cleans up all GENA subscriptions (for graceful shutdown).
     pub async fn shutdown(&self) {
         self.topology_monitor.shutdown().await;
