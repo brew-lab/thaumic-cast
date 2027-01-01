@@ -165,21 +165,26 @@ test('the hairline shows only while content runs under the bar, where scroll-sta
   page,
 }) => {
   const supported = await page.evaluate(() => CSS.supports('container-type', 'scroll-state'));
-  const rule = async (name: string): Promise<string> =>
+  // Its width beside that of what is in the bar: 0 while it is not drawn.
+  const rule = async (name: string): Promise<number> =>
     frame(page, name)
       .locator('[data-sticky-bar] > :first-child')
-      .evaluate((el) => getComputedStyle(el).visibility);
+      .evaluate((el) =>
+        getComputedStyle(el).visibility === 'visible'
+          ? el.querySelector('hr')!.offsetWidth / (el.nextElementSibling as HTMLElement).offsetWidth
+          : 0,
+      );
   if (!supported) {
     // The floor (all WebKit, Chrome 125 to 132): always shown.
-    expect(await rule('idle')).toBe('visible');
-    expect(await rule('long')).toBe('visible');
+    expect(await rule('idle')).toBe(1);
+    expect(await rule('long')).toBe(1);
     return;
   }
-  expect(await rule('idle')).toBe('hidden');
-  expect(await rule('long')).toBe('visible');
+  expect(await rule('idle')).toBe(0);
+  expect(await rule('long')).toBe(1);
   const shell = frame(page, 'long').locator('[data-scroller]');
   await shell.evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect.poll(() => rule('long')).toBe('hidden');
+  await expect.poll(() => rule('long')).toBe(0);
 });
 
 test('md in the popup is only the owned sizes: Cast, Add, the sets and the list folds', async ({

@@ -2,8 +2,9 @@
   /*
    * L-bar. Sticky to the end of its scroller, on --surface, at --z-sticky (its one user). It
    * bleeds to the scroller's inline edges by the page's padding. The hairline (a Divider on
-   * its edge) shows only while content runs under it, where scroll-state queries exist; on
-   * the floors (Chrome 125 to 132, all WebKit) it is always shown.
+   * its edge) is as wide as the page's Cards, which are --surface too; beside them the ground
+   * ends where the bar starts. It shows only while content runs under it, where scroll-state
+   * queries exist; on the floors (Chrome 125 to 132, all WebKit) it is always shown.
    *
    * Of a line that says what other people do it keeps room for one row (--line-room). It rises
    * over the page by the others (--bar-over, utils/bar-rise.ts): its padding takes them in, and
@@ -49,8 +50,8 @@
   .rule {
     position: absolute;
     inset-block-start: 0;
-    inset-inline: 0;
-    display: flex;
+    inset-inline: var(--bar-bleed);
+    display: grid;
   }
 
   @supports (container-type: scroll-state) {

@@ -149,10 +149,13 @@
     cursor: not-allowed;
   }
 
-  /* Disabled, from the native state (a disabled fieldset too); unknown keeps its track. */
+  /*
+   * Disabled, from the native state (a disabled fieldset too); unknown keeps its track. The ink
+   * is see-through, so the handle takes the ground under it, or the fill would show in it.
+   */
   .slider:not(.unknown):has(.input:disabled) {
     --slider-fill-ink: color-mix(in oklch, var(--on-surface) var(--disabled-ink), transparent);
-    --slider-handle: var(--slider-fill-ink);
+    --slider-handle: linear-gradient(var(--slider-fill-ink) 0 0), var(--ring-gap);
     --slider-dot: var(--slider-fill-ink);
     --slider-track-ink: color-mix(in oklch, var(--on-surface) var(--disabled-fill), transparent);
   }
