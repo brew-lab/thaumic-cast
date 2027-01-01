@@ -2,10 +2,8 @@
 // popup, against the real companion on the fake household (run.sh starts both). It walks the
 // popup through what reviews of the screenshot harness and the catalogue missed, checks each
 // outcome, and saves a screenshot per step. Exit 1 on any failure. See README.md.
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import * as lib from './lib.mjs';
-import { optionsPass } from './options.mjs';
+import { clickSwitch, optionsPass, resize, store } from './options.mjs';
 import { choose as chooseRooms, pickerRows, roomsPass } from './rooms.mjs';
 
 const { check, until } = lib;
@@ -1149,8 +1147,8 @@ try {
 
   // ── Settings while a cast plays: the next-cast Notice (DESIGN.md §11 call 103) ──
   // Bespoke PCM first, so Smoothing is on the page, then a cast. The Notice shows only while
-  // a setting that reaches the stream differs from what the cast started with: Smoothing
-  // changed brings it, changed back takes it away, Theme never brings it, a reload mid-cast
+  // a setting that reaches the cast differs from what it started with: Smoothing or Keep the tab
+  // awake changed brings it, changed back takes it away, Theme never brings it, a reload mid-cast
   // keeps it, and the cast stopping takes it away.
   const nc = await env.options();
   await nc.scheme(dark);
@@ -1217,45 +1215,89 @@ try {
   const otherSmoothing = smoothing?.options.find((v) => v !== smoothing.value);
   await choose('audio-smoothing', otherSmoothing);
   const ncShown = await until(nextCastShown, 3000);
-  await nc.eval(
-    `[...document.querySelectorAll('main > section')].find((s) => s.querySelector('h2').innerText === args.audio)
-      .scrollIntoView({ block: 'start', behavior: 'instant' })`,
-    { audio: lib.t('audio_section_title') },
-  );
-  await shot(nc, '10d-next-cast-notice');
   check('changing Smoothing mid-cast shows the next-cast Notice', ncShown === true);
-  // The Audio section with the Notice, in each scheme, for review.
-  for (const scheme of [false, true]) {
-    await nc.scheme(scheme);
-    await lib.sleep(400);
-    const box = await nc.eval(
-      `const s = [...document.querySelectorAll('main > section')]
-        .find((x) => x.querySelector('h2').innerText === args.audio);
-      const r = s.getBoundingClientRect();
-      return { x: r.x, y: r.y + scrollY, width: r.width, height: Math.min(r.height, 520) }`,
-      { audio: lib.t('audio_section_title') },
-    );
-    const r = await nc.cdp.send('Page.captureScreenshot', {
-      format: 'png',
-      clip: { ...box, scale: 1 },
-      captureBeyondViewport: true,
-    });
-    writeFileSync(
-      join(lib.SHOTS, `10d-next-cast-${scheme ? 'dark' : 'light'}-${tag}.png`),
-      Buffer.from(r.data, 'base64'),
-    );
-  }
-  await nc.scheme(dark);
+  await shot(nc, '10d-next-cast-smoothing');
 
   await choose('audio-smoothing', smoothing?.value);
   const ncGone = await until(async () => (await nextCastShown()) === false, 3000);
   check('changing Smoothing back takes the next-cast Notice away', ncGone === true);
+
+  // A setting far down the page, which is no part of the encoder config. The Notice is at the
+  // window's end, so both are in view; a picture of it in each scheme, for review.
+  const awake = lib.t('keep_tab_audible_enable');
+  // Pressed at the window's end, where the bar would cover it.
+  await clickSwitch(nc, awake, 'end');
+  const ncBothInView = () =>
+    nc.eval(
+      `const notice = document.querySelector('[data-sticky-bar] [data-notice]');
+      const setting = document.activeElement.closest('label, [data-setrow]');
+      const [said, words] = [notice, setting].map((el) => el?.getBoundingClientRect());
+      return Boolean(said) && said.bottom <= innerHeight && words.top >= 0 && words.bottom <= said.top`,
+    );
+  check(
+    'changing Keep the tab awake mid-cast shows it, in view together with the setting',
+    (await until(ncBothInView, 3000)) === true,
+  );
+  for (const scheme of [!dark, dark]) {
+    await nc.scheme(scheme);
+    await lib.sleep(400);
+    await shot(nc, `10d-next-cast-awake-${scheme ? 'dark' : 'light'}`);
+  }
+  await clickSwitch(nc, awake);
+  check(
+    'changing it back takes the Notice away',
+    (await until(async () => (await nextCastShown()) === false, 3000)) === true,
+  );
+
+  // A choice is a row of words round its radio, and all of it stays in view. Bespoke in mono is
+  // what differs from the cast; Luxurious is what it plays. In a short window, as Quality is too
+  // near the page's start to reach the end of a tall one.
+  await choose('audio-channels', '1');
+  await nc.click('label', lib.t('audio_mode_high'));
+  await until(async () => (await nextCastShown()) === false, 3000);
+  await resize(nc, 1200, scale, 480);
+  const bespoke = lib.t('audio_mode_custom');
+  const ncEnd = await nc.eval(
+    `const option = [...document.querySelectorAll('label')].find((l) => l.innerText.includes(args.bespoke));
+    option.scrollIntoView({ block: 'end', behavior: 'instant' });
+    return Math.round(innerHeight - option.getBoundingClientRect().bottom)`,
+    { bespoke },
+  );
+  await nc.click('label', bespoke);
+  check(
+    'changing Quality at the window end shows it, in view together with the whole choice',
+    ncEnd < 40 && (await until(ncBothInView, 3000)) === true,
+    { ncEnd },
+  );
+  await shot(nc, '10d-next-cast-quality');
+  await choose('audio-channels', '2');
+  await until(async () => (await nextCastShown()) === false, 3000);
+  await nc.cdp.send('Emulation.clearDeviceMetricsOverride');
+  await lib.sleep(300);
 
   await nc.click('[role="radiogroup"] label', lib.t('appearance_theme_light'));
   await lib.sleep(800);
   check('changing Theme mid-cast shows no next-cast Notice', (await nextCastShown()) === false);
   await nc.click('[role="radiogroup"] label', lib.t('appearance_theme_auto'));
   await lib.sleep(400);
+
+  // Theme was the control used last; the page is then scrolled away from it.
+  const ncAt = await nc.eval(
+    `scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    return scrollY`,
+  );
+  await lib.sleep(300);
+  await store(nc, { keepTabAudible: false });
+  const ncUnasked = await until(nextCastShown, 3000);
+  await lib.sleep(600);
+  const ncStill = await nc.eval('return scrollY');
+  check(
+    'a next-cast Notice that comes by itself leaves the page where it is',
+    ncUnasked === true && ncAt > 0 && ncStill === ncAt,
+    { ncUnasked, ncAt, ncStill },
+  );
+  await store(nc, { keepTabAudible: true });
+  await until(async () => (await nextCastShown()) === false, 3000);
 
   await choose('audio-smoothing', otherSmoothing);
   // Reloaded through CDP: a reload from inside the page drops the context its call runs in.

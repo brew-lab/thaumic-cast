@@ -183,7 +183,7 @@ const wrongReadout = (lists) =>
  * @param {number} scale - The device scale
  * @param {number} [height] - CSS px
  */
-async function resize(o, width, scale, height = 900) {
+export async function resize(o, width, scale, height = 900) {
   await o.cdp.send('Emulation.setDeviceMetricsOverride', {
     width,
     height,
@@ -197,16 +197,17 @@ async function resize(o, width, scale, height = 900) {
  * Clicks the Switch of the row named `name`, the way a user does.
  * @param {import('./lib.mjs').Target} o - The options page
  * @param {string} name - The row's name
+ * @param {ScrollLogicalPosition} [block] - Where in the window it is pressed
  */
-export async function clickSwitch(o, name) {
+export async function clickSwitch(o, name, block = 'center') {
   const at = await o.eval(
     `
     const sw = [...document.querySelectorAll('button[role=switch]')]
       .find((b) => b.closest('[data-setrow]').innerText.trim().startsWith(args.name));
-    sw.scrollIntoView({ block: 'center', behavior: 'instant' });
+    sw.scrollIntoView({ block: args.block, behavior: 'instant' });
     const r = sw.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`,
-    { name },
+    { name, block },
   );
   await o.clickAt(at);
 }
@@ -217,7 +218,7 @@ export async function clickSwitch(o, name) {
  * @param {object} settings - The ones to change
  * @returns {Promise<void>} Resolves once they are stored
  */
-const store = (o, settings) =>
+export const store = (o, settings) =>
   o.eval(
     `const s = (await chrome.storage.local.get('extensionSettings')).extensionSettings;
     await chrome.storage.local.set({ extensionSettings: { ...s, ...args } });`,

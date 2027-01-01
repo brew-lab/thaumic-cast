@@ -4,12 +4,7 @@ import { EncoderConfigSchema } from '@thaumic-cast/protocol';
 
 import { getDefaultExtensionSettings, type ExtensionSettings } from './settings';
 import { resolveAudio } from './audio-resolver';
-import {
-  castKeepsOldSettings,
-  showNextCastNotice,
-  type NextCast,
-  type StartedCast,
-} from './next-cast';
+import { castKeepsOldSettings, nextCastSettings, type CastSettings } from './next-cast';
 
 /** A browser that encodes AAC-LC and FLAC at both rate families; PCM needs no encoder. */
 const SUPPORT: SupportedCodecsResult = {
@@ -48,69 +43,78 @@ function settings(overrides: Partial<ExtensionSettings> = {}): ExtensionSettings
 }
 
 /**
- * What a cast started now with these settings would send, as the options page works it out.
+ * What a cast started now with these settings would keep, as the options page works it out and
+ * the background stores it.
  * @param s - The stored settings
- * @returns The next cast
+ * @returns The cast's settings
  */
-function next(s: ExtensionSettings): NextCast {
-  return { config: resolveAudio(s, SUPPORT).config, captureMode: s.captureMode };
+function castWith(s: ExtensionSettings): CastSettings {
+  return nextCastSettings(s, resolveAudio(s, SUPPORT).config);
 }
 
 /**
- * A cast started with these settings, as the background keeps it.
- * @param s - The settings it started with
- * @returns The started cast
+ * Every setting but the capture mode, changed from what a Bespoke PCM cast started with, and
+ * which casts keep it: every one, only a tab's, or none, as it applies at once, is read again by
+ * a running cast, or has nothing to do with one. A new setting has to be weighed here.
  */
-function started(s: ExtensionSettings): StartedCast {
-  const { config, captureMode } = next(s);
-  return { encoderConfig: config, captureMode };
-}
+const SETTINGS: {
+  [K in Exclude<keyof ExtensionSettings, 'captureMode'>]: {
+    to: ExtensionSettings[K];
+    keptBy: 'all' | 'tab' | 'none';
+  };
+} = {
+  serverUrl: { to: 'http://192.168.1.2:49400', keptBy: 'none' },
+  useAutoDiscover: { to: false, keptBy: 'none' },
+  theme: { to: 'dark', keptBy: 'none' },
+  language: { to: 'en', keptBy: 'none' },
+  audioMode: { to: 'low', keptBy: 'tab' },
+  customAudioSettings: {
+    to: { ...defaults.customAudioSettings, codec: 'pcm', bitrate: 0, channels: 1 },
+    keptBy: 'tab',
+  },
+  pcmSmoothingMs: { to: 500, keptBy: 'all' },
+  pcmFrameDurationMs: { to: 40, keptBy: 'tab' },
+  audioSettingsVersion: { to: 0, keptBy: 'none' },
+  smoothingMigrationNotice: { to: { from: 200, to: 500 }, keptBy: 'none' },
+  videoSyncEnabled: { to: true, keptBy: 'all' },
+  lowDelay: { to: true, keptBy: 'all' },
+  keepTabAudible: { to: false, keptBy: 'tab' },
+  startCeilingEnabled: { to: false, keptBy: 'none' },
+  startCeiling: { to: 80, keptBy: 'none' },
+};
 
 describe('castKeepsOldSettings', () => {
-  it('should say nothing while the settings match the cast', () => {
-    expect(castKeepsOldSettings(started(settings()), next(settings()))).toBe(false);
-  });
-
-  it('should count smoothing, frame size and falling behind for a PCM tab cast', () => {
-    const cast = started(settings());
-    expect(castKeepsOldSettings(cast, next(settings({ pcmSmoothingMs: 500 })))).toBe(true);
-    expect(castKeepsOldSettings(cast, next(settings({ pcmFrameDurationMs: 40 })))).toBe(true);
-    const realtime = settings();
-    realtime.customAudioSettings = { ...realtime.customAudioSettings, latencyMode: 'realtime' };
-    expect(castKeepsOldSettings(cast, next(realtime))).toBe(true);
-  });
-
-  it('should count low delay, for a tab cast and a browser-wide one', () => {
-    for (const captureMode of ['tab', 'browser'] as const) {
-      const off = settings({ captureMode });
-      const on = settings({ captureMode, lowDelay: true });
-      expect(castKeepsOldSettings(started(off), next(on))).toBe(true);
-      expect(castKeepsOldSettings(started(on), next(off))).toBe(true);
-      expect(castKeepsOldSettings(started(on), next(on))).toBe(false);
+  for (const captureMode of ['tab', 'browser'] as const) {
+    for (const [name, { to, keptBy }] of Object.entries(SETTINGS)) {
+      const counts = keptBy === 'all' || keptBy === captureMode;
+      it(`should ${counts ? '' : 'not '}count a change of ${name} for a ${captureMode} cast`, () => {
+        const before = settings({ captureMode });
+        expect(to).not.toEqual(before[name as keyof ExtensionSettings]);
+        const after = { ...before, [name]: to };
+        expect(castKeepsOldSettings(castWith(before), castWith(after))).toBe(counts);
+        expect(castKeepsOldSettings(castWith(after), castWith(before))).toBe(counts);
+      });
     }
+  }
+
+  it('should say nothing while the settings match the cast', () => {
+    expect(castKeepsOldSettings(castWith(settings()), castWith(settings()))).toBe(false);
   });
 
-  it('should go quiet again when a change is changed back', () => {
-    const cast = started(settings());
-    expect(castKeepsOldSettings(cast, next(settings({ pcmSmoothingMs: 0 })))).toBe(true);
-    expect(castKeepsOldSettings(cast, next(settings()))).toBe(false);
-  });
-
-  it('should count the quality, codec, bitrate, channels and bit depth', () => {
-    const cast = started(settings());
-    expect(castKeepsOldSettings(cast, next(settings({ audioMode: 'low' })))).toBe(true);
+  it('should count the codec, falling behind and the bit depth', () => {
+    const cast = castWith(settings());
     const aac = settings();
     aac.customAudioSettings = { ...aac.customAudioSettings, codec: 'aac-lc', bitrate: 192 };
-    expect(castKeepsOldSettings(cast, next(aac))).toBe(true);
-    const mono = settings();
-    mono.customAudioSettings = { ...mono.customAudioSettings, channels: 1 };
-    expect(castKeepsOldSettings(cast, next(mono))).toBe(true);
+    expect(castKeepsOldSettings(cast, castWith(aac))).toBe(true);
+    const realtime = settings();
+    realtime.customAudioSettings = { ...realtime.customAudioSettings, latencyMode: 'realtime' };
+    expect(castKeepsOldSettings(cast, castWith(realtime))).toBe(true);
 
     const flac = settings();
     flac.customAudioSettings = { ...flac.customAudioSettings, codec: 'flac', bitsPerSample: 16 };
     const deep = settings();
     deep.customAudioSettings = { ...deep.customAudioSettings, codec: 'flac', bitsPerSample: 24 };
-    expect(castKeepsOldSettings(started(flac), next(deep))).toBe(true);
+    expect(castKeepsOldSettings(castWith(flac), castWith(deep))).toBe(true);
   });
 
   it('should count the sample rate for an encoded codec, not for PCM, which follows capture', () => {
@@ -118,89 +122,50 @@ describe('castKeepsOldSettings', () => {
     aac.customAudioSettings = { ...aac.customAudioSettings, codec: 'aac-lc', bitrate: 192 };
     const aac44 = settings();
     aac44.customAudioSettings = { ...aac.customAudioSettings, sampleRate: 44100 };
-    expect(castKeepsOldSettings(started(aac), next(aac44))).toBe(true);
+    expect(castKeepsOldSettings(castWith(aac), castWith(aac44))).toBe(true);
 
     const pcm44 = settings();
     pcm44.customAudioSettings = { ...pcm44.customAudioSettings, sampleRate: 44100 };
-    expect(castKeepsOldSettings(started(settings()), next(pcm44))).toBe(false);
+    expect(castKeepsOldSettings(castWith(settings()), castWith(pcm44))).toBe(false);
   });
 
   it('should not count PCM smoothing or frame size for an encoded codec', () => {
     const aac = settings();
     aac.customAudioSettings = { ...aac.customAudioSettings, codec: 'aac-lc', bitrate: 192 };
     const aacSmoothed = { ...aac, pcmSmoothingMs: 500 as const, pcmFrameDurationMs: 40 as const };
-    expect(castKeepsOldSettings(started(aac), next(aacSmoothed))).toBe(false);
+    expect(castKeepsOldSettings(castWith(aac), castWith(aacSmoothed))).toBe(false);
   });
 
   it('should not count Bespoke choices while a preset decides', () => {
     const high = settings({ audioMode: 'high' });
     const changed = settings({ audioMode: 'high' });
     changed.customAudioSettings = { ...changed.customAudioSettings, channels: 1 };
-    expect(castKeepsOldSettings(started(high), next(changed))).toBe(false);
+    expect(castKeepsOldSettings(castWith(high), castWith(changed))).toBe(false);
   });
 
-  it('should never count settings that apply at once or that a cast reads again', () => {
-    const cast = started(settings());
-    const others = settings({
-      theme: 'dark',
-      language: 'en',
-      startCeiling: 80,
-      startCeilingEnabled: false,
-      serverUrl: 'http://192.168.1.2:49400',
-    });
-    expect(castKeepsOldSettings(cast, next(others))).toBe(false);
-  });
-
-  it('should count only smoothing for a browser-wide cast, whose format core decides', () => {
+  it('should not count falling behind for a browser-wide cast, which core decides', () => {
     const browser = settings({ captureMode: 'browser' });
-    const cast = started(browser);
-    const mono = settings({ captureMode: 'browser' });
-    mono.customAudioSettings = {
-      ...mono.customAudioSettings,
-      channels: 1,
-      latencyMode: 'realtime',
-    };
-    expect(castKeepsOldSettings(cast, next(mono))).toBe(false);
-    expect(
-      castKeepsOldSettings(cast, next(settings({ audioMode: 'low', captureMode: 'browser' }))),
-    ).toBe(false);
-    expect(
-      castKeepsOldSettings(cast, next(settings({ captureMode: 'browser', pcmSmoothingMs: 500 }))),
-    ).toBe(true);
+    const realtime = settings({ captureMode: 'browser' });
+    realtime.customAudioSettings = { ...realtime.customAudioSettings, latencyMode: 'realtime' };
+    expect(castKeepsOldSettings(castWith(browser), castWith(realtime))).toBe(false);
   });
 
   it('should count the capture mode, even where the format would match', () => {
     // A PCM tab cast in 10 ms frames sends what browser-wide capture declares.
     const tab = settings({ pcmFrameDurationMs: 10 });
-    expect(castKeepsOldSettings(started(tab), next({ ...tab, captureMode: 'browser' }))).toBe(true);
+    expect(castKeepsOldSettings(castWith(tab), castWith({ ...tab, captureMode: 'browser' }))).toBe(
+      true,
+    );
   });
 
   it('should still compare right after the cast went through storage (a restored worker)', () => {
-    const cast = started(settings());
-    const stored = JSON.parse(JSON.stringify(cast)) as StartedCast;
-    const restored: StartedCast = {
+    const cast = castWith(settings());
+    const stored = JSON.parse(JSON.stringify(cast)) as CastSettings;
+    const restored: CastSettings = {
+      ...stored,
       encoderConfig: EncoderConfigSchema.parse(stored.encoderConfig),
-      captureMode: stored.captureMode,
     };
-    expect(castKeepsOldSettings(restored, next(settings()))).toBe(false);
-    expect(castKeepsOldSettings(restored, next(settings({ pcmSmoothingMs: 500 })))).toBe(true);
-  });
-});
-
-describe('showNextCastNotice', () => {
-  it('should not show without a running cast', () => {
-    expect(showNextCastNotice([], next(settings({ pcmSmoothingMs: 500 })))).toBe(false);
-  });
-
-  it('should not show while the next cast is unknown', () => {
-    expect(showNextCastNotice([started(settings())], null)).toBe(false);
-  });
-
-  it('should show when any one of several casts differs', () => {
-    const a = started(settings());
-    const b = started(settings({ pcmSmoothingMs: 500 }));
-    expect(showNextCastNotice([a, b], next(settings()))).toBe(true);
-    expect(showNextCastNotice([a, b], next(settings({ pcmSmoothingMs: 500 })))).toBe(true);
-    expect(showNextCastNotice([a, a], next(settings()))).toBe(false);
+    expect(castKeepsOldSettings(restored, castWith(settings()))).toBe(false);
+    expect(castKeepsOldSettings(restored, castWith(settings({ pcmSmoothingMs: 500 })))).toBe(true);
   });
 });

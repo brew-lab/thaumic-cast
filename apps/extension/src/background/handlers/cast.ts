@@ -44,6 +44,7 @@ import { startLimitOf } from '../../lib/start-level';
 import { playbackTargets } from '../../lib/cast-plan';
 import { recordLastCast } from '../../lib/room-sets';
 import { getCachedCodecSupport } from '../../lib/codec-cache';
+import { nextCastSettings } from '../../lib/next-cast';
 import { describeEncoderConfig } from '../../lib/presets';
 import { resolveAudio } from '../../lib/audio-resolver';
 import { companionCapability } from '../../lib/capture-capability';
@@ -208,12 +209,9 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
 
     // 6. Branch on capture mode
     let captureResponse: ExtensionResponse;
-    let captureMode: 'tab' | 'browser';
 
     if (settings.captureMode === 'browser') {
       // ─── Browser-wide capture path (WASAPI) ─────────────────────────────
-      captureMode = 'browser';
-
       // Name our own browser, so the companion captures this one and no other.
       // Refused here too, as an older companion would capture whichever it found.
       const browser = detectBrowserExecutable();
@@ -233,8 +231,6 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
       captureResponse = response;
     } else {
       // ─── Tab capture path (default) ──────────────────────────────────────
-      captureMode = 'tab';
-
       const mediaStreamId = await new Promise<string>((resolve, reject) => {
         chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
           if (id) {
@@ -340,19 +336,24 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
       // not been heard yet, but one heard by now to refuse it did not give it. Not heard yet
       // either, it stays as asked.
       const refused = companionCapability(getConnectionState()).lowDelay === false;
+      const kept = nextCastSettings(
+        settings,
+        refused ? { ...encoderConfig, lowDelay: undefined } : encoderConfig,
+      );
       registerSession(
         tabId,
         captureResponse.streamId,
         successfulIps,
         successfulNames,
-        refused ? { ...encoderConfig, lowDelay: undefined } : encoderConfig,
+        kept.encoderConfig,
         regroup,
-        captureMode,
-        settings.videoSyncEnabled,
+        kept.captureMode,
+        kept.videoSync,
         {
           ids: castRooms.map((room) => room.id),
           targets: Object.fromEntries(castRooms.map((room) => [room.id, plan.targetOf[room.id]])),
         },
+        kept.keepTabAudible,
       );
       await recordLastCast(castRooms.map(refOf));
 
