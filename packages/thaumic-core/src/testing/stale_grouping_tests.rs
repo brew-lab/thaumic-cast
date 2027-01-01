@@ -1,5 +1,5 @@
-//! Casts planned while a speaker still lists a room where it was before it
-//! moved, as the speakers that did not move themselves have done for up to
+//! Casts planned and stopped while a speaker still lists a room where it was
+//! before it moved, as the speakers that did not move themselves have done for up to
 //! 13 s (2026-12-30, issue 552). The room that moved is right about itself at
 //! once, so only the others are held back here, but for the tests of a room
 //! that its leader does not have, as seen on port 1443.
@@ -832,4 +832,314 @@ async fn a_group_made_whole_again_leads_the_next_cast(route) {
     })
     .await;
 }
+}
+
+/// Office, Kitchen, Den and Hall on `route`, in `groups`, each leader first.
+async fn four_rooms(route: Route, groups: &[&[&str]]) -> TestSystem {
+    TestSystem::builder()
+        .speakers(["Office", "Kitchen", "Den", "Hall"])
+        .groups(groups)
+        .route(route)
+        .build()
+        .await
+}
+
+/// Kitchen leads Den, and Office leads Hall, on `route`.
+async fn two_ready_made_groups(route: Route) -> TestSystem {
+    four_rooms(route, &[&["Kitchen", "Den"], &["Office", "Hall"]]).await
+}
+
+/// [`two_ready_made_groups`] as they are listed before a cast.
+const TWO_GROUPS: &[(&str, &[&str])] = &[
+    ("Kitchen", &["Kitchen", "Den"]),
+    ("Office", &["Office", "Hall"]),
+];
+
+/// Kitchen leads Den and Hall, as it is listed before a cast.
+const KITCHEN_LEADS_TWO: &[(&str, &[&str])] = &[
+    ("Kitchen", &["Kitchen", "Den", "Hall"]),
+    ("Office", &["Office"]),
+];
+
+both_routes! {
+/// Proves: a room that led a group goes back to it when the cast that took it
+/// is stopped, though the cast's leader still lists the rooms it left behind
+/// under it, as from before the cast (issue 555).
+async fn a_room_goes_back_to_the_group_it_led(route) {
+    within("back to its group", async {
+        let sys = two_ready_made_groups(route).await;
+        let stream = cast(&sys, &["Office", "Hall", "Kitchen"]).await;
+        assert_eq!(sys.fake.coordinator_name_of("Den"), "Den");
+        sys.fake.hold_view_on("Office", TWO_GROUPS);
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [["Den", "Kitchen"], ["Hall", "Office"]],
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+}
+
+/// Proves: the same later in the cast, when a move of ours is no longer trusted
+/// over a list. On port 1443 a leader knows whom it was told to add.
+#[tokio::test]
+async fn a_room_goes_back_to_the_group_it_led_later_in_the_cast() {
+    within("back to its group, later", async {
+        let sys = two_ready_made_groups(Route::Upnp).await;
+        let stream = cast(&sys, &["Office", "Hall", "Kitchen"]).await;
+        sys.fake.hold_view_on("Office", TWO_GROUPS);
+        sys.coordinator().settle_moves();
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [["Den", "Kitchen"], ["Hall", "Office"]]
+        );
+    })
+    .await;
+}
+
+both_routes! {
+/// Proves: a room taken off a running cast goes back to the group it led, by
+/// the word of the rooms it left behind.
+async fn a_room_taken_off_a_cast_goes_back_to_the_group_it_led(route) {
+    within("taken off, back to its group", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Den", "Hall"]]).await;
+        let stream = cast(&sys, &["Office", "Kitchen"]).await;
+        let view: &[(&str, &[&str])] =
+            &[("Office", &["Office", "Kitchen"]), ("Kitchen", &["Den", "Hall"])];
+        // Which of them is asked first is down to chance.
+        for name in ["Office", "Kitchen"] {
+            sys.fake.hold_view_on(name, view);
+        }
+
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [vec!["Den", "Hall", "Kitchen"], vec!["Office"]]
+        );
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: the room that leads the cast goes back too when it is taken off,
+/// though another room of the cast still lists its old partner with it: that is
+/// not taken for someone having regrouped it.
+async fn the_leader_taken_off_a_cast_goes_back_to_the_group_it_led(route) {
+    within("leader taken off", async {
+        let sys = two_ready_made_groups(route).await;
+        let stream = cast(&sys, &["Kitchen", "Office"]).await;
+        assert_eq!(sys.fake.coordinator_name_of("Office"), "Kitchen");
+        let view: &[(&str, &[&str])] =
+            &[("Kitchen", &["Kitchen", "Den", "Office"]), ("Hall", &["Hall"])];
+        // Which of them is asked first is down to chance.
+        for name in ["Office", "Kitchen"] {
+            sys.fake.hold_view_on(name, view);
+        }
+
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+            .await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [vec!["Den", "Kitchen"], vec!["Hall"], vec!["Office"]]
+        );
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: with the leader of a group taken by a second cast, a room that an
+/// earlier cast took out of it goes back to the room left behind, and not after
+/// the leader, though its own list still has that one leading the group.
+async fn a_room_goes_back_when_another_cast_has_the_leader(route) {
+    for second in [&["Hall"][..], &["Office", "Hall"]] {
+        for later in [false, true] {
+            within("leader in another cast", async {
+                let sys = four_rooms(route, &[&["Hall", "Kitchen", "Den"]]).await;
+                let first = cast(&sys, &["Kitchen"]).await;
+                trail(&sys, &["Kitchen"]);
+                cast(&sys, second).await;
+                assert_eq!(sys.fake.coordinator_name_of("Den"), "Den");
+                if later {
+                    sys.coordinator().settle_moves();
+                }
+
+                sys.coordinator().remove_stream_async(&first).await;
+                assert_eq!(
+                    group_of(&sys, "Kitchen"),
+                    ["Den", "Kitchen"],
+                    "{second:?}, later={later}\n{}",
+                    sys.fake.format_log()
+                );
+            })
+            .await;
+        }
+    }
+}
+}
+
+both_routes! {
+/// Proves: a room that left its group to lead a cast goes back to it, though
+/// the only list with a leader for every group still has it there: it is not
+/// taken for someone having regrouped it.
+async fn the_casts_leader_goes_back_though_it_is_listed_where_it_was(route) {
+    within("leader listed in its old group", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Office", "Den"]]).await;
+        trail(&sys, &["Hall"]);
+        let stream = cast(&sys, &["Office", "Kitchen"]).await;
+        assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Office");
+        // Den in a group whose leader is not in it.
+        let view: &[(&str, &[&str])] =
+            &[("Office", &["Office", "Kitchen"]), ("Kitchen", &["Den"]), ("Hall", &["Hall"])];
+        sys.fake.hold_view_on("Office", view);
+        sys.fake.hold_view_on("Kitchen", view);
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [vec!["Den", "Kitchen", "Office"], vec!["Hall"]],
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a room that left its group for a cast that then could not start goes
+/// back, though only a room that still lists the old group answers.
+async fn a_room_goes_back_after_a_failed_start_by_an_old_list(route) {
+    within("failed start", async {
+        let sys = two_ready_made_groups(route).await;
+        trail(&sys, &["Office"]);
+        let kitchen = sys.ip("Kitchen");
+        sys.fake.fail_grouping_on("Kitchen", Failure::Fault(501));
+        for play in ["Play", "playbackSession:1 loadStreamUrl"] {
+            sys.fake.fail(&kitchen, play, Failure::Fault(701));
+        }
+        let results = sys.start_rooms(&sys.new_stream(), &["Kitchen"], None).await;
+        assert!(!results[0].success, "{results:?}");
+        assert_eq!(
+            group_of(&sys, "Kitchen"),
+            ["Den", "Kitchen"],
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a room goes where its old partner is now, though the list read has
+/// that one in the old group, and someone has moved it to another since.
+async fn a_room_follows_an_old_partner_that_was_moved_on(route) {
+    within("partner moved on", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Den"]]).await;
+        let stream = cast(&sys, &["Office", "Kitchen"]).await;
+        let view: &[(&str, &[&str])] =
+            &[("Kitchen", &["Kitchen", "Den"]), ("Office", &["Office"]), ("Hall", &["Hall"])];
+        sys.fake.hold_view_on("Office", view);
+        sys.fake.regroup_externally("Den", "Hall");
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(group_of(&sys, "Kitchen"), ["Den", "Hall", "Kitchen"]);
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: an old partner that does not answer hardly holds up the stop, and
+/// the room goes back to one that does, whether it led the cast or not.
+async fn a_room_goes_back_to_the_old_partner_that_answers(route) {
+    for names in [&["Office", "Kitchen"][..], &["Kitchen"]] {
+        within("a silent partner", async {
+            let sys = four_rooms(route, &[&["Kitchen", "Den", "Hall"]]).await;
+            let stream = cast(&sys, names).await;
+            sys.fake.hold_view_on(names[0], KITCHEN_LEADS_TWO);
+            sys.fake.make_standalone_externally("Den");
+            sys.fake.fail_grouping_on("Den", Failure::Hang);
+
+            let stopped_at = tokio::time::Instant::now();
+            sys.coordinator().remove_stream_async(&stream).await;
+            assert!(
+                stopped_at.elapsed() < Duration::from_secs(2),
+                "took {:?}",
+                stopped_at.elapsed()
+            );
+            assert_eq!(group_of(&sys, "Kitchen"), ["Hall", "Kitchen"], "{names:?}");
+        })
+        .await;
+    }
+}
+}
+
+both_routes! {
+/// Proves: a room that led a group goes back to what is left of it while a
+/// second cast plays in another room of it, though the list read still has both
+/// of them under it.
+async fn a_room_goes_back_to_the_old_partner_that_is_in_no_cast(route) {
+    within("a partner in another cast", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Den", "Hall"]]).await;
+        let first = cast(&sys, &["Kitchen"]).await;
+        cast(&sys, &["Den"]).await;
+        sys.fake.hold_view_on("Kitchen", KITCHEN_LEADS_TWO);
+
+        sys.coordinator().remove_stream_async(&first).await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [vec!["Den"], vec!["Hall", "Kitchen"], vec!["Office"]],
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a room does not go after an old partner that a second cast has
+/// taken, to where the list read had that one before.
+async fn a_room_does_not_follow_an_old_partner_into_a_group_it_has_left(route) {
+    within("partner moved, then cast to", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Den"]]).await;
+        let first = cast(&sys, &["Kitchen"]).await;
+        sys.fake.regroup_externally("Den", "Hall");
+        trail(&sys, &["Kitchen"]);
+        cast(&sys, &["Den"]).await;
+
+        sys.coordinator().remove_stream_async(&first).await;
+        assert_eq!(group_of(&sys, "Kitchen"), ["Kitchen"]);
+        assert_eq!(group_of(&sys, "Hall"), ["Hall"]);
+    })
+    .await;
+}
+}
+
+/// Proves: a stop with a list that is up to date asks no other room.
+#[tokio::test]
+async fn a_stop_by_an_up_to_date_list_asks_one_speaker() {
+    within("nothing more asked", async {
+        let sys = two_ready_made_groups(Route::Upnp).await;
+        let stream = cast(&sys, &["Office", "Hall", "Kitchen"]).await;
+        let from = sys.fake.next_seq();
+        sys.coordinator().remove_stream_async(&stream).await;
+        let calls = sys.fake.calls_since(from);
+        let reads = calls.iter().filter(|c| c.action == "GetZoneGroupState");
+        assert_eq!(reads.count(), 1, "{}", sys.fake.format_log());
+        assert_eq!(group_of(&sys, "Kitchen"), ["Den", "Kitchen"]);
+    })
+    .await;
 }

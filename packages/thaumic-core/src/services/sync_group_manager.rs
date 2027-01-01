@@ -1626,27 +1626,43 @@ impl SyncGroupManager {
 
     /// The household as a stop sees it: read fresh when anything may need
     /// putting back or checking, else the cache. A room of the cast that the
-    /// read has elsewhere is asked itself (see [`Self::believed`]).
+    /// read has elsewhere is asked itself (see [`Self::ask_rooms`]).
     async fn household_for_stop(&self, sessions: &[PlaybackSession]) -> Household {
         let needs_fresh = sessions
             .iter()
             .any(|s| s.role == GroupRole::Slave || s.old_group.is_some());
-        let ips: Vec<String> = sessions.iter().map(|s| s.speaker_ip.clone()).collect();
-        if needs_fresh {
-            let mut seen = self.fresh_household(&ips).await;
-            // The read can trail a join of ours by more than `OWN_MOVE_SETTLE`.
-            let elsewhere: Vec<String> = sessions
-                .iter()
-                .filter(|s| s.role == GroupRole::Slave)
-                .filter(|s| !seen.still_follows(&s.speaker_ip, s.coordinator_uuid.as_deref()))
-                .map(|s| s.speaker_ip.clone())
-                .collect();
-            let said = self.believed(self.own_groups(&elsewhere).await).await;
-            seen.trust(said.into_iter().map(|(ip, g)| (ip, g.coordinator_uuid)));
-            seen
-        } else {
-            self.cached_household()
+        if !needs_fresh {
+            return self.cached_household();
         }
+        let ips: Vec<String> = sessions.iter().map(|s| s.speaker_ip.clone()).collect();
+        let mut seen = self.fresh_household(&ips).await;
+        // The read can trail a move of ours by more than `OWN_MOVE_SETTLE`.
+        let elsewhere: Vec<String> = sessions
+            .iter()
+            .filter(|s| !seen.still_follows(&s.speaker_ip, s.coordinator_uuid.as_deref()))
+            .map(|s| s.speaker_ip.clone())
+            .collect();
+        let leaving: Vec<Leaving> = sessions
+            .iter()
+            .filter_map(|s| self.leaving(&seen, s))
+            .collect();
+        self.ask_rooms(&mut seen, elsewhere, &leaving).await;
+        seen
+    }
+
+    /// Has the rooms at `elsewhere` say themselves where they are, and the old
+    /// partners of `leaving` that `seen` has with a room that has left for a
+    /// cast (see [`Household::unplace_partners`]). What they say counts over
+    /// what was read (see [`Self::believed`]). Of the rooms that do not answer,
+    /// those at `elsewhere` stay where they are listed, and nobody is known to
+    /// lead the partners.
+    async fn ask_rooms(&self, seen: &mut Household, elsewhere: Vec<String>, leaving: &[Leaving]) {
+        let mut in_casts = self.room_uuids(seen, &self.sessions.all_sessions());
+        in_casts.extend(leaving.iter().map(|room| room.uuid.clone()));
+        let mut ask = elsewhere;
+        ask.extend(seen.unplace_partners(leaving, &in_casts));
+        let said = self.believed(self.own_groups(&ask).await).await;
+        seen.trust(said.into_iter().map(|(ip, g)| (ip, g.coordinator_uuid)));
     }
 
     /// The rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
@@ -1812,14 +1828,13 @@ impl SyncGroupManager {
         if leaving.is_empty() {
             return 0;
         }
-        // The leaving rooms can still have the sessions that are ending.
-        let busy: HashSet<String> = self
-            .sessions
-            .all_sessions()
-            .into_iter()
-            .filter_map(|session| session.coordinator_uuid)
-            .filter(|uuid| !leaving.iter().any(|room| room.uuid == *uuid))
-            .collect();
+        // The rooms of every cast too: a list can have one that follows
+        // another still leading the group it left. The leaving rooms can still
+        // have the sessions that are ending.
+        let sessions = self.sessions.all_sessions();
+        let mut busy = self.room_uuids(seen, &sessions);
+        busy.extend(sessions.into_iter().filter_map(|s| s.coordinator_uuid));
+        busy.retain(|uuid| !leaving.iter().any(|room| room.uuid == *uuid));
         let rejoins = plan_restore(leaving, &seen.coordinator_of, other_cast_rooms, &busy);
         let futures = rejoins.iter().map(|rejoin| async move {
             match self
@@ -1854,7 +1869,7 @@ impl SyncGroupManager {
             return;
         }
         let ips: Vec<String> = moved.iter().map(|(ip, _)| ip.clone()).collect();
-        let seen = self.fresh_household(&ips).await;
+        let mut seen = self.fresh_household(&ips).await;
         let leaving: Vec<Leaving> = moved
             .iter()
             .filter_map(|(ip, old_group)| {
@@ -1865,6 +1880,7 @@ impl SyncGroupManager {
                 })
             })
             .collect();
+        self.ask_rooms(&mut seen, Vec::new(), &leaving).await;
         if self.put_back(&seen, &leaving, other_cast_rooms).await > 0 {
             self.schedule_topology_refresh();
         }
@@ -3489,10 +3505,8 @@ impl Household {
     /// given there, whatever the read says (see [`Self::moved`]).
     fn trust(&mut self, following: impl IntoIterator<Item = (String, String)>) {
         for (ip, coordinator_uuid) in following {
-            let mut listed = self.leaderless.iter().flat_map(HouseholdGroup::devices);
-            let uuid = uuid_of(&self.groups, &ip)
-                .or_else(|| listed.find(|d| d.ip == ip).map(|d| d.uuid.clone()));
-            if let Some(uuid) = uuid {
+            let uuid = self.listed().find(|(_, at)| **at == ip);
+            if let Some(uuid) = uuid.map(|(uuid, _)| uuid.clone()) {
                 self.coordinator_of
                     .insert(uuid, Some(coordinator_uuid.clone()));
             }
@@ -3503,6 +3517,48 @@ impl Household {
     /// The player UUID of the speaker at `ip`.
     fn uuid_of(&self, ip: &str) -> Option<String> {
         uuid_of(&self.groups, ip)
+    }
+
+    /// The UUID and IP of every speaker listed, in a group with a leader or not.
+    fn listed(&self) -> impl Iterator<Item = (&String, &String)> {
+        let grouped = self.groups.iter().flat_map(|g| &g.members);
+        let leaderless = self.leaderless.iter().flat_map(HouseholdGroup::devices);
+        grouped
+            .map(|m| (&m.uuid, &m.ip))
+            .chain(leaderless.map(|d| (&d.uuid, &d.ip)))
+    }
+
+    /// Forgets whom the old partners of `leaving` follow if the list has them
+    /// following one of the rooms `in_casts`. Returns the IPs of all that now
+    /// follow nobody known, but for those in a cast themselves: they are the
+    /// ones to ask.
+    ///
+    /// When a cast takes the leader of a group, Sonos makes one of the rooms
+    /// left behind the new one. So the list is from before that, or someone has
+    /// moved the room since. The room itself knows, while others can trail (see
+    /// [`SyncGroupManager::own_groups`]).
+    fn unplace_partners(&mut self, leaving: &[Leaving], in_casts: &HashSet<String>) -> Vec<String> {
+        let partners: HashSet<&String> = leaving
+            .iter()
+            .flat_map(|room| &room.old_group.partners)
+            .collect();
+        let placed = |uuid: &String| {
+            let leader = self.coordinator_of.get(uuid).and_then(Option::as_ref);
+            leader.is_some_and(|leader| leader == uuid || !in_casts.contains(leader))
+        };
+        let unplaced: Vec<(String, String)> = self
+            .listed()
+            .filter(|(uuid, _)| partners.contains(uuid) && !placed(uuid))
+            .map(|(uuid, ip)| (uuid.clone(), ip.clone()))
+            .collect();
+        for (uuid, _) in &unplaced {
+            self.coordinator_of.insert(uuid.clone(), None);
+        }
+        unplaced
+            .into_iter()
+            .filter(|(uuid, _)| !in_casts.contains(uuid))
+            .map(|(_, ip)| ip)
+            .collect()
     }
 
     /// Whether the speaker at `ip` still follows `coordinator_uuid`. A

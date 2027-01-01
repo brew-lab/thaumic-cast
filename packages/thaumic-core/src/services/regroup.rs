@@ -347,16 +347,17 @@ pub(crate) struct Rejoin {
 /// `leaving` are the rooms leaving now, each standing alone by the time it
 /// is put back; `staying` are the cast's rooms that keep playing.
 /// `coordinator_of` is each room's coordinator as the household stood when
-/// the rooms left (see [`coordinators`]). `busy` are the coordinators of
-/// groups that a cast plays in: a room put back there would take up its
-/// sound. For each leaving room:
+/// the rooms left (see [`coordinators`]). `busy` are the rooms that a
+/// cast plays in, and the coordinators of their groups: a room put back there
+/// would take up its sound. For each leaving room:
 ///
 /// - If one of its old partners is still in the household, not in the
 ///   cast and in no `busy` group, it rejoins that partner's group under
 ///   whoever coordinates it now (its old coordinator may have left, and Sonos
 ///   promoted another room).
-///   The old coordinator is preferred when it is such a partner. While
-///   nobody is known to coordinate that group, the room stays alone.
+///   The old coordinator is tried first, then the others in order. One whose
+///   coordinator is not known, or is in the cast, is passed over; if all are,
+///   the room stays alone.
 /// - If all that is left of its old group is cast rooms (two groups merged for
 ///   the cast, say), the group is rebuilt among the rooms leaving now: the old
 ///   coordinator, else the smallest UUID, stays alone and the rest rejoin it.
@@ -389,19 +390,22 @@ pub(crate) fn plan_restore(
 
         let in_other_cast = |uuid: &str| {
             let leader = coordinator_of.get(uuid).and_then(Option::as_ref);
-            leader.is_some_and(|leader| busy.contains(leader))
+            busy.contains(uuid) || leader.is_some_and(|leader| busy.contains(leader))
         };
-        if let Some(partner) = partners
+        let outside: Vec<&str> = partners
             .iter()
-            .find(|uuid| present(uuid) && !in_cast(uuid) && !in_other_cast(uuid))
-        {
-            let target = coordinator_of[*partner].as_ref();
-            if let Some(target) = target.filter(|t| !in_cast(t) && **t != room.uuid) {
-                rejoins.push(Rejoin {
-                    ip: room.ip.clone(),
-                    coordinator_uuid: target.clone(),
-                });
-            }
+            .copied()
+            .filter(|uuid| present(uuid) && !in_cast(uuid) && !in_other_cast(uuid))
+            .collect();
+        if !outside.is_empty() {
+            let mut leaders = outside
+                .iter()
+                .filter_map(|uuid| coordinator_of[*uuid].as_ref());
+            let target = leaders.find(|leader| !in_cast(leader));
+            rejoins.extend(target.map(|target| Rejoin {
+                ip: room.ip.clone(),
+                coordinator_uuid: target.clone(),
+            }));
             continue;
         }
 
@@ -976,6 +980,16 @@ mod tests {
             &HashSet::new(),
         );
         assert!(plan.is_empty());
+
+        // Dining, of that group too, was left where it was.
+        let groups = household(&[&["Office", "Kitchen"], &["Patio"], &["Dining"]]);
+        let plan = plan_restore(
+            &[leaving("Patio", "Kitchen", &["Kitchen", "Dining"])],
+            &coordinators(&groups),
+            &staying(&["Office"]),
+            &HashSet::new(),
+        );
+        assert_eq!(rejoins(&plan), [("Patio".into(), "Dining".into())]);
     }
 
     /// The leader and the speakers of each group once the rooms of `said`,
