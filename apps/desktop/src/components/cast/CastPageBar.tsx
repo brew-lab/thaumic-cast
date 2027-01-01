@@ -10,7 +10,10 @@ import {
   appToCast,
   cancelPicker,
   castView,
+  chooseLowDelay,
   chosenRooms,
+  lowDelayOffered,
+  nextLowDelay,
   openPicker,
   patchCast,
   roomsNow,
@@ -23,10 +26,11 @@ import { appCasts } from '../../state/store';
  * What a cast to rooms does, for the line above Cast and Add.
  * @param ids - The rooms
  * @param words - The words
+ * @param withLowDelay - The cast is to have low delay
  * @returns The line's sentences
  */
-const linesFor = (ids: readonly RoomId[], words: CastWords): string[] =>
-  roomsLine(ids, roomsNow.value, words.list).map(words.say);
+const linesFor = (ids: readonly RoomId[], words: CastWords, withLowDelay = false): string[] =>
+  roomsLine(ids, roomsNow.value, words.list, withLowDelay).map(words.say);
 
 /**
  * The line above Cast in the picker, and whether Cast can be pressed: the app is asked for first.
@@ -44,7 +48,7 @@ function castLine(words: CastWords): { lines: string[]; ready: boolean } {
   if (chosenRooms.value.length === 0) {
     return { lines: [t('error_no_speakers_selected')], ready: false };
   }
-  return { lines: linesFor(chosenRooms.value, words), ready: true };
+  return { lines: linesFor(chosenRooms.value, words, nextLowDelay.value), ready: true };
 }
 
 interface CastPageBarProps {
@@ -110,6 +114,7 @@ export function CastPageBar({ job, words }: CastPageBarProps): JSX.Element {
   }
   const count = chosenRooms.value.length;
   const { lines, ready } = castLine(words);
+  const checked = nextLowDelay.value;
   return (
     <CastBar
       {...common}
@@ -119,6 +124,17 @@ export function CastPageBar({ job, words }: CastPageBarProps): JSX.Element {
       disabled={!ready}
       // Under running casts the picker can be put away.
       cancel={casts.length > 0 ? { label: t('cancel'), onCancel: cancelPicker } : undefined}
+      choice={
+        lowDelayOffered.value
+          ? {
+              label: t('low_delay'),
+              lead: t(checked ? 'low_delay_on' : 'low_delay_off'),
+              text: t(checked ? 'low_delay_on_hint' : 'low_delay_off_hint'),
+              checked,
+              onChange: chooseLowDelay,
+            }
+          : undefined
+      }
       onAction={startCast}
     />
   );

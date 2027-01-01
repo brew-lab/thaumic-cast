@@ -328,10 +328,9 @@ const savedSettings = async (app) => ({
 });
 
 /**
- * Settings › Casting's low delay: off until it is turned on, and kept over a reload, where it
- * shows as it was left before the settings it depends on are known. While clock drift correction
- * is not in force the Switch is disabled, shows off and says why; the choice comes back with the
- * correction. Leaves it on.
+ * Settings › Casting's low delay: off until it is turned on, and kept over a reload. While clock
+ * drift correction is not in force the Switch is disabled, shows off and says why; it comes back
+ * with the correction. Leaves it on.
  * @param {import('./lib.mjs').App} a - The app, on any view
  */
 async function checkLowDelay(a) {
@@ -344,50 +343,35 @@ async function checkLowDelay(a) {
       ...((await low.isDisabled()) ? ['disabled'] : []),
       ...((await note.isVisible()) ? ['says why'] : []),
     ].join(', ');
-  // Casts from elsewhere still use the head start, so it says so and can be changed.
-  const headStart = a.page.locator('#settings-head-start');
-  const headStartShows = async () =>
-    [
-      (await headStart.isEnabled()) ? 'free to change' : 'disabled',
-      ...((await a.page.getByText(lib.t('settings.head_start_low_delay')).isVisible())
-        ? ['says which casts go without it']
-        : []),
-    ].join(', ');
   await a.goto('/settings');
   await comesTo('Low delay at first', shows, 'off');
-  await comesTo('the head start without low delay', headStartShows, 'free to change');
   await low.click();
-  await comesTo(
-    'the head start with low delay',
-    headStartShows,
-    'free to change, says which casts go without it',
-  );
-  await headStart.scrollIntoViewIfNeeded();
-  await a.shot(`12-settings-head-start-low-delay-${tag}`);
-  const { promise: known, resolve: tell } = Promise.withResolvers();
-  // Once: in WebKit a route slows every request, and a later step would cut some short.
-  await a.page.route(
-    '**/ipc/get_drift_compensation',
-    async (route) => {
-      await known;
-      await route.continue();
-    },
-    { times: 1 },
-  );
+  await comesTo('Low delay turned on', shows, 'on');
   await a.page.reload();
-  await comesTo('Low delay after a reload, drift correction not known yet', shows, 'on, disabled');
-  tell();
-  await comesTo('Low delay once it is known', shows, 'on');
+  await comesTo('Low delay after a reload', shows, 'on');
   await low.scrollIntoViewIfNeeded();
   await a.shot(`12-settings-low-delay-${tag}`);
   await drift.click();
   await comesTo('Low delay without drift correction', shows, 'off, disabled, says why');
-  await comesTo('the head start while low delay is blocked', headStartShows, 'free to change');
   await low.scrollIntoViewIfNeeded();
   await a.shot(`12-settings-low-delay-blocked-${tag}`);
   await drift.click();
   await comesTo('Low delay with it again', shows, 'on');
 }
+
+/**
+ * Changes a speaker setting and waits until the page, once it is saved, has heard what waits for
+ * the next cast: leaving or reloading it before would cut that short.
+ * @param {import('./lib.mjs').App} a - The app, on Settings
+ * @param {() => Promise<void>} act - Makes the change
+ * @returns {Promise<unknown>} Settled once it has heard
+ */
+const settled = (a, act) =>
+  Promise.all([
+    // The whole reply, not its start, which is when waitForResponse settles.
+    a.page.waitForResponse('**/ipc/speaker_settings_wait').then((reply) => reply.finished()),
+    act(),
+  ]);
 
 /**
  * The speaker head start's Slider: it saves what it is let go at, not every step of a drag, and a
@@ -399,9 +383,6 @@ async function checkHeadStart(a) {
   const saved = async () => (await lib.ipc('get_pcm_connect_burst_ms')).ms;
   const shows = async () =>
     slider.evaluate((el) => `${el.value}, read as ${el.getAttribute('aria-valuetext')}`);
-  // The page asks what waits once a change is saved; leaving before it hears would cut that short.
-  const settled = (act) =>
-    Promise.all([a.page.waitForResponse('**/ipc/speaker_settings_wait'), act()]);
   const before = await saved();
   await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
@@ -411,9 +392,9 @@ async function checkHeadStart(a) {
   await a.page.mouse.move(...at(1250), { steps: 6 });
   await comesTo('the head start, dragged', shows, '1250, read as 1250 ms');
   await comesTo('the head start saved during the drag', saved, before);
-  await settled(() => a.page.mouse.up());
+  await settled(a, () => a.page.mouse.up());
   await comesTo('the head start saved on release', saved, 1250);
-  await settled(() => slider.press('Home'));
+  await settled(a, () => slider.press('Home'));
   await comesTo('the head start at its start', shows, '0, read as Off');
   await comesTo('the head start saved off', saved, 0);
 
@@ -425,7 +406,7 @@ async function checkHeadStart(a) {
   await comesTo('a head start set by hand', shows, '600, read as 600 ms');
   await slider.scrollIntoViewIfNeeded();
   await a.shot(`12-settings-head-start-by-hand-${tag}`);
-  await settled(() => slider.fill(String(before)));
+  await settled(a, () => slider.fill(String(before)));
   await comesTo('the head start put back', saved, before);
 }
 
@@ -440,8 +421,7 @@ const nextCastNotice = (a) =>
 /**
  * Settings' word on what waits for the next cast (DESIGN.md §11 call 103), while one app's cast
  * plays as the settings stand: a changed setting brings one Notice, at the window's end, and
- * both are in view, though the setting was where the Notice comes. Put back, it goes. Leaves low
- * delay on.
+ * both are in view, though the setting was where the Notice comes. Put back, it goes.
  * @param {import('./lib.mjs').App} a - The app, on Settings
  */
 async function checkNextCast(a) {
@@ -456,12 +436,10 @@ async function checkNextCast(a) {
       },
       await control.elementHandle(),
     );
-  const low = a.page.getByRole('switch', { name: lib.t('low_delay_enable') });
   const drift = a.page.getByRole('switch', { name: lib.t('settings.drift') });
   const headStart = a.page.locator('#settings-head-start');
   const ms = String((await lib.ipc('get_pcm_connect_burst_ms')).ms);
   const settings = {
-    'low delay': [low, () => low.click(), () => low.click()],
     'the head start': [headStart, () => headStart.fill('1000'), () => headStart.fill(ms)],
     'drift correction': [drift, () => drift.click(), () => drift.click()],
   };
@@ -471,11 +449,118 @@ async function checkNextCast(a) {
     await change();
     await comesTo(`${waits}, ${name} changed`, said(control), 'both in view');
     await a.shot(`14-settings-next-cast-${name.replaceAll(' ', '-')}-${tag}`);
-    if (control === low) await checkAxe(a, 'Settings with what waits for the next cast');
+    if (control === headStart) await checkAxe(a, 'Settings with what waits for the next cast');
     await putBack();
     await comesTo(`${waits}, ${name} put back`, said(control), 'said 0 times');
   }
+}
+
+/**
+ * Low delay for each cast (DESIGN.md §11 call 117), with the setting on and chosen: what the bolt
+ * beside Cast shows is what the line above Cast says, what the start asks for and what the cast's
+ * tile says. The choice is kept over a reload, and while there is no bolt because clock drift
+ * correction is off; turning the setting on chooses it again.
+ * @param {import('./lib.mjs').App} a - The app, on Cast with nothing cast
+ * @param {object} cast - The Cast section's own steps
+ * @param {(app: string, rooms: string[]) => Promise<void>} cast.pick - Chooses an app and rooms
+ * @param {(app: string, rooms: string[]) => Promise<string>} cast.start - Casts it to them
+ * @param {(app: string) => Promise<void>} cast.stop - Ends its cast
+ * @param {(key: string) => Promise<void>} cast.go - Opens a page by the rail
+ * @param {boolean[]} cast.asked - Whether each start so far asked for low delay
+ */
+async function checkLowDelayPerCast(a, { pick, start, stop, go, asked }) {
+  const words = lib.t('low_delay');
+  // A room no other step has grouped or given music, so the line says only where the cast plays.
+  const rooms = ['Bedroom'];
+  const names = rooms.join();
+  const castButton = a.page.getByRole('button', {
+    name: lib.t('cast_to_n_rooms', { count: rooms.length }),
+    exact: true,
+  });
+  const bolt = a.page.getByRole('button', { name: words, exact: true });
+  const shows = async () => {
+    await castButton.waitFor();
+    const choice = await bolt.evaluateAll(([el]) => {
+      if (!el) return 'no bolt';
+      const state = el.getAttribute('aria-pressed') === 'true' ? 'on' : 'off';
+      return el.disabled ? `${state}, disabled` : state;
+    });
+    const line = await castButton.evaluate(
+      (el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent,
+    );
+    return `${choice}: ${line}`;
+  };
+  const withIt = `on: ${lib.t('cast_plays_in_low_delay', { names })}`;
+  const without = (bolt) => `${bolt}: ${lib.t('cast_plays_in', { names })}`;
+  const castsWith = async (wanted) => {
+    const word = wanted ? 'on' : 'off';
+    await start('Spotify', rooms);
+    check(`a cast with the bolt ${word} asks for just that`, asked.at(-1) === wanted, asked);
+    const marked = (await a.page.getByRole('img', { name: words, exact: true }).count()) === 1;
+    check(`its tile ${wanted ? 'has' : 'does not have'} the bolt`, marked === wanted);
+    await a.shot(`17-cast-low-delay-${word}-playing-${tag}`);
+    await stop('Spotify');
+  };
+  const drift = a.page.getByRole('switch', { name: lib.t('settings.drift') });
+  const low = a.page.getByRole('switch', { name: lib.t('low_delay_enable') });
+
+  await pick('Spotify', rooms);
+  await comesTo('low delay beside Cast', shows, withIt);
+  await a.page.waitForTimeout(400);
+  await a.shot(`17-cast-low-delay-on-${tag}`);
+  await checkAxe(a, 'Cast with low delay');
+  await castsWith(true);
+
+  await comesTo('low delay after a cast that had it', shows, withIt);
+  await bolt.click();
+  await comesTo('low delay chosen against', shows, without('off'));
+  await a.page.waitForTimeout(400);
+  await a.shot(`17-cast-low-delay-off-${tag}`);
+  await castsWith(false);
+
+  await go('nav.settings');
+  await drift.waitFor();
+  await a.page.waitForTimeout(400);
+  await a.page.reload();
+  await go('start_casting');
+  await comesTo('low delay after a reload', shows, without('off'));
+
+  await go('nav.settings');
+  await settled(a, () => drift.click());
+  const { promise: known, resolve: tell } = Promise.withResolvers();
+  // Once: in WebKit a route slows every request, and a later step would cut some short.
+  await a.page.route(
+    '**/ipc/get_drift_compensation',
+    async (route) => {
+      await known;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await Promise.all([a.page.waitForRequest('**/ipc/get_drift_compensation'), a.page.reload()]);
+  // Time for everything else the window asks first.
+  await a.page.waitForTimeout(500);
+  check(
+    'nothing is drawn before it is known whether a cast can have low delay',
+    (await a.page.locator('nav').count()) === 0,
+  );
+  tell();
+  await go('start_casting');
+  await comesTo('low delay without drift correction', shows, without('no bolt'));
+  await a.shot(`17-cast-low-delay-blocked-${tag}`);
+  await go('nav.settings');
+  await settled(a, () => drift.click());
+  await go('start_casting');
+  await comesTo('low delay with drift correction again', shows, without('off'));
+
+  await go('nav.settings');
   await low.click();
+  await go('start_casting');
+  await comesTo('low delay with the setting off', shows, without('no bolt'));
+  await go('nav.settings');
+  await low.click();
+  await go('start_casting');
+  await comesTo('low delay with the setting on again', shows, withIt);
 }
 
 /**
@@ -1380,7 +1465,7 @@ try {
       const cast = (await casts()).find((c) => c.name === app);
       return cast?.rooms.map((ip) => all.find((room) => room.ip === ip)?.zoneName).join();
     };
-    const start = async (app, rooms) => {
+    const pick = async (app, rooms) => {
       await a.page.locator('#cast-app').selectOption({ label: app });
       const boxes = a.page.locator('main input[type="checkbox"]:not([role="switch"])');
       await until(async () => (await boxes.count()) > 0);
@@ -1390,6 +1475,9 @@ try {
         );
         if ((await box.isChecked()) !== rooms.includes(name)) await box.click({ force: true });
       }
+    };
+    const start = async (app, rooms) => {
+      await pick(app, rooms);
       await button(lib.t('cast_to_n_rooms', { count: rooms.length })).click();
       await until(async () =>
         (await casts()).some((c) => c.name === app && c.phase === 'casting' && c.heard),
@@ -1401,10 +1489,15 @@ try {
     await until(async () => (await a.page.locator('#cast-app option').count()) > 1);
     await checkShell(a, 'Cast', 'default');
     await checkAxe(a, 'Cast');
+    check(
+      'there is no low delay beside Cast until it is turned on',
+      (await button(lib.t('low_delay')).count()) === 0,
+    );
     const first = await start('Spotify', ['Kitchen']);
     check('an app casts to the room chosen', first === 'Kitchen', first);
     await go('nav.settings');
     await checkNextCast(a);
+    await a.page.getByRole('switch', { name: lib.t('low_delay_enable') }).click();
     await go('start_casting');
     await comesTo('what waits for the next cast, off Settings', () => nextCastNotice(a).count(), 0);
     await button(lib.t('cast.another')).click();
@@ -1559,6 +1652,11 @@ try {
     );
     await a.shot(`15-cast-app-closed-${tag}`);
     await lib.control('/desk?app=VLC:1&do=run');
+    const stop = async (app) => {
+      await stops(app).click();
+      await until(async () => (await casts()).length === 0);
+    };
+    await checkLowDelayPerCast(a, { pick, start, stop, go, asked: askedLowDelay });
   });
   // ── The Cast page, when the computer gets ready for it after the window opened ──
   await section('late Cast page', async () => {

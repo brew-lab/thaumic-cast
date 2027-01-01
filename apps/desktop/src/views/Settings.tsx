@@ -8,20 +8,27 @@ import {
   clearSpeakerNotices,
   setShowDiagnostics,
   showDiagnostics,
-  getSpeakerMonitor,
+  monitorOn,
+  speakerMonitor,
   setSpeakerMonitor,
   getHeadStart,
   setHeadStart,
-  getDriftCompensation,
+  driftCompensation,
+  driftToggle,
   setDriftCompensation,
   getSpeakerSettingDefaults,
-  type DriftCompensationSetting,
   type HeadStartSetting,
-  type SpeakerMonitorSetting,
 } from '../state/store';
-import { canCastApps, lowDelay, setLowDelay, setStartLimit, startLimit } from '../state/cast';
+import {
+  canCastApps,
+  lowDelay,
+  lowDelayOffered,
+  setLowDelay,
+  setStartLimit,
+  startLimit,
+} from '../state/cast';
 import { HEAD_START_STEP_MS } from '../lib/speaker-notices';
-import { driftModeForToggle, driftToggleState } from '../lib/drift-setting';
+import { driftModeForToggle } from '../lib/drift-setting';
 import { speakerMonitorOverrideKey } from '../lib/speaker-monitor-setting';
 import { useTranslation } from 'react-i18next';
 import { getVersion } from '@tauri-apps/api/app';
@@ -42,7 +49,6 @@ import {
 } from '@thaumic-cast/ui';
 import { HEAD_START_MS_MAX, PROTOCOL_VERSION } from '@thaumic-cast/protocol';
 import { createLogger, DOWNLOAD_URL, PRIVACY_URL } from '@thaumic-cast/shared';
-import { useCastsKeepingSettings } from '../hooks/useCastsKeepingSettings';
 import i18n, { resources, SupportedLocale } from '../lib/i18n';
 import { hasLanguageChoice } from '../lib/language-choice';
 import { type ThemeMode, getTheme, saveTheme, applyTheme } from '../lib/theme';
@@ -82,9 +88,7 @@ export function Settings() {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
   const [autostart, setAutostart] = useState<boolean | null>(null);
-  const [speakerMonitor, setSpeakerMonitorState] = useState<SpeakerMonitorSetting | null>(null);
   const [headStart, setHeadStartState] = useState<HeadStartSetting | null>(null);
-  const [drift, setDriftState] = useState<DriftCompensationSetting | null>(null);
   const [currentLanguage, setCurrentLanguage] = useState<SupportedLocale>(
     i18n.language as SupportedLocale,
   );
@@ -121,17 +125,9 @@ export function Settings() {
       .then(setManualIps)
       .catch(() => setManualIps([]));
 
-    getSpeakerMonitor()
-      .then(setSpeakerMonitorState)
-      .catch((error) => log.error('Failed to read speaker monitoring setting:', error));
-
     getHeadStart()
       .then(setHeadStartState)
       .catch((error) => log.error('Failed to read the speaker head start setting:', error));
-
-    getDriftCompensation()
-      .then(setDriftState)
-      .catch((error) => log.error('Failed to read the drift correction setting:', error));
 
     getSpeakerSettingDefaults()
       .then(setDefaults)
@@ -180,15 +176,11 @@ export function Settings() {
 
   const handleSpeakerMonitorChange = async (enabled: boolean) => {
     try {
-      const setting = await setSpeakerMonitor(enabled);
-      setSpeakerMonitorState(setting);
+      await setSpeakerMonitor(enabled);
       // No more reports will replace the notices showing, so drop them now.
-      if (!(setting.envOverride ?? setting.enabled)) clearSpeakerNotices();
+      if (!monitorOn.peek()) clearSpeakerNotices();
     } catch (error) {
       log.error('Failed to set speaker monitoring:', error);
-      getSpeakerMonitor()
-        .then(setSpeakerMonitorState)
-        .catch(() => {});
     }
   };
 
@@ -207,13 +199,9 @@ export function Settings() {
 
   const handleDriftChange = async (checked: boolean) => {
     try {
-      setDriftState(await setDriftCompensation(driftModeForToggle(checked)));
+      await setDriftCompensation(driftModeForToggle(checked));
     } catch (error) {
       log.error('Failed to set drift correction:', error);
-      // Re-read so the toggle stops showing a value that was not saved.
-      getDriftCompensation()
-        .then(setDriftState)
-        .catch(() => {});
     }
   };
 
@@ -230,16 +218,16 @@ export function Settings() {
 
   // What a reset puts back, once every value has loaded (C-section's Reset).
   const resettable: ResettableSettings | null =
-    autostart !== null && speakerMonitor && headStart && drift
+    autostart !== null && speakerMonitor.value && headStart && driftCompensation.value
       ? {
           autostart,
           theme: currentTheme,
           diagnostics: showDiagnostics.value,
           startLimit: startLimit.value,
-          lowDelay: lowDelay.value,
-          speakerMonitor,
+          lowDelay: lowDelay.value.on,
+          speakerMonitor: speakerMonitor.value,
           headStart,
-          drift,
+          drift: driftCompensation.value,
         }
       : null;
   const canReset = resettable !== null && defaults !== null && !isAtDefaults(resettable, defaults);
@@ -262,9 +250,7 @@ export function Settings() {
       });
       setAutostart(next.autostart);
       setCurrentTheme(next.theme);
-      setSpeakerMonitorState(next.speakerMonitor);
       setHeadStartState(next.headStart);
-      setDriftState(next.drift);
     } catch (error) {
       log.error('Failed to reset the settings:', error);
       // Re-read so every control shows what was saved; the Dialog shows Try again.
@@ -272,14 +258,8 @@ export function Settings() {
       getAutostartEnabled()
         .then(setAutostart)
         .catch(() => {});
-      getSpeakerMonitor()
-        .then(setSpeakerMonitorState)
-        .catch(() => {});
       getHeadStart()
         .then(setHeadStartState)
-        .catch(() => {});
-      getDriftCompensation()
-        .then(setDriftState)
         .catch(() => {});
       throw error;
     }
@@ -290,17 +270,13 @@ export function Settings() {
   const headStartMs = headStart?.envOverride ?? headStart?.ms ?? null;
   // A value set by hand may stand between two steps: finer ones let the handle stand by it.
   const headStartStep = (headStartMs ?? 0) % HEAD_START_STEP_MS === 0 ? HEAD_START_STEP_MS : 50;
-  const monitorOn = speakerMonitor ? (speakerMonitor.envOverride ?? speakerMonitor.enabled) : null;
-  const monitorOverrideKey = speakerMonitorOverrideKey(speakerMonitor);
-  const driftToggle = driftToggleState(drift, monitorOn);
-  const driftOn = drift && speakerMonitor ? driftToggle.checked : null;
-  const lowDelayOn = lowDelay.value && driftOn !== false;
-  useCastsKeepingSettings(driftOn === null ? null : lowDelayOn);
+  const monitorOverrideKey = speakerMonitorOverrideKey(speakerMonitor.value);
+  const drift = driftToggle.value;
   let headStartNote: string | undefined;
   if (headStart?.envOverride === 0) headStartNote = t('settings.head_start_env_off');
   else if (headStart?.envOverride != null) {
     headStartNote = t('settings.head_start_env', { value: headStart.envOverride });
-  } else if (canCastApps.value && lowDelayOn) headStartNote = t('settings.head_start_low_delay');
+  }
 
   return (
     <>
@@ -389,10 +365,10 @@ export function Settings() {
           <Switch
             label={t('low_delay_enable')}
             description={t('low_delay_description')}
-            note={driftOn === false ? t('low_delay_needs_drift') : undefined}
-            checked={lowDelayOn}
+            note={drift.checked ? undefined : t('low_delay_needs_drift')}
+            checked={lowDelayOffered.value}
             onChange={setLowDelay}
-            disabled={driftOn !== true}
+            disabled={!drift.checked}
           />
         </SettingsSection>
       )}
@@ -402,9 +378,9 @@ export function Settings() {
           label={t('settings.speaker_monitor')}
           description={t('settings.speaker_monitor_description')}
           note={monitorOverrideKey !== null ? t(monitorOverrideKey) : undefined}
-          checked={speakerMonitor?.envOverride ?? speakerMonitor?.enabled ?? false}
+          checked={monitorOn.value ?? false}
           onChange={handleSpeakerMonitorChange}
-          disabled={speakerMonitor === null || speakerMonitor.envOverride !== null}
+          disabled={speakerMonitor.value?.envOverride !== null}
         />
 
         <SettingsRow
@@ -434,19 +410,19 @@ export function Settings() {
         <Switch
           label={t('settings.drift')}
           description={t('settings.drift_description')}
-          note={driftToggle.hint ? t(driftToggle.hint.key) : undefined}
-          checked={driftToggle.checked}
+          note={drift.hint ? t(drift.hint.key) : undefined}
+          checked={drift.checked}
           onChange={handleDriftChange}
-          disabled={driftToggle.disabled}
+          disabled={drift.disabled}
         />
 
         <Switch
           label={t('settings.diagnostics')}
           description={t('settings.diagnostics_description')}
-          note={monitorOn === false ? t('settings.diagnostics_needs_monitor') : undefined}
-          checked={showDiagnostics.value && monitorOn !== false}
+          note={monitorOn.value === false ? t('settings.diagnostics_needs_monitor') : undefined}
+          checked={showDiagnostics.value && monitorOn.value !== false}
           onChange={setShowDiagnostics}
-          disabled={monitorOn !== true}
+          disabled={!monitorOn.value}
         />
 
         <AddressField

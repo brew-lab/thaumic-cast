@@ -7,7 +7,7 @@ import {
   castingStreams,
   clearNeverFetched,
   dismissSpeakerNotice,
-  getDriftCompensation,
+  driftCompensation,
   getHeadStart,
   groups,
   neverFetchedSpeakers,
@@ -54,15 +54,11 @@ export function SpeakerNotices() {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
   const [headStartFixed, setHeadStartFixed] = useState(false);
-  const [offerDriftCorrection, setOfferDriftCorrection] = useState(false);
 
   useEffect(() => {
     getHeadStart()
       .then((setting) => setHeadStartFixed(setting.envOverride !== null))
       .catch((error) => log.error('Failed to read the speaker head start setting:', error));
-    getDriftCompensation()
-      .then((setting) => setOfferDriftCorrection(offersDriftCorrection(setting)))
-      .catch((error) => log.error('Failed to read the drift correction setting:', error));
   }, []);
 
   const now = Date.now();
@@ -77,7 +73,7 @@ export function SpeakerNotices() {
     const ctx = {
       speakerName: speakerName(speakerIp, groups.value),
       headStartFixed,
-      offerDriftCorrection,
+      offerDriftCorrection: offersDriftCorrection(driftCompensation.value),
     };
     const lines = speakerNoticeLines(notice, ctx);
     return [

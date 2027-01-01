@@ -19,6 +19,7 @@ import {
 } from '../lib/speaker-notices';
 import type { AppCastsState } from '../lib/app-casts';
 import type { Ending } from '../lib/cast-endings';
+import { driftToggleState } from '../lib/drift-setting';
 import type {
   NetworkHealthPayload,
   PlaybackStoppedPayload,
@@ -380,12 +381,6 @@ export interface ToastMessage {
  */
 export const toast = signal<ToastMessage | null>(null);
 
-/**
- * How many casts play while a changed setting waits for the next one, or 0, for Settings to
- * say so. Settings keeps it while it is open (`useCastsKeepingSettings`).
- */
-export const castsKeepingSettings = signal(0);
-
 /** Where Show diagnostics is kept: a view preference of this window, nothing reads it. */
 const DIAGNOSTICS_KEY = 'thaumic-cast-diagnostics';
 
@@ -509,13 +504,14 @@ export interface SpeakerMonitorSetting {
   origin: SettingOrigin;
 }
 
-/**
- * Gets the speaker-monitor setting.
- * @returns The saved setting and any environment override
- */
-export const getSpeakerMonitor = async (): Promise<SpeakerMonitorSetting> => {
-  return invoke<SpeakerMonitorSetting>('get_speaker_monitor');
-};
+/** The speaker-monitor setting, or null until it is known. */
+export const speakerMonitor = signal<SpeakerMonitorSetting | null>(null);
+
+/** Whether speaker monitoring is on in effect, or null until that is known. */
+export const monitorOn = computed(() => {
+  const setting = speakerMonitor.value;
+  return setting && (setting.envOverride ?? setting.enabled);
+});
 
 /**
  * Saves the speaker-monitor setting. Applies from each speaker's next connection.
@@ -523,7 +519,9 @@ export const getSpeakerMonitor = async (): Promise<SpeakerMonitorSetting> => {
  * @returns The setting as saved
  */
 export const setSpeakerMonitor = async (enabled: boolean): Promise<SpeakerMonitorSetting> => {
-  return saveSpeakerSetting<SpeakerMonitorSetting>('set_speaker_monitor', { enabled });
+  const saved = await saveSpeakerSetting<SpeakerMonitorSetting>('set_speaker_monitor', { enabled });
+  speakerMonitor.value = saved;
+  return saved;
 };
 
 /** The speaker head start setting as the backend reports it. */
@@ -562,13 +560,32 @@ export interface DriftCompensationSetting {
   envOverride: DriftMode | null;
 }
 
+/** The clock drift correction setting, or null until it is known. */
+export const driftCompensation = signal<DriftCompensationSetting | null>(null);
+
+/** What the clock drift correction toggle shows, which low delay goes by too. */
+export const driftToggle = computed(() =>
+  driftToggleState(driftCompensation.value, monitorOn.value),
+);
+
 /**
- * Gets the clock drift correction setting.
- * @returns The saved mode and any environment override
+ * Asks for {@link speakerMonitor} and {@link driftCompensation}, before the window draws anything
+ * (App.tsx). Nothing else changes them, so once is enough.
  */
-export const getDriftCompensation = async (): Promise<DriftCompensationSetting> => {
-  return invoke<DriftCompensationSetting>('get_drift_compensation');
-};
+export async function loadDriftCorrection(): Promise<void> {
+  try {
+    const [monitor, drift] = await Promise.all([
+      invoke<SpeakerMonitorSetting>('get_speaker_monitor'),
+      invoke<DriftCompensationSetting>('get_drift_compensation'),
+    ]);
+    batch(() => {
+      speakerMonitor.value = monitor;
+      driftCompensation.value = drift;
+    });
+  } catch (error) {
+    log.error('Failed to read the drift correction setting:', error);
+  }
+}
 
 /**
  * Saves the clock drift correction mode. Applies from each speaker's next connection.
@@ -576,7 +593,11 @@ export const getDriftCompensation = async (): Promise<DriftCompensationSetting> 
  * @returns The setting as saved
  */
 export const setDriftCompensation = async (mode: DriftMode): Promise<DriftCompensationSetting> => {
-  return saveSpeakerSetting<DriftCompensationSetting>('set_drift_compensation', { mode });
+  const saved = await saveSpeakerSetting<DriftCompensationSetting>('set_drift_compensation', {
+    mode,
+  });
+  driftCompensation.value = saved;
+  return saved;
 };
 
 /**
@@ -699,8 +720,8 @@ export const getPlatform = async (): Promise<Platform> => {
   return invoke<Platform>('get_platform');
 };
 
-/** The platform, or null until it is known. The window draws nothing before (App.tsx). */
-export const platform = signal<Platform | null>(null);
+/** The platform. The window draws nothing before it is known (App.tsx). */
+export const platform = signal<Platform>('unknown');
 
 /** Asks for {@link platform}, which is 'unknown' if there is no answer. */
 export async function loadPlatform(): Promise<void> {

@@ -66,14 +66,17 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
   reading (`POST /health`; the fake speakers have no playout clock, so the monitor never measures
   one here), Low delay's Switch (kept over a reload; without clock drift correction disabled, off
   and saying why, and back as it was with it), the Speaker head start's Slider (free with low
-  delay on, saying which casts go without it; saved on release and not during the drag; a value set
-  by hand shown where it stands), what Settings says while a cast plays and a changed
+  delay on; saved on release and not during the drag; a value set by hand shown where it stands),
+  what Settings says while a cast plays and a changed
   setting waits for the next one (once, at the window's end, in view together with the setting, until
   it is put back), and Reset all settings: with settings changed it
   asks first in the Dialog, Cancel changes nothing and gives focus back, Reset puts every setting back to its default (read back
   through the commands) and keeps the port and the speakers added by IP address;
 - About's Show again: the onboarding at once, over the window, at step 1; Skip goes back to the
   window on its first page (Cast where apps can be cast, else Rooms) with the onboarding marked skipped, and no setting changed;
+- low delay for each cast: no bolt beside Cast until the setting is on; then what the bolt shows is
+  what the line above Cast, the start command and the cast's tile say, on and off; the choice is kept
+  over a reload; without clock drift correction there is no bolt, from the window's first drawing on;
 - the Cast page where apps can be cast only after the window opened (`/desk?do=withhold`, then
   `offer`): it appears, and the page and the focus stay where they were;
 - Not found: its title the page heading, Back to Rooms a link that goes there;

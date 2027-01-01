@@ -16,12 +16,19 @@ import { useHashScroll } from './hooks/useHashScroll';
 import { useCastWords } from './hooks/useCastWords';
 import { useCastFocus } from './lib/cast-focus';
 import { joinSentences } from './lib/words';
-import { barJob, canCastApps, spoken, startCastListener, watchCanCastApps } from './state/cast';
+import {
+  barJob,
+  canCastApps,
+  castsHere,
+  spoken,
+  startCastListener,
+  watchCanCastApps,
+} from './state/cast';
 import {
   castingSpeakers,
-  castsKeepingSettings,
+  loadDriftCorrection,
   loadPlatform,
-  platform,
+  speakerSettingsWait,
   startNetworkServices,
   startRoomListener,
   startSpeakerNoticeListener,
@@ -43,6 +50,7 @@ export function App() {
   const { isLoading, isComplete } = useOnboarding();
   const [location, navigate] = useLocation();
   const version = useSignal('');
+  const ready = useSignal(false);
   const canCast = canCastApps.value;
 
   // Enable hash-based scrolling for client-side navigation
@@ -58,11 +66,12 @@ export function App() {
     }
   }, [isComplete, canCast]);
 
-  // The first page depends on it, so nothing is drawn before the first answer. A later "yes"
-  // adds the Cast page and moves nobody.
+  // The first page and its bar depend on these, so nothing is drawn before they are answered. A
+  // later "yes" to casting adds the Cast page and moves nobody.
   useEffect(() => {
-    void loadPlatform();
-    void watchCanCastApps();
+    void Promise.all([loadPlatform(), loadDriftCorrection(), watchCanCastApps()]).then(() => {
+      ready.value = true;
+    });
   }, []);
 
   // Before the shell is drawn: its own focus keeper comes second (lib/cast-focus.ts).
@@ -103,8 +112,7 @@ export function App() {
     return () => document.removeEventListener('click', onPress, true);
   }, []);
 
-  // Show nothing while loading onboarding state, what can be captured and the platform
-  if (isLoading || canCast === null || platform.value === null) {
+  if (isLoading || !ready.value) {
     return null;
   }
 
@@ -122,7 +130,9 @@ export function App() {
 
   const shownToast = toast.value;
   const job = barJob.value;
-  const waiting = castsKeepingSettings.value;
+  // Said under Settings for as long as a speaker that plays has older settings than those saved.
+  const waiting =
+    location === '/settings' && speakerSettingsWait.value ? castsHere.value.length : 0;
 
   return (
     <DesktopShell
