@@ -54,6 +54,7 @@ import {
   WizardStepSpecimen,
 } from './molecules';
 import {
+  CastBarChoiceSpecimen,
   CastBarSpecimen,
   CastTileSpecimen,
   GroupVolumeSpecimen,
@@ -178,7 +179,7 @@ export const SECTIONS: CatalogueSection[] = [
     id: 'icons',
     title: 'Icons',
     tier: 'Tier 1 · A-icon, F-icons',
-    summary: 'The 33 glyphs at sm, md and lg, in currentColor.',
+    summary: 'The 34 glyphs at sm, md and lg, in currentColor.',
     Specimen: IconSpecimen,
   },
   {
@@ -233,7 +234,7 @@ export const SECTIONS: CatalogueSection[] = [
     wide: true,
     title: 'IconButton',
     tier: 'Tier 1 · A-iconbtn',
-    summary: 'Quiet and tonal; pressed swaps the glyph; never under the target.',
+    summary: 'Quiet, tonal and outline; pressed swaps the glyph; never under the target.',
     Specimen: IconButtonSpecimen,
   },
   {
@@ -318,7 +319,8 @@ export const SECTIONS: CatalogueSection[] = [
     id: 'tooltip',
     title: 'Tooltip',
     tier: 'Tier 1 · A-tooltip',
-    summary: 'After 500 ms of hover, at once on focus; Esc hides it.',
+    summary:
+      'After 500 ms of hover, at once on focus; Esc hides it. A toggle’s says its state, and a press shows it.',
     Specimen: TooltipSpecimen,
   },
   {
@@ -565,8 +567,17 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'CastBar',
     tier: 'Tier 3 · C-castbar',
     summary:
-      'Cast counts rooms; busy reads “Starting…”; a failure line above with X; one polite line whenever it can be pressed; add mode is Cancel and Add.',
+      'Cast counts rooms; busy reads “Starting…”; a failure line above with X; one polite line whenever it can be pressed; add mode is Cancel, an X, and Add.',
     Specimen: CastBarSpecimen,
+  },
+  {
+    id: 'cast-bar-choice',
+    wide: true,
+    title: 'CastBar with a choice',
+    tier: 'Tier 3 · C-castbar',
+    summary:
+      'A choice for this cast, joined to Cast: filled and solid while it is on. Hover, focus or press it for its hint, which stands over everything above Cast. A press moves nothing.',
+    Specimen: CastBarChoiceSpecimen,
   },
   {
     id: 'notice-slot',

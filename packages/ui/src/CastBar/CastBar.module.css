@@ -1,8 +1,8 @@
 @layer components {
   /*
-   * C-castbar. The failure line, the polite line, then the md Button full width (or Cancel
-   * and Add). There is a line whenever the button can be pressed, in a place of its own, so
-   * its words change and nothing else does.
+   * C-castbar. The failure line, the polite line, then the md Button as wide as the bar, or
+   * between Cancel and the choice for this cast. There is a line whenever the button can be
+   * pressed, in a place of its own, so its words change and nothing else does.
    */
   .bar {
     --castbar-line: var(--on-surface-variant);
@@ -24,6 +24,96 @@
     display: flex;
     flex: 1 1 auto;
     min-inline-size: 0;
+  }
+
+  /*
+   * Cast and the choice are one block, --space-1 apart: its outer corners are Cast's, and the
+   * ones where the two meet are tight.
+   */
+  .joined {
+    --castbar-out: var(--radius-control);
+    --castbar-in: calc(var(--radius-control) * 3 / 8);
+    --castbar-start: var(--castbar-out) var(--castbar-in) var(--castbar-in) var(--castbar-out);
+    --castbar-end: var(--castbar-in) var(--castbar-out) var(--castbar-out) var(--castbar-in);
+
+    gap: var(--space-1);
+  }
+
+  .joined:dir(rtl) {
+    --castbar-start: var(--castbar-in) var(--castbar-out) var(--castbar-out) var(--castbar-in);
+    --castbar-end: var(--castbar-out) var(--castbar-in) var(--castbar-in) var(--castbar-out);
+  }
+
+  .joined > button {
+    --btn-radius: var(--castbar-start);
+
+    flex: 1 1 0;
+    inline-size: auto;
+    min-inline-size: 0;
+  }
+
+  /* The ring is drawn over the other of the two, its gap once more outside it to part them. */
+  .joined :focus-visible {
+    --castbar-ring:
+      0 0 0 var(--line-bold) var(--ring-gap), 0 0 0 calc(2 * var(--line-bold)) var(--focus),
+      0 0 0 calc(3 * var(--line-bold)) var(--ring-gap);
+
+    z-index: var(--z-raised);
+    box-shadow: var(--castbar-ring);
+  }
+
+  /*
+   * The choice: --space-3 wider than it is tall (44 by 36 in the popup, 52 by 44 in a window),
+   * its glyph as large as Cast's. On, it has Cast's own fill and its bolt is solid; off, it is
+   * tonal and its bolt hollow. Its ink changes with its fill, over the same time.
+   */
+  .choice {
+    flex: none;
+  }
+
+  .choice > button {
+    --ib-icon: var(--icon-sm);
+    --ib-radius: var(--castbar-end);
+
+    inline-size: calc(var(--ib-size) + var(--space-3));
+    transition:
+      color var(--dur-effects) var(--ease-effects),
+      background-color var(--dur-effects) var(--ease-effects),
+      border-radius var(--dur-shape) var(--ease-effects),
+      corner-shape var(--dur-shape) var(--ease-effects);
+  }
+
+  :where([data-density='desktop']) .choice > button {
+    --ib-icon: var(--icon-md);
+  }
+
+  /* Cast is right beside it, so its hit area grows in the block direction alone. */
+  .choice > button::after {
+    inset-inline: 0;
+  }
+
+  .choice > button > svg {
+    fill: currentcolor;
+    fill-opacity: 0;
+    transition: fill-opacity var(--dur-effects) var(--ease-effects);
+  }
+
+  .choice > button[aria-pressed='true'] > svg {
+    fill-opacity: 1;
+  }
+
+  .choice > button[aria-pressed='true']:enabled {
+    --ib-bg: var(--primary);
+    --ib-fg: var(--on-primary);
+  }
+
+  /* The glyph fades as a whole: in clear ink a solid one would show its edge twice. */
+  .choice > button:disabled {
+    --ib-fg: var(--on-surface);
+  }
+
+  .choice > button:disabled > svg {
+    opacity: var(--disabled-ink);
   }
 
   /*

@@ -52,7 +52,12 @@ export interface MediaHeaderProps extends DataAttributes {
    * RoomCard that shows an app, whose name says it all.
    */
   subtitle?: string;
-  /** Sound is going out: the live dot shows before the subtitle. */
+  /**
+   * `low_delay`, on a cast that has it: the bolt of Cast's own button stands before the rooms, in
+   * the live dot's place, and says these words.
+   */
+  lowDelay?: string;
+  /** Sound is going out: the live dot shows before the subtitle, or the bolt is lit. */
   playing: boolean;
   /** md (a tile, Artwork md) or lg (the TabCard, Artwork lg). */
   size: 'md' | 'lg';
@@ -98,16 +103,17 @@ export interface MediaHeaderProps extends DataAttributes {
 /**
  * What a tab, or the whole browser, is playing (DESIGN.md M-media): one head for the TabCard
  * and both forms of a CastTile. The artwork, the title (one line, an ellipsis; the name keeps
- * it whole), and the live dot before the subtitle while sound goes out. On a tile the head is
- * a disclosure button; on the open tile it sits on the artwork-seeded band, with the
- * transport and "Go to tab". Stop stays at one spot in every form; on a red band (the red
- * guard) its fill takes the band's tonal step, so a red Stop never sits on a red card.
- * Read-only on the desktop: no disclosure, transport or Stop.
+ * it whole), and the live dot before the subtitle while sound goes out, or the bolt of a cast
+ * with low delay. On a tile the head is a disclosure button; on the open tile it sits on the
+ * artwork-seeded band, with the transport and "Go to tab". Stop stays at one spot in every
+ * form; on a red band (the red guard) its fill takes the band's tonal step, so a red Stop
+ * never sits on a red card. Read-only on the desktop: no disclosure, transport or Stop.
  * @param props - Component props
  * @param props.kind - tab or browser
  * @param props.art - The artwork
  * @param props.title - The title
  * @param props.subtitle - The subtitle
+ * @param props.lowDelay - The words for low delay, on a cast that has it
  * @param props.playing - Sound is going out
  * @param props.size - md or lg
  * @param props.level - The title as a heading
@@ -126,6 +132,7 @@ export function MediaHeader({
   art,
   title,
   subtitle,
+  lowDelay,
   playing,
   size,
   level,
@@ -155,7 +162,13 @@ export function MediaHeader({
       </Title>
       {(playing || subtitle) && (
         <span class={styles.subtitle}>
-          {playing && <StatusDot state="live" onFill={Boolean(band)} />}
+          {lowDelay ? (
+            <span class={cx(styles.bolt, playing && styles.lit)} title={lowDelay}>
+              <Icon glyph="zap" label={lowDelay} />
+            </span>
+          ) : (
+            playing && <StatusDot state="live" onFill={Boolean(band)} />
+          )}
           <span class={styles.subtitleText}>{subtitle}</span>
         </span>
       )}

@@ -127,6 +127,29 @@
     white-space: nowrap;
   }
 
+  /*
+   * A cast with low delay: the solid bolt of Cast's own button, in the live dot's square, so the
+   * rooms start where every other cast's do. It is lit as the dot is while sound goes out, and
+   * stays, in the rooms' ink, while it does not.
+   */
+  .bolt {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    inline-size: var(--icon-sm);
+    block-size: var(--icon-sm);
+  }
+
+  .bolt > svg {
+    --icon-size: calc(var(--icon-sm) * 0.75);
+
+    fill: currentcolor;
+  }
+
+  .lit {
+    color: var(--live-lamp);
+  }
+
   .trailing {
     flex: none;
   }
@@ -298,6 +321,10 @@
   @media (forced-colors: active) {
     .toggle {
       border: var(--line-hair) solid ButtonText;
+    }
+
+    .lit {
+      forced-color-adjust: none;
     }
   }
 }

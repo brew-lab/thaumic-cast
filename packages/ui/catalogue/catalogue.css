@@ -878,6 +878,18 @@
     padding-inline-start: var(--space-8);
   }
 
+  /* A toggle under the words its hint stands over, with room for the hint. */
+  .tooltip-hint {
+    display: grid;
+    justify-items: end;
+    gap: var(--space-3);
+    inline-size: calc(var(--popup-inline) - 2 * var(--space-4));
+    max-inline-size: 100%;
+    padding-block-start: var(--space-8);
+    font-size: var(--text-2);
+    line-height: var(--leading-2);
+  }
+
   /* A section out of view pauses its animations (main.tsx), so the page keeps its frames. */
   .section[data-offscreen] * {
     animation-play-state: paused;

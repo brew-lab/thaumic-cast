@@ -4,20 +4,9 @@
  * the tiles. The shell's scrolling and scroll padding are in popup.pw.ts.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { durationOf, openSections } from './open';
+import { box, durationOf, openSections, recordSaid } from './open';
 
 const light = (page: Page, id: string): Locator => page.locator(`#${id} [data-scheme="light"]`);
-
-/**
- * The bounding box of an element, or a failure.
- * @param el - The element
- * @returns Its box
- */
-async function box(el: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
-  const b = await el.boundingBox();
-  if (!b) throw new Error('not laid out');
-  return b;
-}
 
 test.beforeEach(async ({ page }) => {
   await openSections(page, '/?theme=light');
@@ -451,26 +440,14 @@ test('Cannot sync says why with the Switch, offers Reload page only for a reload
 
 test('Try again moves focus to the Switch and says the new phase once', async ({ page }) => {
   const section = light(page, 'video-sync');
-  await page.evaluate(() => {
-    const region = document.querySelector('[role="status"]')!;
-    const said: string[] = [];
-    (window as unknown as { said: string[] }).said = said;
-    new MutationObserver(() => said.push(region.textContent ?? '')).observe(region, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-  });
+  const said = await recordSaid(page);
   await section.getByRole('button', { name: 'Try again' }).click();
   const focused = section.locator('[role="switch"]:focus');
   await expect(focused).toHaveAccessibleName('Video sync Locking on…');
   await expect(section.getByRole('button', { name: 'Try again' })).toHaveCount(0);
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said))
-    .toContain('Video sync. Locking on…');
+  await expect.poll(() => said.jsonValue()).toContain('Video sync. Locking on…');
   await page.waitForTimeout(500);
-  const said = await page.evaluate(() => (window as unknown as { said: string[] }).said);
-  expect(said.filter((m) => m.startsWith('Video sync.'))).toHaveLength(1);
+  expect((await said.jsonValue()).filter((m) => m.startsWith('Video sync.'))).toHaveLength(1);
 });
 
 /* ------------------------------------------- PopupHeader, CastBar, NoticeSlot */

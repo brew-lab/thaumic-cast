@@ -1,8 +1,9 @@
 @layer components {
   /*
    * A-iconbtn. One box on every surface (F-size): sm is --control-xs (28), md --control-sm
-   * (32). Touch lives in the ::after hit area, which grows the box to --hit-min (44 on a
-   * window and under touch) without drawing anything. 20 px is retired.
+   * (32), and lg the --control-md of the md Button beside it. Touch lives in the ::after hit
+   * area, which grows the box to --hit-min (44 on a window and under touch) without drawing
+   * anything. 20 px is retired.
    */
   .icon-button {
     --ib-size: var(--control-sm);
@@ -60,14 +61,30 @@
     --ib-bevel: var(--shape-bevel-short);
   }
 
+  .lg {
+    --ib-size: var(--control-md);
+  }
+
   .tonal {
     --ib-bg: var(--container-high);
   }
 
+  /* As the outline Button. */
+  .outline {
+    --ib-fg: var(--primary);
+    --ib-edge: var(--outline);
+
+    border: var(--line-hair) solid var(--ib-edge);
+  }
+
+  .outline::after {
+    inset: calc(min(0rem, (var(--ib-size) - var(--ib-hit)) / 2) - var(--line-hair));
+  }
+
   /*
    * States (F-grammar): hover is the layer only; focus-visible and a press (held for the
-   * morph, utils/press.ts) take the octagon. Nothing scales. Busy ignores a press and keeps
-   * the octagon only while focused, as a Button does; the press that made it busy plays out.
+   * morph, utils/press.ts) take the octagon. Nothing scales. Busy or held it ignores a press and
+   * keeps the octagon only while focused, as a Button does; the press that made it busy plays out.
    */
   .icon-button:is(:hover, [data-force='hover']) {
     --layer: var(--layer-hover);
@@ -83,17 +100,17 @@
 
   @supports (corner-shape: bevel) {
     .icon-button:not(:disabled):is(:focus-visible, [data-pressing], [data-force='focus']),
-    .icon-button:not(:disabled, [aria-busy='true']):is(:active, [data-force='press']) {
+    .icon-button:not(:disabled, [aria-disabled='true']):is(:active, [data-force='press']) {
       border-radius: var(--ib-bevel);
       corner-shape: bevel;
     }
   }
 
-  .icon-button[aria-busy='true'] {
+  .icon-button[aria-disabled='true'] {
     cursor: progress;
   }
 
-  .icon-button[aria-busy='true']:not([data-pressing]):is(:hover, :active) {
+  .icon-button[aria-disabled='true']:not([data-pressing]):is(:hover, :active) {
     --layer: initial;
   }
 
@@ -108,6 +125,10 @@
 
   .tonal:disabled {
     --ib-bg: color-mix(in oklch, var(--on-surface) var(--disabled-fill), transparent);
+  }
+
+  .outline:disabled {
+    --ib-edge: color-mix(in oklch, var(--on-surface) var(--disabled-fill), transparent);
   }
 
   /*
