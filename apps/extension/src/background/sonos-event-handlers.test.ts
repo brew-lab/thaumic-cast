@@ -45,8 +45,8 @@ const ENCODER = createEncoderConfig({ codec: 'pcm' });
 const NOW = 1_700_000_000_000;
 
 /**
- * Speaker removal is de-duplicated per address for two seconds, so every test
- * that removes a speaker gets addresses nobody else used.
+ * What a speaker says itself does not remove it within two seconds of an earlier
+ * removal, so every test that removes a speaker gets addresses nobody else used.
  */
 let ipCounter = 0;
 function freshIp(): string {
@@ -1089,6 +1089,37 @@ describe('sonos events', () => {
     expect(hasSession(2)).toBe(true);
     expect(broker.stoppedTabs).toEqual([1]);
     expect(notifications).toEqual([]);
+  });
+
+  describe('when a room leaves twice within two seconds', () => {
+    /** The companion says that a room stopped playing a stream. */
+    const stopped = (streamId: string, speakerIp: string): Promise<void> =>
+      handleSonosEvent(
+        streamEvent({ type: 'playbackStopped', streamId, speakerIp, reason: 'user_removed' }),
+      );
+
+    it('should take it out again once it is back in the cast', async () => {
+      const back = freshIp();
+      const kept = freshIp();
+      registerOwnCast(1, 'own-stream', [back, kept]);
+      await stopped('own-stream', back);
+      await later(1000);
+      addToSession(1, [back], ['Kitchen'], { ids: [], targets: {} });
+      await stopped('own-stream', back);
+
+      expect(getSession(1)?.speakerIps).toEqual([kept]);
+    });
+
+    it("should take it out of another tab's cast that it has moved to", async () => {
+      const moved = freshIp();
+      const kept = freshIp();
+      registerOwnCast(1, 'old-stream', [moved, kept]);
+      await stopped('old-stream', moved);
+      registerOwnCast(2, 'new-stream', [moved, kept]);
+      await stopped('new-stream', moved);
+
+      expect(getSession(2)?.speakerIps).toEqual([kept]);
+    });
   });
 });
 

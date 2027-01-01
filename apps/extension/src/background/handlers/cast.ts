@@ -24,6 +24,7 @@ import {
   countRemoteStreams,
   planCast,
   refOf,
+  roomByIp,
   roomsOf,
   startVolumeOf,
 } from '@thaumic-cast/protocol';
@@ -61,6 +62,7 @@ import {
   hasTabCaptureSessions,
   hasBrowserCaptureSessions,
   undoRemoval,
+  type AskedRoom,
 } from '../session-manager';
 import { getSpeakerGroups, getSonosState } from '../sonos-state';
 import { recordJoinFailed } from '../away-log';
@@ -106,6 +108,13 @@ function namedTargets(ips: string[], rooms?: readonly Room[]): { ips: string[]; 
   const sorted = [...ips].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   return { ips: sorted, names: sorted.map(nameOf) };
 }
+
+/**
+ * Names a room that was asked for and did not join.
+ * @param room - The room
+ * @returns Its entry among the rooms asked for
+ */
+const refusedRef = (room: Room): AskedRoom => ({ ...refOf(room), refused: true });
 
 /**
  * Logic for starting a new cast session.
@@ -332,8 +341,9 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         updateCache(tabId, { title: tab.title, favIconUrl: tab.favIconUrl, source }, null);
       }
 
-      // The chosen rooms whose target began playing.
+      // The chosen rooms whose target began playing, and the others.
       const castRooms = plan.rooms.filter((room) => successfulIps.includes(plan.targetOf[room.id]));
+      const notJoined = plan.rooms.filter((room) => !castRooms.includes(room));
       // The session keeps what the cast plays with. Low delay was asked for if the companion had
       // not been heard yet, but one heard by now to refuse it did not give it. Not heard yet
       // either, it stays as asked.
@@ -354,14 +364,13 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         {
           ids: castRooms.map((room) => room.id),
           targets: Object.fromEntries(castRooms.map((room) => [room.id, plan.targetOf[room.id]])),
-          asked: castRooms.map(refOf),
+          asked: [...castRooms.map(refOf), ...notJoined.map(refusedRef)],
         },
         kept.keepTabAudible,
       );
 
       // A room that did not start gets its row line and Try again in the popup, or a line
       // in the away log when the popup has shut.
-      const notJoined = plan.rooms.filter((room) => !castRooms.includes(room));
       for (const room of notJoined) await recordJoinFailed(tabId, room.name);
 
       return {
@@ -455,7 +464,13 @@ export async function handleRemoveSpeaker(msg: RemoveSpeakerMessage): Promise<Ex
   }
 
   if (!session.speakerIps.includes(speakerIp)) {
-    return { success: false, error: 'Speaker not in session' };
+    const room = roomByIp(roomsOf(getSonosState().groups), speakerIp);
+    if (!room || !session.askedRooms.some(({ id }) => id === room.id)) {
+      return { success: false, error: 'Speaker not in session' };
+    }
+    // It did not join, or has just left: no longer asked for, should it join later.
+    changeAskedRooms(session, { drop: [room.id] });
+    return { success: true };
   }
 
   beginRemoval(session, speakerIp);
@@ -556,7 +571,9 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
   });
   // With the whole cast ending, none of them was refused.
   const refused = castEnded ? [] : plan.rooms.filter((room) => !joined(room));
-  if (refused.length > 0) changeAskedRooms(session, { drop: refused.map((room) => room.id) });
+  // One taken out while this waited is no longer asked for.
+  const marked = refused.filter(({ id }) => session.askedRooms.some((asked) => asked.id === id));
+  if (marked.length > 0) changeAskedRooms(session, { add: marked.map(refusedRef) });
 
   // A popup that shut while the rooms were joining hears of a failure in its away line, unless
   // the whole cast ended: the line then leads with that.

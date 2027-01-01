@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEmptySonosState } from '@thaumic-cast/protocol';
+import { createEmptySonosState, type BroadcastEvent } from '@thaumic-cast/protocol';
 
 import { resetChromeStub } from '../../test-support/chrome-stub';
 // The broker is mocked for every test file: test-support/offscreen-broker-mock.ts.
@@ -10,6 +10,7 @@ import {
 } from '../../test-support/offscreen-broker-mock';
 import { group } from '../../test-support/sonos-fixtures';
 import { setCachedCodecSupport } from '../../lib/codec-cache';
+import { loadRoomSets } from '../../lib/room-sets';
 import { saveExtensionSettings } from '../../lib/settings';
 import {
   clearConnectionState,
@@ -48,6 +49,22 @@ function companion(regroup: boolean): void {
 
 const cast = (roomIds: string[], startLevels?: Record<string, number>) =>
   handleStartCast({ type: 'START_CAST', payload: { roomIds, startLevels } });
+
+/** The companion says that a room plays the cast. */
+const started = (speakerIp: string): BroadcastEvent => ({
+  category: 'stream',
+  type: 'playbackStarted',
+  streamId: 'stream-1',
+  streamUrl: '',
+  speakerIp,
+  timestamp: 0,
+});
+
+/** The names of Last cast's rooms, once stored: nothing waits for the write. */
+async function lastCast(): Promise<string[]> {
+  await Bun.sleep(0);
+  return (await loadRoomSets([])).lastCast.map((room) => room.name);
+}
 
 beforeEach(async () => {
   resetChromeStub();
@@ -120,19 +137,18 @@ describe('handleStartCast with a companion that regroups', () => {
     });
     expect(getSession(1)?.speakerIps).toEqual([STUDY]);
     expect(getActiveCasts()[0].roomIds).toEqual(['RINCON_STUDY']);
+    expect(await lastCast()).toEqual(['Study']);
+
+    // Patio joins after all.
+    await handleSonosEvent(started(PATIO));
+    expect(getSession(1)?.speakerIps).toEqual([STUDY, PATIO]);
+    expect(await lastCast()).toEqual(['Study', 'Patio']);
   });
 
   it("should not take its own start for another client's cast", async () => {
     // The companion tells every client that a room plays, before it answers the start.
     brokerReplies.playbackResult = (speakerIp) => {
-      void handleSonosEvent({
-        category: 'stream',
-        type: 'playbackStarted',
-        streamId: 'stream-1',
-        streamUrl: '',
-        speakerIp,
-        timestamp: 0,
-      });
+      void handleSonosEvent(started(speakerIp));
       return { speakerIp, success: true };
     };
 
