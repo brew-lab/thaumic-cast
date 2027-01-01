@@ -2650,6 +2650,12 @@ impl StreamCoordinator {
         stream_ids.len()
     }
 
+    /// Gives the speakers time to report on a cast that has just ended (see
+    /// [`SyncGroupManager::last_reports`]).
+    pub(crate) async fn last_reports(&self) {
+        self.sync_group.last_reports().await;
+    }
+
     /// Returns the number of active streams.
     #[must_use]
     pub fn stream_count(&self) -> usize {

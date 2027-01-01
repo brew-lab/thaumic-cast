@@ -628,7 +628,7 @@ impl TopologyMonitor {
     /// - Manages GENA subscriptions for all discovered speakers
     /// - Handles IP changes by re-subscribing
     /// - Responds to manual refresh requests
-    /// - Stops at once on [`Self::shutdown`], even part way through a refresh
+    /// - Stops at once on [`Self::stop_monitoring`], even part way through a refresh
     pub fn start_monitoring(self: Arc<Self>) {
         let spawner = self.spawner.clone();
         spawner.spawn(async move {
@@ -1559,10 +1559,21 @@ impl TopologyMonitor {
         );
     }
 
+    /// Ends what [`Self::start_monitoring`] started, for good.
+    pub fn stop_monitoring(&self) {
+        self.cancel_token.cancel();
+    }
+
+    /// Whether [`Self::stop_monitoring`] was called.
+    #[cfg(test)]
+    pub(crate) fn has_stopped(&self) -> bool {
+        self.cancel_token.is_cancelled()
+    }
+
     /// Cleans up all GENA subscriptions and stops background tasks (for graceful shutdown).
     pub async fn shutdown(&self) {
         log::info!("[TopologyMonitor] Initiating shutdown");
-        self.cancel_token.cancel();
+        self.stop_monitoring();
         self.gena_manager.shutdown().await;
     }
 

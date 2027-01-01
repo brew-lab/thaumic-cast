@@ -107,10 +107,13 @@ impl BootstrappedServices {
 
         // Signal cancellation to all background tasks
         self.cancel_token.cancel();
+        // Before the rooms change below, or it would subscribe to them anew.
+        self.discovery_service.stop_topology_monitor();
 
         // Clear all streams and stop playback
         let streams_cleared = self.clear_all_streams().await;
         log::info!("[Bootstrap] Cleared {} stream(s)", streams_cleared);
+        self.stream_coordinator.last_reports().await;
 
         // Unsubscribe from all GENA events
         self.discovery_service.shutdown().await;

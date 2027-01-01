@@ -631,6 +631,35 @@ async fn a_room_cast_to_again_is_not_reported_stopped_for_the_last_cast() {
     assert_eq!(transport_sent(&sys, &kitchen), [TransportState::Playing]);
 }
 
+/// Proves: an app that stops as its cast ends goes on hearing the speaker until
+/// it has reported, but looks for no more rooms to subscribe to; then ends its
+/// subscriptions; and that it does not wait with no cast just ended.
+#[tokio::test]
+async fn a_shutdown_hears_the_last_reports_of_the_cast_it_ended() {
+    let (sys, kitchen, _stream) = playing_in_the_kitchen().await;
+    let services = sys.services.clone();
+    let from = sys.fake.next_seq();
+    let shutdown = tokio::spawn(async move { services.shutdown().await });
+    let stop = |call: &Call| call.is(&kitchen, "Stop");
+    sys.fake.wait_for_call(from, stop).await;
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(sys
+        .services
+        .discovery_service
+        .topology_monitor()
+        .has_stopped());
+    say(&sys, &kitchen, TransportState::Stopped, "").await;
+    assert!(!shutdown.is_finished(), "still listening");
+    shutdown.await.unwrap();
+    assert!(sys.fake.subscriptions().is_empty(), "every one ended");
+
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let again = sys.services.shutdown();
+    let at_once = tokio::time::timeout(Duration::from_millis(800), again).await;
+    assert!(at_once.is_ok(), "waited with no cast just ended");
+}
+
 /// Proves: a room that has only ever followed another, and so has no transport
 /// state recorded, shows the music it inherits when the room it followed joins
 /// a cast and its first AVTransport event is lost: the companion reads it once

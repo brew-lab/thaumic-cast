@@ -95,6 +95,9 @@ pub(crate) struct SyncGroupManager {
     settle_lock: AsyncMutex<()>,
     /// Rooms whose transport is held while they are promoted to lead a cast.
     promotions: Arc<PromotionHolds>,
+    /// When a cast last left a room, or its rooms were last put back (see
+    /// [`Self::last_reports`]).
+    last_left: parking_lot::Mutex<Option<tokio::time::Instant>>,
     /// The rooms one of which is being handed a paused cast (see
     /// [`Self::hand_over_paused`]).
     paused_hand_overs: parking_lot::Mutex<HashSet<String>>,
@@ -131,6 +134,10 @@ const LEFT_ROOM_READS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
 ];
+
+/// How long a speaker may go on reporting what became of a cast after it was
+/// told to stop: 0.4 s on Play:1s (2027-01-01).
+const LAST_REPORTS: Duration = Duration::from_secs(1);
 
 /// How long a promoted room's transport stays held after it is told to
 /// play, if it does not report PLAYING or PAUSED first: as long as a member
@@ -296,6 +303,7 @@ impl SyncGroupManager {
             joined: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
             paused_hand_overs: parking_lot::Mutex::new(HashSet::new()),
+            last_left: parking_lot::Mutex::new(None),
             promotions: Arc::new(PromotionHolds {
                 sonos_state: Arc::clone(&sonos_state),
                 emitter: Arc::clone(&emitter),
@@ -366,7 +374,19 @@ impl SyncGroupManager {
     /// has the room asked what it is doing now.
     fn room_left(&self, stream_id: &str, speaker_ip: &str) {
         self.promotions.end(stream_id, speaker_ip);
+        *self.last_left.lock() = Some(tokio::time::Instant::now());
         self.read_once_left(speaker_ip);
+    }
+
+    /// Gives the speakers [`LAST_REPORTS`] to report on a cast that has just
+    /// ended; returns at once if none has. For a shutdown: once a speaker's
+    /// report finds nobody there, those to everyone else come 15 to 44 s late
+    /// (2027-01-01).
+    pub(crate) async fn last_reports(&self) {
+        let left = *self.last_left.lock();
+        if let Some(left) = left {
+            tokio::time::sleep_until(left + LAST_REPORTS).await;
+        }
     }
 
     /// Asks a room that a cast has just left what it is doing, and reports it
@@ -1921,6 +1941,7 @@ impl SyncGroupManager {
             }
         });
         futures::future::join_all(futures).await;
+        *self.last_left.lock() = Some(tokio::time::Instant::now());
         rejoins.len()
     }
 
