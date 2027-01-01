@@ -77,9 +77,9 @@ export function lastApp(): AppChoice | null {
 export const lastRooms = (): RoomRef[] => parseRoomSets(read(kept, ROOM_SETS_KEY))?.lastCast ?? [];
 
 /**
- * Keeps what was cast, and where, once it plays.
+ * Keeps what was cast, and where, once it plays and as the user changes its rooms.
  * @param app - The app
- * @param rooms - The rooms it was cast to
+ * @param rooms - The rooms it was asked for
  */
 export function rememberCast(app: AppChoice, rooms: RoomRef[]): void {
   write(kept, LAST_APP_KEY, { key: app.key, name: app.name });
