@@ -9,6 +9,9 @@
  */
 export const DOWNLOAD_URL = 'https://www.thaumiccast.com/download/';
 
+/** The privacy policy on the website, which follows `PRIVACY.md`. */
+export const PRIVACY_URL = 'https://www.thaumiccast.com/privacy/';
+
 /**
  * Oldest wire-protocol semver a companion (desktop app or headless server) can
  * report without the extension suggesting an update. Below this, or with no

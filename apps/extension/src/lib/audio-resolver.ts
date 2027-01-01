@@ -15,6 +15,7 @@ import {
 } from '@thaumic-cast/protocol';
 import type { ExtensionSettings } from './settings';
 import { resolveAudioMode } from './presets';
+import { videoSyncBlock, type VideoSyncBlock } from './video-sync-block';
 
 /**
  * Frame size core uses for browser-wide capture, whatever the extension asks
@@ -92,6 +93,8 @@ export interface ResolvedAudio {
   captureRefused: boolean;
   /** What keeps low delay from this cast, whether or not it is on; null when nothing does. */
   lowDelayBlocked: LowDelayBlock | null;
+  /** What keeps video sync from this cast, whether or not it is on; null when nothing does. */
+  videoSyncBlocked: VideoSyncBlock | null;
   /** The controls that apply to this cast. */
   controls: AudioControls;
 }
@@ -174,6 +177,7 @@ export function resolveAudio(
     formatForced: browserWide,
     captureRefused: browserWide && companion?.browserCapture === false,
     lowDelayBlocked,
+    videoSyncBlocked: videoSyncBlock(settings.captureMode, tabConfig.codec),
     controls: {
       smoothing: isPcm && !config.lowDelay,
       frameSize: isPcm && !browserWide,

@@ -119,6 +119,7 @@ export function Options(): JSX.Element {
             appType={connected ? connection.appType : null}
             capability={capability}
             lowDelayBlocked={resolved?.lowDelayBlocked ?? null}
+            videoSyncBlocked={resolved?.videoSyncBlocked ?? null}
           />
 
           <SetsSection saved={saved} onRemoved={setRemoved} onChange={() => setRemoved(null)} />

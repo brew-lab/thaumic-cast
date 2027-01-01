@@ -1,8 +1,14 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect } from 'preact/hooks';
 import { useTranslation } from 'react-i18next';
-import { Button, DescriptionList, SettingsSection, type DescriptionRow } from '@thaumic-cast/ui';
-import { DOWNLOAD_URL } from '@thaumic-cast/shared';
+import {
+  Button,
+  DescriptionList,
+  SettingsRow,
+  SettingsSection,
+  type DescriptionRow,
+} from '@thaumic-cast/ui';
+import { DOWNLOAD_URL, PRIVACY_URL } from '@thaumic-cast/shared';
 import { companionTypeLabelKey, hasVersionMismatch } from '../../lib/versionCheck';
 import type { ConnectionStatus } from '../../popup/hooks/useConnectionStatus';
 import { UpdatesRow } from './UpdatesRow';
@@ -17,8 +23,8 @@ const ABOUT_HASH = `#${ABOUT_ID}`;
  * connected to a desktop app or server — that companion's reported version
  * metadata. Reads the options page's `useConnectionStatus` (backed by
  * `connectionState`), which is populated by `/health` at discovery and
- * `INITIAL_STATE` on WebSocket connect. Under the readout, Check for updates (UpdatesRow)
- * and Show again for the onboarding (IntroductionRow).
+ * `INITIAL_STATE` on WebSocket connect. Under the readout, Check for updates (UpdatesRow),
+ * Show again for the onboarding (IntroductionRow) and the privacy policy.
  * @param root0
  * @param root0.connection - The options page's connection status
  * @returns The about section element
@@ -101,6 +107,20 @@ export function AboutSection({ connection }: { connection: ConnectionStatus }): 
       <DescriptionList kind="readout" rows={rows} />
       <UpdatesRow />
       <IntroductionRow />
+      <SettingsRow
+        label={t('privacy_policy')}
+        help={t('privacy_policy_description')}
+        controlWidth="action"
+        control={(a11y) => (
+          <Button
+            icon="external"
+            onClick={() => chrome.tabs.create({ url: PRIVACY_URL })}
+            aria-describedby={a11y['aria-describedby']}
+          >
+            {t('privacy_policy_read')}
+          </Button>
+        )}
+      />
     </SettingsSection>
   );
 }

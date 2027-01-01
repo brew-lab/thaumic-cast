@@ -343,6 +343,20 @@ describe('resolveAudio under browser-wide capture', () => {
   });
 });
 
+describe('resolveAudio for video sync', () => {
+  it('should name what keeps it from the cast, browser-wide capture first', () => {
+    const blocked = (settings: Partial<AudioResolverSettings>) =>
+      resolveAudio(stored(settings), SUPPORT.flac).videoSyncBlocked;
+    const monoPcm = { ...CUSTOM.pcm, channels: 1 as const };
+
+    expect(blocked({ audioMode: 'high' })).toBeNull();
+    expect(blocked({ audioMode: 'custom', customAudioSettings: monoPcm })).toBeNull();
+    expect(blocked({ audioMode: 'low' })).toBe('pcm-only');
+    expect(blocked({ audioMode: 'high', captureMode: 'browser' })).toBe('browser-capture');
+    expect(blocked({ audioMode: 'low', captureMode: 'browser' })).toBe('browser-capture');
+  });
+});
+
 describe('resolveAudio for low delay', () => {
   const monoPcm = {
     audioMode: 'custom' as const,

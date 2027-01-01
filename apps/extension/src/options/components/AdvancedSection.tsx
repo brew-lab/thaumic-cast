@@ -8,6 +8,7 @@ import { detectBrowserExecutable } from '../../lib/browser-detect';
 import { captureToggleState } from '../../lib/capture-capability';
 import { isWindowsPlatform, type ExtensionSettings } from '../../lib/settings';
 import { hasVideoSyncHostAccess, requestVideoSyncHostAccess } from '../../lib/video-sync-access';
+import type { VideoSyncBlock } from '../../lib/video-sync-block';
 
 interface AdvancedSectionProps {
   settings: ExtensionSettings;
@@ -18,6 +19,8 @@ interface AdvancedSectionProps {
   capability: CompanionCapability;
   /** What keeps low delay from the next cast; null when nothing does, or it is unknown. */
   lowDelayBlocked: LowDelayBlock | null;
+  /** What keeps video sync from the next cast; null when nothing does, or it is unknown. */
+  videoSyncBlocked: VideoSyncBlock | null;
 }
 
 /** What the low delay Switch says while something keeps it from the next cast. */
@@ -26,21 +29,28 @@ const LOW_DELAY_NOTES: Record<LowDelayBlock, string> = {
   format: 'low_delay_needs_pcm',
 };
 
+/** What the video sync Switch says while something keeps it from the next cast. */
+const VIDEO_SYNC_NOTES: Record<VideoSyncBlock, string> = {
+  'browser-capture': 'not_used_browser_capture',
+  'pcm-only': 'video_sync_needs_pcm',
+};
+
 /** Browser capture requires WASAPI (Windows only). */
 const isWindows = isWindowsPlatform();
 
 /**
  * Settings › Finer points: the start level limit first ("Start no louder than", with its Slider
- * while it is on), then video sync, low delay, keeping the tab awake and browser-wide capture. A
- * control that cannot act is disabled and says why: low delay for a cast that cannot have it,
- * keeping the tab awake under browser-wide capture, and browser-wide capture in a browser, or
- * against a companion, that rules it out.
+ * while it is on), then browser-wide capture, above what it switches off, then video sync, low
+ * delay and keeping the tab awake. A control that cannot act is disabled and says why: video sync
+ * and low delay for a cast that cannot have them, keeping the tab awake under browser-wide
+ * capture, and browser-wide capture in a browser, or against a companion, that rules it out.
  * @param props - Component props
  * @param props.settings - Current extension settings
  * @param props.onUpdate - Callback to update settings
  * @param props.appType - Which companion is connected
  * @param props.capability - What the connected companion can do
  * @param props.lowDelayBlocked - What keeps low delay from the next cast
+ * @param props.videoSyncBlocked - What keeps video sync from the next cast
  * @returns The advanced section element
  */
 export function AdvancedSection({
@@ -49,6 +59,7 @@ export function AdvancedSection({
   appType,
   capability,
   lowDelayBlocked,
+  videoSyncBlocked,
 }: AdvancedSectionProps): JSX.Element {
   const { t } = useTranslation();
 
@@ -75,6 +86,13 @@ export function AdvancedSection({
       live = false;
     };
   }, [settings.videoSyncEnabled]);
+
+  // What stops every cast comes before what one click here puts right.
+  const videoSyncNote = videoSyncBlocked
+    ? VIDEO_SYNC_NOTES[videoSyncBlocked]
+    : videoSyncNeedsAccess
+      ? 'video_sync_needs_access'
+      : undefined;
 
   const handleVideoSyncToggle = useCallback(async () => {
     if (settings.videoSyncEnabled) {
@@ -139,36 +157,6 @@ export function AdvancedSection({
         }
       />
 
-      <Switch
-        label={t('video_sync_enable')}
-        description={t('video_sync_description')}
-        note={
-          videoSyncNeedsAccess
-            ? `${t('video_sync_next_cast')} ${t('video_sync_needs_access')}`
-            : t('video_sync_next_cast')
-        }
-        checked={settings.videoSyncEnabled}
-        onChange={handleVideoSyncToggle}
-      />
-
-      <Switch
-        label={t('low_delay_enable')}
-        description={t('low_delay_description')}
-        note={lowDelayBlocked ? t(LOW_DELAY_NOTES[lowDelayBlocked]) : undefined}
-        checked={settings.lowDelay}
-        onChange={handleLowDelayToggle}
-        disabled={lowDelayBlocked !== null}
-      />
-
-      <Switch
-        label={t('keep_tab_audible_enable')}
-        description={t('keep_tab_audible_description')}
-        note={browserWide ? t('keep_tab_audible_browser_capture_note') : undefined}
-        checked={settings.keepTabAudible}
-        onChange={handleKeepTabAudibleToggle}
-        disabled={browserWide}
-      />
-
       {isWindows && captureToggle.visible && (
         <Switch
           label={t('capture_mode_browser_enable')}
@@ -183,6 +171,33 @@ export function AdvancedSection({
           disabled={captureToggle.disabled}
         />
       )}
+
+      <Switch
+        label={t('video_sync_enable')}
+        description={t('video_sync_description')}
+        note={videoSyncNote && t(videoSyncNote)}
+        checked={settings.videoSyncEnabled}
+        onChange={handleVideoSyncToggle}
+        disabled={videoSyncBlocked !== null}
+      />
+
+      <Switch
+        label={t('low_delay_enable')}
+        description={t('low_delay_description')}
+        note={lowDelayBlocked ? t(LOW_DELAY_NOTES[lowDelayBlocked]) : undefined}
+        checked={settings.lowDelay}
+        onChange={handleLowDelayToggle}
+        disabled={lowDelayBlocked !== null}
+      />
+
+      <Switch
+        label={t('keep_tab_audible_enable')}
+        description={t('keep_tab_audible_description')}
+        note={browserWide ? t('not_used_browser_capture') : undefined}
+        checked={settings.keepTabAudible}
+        onChange={handleKeepTabAudibleToggle}
+        disabled={browserWide}
+      />
     </SettingsSection>
   );
 }
