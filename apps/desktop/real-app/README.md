@@ -65,8 +65,9 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
   disabled without speaker monitoring, the reserve Meter on a casting card after an injected
   reading (`POST /health`; the fake speakers have no playout clock, so the monitor never measures
   one here), Low delay's Switch (kept over a reload; without clock drift correction disabled, off
-  and saying why, and back as it was with it), what a changed setting says while a cast plays (it
-  waits for the next cast, in the section it is in, until it is put back), and Reset all settings: with settings changed it
+  and saying why, and back as it was with it), what Settings says while a cast plays and a changed
+  setting waits for the next one (once, at the window's end, in view together with the setting, until
+  it is put back), and Reset all settings: with settings changed it
   asks first in the Dialog, Cancel changes nothing and gives focus back, Reset puts every setting back to its default (read back
   through the commands) and keeps the port and the speakers added by IP address;
 - About's Show again: the onboarding at once, over the window, at step 1; Skip goes back to the

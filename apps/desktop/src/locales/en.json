@@ -335,6 +335,7 @@
   "speaker_removed_playback_stopped": "{{name}} stopped playing the cast, for a reason this app has no word for. The cast carries on without it.",
   "speaker_removed_network_lost": "This computer lost its network, and {{name}} could not be started again. The cast carries on without it.",
 
+  "settings.casting_description": "For apps cast from this window. The browser extension has settings of its own.",
   "start_ceiling_enable": "Start no louder than",
   "start_ceiling_description": "A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.",
   "next_cast_notice_one": "The cast playing now keeps its settings. Changes apply from the next cast.",
