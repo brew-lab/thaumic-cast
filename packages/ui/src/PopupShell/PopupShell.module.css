@@ -43,7 +43,7 @@
     color: var(--on-surface);
   }
 
-  .shell:has(> [data-sticky-bar][data-toast-only]) {
+  .shell:has(> [data-sticky-bar][data-no-actions]) {
     --popup-bar-bg: var(--ground);
   }
 

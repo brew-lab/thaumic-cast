@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useLocation } from 'wouter-preact';
+import { prefersReducedMotion } from '@thaumic-cast/ui';
 
 /**
  * Scrolls to an element matching the current URL hash.
@@ -13,8 +14,7 @@ function scrollToHash(): void {
   const element = document.getElementById(id);
   if (!element) return;
 
-  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  element.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+  element.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
 
 /**

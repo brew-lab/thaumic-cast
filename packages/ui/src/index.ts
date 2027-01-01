@@ -1,5 +1,6 @@
 export * from './tokens';
 export * from './theme';
+export { prefersReducedMotion } from './utils/motion';
 export * from './Announcer';
 export * from './Cluster';
 export * from './Icon';

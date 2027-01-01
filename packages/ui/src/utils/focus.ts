@@ -2,7 +2,7 @@ import type { RefObject } from 'preact';
 import { useEffect } from 'preact/hooks';
 
 /** What can take focus from the keyboard, before it is checked for being shown and enabled. */
-const FOCUSABLE = [
+export const FOCUSABLE = [
   'a[href]',
   'button',
   'input',

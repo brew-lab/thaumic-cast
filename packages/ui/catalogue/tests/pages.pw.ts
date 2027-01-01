@@ -91,6 +91,47 @@ test('the Toast sticks to the end, the end padding follows it, and nothing above
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 });
 
+for (const width of [400, 1200]) {
+  test(`a Notice that opens leaves the setting that brought it in view (${width} px)`, async ({
+    page,
+  }) => {
+    await open(page, width);
+    const control = page.getByRole('switch', { name: 'Keep the tab awake' });
+    const setting = page.locator('[data-setrow]').filter({ has: control });
+    const notice = page.locator('[data-sticky-bar] [data-notice]');
+    /**
+     * Scrolls the switch to the given height from the window's start, then presses it.
+     * @param end - The height its end sits at
+     * @returns Where the page was scrolled to
+     */
+    const pressAt = (end: number): Promise<number> =>
+      control.evaluate((el, to) => {
+        scrollBy({ top: el.getBoundingClientRect().bottom - to, behavior: 'instant' });
+        const at = scrollY;
+        (el as HTMLElement).click();
+        return at;
+      }, end);
+
+    // At the window's very end the bar would cover it, and its words are below.
+    await pressAt(640);
+    await expect(notice).toBeVisible();
+    await expect
+      .poll(async () => {
+        const [said, row] = [await notice.boundingBox(), await setting.boundingBox()];
+        return said!.y + said!.height <= 640 && row!.y + row!.height <= said!.y;
+      })
+      .toBe(true);
+
+    // Clear of the bar already, nothing moves.
+    await control.click();
+    await expect(notice).toHaveCount(0);
+    const before = await pressAt(300);
+    await expect(notice).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+  });
+}
+
 test('loading puts the words in place of the sections, with the column busy', async ({ page }) => {
   await open(page, 400, '&busy=1');
   await expect(page.locator('main[aria-busy="true"]')).toHaveCount(1);
