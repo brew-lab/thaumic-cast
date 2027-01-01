@@ -9,16 +9,22 @@
 
 /// GENA subscription timeout requested from speaker (seconds).
 ///
-/// 1 hour is a reasonable default per UPnP spec recommendations.
-pub const GENA_SUBSCRIPTION_TIMEOUT_SECS: u64 = 3600;
+/// Short, because a speaker goes on reporting to a subscriber that is gone (an
+/// app that was killed, a laptop asleep) until this runs out. Several that do
+/// not answer hold up its reports to everyone else: by 13 to 83 s on Play:1s,
+/// when this was an hour (2027-01-01).
+pub const GENA_SUBSCRIPTION_TIMEOUT_SECS: u64 = 300;
 
 /// Time before subscription expiry to trigger renewal (seconds).
 ///
-/// 5 minutes provides comfortable buffer for network delays.
-pub const GENA_RENEWAL_BUFFER_SECS: u64 = 300;
+/// Well past the time a speaker has to answer.
+pub const GENA_RENEWAL_BUFFER_SECS: u64 = 60;
 
 /// Interval between subscription renewal checks (seconds).
-pub const GENA_RENEWAL_CHECK_SECS: u64 = 60;
+///
+/// A check asks no speaker unless one is due. It is how long a computer that
+/// slept until its subscriptions ran out goes on without events.
+pub const GENA_RENEWAL_CHECK_SECS: u64 = 10;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Audio Standards

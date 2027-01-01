@@ -40,15 +40,16 @@ use crate::sonos::discovery::{probe_speaker_by_ip, Speaker};
 use crate::sonos::gena::{GenaError, GenaResult, GenaSubscriptionManager};
 use crate::sonos::soap::SoapError;
 use crate::sonos::subscription_arbiter::SubscriptionArbiter;
-use crate::sonos::types::{HouseholdTopology, ZoneGroup, ZoneGroupSnapshot};
+use crate::sonos::traits::SonosTopology;
+use crate::sonos::types::{HouseholdTopology, TransportState, ZoneGroup, ZoneGroupSnapshot};
 use crate::sonos::SonosService;
 use crate::sonos::SonosTopologyClient;
 use crate::state::{
     load_remembered_speakers, save_remembered_speakers, ManualSpeakerConfig, SonosState,
 };
 
-/// How long reading a newly subscribed speaker's transport state may take
-/// (see [`TopologyMonitor::correct_stale_transport`]).
+/// How long reading a speaker's transport state may take (see
+/// [`read_unheard_transport`]).
 const TRANSPORT_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long the known speakers have to answer, when discovery has not just
@@ -213,6 +214,25 @@ fn refresh_looks_degraded(
     transport_states_empty: bool,
 ) -> bool {
     !was_first_discovery && has_groups && has_subscriptions && transport_states_empty
+}
+
+/// Asks the speaker at `ip` what its transport is doing. `None` if that is what
+/// was last heard of it, if it does not say, or if an event came meanwhile,
+/// which is newer.
+pub(super) async fn read_unheard_transport<S: SonosTopology + ?Sized>(
+    sonos: &S,
+    sonos_state: &SonosState,
+    ip: &str,
+) -> Option<TransportState> {
+    let since = sonos_state.transport_heard_at(ip);
+    let read = tokio::time::timeout(TRANSPORT_READ_TIMEOUT, sonos.read_transport_state(ip)).await;
+    let state = read.ok().flatten()?;
+    let recorded = sonos_state.transport_states.get(ip).map(|s| *s);
+    if recorded == Some(state) || sonos_state.transport_heard_at(ip) != since {
+        return None;
+    }
+    log::info!("[Transport] {ip} reads {state:?}, not the {recorded:?} recorded for it");
+    Some(state)
 }
 
 /// Collects every speaker IP that appears in a zone group topology.
@@ -1838,31 +1858,14 @@ impl TopologyMonitor {
         if self.arbiter.route().has_gena() && self.sonos_state.transport_states.is_empty() {
             return;
         }
-        let reads = ips.into_iter().map(|ip| {
-            let recorded = self.sonos_state.transport_states.get(ip).map(|s| *s);
-            let since = self.sonos_state.transport_heard_at(ip);
-            async move {
-                let read = tokio::time::timeout(
-                    TRANSPORT_READ_TIMEOUT,
-                    self.sonos.read_transport_state(ip),
-                )
-                .await;
-                (ip, recorded, since, read.ok().flatten())
+        let reads = ips.into_iter().map(|ip| async move {
+            let read = read_unheard_transport(self.sonos.as_ref(), &self.sonos_state, ip).await;
+            if let Some(state) = read {
+                self.gena_manager
+                    .report(SonosEvent::transport_read(ip.clone(), state));
             }
         });
-        for (ip, recorded, since, read) in join_all(reads).await {
-            let Some(state) = read else { continue };
-            let now = self.sonos_state.transport_heard_at(ip);
-            if recorded == Some(state) || now != since {
-                continue;
-            }
-            log::info!(
-                "[TopologyMonitor] {ip} reads {state:?}, not the {recorded:?} recorded for it; \
-                 reporting it"
-            );
-            self.gena_manager
-                .report(SonosEvent::transport_read(ip.clone(), state));
-        }
+        join_all(reads).await;
     }
 
     /// Subscribes to AVTransport and GroupRenderingControl on coordinators.

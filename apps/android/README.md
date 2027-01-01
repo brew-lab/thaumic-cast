@@ -6,7 +6,8 @@ itself, over JNI, and the speakers fetch the stream from the phone.
 - **Capture:** `MediaProjection` with `AudioPlaybackCapture`, excluding the app's own audio, in a
   foreground service (`cast/CaptureService.kt`). Android asks for consent at every cast.
 - **Core:** `native/` builds `libthaumic_android.so` with cargo-ndk. `core/CoreHost.kt` starts it
-  while a screen shows or a cast runs, and stops it 10 s after the last one goes.
+  while a screen shows or a cast runs, and stops it within 1 s of the last one going, while Android
+  still lets it tell the speakers.
 - **Cast:** the app sends 20 ms PCM frames to core's `/ws` on loopback (`cast/StreamSender.kt`),
   locked to the app by a per-launch token.
 - **UI:** one Compose screen (`ui/`) and a Quick Settings tile. Before a cast, the room picker

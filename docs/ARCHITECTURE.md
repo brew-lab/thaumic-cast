@@ -300,6 +300,9 @@ Speakers are found by SSDP and mDNS (`sonos/discovery/`) or added by IP address.
 `services/topology_monitor.rs` refreshes the
 zone topology and manages GENA subscriptions; speakers post their notifications to `/sonos/gena`,
 and `services/gena_event_processor.rs` turns them into `SonosState` updates and events.
+A subscription lasts 5 minutes and is renewed while the companion runs. Speakers go on reporting to
+one that was never ended, and their reports to everyone else then come late, so a room is also asked
+what it is doing once a cast leaves it (`SyncGroupManager::read_once_left`).
 
 ### With UPnP switched off
 

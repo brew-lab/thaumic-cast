@@ -39,7 +39,7 @@ use super::regroup::{
 };
 use super::start_volume::rooms;
 use super::stream_coordinator::StartLevels;
-use super::topology_monitor::OwnMoves;
+use super::topology_monitor::{read_unheard_transport, OwnMoves};
 
 /// Why [`SyncGroupManager::read_groups_answered`] has no fresh grouping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +121,16 @@ pub(crate) struct LeaderTold {
 const HAND_OVER_WAIT: Duration = Duration::from_secs(2);
 /// How often it is asked meanwhile.
 const HAND_OVER_POLL: Duration = Duration::from_millis(100);
+
+/// How long to wait before each time a room that a cast has left is asked what
+/// it is doing (see [`SyncGroupManager::read_once_left`]). Clients act on what
+/// was last heard of a room once that has held for 500 ms, so the first answer
+/// has to be there by then; the others are for a speaker slow to stop.
+const LEFT_ROOM_READS: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
 
 /// How long a promoted room's transport stays held after it is told to
 /// play, if it does not report PLAYING or PAUSED first: as long as a member
@@ -339,11 +349,68 @@ impl SyncGroupManager {
         promotions.release(speaker_ip, token, false);
     }
 
-    /// Ends a promotion's hold on `speaker_ip` once its session in
-    /// `stream_id` has ended (the room removed or regrouped away, or the
-    /// cast stopped), so the grace that would end it later finds nothing.
-    pub(crate) fn end_promotion(&self, stream_id: &str, speaker_ip: &str) {
+    /// Ends every session of `stream_id`, sending the speakers nothing, and
+    /// returns the rooms that had one.
+    pub(crate) fn end_all_sessions(&self, stream_id: &str) -> Vec<String> {
+        let ended = self.sessions.remove_all_for_stream(stream_id);
+        let rooms: Vec<String> = ended.into_iter().map(|s| s.speaker_ip).collect();
+        for ip in &rooms {
+            self.room_left(stream_id, ip);
+        }
+        rooms
+    }
+
+    /// For each room whose session in `stream_id` has ended (the room removed
+    /// or regrouped away, or the cast stopped). Ends a promotion's hold on
+    /// `speaker_ip`, so the grace that would end it later finds nothing, and
+    /// has the room asked what it is doing now.
+    fn room_left(&self, stream_id: &str, speaker_ip: &str) {
         self.promotions.end(stream_id, speaker_ip);
+        self.read_once_left(speaker_ip);
+    }
+
+    /// Asks a room that a cast has just left what it is doing, and reports it
+    /// as GENA would if that is not what was last heard of it.
+    ///
+    /// Last heard is the cast's own PLAYING, which shows the room as in use,
+    /// and the speaker's own report can come late or never (see
+    /// [`crate::protocol_constants::GENA_SUBSCRIPTION_TIMEOUT_SECS`]). A refresh
+    /// of the groups does not ask a room that is subscribed already. Ends once
+    /// another cast has the room.
+    fn read_once_left(&self, speaker_ip: &str) {
+        let Some(topology) = self.topology.clone() else {
+            return;
+        };
+        let sessions = Arc::clone(&self.sessions);
+        let sonos_state = Arc::clone(&self.sonos_state);
+        let arbiter = Arc::clone(&self.arbiter);
+        let ip = speaker_ip.to_string();
+        tokio::spawn(async move {
+            let taken = || sessions.get_by_speaker_ip(&ip).is_some();
+            for wait in LEFT_ROOM_READS {
+                tokio::time::sleep(wait).await;
+                if taken() {
+                    return;
+                }
+                // Settled already, or never heard of. That stays so: with
+                // nothing recorded at all, a refresh can tell that no event
+                // reaches us.
+                let recorded = sonos_state.transport_states.get(&ip).map(|s| *s);
+                if !matches!(
+                    recorded,
+                    Some(TransportState::Playing | TransportState::Transitioning)
+                ) {
+                    continue;
+                }
+                let read = read_unheard_transport(topology.as_ref(), &sonos_state, &ip).await;
+                if taken() {
+                    return;
+                }
+                if let Some(state) = read {
+                    arbiter.report(SonosEvent::transport_read(ip.clone(), state));
+                }
+            }
+        });
     }
 
     /// Sets where the household's grouping is read fresh before a regroup.
@@ -1114,7 +1181,7 @@ impl SyncGroupManager {
     async fn end_room_session(&self, stream_id: &str, room_ip: &str) {
         self.sessions.remove(stream_id, room_ip);
         self.leave_sync_session(room_ip).await;
-        self.end_promotion(stream_id, room_ip);
+        self.room_left(stream_id, room_ip);
     }
 
     /// Ends the session of a speaker that switched to another source
@@ -1369,7 +1436,7 @@ impl SyncGroupManager {
                      session ends (stream {stream_id})"
                 );
                 self.sessions.remove(stream_id, &old_ip);
-                self.end_promotion(stream_id, &old_ip);
+                self.room_left(stream_id, &old_ip);
                 regrouped.left = Some(old_ip);
             }
             Placed::Unknown => {}
@@ -1934,9 +2001,7 @@ impl SyncGroupManager {
             None => self.stop_locked(stream_ids).await,
         }
         for stream_id in stream_ids {
-            for session in self.sessions.remove_all_for_stream(stream_id) {
-                self.end_promotion(stream_id, &session.speaker_ip);
-            }
+            self.end_all_sessions(stream_id);
         }
     }
 
@@ -2327,7 +2392,7 @@ impl SyncGroupManager {
             reason,
             timestamp: now_millis(),
         });
-        self.end_promotion(stream_id, speaker_ip);
+        self.room_left(stream_id, speaker_ip);
     }
 
     /// Hands each running cast led by one of `taken` (rooms `stream_id` is
@@ -3750,7 +3815,7 @@ impl PromotionHold {
 
     /// The room leads the cast now: it stays held until it reports PLAYING
     /// or PAUSED (see [`SyncGroupManager::promotion_reported`]), its
-    /// session ends (see [`SyncGroupManager::end_promotion`]), or
+    /// session ends (see [`SyncGroupManager::room_left`]), or
     /// [`PROMOTION_GRACE`] has passed.
     fn promoted(mut self) {
         self.handed_on = true;

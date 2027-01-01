@@ -87,6 +87,9 @@ class CaptureService : Service() {
     private var reader: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    /** The newest start Android gave this service. */
+    private var lastStart = 0
+
     /** The rooms asked for before core is ready, which the sender starts with. */
     private var chosen: List<ChosenRoom> = emptyList()
 
@@ -113,6 +116,7 @@ class CaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         when (intent?.action) {
             ACTION_START -> if (!live) start(intent) else Log.i(TAG, "cast: already running")
             ACTION_ADD -> add(intent)
@@ -483,6 +487,7 @@ class CaptureService : Service() {
         holdsCore = false
         val session = media
         media = null
+        var awake: PowerManager.WakeLock? = null
         steps.stop(
             teardown = {
                 // Set again here, for a start whose work ran after the stop was asked.
@@ -500,19 +505,33 @@ class CaptureService : Service() {
                     it.stop()
                 }
                 projection = null
-                wakeLock?.let { if (it.isHeld) it.release() }
+                awake = wakeLock
                 wakeLock = null
                 requestTileUpdate()
             },
             finish = { latest ->
                 session?.release()
-                // Unless a cast has started since, which keeps the service.
-                if (latest) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
+                leave(awake, if (latest) steps.generation else null)
             },
         )
+    }
+
+    /**
+     * Lets the phone sleep ([awake]) and ends the service, unless a cast has started since the stop
+     * [gen] (null if one has already), which keeps it. That waits for core to stop, which tells the
+     * speakers so: Android takes the app off the network 2 s after the service leaves the
+     * foreground. A speaker that does not answer holds it up for [LEAVE_LIMIT_MS] at most.
+     */
+    private fun leave(awake: PowerManager.WakeLock?, gen: Int?) {
+        val leave = Runnable {
+            awake?.let { if (it.isHeld) it.release() }
+            if (gen != steps.generation) return@Runnable
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            // Not if Android has a newer start on its way here.
+            stopSelf(lastStart)
+        }
+        CoreHost.whenReady { main.post(leave) }
+        main.postDelayed(leave, LEAVE_LIMIT_MS)
     }
 
     override fun onDestroy() {
@@ -575,6 +594,9 @@ class CaptureService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val FRAME_BYTES = StreamSender.FRAME_SAMPLES * StreamSender.CHANNELS * 2
         private const val READER_JOIN_MS = 500L
+
+        /** How long the service waits for core to stop before it leaves the foreground. */
+        private const val LEAVE_LIMIT_MS = 3_000L
 
         /** A bound on the wake lock, should a stop ever be missed: longer than any cast. */
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L

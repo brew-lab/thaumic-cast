@@ -3,10 +3,9 @@
 //! Pure data structure for tracking active subscriptions without I/O operations.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use parking_lot::RwLock;
-use tokio::time::Instant;
 
 use super::services::SonosService;
 
@@ -15,7 +14,20 @@ pub(crate) struct Subscription {
     pub ip: String,
     pub service: SonosService,
     pub callback_url: String,
-    pub expires_at: Instant,
+    /// When it was granted or last renewed, by two clocks: the first may stand
+    /// still while this computer sleeps, and the second can be set back.
+    granted_at: (Instant, SystemTime),
+    /// How long it was granted for.
+    lifetime: Duration,
+}
+
+impl Subscription {
+    /// Whether it runs out within `buffer`, by the clock that has gone further.
+    fn ends_within(&self, buffer: Duration) -> bool {
+        let (steady, wall) = self.granted_at;
+        let age = steady.elapsed().max(wall.elapsed().unwrap_or_default());
+        age + buffer >= self.lifetime
+    }
 }
 
 /// A composite key for deduplicating subscriptions (IP + service).
@@ -139,7 +151,8 @@ impl GenaSubscriptionStore {
                 ip,
                 service,
                 callback_url,
-                expires_at: Instant::now() + Duration::from_secs(timeout_secs),
+                granted_at: (Instant::now(), SystemTime::now()),
+                lifetime: Duration::from_secs(timeout_secs),
             },
         );
         let mut keys = self.subscription_keys.write();
@@ -177,7 +190,8 @@ impl GenaSubscriptionStore {
     /// Updates the expiration time for a subscription.
     pub fn update_expiry(&self, sid: &str, timeout_secs: u64) {
         if let Some(sub) = self.subscriptions.write().get_mut(sid) {
-            sub.expires_at = Instant::now() + Duration::from_secs(timeout_secs);
+            sub.granted_at = (Instant::now(), SystemTime::now());
+            sub.lifetime = Duration::from_secs(timeout_secs);
         }
     }
 
@@ -189,13 +203,12 @@ impl GenaSubscriptionStore {
     /// # Returns
     /// A vector of (sid, ip, service, callback_url) tuples for subscriptions needing renewal.
     pub fn get_expiring(&self, buffer_secs: u64) -> Vec<(String, String, SonosService, String)> {
-        let now = Instant::now();
         let buffer = Duration::from_secs(buffer_secs);
 
         self.subscriptions
             .read()
             .iter()
-            .filter(|(_, sub)| sub.expires_at.saturating_duration_since(now) < buffer)
+            .filter(|(_, sub)| sub.ends_within(buffer))
             .map(|(sid, sub)| {
                 (
                     sid.clone(),
@@ -277,6 +290,37 @@ mod tests {
         let store = GenaSubscriptionStore::new();
         assert!(store.is_empty());
         assert_eq!(store.len(), 0);
+    }
+
+    #[test]
+    fn a_subscription_is_due_by_the_clock_that_has_gone_further() {
+        let store = GenaSubscriptionStore::new();
+        store.insert(
+            "uuid:1".to_string(),
+            "192.168.1.100".to_string(),
+            SonosService::AVTransport,
+            "http://callback".to_string(),
+            300,
+        );
+        let due = || store.get_expiring(60).len() == 1;
+        let grant = |steady_age: u64, wall: SystemTime| {
+            let steady = Instant::now() - Duration::from_secs(steady_age);
+            let mut subscriptions = store.subscriptions.write();
+            subscriptions.get_mut("uuid:1").unwrap().granted_at = (steady, wall);
+        };
+        let (now, hour) = (SystemTime::now(), Duration::from_secs(3600));
+        assert!(!due(), "just granted");
+
+        grant(1, now - hour);
+        assert!(due(), "slept for an hour");
+
+        store.update_expiry("uuid:1", 300);
+        assert!(!due(), "renewed");
+
+        grant(250, now + hour);
+        assert!(due(), "the clock was set back an hour");
+        grant(200, now + hour);
+        assert!(!due(), "the same, with time left");
     }
 
     #[test]

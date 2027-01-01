@@ -1094,11 +1094,7 @@ impl StreamCoordinator {
     pub fn remove_stream(&self, stream_id: &str) -> Vec<String> {
         self.legacy_extras.lock().remove(stream_id);
         // Find and remove ALL playback sessions for this stream (multi-group support)
-        let removed = self.sessions.remove_all_for_stream(stream_id);
-        let speaker_ips: Vec<String> = removed.iter().map(|s| s.speaker_ip.clone()).collect();
-        for ip in &speaker_ips {
-            self.sync_group.end_promotion(stream_id, ip);
-        }
+        let speaker_ips = self.sync_group.end_all_sessions(stream_id);
 
         self.stream_registry.remove_stream(stream_id);
 
