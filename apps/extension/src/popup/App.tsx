@@ -658,7 +658,15 @@ function MainPopup(): JSX.Element {
   // of view of the Cast that acts on them. Rooms already shown stay when another tab starts to
   // cast, as someone may be choosing.
   const noCasts = casts.length === 0;
-  const showPicker = showTabCard && (noCasts || picking);
+  // Once the last cast ends the picker waits for `picking`, which comes with the rooms it chooses:
+  // drawn before that, it would say them as a choice the user made.
+  const showPicker = showTabCard && (picking || (noCasts && !choice.ready));
+  /** Shows the picker as on open: folded, no search to hide a chosen room, no level set by hand. */
+  const freshPicker = (): void => {
+    start.clear(rooms.map((room) => room.id));
+    setPickerFold(false);
+    setQuery('');
+  };
   const hadFocus = document.activeElement !== document.body;
   useLayoutEffect(() => {
     if (castsLoading) return;
@@ -666,12 +674,23 @@ function MainPopup(): JSX.Element {
       if (thisTabCasting) setPicking(false);
       return;
     }
+    // The picker comes back with Last cast's rooms. In one open all along, someone may be
+    // choosing; and until the sets are read there is no choice to change.
+    if (!picking && choice.ready) {
+      choice.comeBack();
+      freshPicker();
+    }
     setPicking(true);
-    // A last cast that ended by itself took focus with its tile, or with "Cast this tab".
+  }, [castsLoading, noCasts, thisTabCasting]);
+
+  // A last cast that ended by itself took focus with its tile, or with "Cast this tab" as the
+  // picker takes its place.
+  useLayoutEffect(() => {
+    if (castsLoading || !noCasts) return;
     if (hadFocus && document.activeElement === document.body) {
       document.getElementById(TAB_CARD_ID)?.querySelector<HTMLElement>('h2')?.focus();
     }
-  }, [castsLoading, noCasts, thisTabCasting]);
+  }, [castsLoading, noCasts, showPicker]);
 
   /**
    * The cast a room plays in, or is on its way into.
@@ -683,12 +702,17 @@ function MainPopup(): JSX.Element {
       (cast) => inCast(cast, room) || joining[cast.streamId]?.some((j) => j.roomId === room.id),
     );
 
+  // Another client's cast is known only by its sessions, which all carry the same stand-in id.
+  const others = liveRemoteSessions(sonos.state);
+  const sessionIn = (room: Room): PlaybackSession | undefined =>
+    holderOfRoom(room, others, (session) => [session.speakerIp]);
+
   // A room another cast takes while it is ticked here is unticked, so that one press does not
   // take it back. One it held already was ticked on purpose.
   const heldElsewhere = rooms
     .filter((room) => {
       const holder = holderOf(room);
-      return holder !== undefined && holder !== ownCast;
+      return holder ? holder !== ownCast : sessionIn(room) !== undefined;
     })
     .map((room) => room.id);
   const heldBefore = useRef<RoomId[]>([]);
@@ -710,18 +734,12 @@ function MainPopup(): JSX.Element {
     setCastFailure(null);
     setPicking(open);
     choice.reopen(rooms.filter((room) => !holderOf(room)));
-    start.clear(rooms.map((room) => room.id));
-    setPickerFold(false);
-    setQuery('');
+    freshPicker();
   };
 
   // By the cast first: the speakers' groups catch up a moment after a room joins one.
   const doing = (room: Room) =>
     holderOf(room) ? 'casting' : roomAvailability(room, sonos.state, castingIps);
-  // Another client's cast is known only by its sessions, which all carry the same stand-in id.
-  const others = liveRemoteSessions(sonos.state);
-  const sessionIn = (room: Room): PlaybackSession | undefined =>
-    holderOfRoom(room, others, (session) => [session.speakerIp]);
   const linesFor = (ids: RoomId[], together: boolean): string[] =>
     castBarLines(
       planCast(ids, rooms, { regroup: together, transport: sonos.state.transportStates }),

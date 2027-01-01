@@ -39,7 +39,7 @@ export type SavedSet = z.infer<typeof SavedSetSchema>;
 export interface RoomSets {
   /** The stored shape's version. */
   version: 1;
-  /** The rooms the last cast went to, in order. */
+  /** The rooms the last cast went to, in order, with those added and without those removed. */
   lastCast: RoomRef[];
   /** The saved sets, oldest first. */
   saved: SavedSet[];
@@ -209,6 +209,44 @@ export function setViews(
 }
 
 /**
+ * The rooms no cast holds: neither one of this client's own nor another client's.
+ * @param rooms - The rooms present now
+ * @param state - The Sonos state, for who is casting where
+ * @param castingIps - The speaker IPs this client is casting to
+ * @returns The rooms, in the same order
+ */
+function freeRooms(
+  rooms: readonly Room[],
+  state: SonosStateSnapshot,
+  castingIps: string[],
+): Room[] {
+  return rooms.filter((room) => {
+    const now = roomAvailability(room, state, castingIps);
+    return now !== 'casting' && now !== 'remote_cast';
+  });
+}
+
+/**
+ * The rooms chosen when a picker comes back after a cast ended: Last cast's
+ * that are present and that no other cast holds. Nothing is chosen in the
+ * place of those left out.
+ * @param sets - The stored sets
+ * @param rooms - The rooms present now
+ * @param state - The Sonos state, for who is casting where
+ * @param castingIps - The speaker IPs this client is casting to
+ * @returns The chosen room ids
+ */
+export function choiceAfterCast(
+  sets: RoomSets,
+  rooms: readonly Room[],
+  state: SonosStateSnapshot,
+  castingIps: string[],
+): RoomId[] {
+  const { present } = setRooms(sets.lastCast, freeRooms(rooms, state, castingIps));
+  return present.map((room) => room.id);
+}
+
+/**
  * The rooms chosen when a picker opens. A room another cast holds (one of
  * this browser's other tabs, or another client) is never chosen, so one press
  * of Cast does not quietly take it over. The choice is Last cast's rooms that
@@ -228,14 +266,10 @@ export function choiceOnOpen(
   state: SonosStateSnapshot,
   castingIps: string[],
 ): RoomId[] {
-  const availability = (room: Room) => roomAvailability(room, state, castingIps);
-  const free = rooms.filter((room) => {
-    const now = availability(room);
-    return now !== 'casting' && now !== 'remote_cast';
-  });
-  const last = setRooms(sets.lastCast, free).present;
-  if (last.length > 0) return last.map((room) => room.id);
-  const idle = free.filter((room) => availability(room) === 'available');
+  const last = choiceAfterCast(sets, rooms, state, castingIps);
+  if (last.length > 0) return last;
+  const free = freeRooms(rooms, state, castingIps);
+  const idle = free.filter((room) => roomAvailability(room, state, castingIps) === 'available');
   const first = idle.find((room) => room.groupedWith.length === 0) ?? idle[0] ?? free[0];
   return first ? [first.id] : [];
 }

@@ -43,7 +43,10 @@ grouped room is cast alone, a room does not join a cast (the tab's next cast mus
 it), and the lead of a group playing music is cast alone, leaving the music
 to a room with nothing on record; every cast room must show its level within about a second, a cast
 that loses a room must play on in the rest, Stop must put every room back, and "In use" must match
-what the household plays. Last, the options page pass (`options.mjs`) at a 1200, 600 and 400 px
+what the household plays. Then Last cast (`lastCastPass` in the same file): a room is added to a cast and
+another removed, and the picker must come back with the rooms the cast ended with, in the popup that
+saw it all, in one opened after it and in one opened while it ran. Stop must not be followed by where
+the cast "plays", and a room the desktop app takes must be unticked. Last, the options page pass (`options.mjs`) at a 1200, 600 and 400 px
 window: the sections in the drawing's order, one content column and one scroller, a rule between
 items and none under a heading or round a Notice, every row's control on the card's end edge
 (Theme's on its line from a 25rem card), Quality two by two from Economical, Start no louder than

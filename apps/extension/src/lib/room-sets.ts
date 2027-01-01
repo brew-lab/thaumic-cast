@@ -83,8 +83,8 @@ async function updateRoomSets(change: (sets: RoomSets) => RoomSets): Promise<Roo
 }
 
 /**
- * Records the rooms a cast started on as Last cast. Called only once a cast
- * has started, never when the choice changes.
+ * Records the rooms a cast was asked for as Last cast, as it starts and each time the user
+ * adds or removes one. With none, records nothing.
  * @param rooms - The rooms, in order
  * @returns Resolves when stored
  */

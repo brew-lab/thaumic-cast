@@ -34,6 +34,17 @@ function casts(p) {
 }
 
 /**
+ * Room names per cast in one line, whatever order they came in.
+ * @param {string[][]} lists - Room names per cast
+ * @returns {string} For example "Kitchen+Study | Office"
+ */
+const key = (lists) =>
+  lists
+    .map((l) => [...l].sort().join('+'))
+    .sort()
+    .join(' | ');
+
+/**
  * The picker's rows: name, whether it is ticked, and all it says.
  * @param {import('./lib.mjs').Target} p - The popup
  * @returns {Promise<Array<{name: string, checked: boolean, text: string}>>} One per room
@@ -112,11 +123,6 @@ export async function roomsPass(env, { check, shot, dark }) {
    * @param {string[][]} want - The rooms per cast
    */
   async function levels(p, step, want) {
-    const key = (lists) =>
-      lists
-        .map((l) => [...l].sort().join('+'))
-        .sort()
-        .join(' | ');
     const t0 = Date.now();
     let held;
     while (Date.now() - t0 < 8000) {
@@ -319,5 +325,114 @@ export async function roomsPass(env, { check, shot, dark }) {
     failures.inUse.length === 0,
     failures.inUse,
   );
+  return problems;
+}
+
+/**
+ * The picker comes back with the rooms a cast ended with, one added and one removed: in the popup
+ * that saw it all, in one opened after it, and in one opened while it ran.
+ * @param {object} env - What lib.launch() returned
+ * @param {object} tools - The check's helpers
+ * @param {(name: string, ok: boolean, detail?: unknown) => void} tools.check - Records a check
+ * @param {(target: object, step: string) => Promise<string>} tools.shot - Saves a screenshot
+ * @param {boolean} tools.dark - The colour scheme
+ * @returns {Promise<string[]>} Console problems the popups logged
+ */
+export async function lastCastPass(env, { check, shot, dark }) {
+  const problems = [];
+  const tab = await env.audioTab(await env.ctx.newPage());
+  let p = await env.popup({ dark });
+
+  const rowsShown = () => lib.until(async () => (await pickerRows(p)).length > 0);
+  const ticked = async () =>
+    key([(await pickerRows(p)).filter((r) => r.checked).map((r) => r.name)]);
+  const holds = async (...names) => {
+    const now = async () => key(await casts(p));
+    if (!(await lib.until(async () => (await now()) === key([names]), 10000))) {
+      throw new Error(`lastCastPass: the cast holds ${await now()}, not ${key([names])}`);
+    }
+    // "Add a room" is in the tile's fold, which a redraw shuts until the levels are in.
+    await lib.until(async () => {
+      const known = (await castRows(p)).every(([, level]) => level !== '…');
+      return known && (await p.text()).includes(lib.t('add_room'));
+    });
+  };
+  const stop = async () => {
+    await p.click('button[aria-label^="Stop"]');
+    await rowsShown();
+    await lib.sleep(500);
+  };
+  const reopen = async () => {
+    problems.push(...p.problems);
+    p.close();
+    p = await env.popup({ dark });
+  };
+
+  try {
+    await choose(p, ['Bathroom', 'Kitchen']);
+    await p.click('button', lib.t('target_speaker'));
+    await holds('Bathroom', 'Kitchen');
+    await p.click('button', lib.t('add_room'));
+    await lib.sleep(500);
+    await p.clickRoom('Living Room');
+    await p.click('button', lib.t('add_n_rooms', { count: 1 }));
+    await holds('Bathroom', 'Kitchen', 'Living Room');
+    await p.click('button[aria-label="Remove Bathroom"]');
+    await holds('Kitchen', 'Living Room');
+
+    await p.record(`return document.querySelector('[role=status]').textContent`);
+    await stop();
+    const cameBack = { open: await ticked() };
+    await lib.sleep(1500);
+    const said = [...new Set(await p.recorded())].join(' ');
+    check(
+      'Stop is said, and not that the rooms it brings back play',
+      said.includes(lib.part('cast_stopped')) && !said.includes(lib.part('cast_plays_in')),
+      said,
+    );
+    await shot(p, '18-rooms-come-back');
+    await reopen();
+    await rowsShown();
+    cameBack.openedAfter = await ticked();
+
+    await choose(p, ['Kitchen', 'Living Room']);
+    await p.click('button', lib.t('target_speaker'));
+    await holds('Kitchen', 'Living Room');
+    await reopen();
+    await stop();
+    cameBack.openedDuring = await ticked();
+    check(
+      'the picker comes back with the rooms the cast ended with',
+      Object.values(cameBack).every((names) => names === 'Kitchen+Living Room'),
+      cameBack,
+    );
+
+    await choose(p, ['Kitchen']);
+    await p.click('button', lib.t('target_speaker'));
+    await holds('Kitchen');
+    await reopen();
+    await lib.control('/app_cast?room=Kitchen&app=Spotify:1');
+    await rowsShown();
+    await lib.sleep(1000);
+    const taken = { casting: await ticked() };
+    await lib.control('/stop_all');
+    await lib.sleep(1000);
+    await choose(p, ['Study']);
+    await lib.control('/app_cast?room=Study&app=Spotify:1');
+    await lib.until(async () => (await ticked()) === '');
+    taken.idle = await ticked();
+    check(
+      'a room the desktop app takes is unticked, out of a cast or idle',
+      Object.values(taken).join('') === '',
+      taken,
+    );
+    await lib.control('/stop_all');
+  } catch (error) {
+    check('the Last cast pass runs to its end', false, error.message);
+  } finally {
+    problems.push(...p.problems);
+    p.close();
+    await tab.close();
+  }
   return problems;
 }

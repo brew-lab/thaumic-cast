@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   EMPTY_ROOM_SETS,
   choiceIsSet,
+  choiceAfterCast,
   choiceOnOpen,
   parseRoomSets,
   setRooms,
@@ -152,6 +153,20 @@ describe('setViews', () => {
     expect(ids([KITCHEN, STUDY])).toEqual(['evenings', 'everywhere']);
     expect(ids(ROOMS)).toEqual(['evenings', 'everywhere']);
     expect(ids([KITCHEN])).toEqual(['last', 'evenings', 'everywhere']);
+  });
+});
+
+describe('choiceAfterCast', () => {
+  const idle: SonosStateSnapshot = createEmptySonosState();
+  const sets = { ...EMPTY_ROOM_SETS, lastCast: [ref(STUDY), ref(KITCHEN)] };
+
+  it('should choose Last cast’s rooms, without those another cast holds', () => {
+    expect(choiceAfterCast(sets, ROOMS, idle, [])).toEqual([STUDY.id, KITCHEN.id]);
+    expect(choiceAfterCast(sets, ROOMS, idle, [STUDY.ip])).toEqual([KITCHEN.id]);
+  });
+
+  it('should choose no other room in their place', () => {
+    expect(choiceAfterCast(sets, ROOMS, idle, [STUDY.ip, KITCHEN.ip])).toEqual([]);
   });
 });
 

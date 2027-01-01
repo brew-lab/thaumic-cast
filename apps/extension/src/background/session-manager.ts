@@ -7,6 +7,7 @@
  * - Track active cast sessions
  * - Coordinate start/stop lifecycle
  * - Combine session data with cached metadata
+ * - Keep Last cast as the rooms the user asked for
  * - Notify popup of changes
  *
  * Dependencies:
@@ -14,8 +15,16 @@
  * - transport-states: to start afresh with a speaker that a cast leaves
  */
 
-import type { ActiveCast, EncoderConfig, TabMediaState } from '@thaumic-cast/protocol';
+import type {
+  ActiveCast,
+  EncoderConfig,
+  RoomId,
+  RoomRef,
+  TabMediaState,
+} from '@thaumic-cast/protocol';
+import { refOf, roomsOf } from '@thaumic-cast/protocol';
 import { createLogger } from '@thaumic-cast/shared';
+import { recordLastCast } from '../lib/room-sets';
 import { getCachedState } from './metadata-cache';
 import { notifyPopup } from './notification-service';
 import { persistenceManager } from './persistence-manager';
@@ -75,6 +84,14 @@ export interface ActiveCastSession {
   /** The target (a speakerIps entry) each chosen room plays through, keyed by room id. */
   roomTargets: Record<string, string>;
   /**
+   * The rooms the user asked for, in order, which Last cast keeps: those cast to and those
+   * added, less those they removed. A room that left by itself stays, and one that joined in
+   * the Sonos app was never asked for.
+   */
+  askedRooms: RoomRef[];
+  /** Speakers the user is taking out, until the companion says each has stopped or will not. */
+  removingIps: string[];
+  /**
    * Speakers that left the cast here which the companion may still hold for it: one that
    * stopped from the Sonos side keeps its session there. A reconnect does not add them back.
    */
@@ -108,15 +125,17 @@ export interface ActiveCastSession {
   keepTabAudible: boolean;
 }
 
-/** In-memory storage of active sessions by tab ID */
-/** The rooms a session was started for. */
+/** The rooms a session was started for, or that were added to it. */
 export interface SessionRooms {
   /** The chosen rooms (player UUIDs), in order. */
   ids: string[];
   /** The target each plays through, keyed by room id. */
   targets: Record<string, string>;
+  /** The rooms the user asked for, when a cast starts. */
+  asked?: RoomRef[];
 }
 
+/** In-memory storage of active sessions by tab ID */
 const sessions = new Map<number, ActiveCastSession>();
 
 /** Every stream this client has started, from before a session lists it. */
@@ -171,6 +190,8 @@ const storage = persistenceManager.register<[number, ActiveCastSession][]>(
         // A session stored before rooms names none
         if (!Array.isArray(session.roomIds)) session.roomIds = [];
         if (!session.roomTargets) session.roomTargets = {};
+        if (!Array.isArray(session.askedRooms)) session.askedRooms = [];
+        if (!Array.isArray(session.removingIps)) session.removingIps = [];
         if (!Array.isArray(session.leftSpeakerIps)) session.leftSpeakerIps = [];
         if (!session.joinedAt) session.joinedAt = {};
         return [tabId, session] as [number, ActiveCastSession];
@@ -230,6 +251,8 @@ export function registerSession(
     speakerNames: [...speakerNames],
     roomIds: [...rooms.ids],
     roomTargets: { ...rooms.targets },
+    askedRooms: [...(rooms.asked ?? [])],
+    removingIps: [],
     leftSpeakerIps: [],
     joinedAt: Object.fromEntries(speakerIps.map((ip) => [ip, startedAt])),
     encoderConfig,
@@ -241,6 +264,9 @@ export function registerSession(
     keepTabAudible,
   });
 
+  leaveOtherCasts(tabId, rooms.ids);
+  void recordLastCast(rooms.asked ?? []);
+
   // Request keep-awake on first session to prevent system throttling
   if (wasEmpty) {
     requestKeepAwake();
@@ -251,6 +277,85 @@ export function registerSession(
   log.info(
     `Registered session for tab ${tabId}, stream ${streamId}, ${speakerIps.length} speaker(s)`,
   );
+}
+
+/**
+ * Takes rooms that now play in one cast out of what the other casts were asked for: the user
+ * moved them.
+ * @param tabId - The tab ID of the cast they play in
+ * @param ids - The rooms
+ */
+function leaveOtherCasts(tabId: number, ids: readonly RoomId[]): void {
+  for (const other of sessions.values()) {
+    if (other.tabId === tabId || !other.askedRooms.some(({ id }) => ids.includes(id))) continue;
+    changeAskedRooms(other, { drop: ids });
+  }
+}
+
+/**
+ * The rooms a speaker plays a cast for.
+ * @param session - The cast
+ * @param speakerIp - The speaker
+ * @returns Their ids
+ */
+function roomIdsAt(session: ActiveCastSession, speakerIp: string): RoomId[] {
+  return session.roomIds.filter((id) => session.roomTargets[id] === speakerIp);
+}
+
+/**
+ * Names rooms as a set keeps them.
+ * @param ids - The rooms
+ * @returns Those the household has
+ */
+function roomRefs(ids: readonly RoomId[]): RoomRef[] {
+  return roomsOf(getSonosState().groups)
+    .filter(({ id }) => ids.includes(id))
+    .map(refOf);
+}
+
+/**
+ * Changes the rooms the user asked a cast for. They are Last cast, unless a later cast runs.
+ * With none left that was asked for, the rooms the cast has stand in. Taking out its last room
+ * is a stop, which changes nothing.
+ * @param session - The cast. It may have ended since the user asked.
+ * @param change - What to change
+ * @param change.add - Rooms to put at the end
+ * @param change.drop - Rooms to take out
+ */
+export function changeAskedRooms(
+  session: ActiveCastSession,
+  { add = [], drop = [] }: { add?: readonly RoomRef[]; drop?: readonly RoomId[] },
+): void {
+  const staying = session.roomIds.filter(
+    (id) => !drop.includes(id) && !session.removingIps.includes(session.roomTargets[id]!),
+  );
+  if (staying.length === 0 && add.length === 0) return;
+  const moved = [...drop, ...add.map(({ id }) => id)];
+  session.askedRooms = [...session.askedRooms.filter(({ id }) => !moved.includes(id)), ...add];
+  persistSessions();
+  if ([...sessions.values()].some(({ startedAt }) => startedAt > session.startedAt)) return;
+  void recordLastCast(session.askedRooms.length > 0 ? session.askedRooms : roomRefs(staying));
+}
+
+/**
+ * The user takes a speaker out of a cast: its rooms are no longer asked for.
+ * @param session - The cast
+ * @param speakerIp - The speaker
+ */
+export function beginRemoval(session: ActiveCastSession, speakerIp: string): void {
+  session.removingIps.push(speakerIp);
+  changeAskedRooms(session, { drop: roomIdsAt(session, speakerIp) });
+}
+
+/**
+ * A speaker the user took out plays on, so its rooms are asked for again.
+ * @param session - The cast
+ * @param speakerIp - The speaker
+ */
+export function undoRemoval(session: ActiveCastSession, speakerIp: string): void {
+  if (!session.removingIps.includes(speakerIp)) return;
+  session.removingIps = session.removingIps.filter((ip) => ip !== speakerIp);
+  changeAskedRooms(session, { add: roomRefs(roomIdsAt(session, speakerIp)) });
 }
 
 /**
@@ -378,6 +483,7 @@ export function addToSession(
     const target = rooms.targets[id];
     if (target) session.roomTargets[id] = target;
   }
+  leaveOtherCasts(tabId, rooms.ids);
 
   persistSessions();
   notifySessionsChanged();
@@ -411,6 +517,7 @@ export function removeSpeakerFromSession(
   session.speakerIps.splice(index, 1);
   session.speakerNames.splice(index, 1);
   delete session.joinedAt[speakerIp];
+  session.removingIps = session.removingIps.filter((ip) => ip !== speakerIp);
   session.roomIds = session.roomIds.filter((id) => session.roomTargets[id] !== speakerIp);
   for (const [id, target] of Object.entries(session.roomTargets)) {
     if (target === speakerIp) delete session.roomTargets[id];
