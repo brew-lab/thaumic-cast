@@ -137,6 +137,7 @@ beforeAll(async () => {
       if (command === 'get_playback_sessions') return sessions;
       if (command === 'get_stats') return { maxStreams: 5, port: 1, streamCount: 0 };
       if (command === 'get_network_health') return { health: 'ok', reason: null };
+      if (command === 'set_drift_compensation') return { ...args, envOverride: null };
       return {};
     },
     { shouldMockEvents: true },
@@ -184,7 +185,7 @@ beforeEach(async () => {
 });
 
 describe('whether apps can be cast', () => {
-  let atFirst: boolean | null = null;
+  let atFirst = false;
 
   beforeAll(async () => {
     // The computer gets ready while the window asks, which is told "no".
@@ -236,17 +237,6 @@ describe('a start', () => {
       key: 'rooms_joined',
       params: { count: 2, names: ['Kitchen', 'Office'] },
     });
-  });
-
-  it('should ask for low delay once that is turned on, which is kept', async () => {
-    expect(loadLowDelay()).toBe(false);
-    cast.setLowDelay(true);
-    expect(loadLowDelay()).toBe(true);
-    const start = cast.startCast();
-    cast.setLowDelay(false);
-    asked.start_app_cast!.reject('app_gone');
-    await start;
-    expect(asked.start_app_cast!.args.lowDelay).toBe(true);
   });
 
   it('should start a room at the level set for it when it is tried again', async () => {
@@ -333,6 +323,69 @@ describe('a start', () => {
     await start;
     expect(cast.chosenRooms.value).toEqual(['Kitchen', 'Office']);
     expect(view().failure).toBeNull();
+  });
+});
+
+describe('low delay', () => {
+  const drift = (mode: 'on' | 'observe', monitor = true): void => {
+    main.driftCompensation.value = { mode, envOverride: null };
+    main.speakerMonitor.value = { enabled: monitor, envOverride: null, origin: 'file' };
+  };
+
+  beforeEach(() => {
+    cast.setLowDelay(false);
+    store.clear();
+    drift('on');
+  });
+
+  it('should be off at first, and chosen once it is on', () => {
+    expect(loadLowDelay()).toEqual({ on: false, chosen: true });
+    cast.setLowDelay(true);
+    expect(loadLowDelay()).toEqual({ on: true, chosen: true });
+  });
+
+  it('should keep the choice, until it is turned on again', () => {
+    cast.setLowDelay(true);
+    cast.chooseLowDelay(false);
+    expect(cast.lowDelay.value).toEqual({ on: true, chosen: false });
+    expect(loadLowDelay()).toEqual({ on: true, chosen: false });
+    cast.setLowDelay(false);
+    cast.setLowDelay(true);
+    expect(loadLowDelay()).toEqual({ on: true, chosen: true });
+  });
+
+  it('should be offered while it is on, and drift correction too', () => {
+    expect(cast.lowDelayOffered.value).toBe(false);
+    cast.setLowDelay(true);
+    expect(cast.lowDelayOffered.value).toBe(true);
+    drift('observe');
+    expect(cast.lowDelayOffered.value).toBe(false);
+    drift('on', false);
+    expect(cast.lowDelayOffered.value).toBe(false);
+  });
+
+  it('should be asked for as it was chosen when Cast was pressed', async () => {
+    const asksWith = async (change: () => void): Promise<unknown> => {
+      cast.patchCast({ app: { key: 'Spotify', name: 'Spotify' }, choice: ['Kitchen'] });
+      const start = cast.startCast();
+      change();
+      asked.start_app_cast!.reject('app_gone');
+      await start;
+      return asked.start_app_cast!.args.lowDelay;
+    };
+    cast.setLowDelay(true);
+    expect(await asksWith(() => cast.chooseLowDelay(false))).toBe(true);
+    expect(await asksWith(() => cast.chooseLowDelay(true))).toBe(false);
+  });
+
+  it('should go as drift correction is turned off in Settings, and come back as it was', async () => {
+    cast.setLowDelay(true);
+    cast.chooseLowDelay(false);
+    await main.setDriftCompensation('observe');
+    expect(cast.lowDelayOffered.value).toBe(false);
+    await main.setDriftCompensation('on');
+    expect(cast.lowDelayOffered.value).toBe(true);
+    expect(cast.lowDelay.value.chosen).toBe(false);
   });
 });
 

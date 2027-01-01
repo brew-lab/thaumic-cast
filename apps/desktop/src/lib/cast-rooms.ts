@@ -161,12 +161,14 @@ export function toggled(ids: readonly RoomId[], id: RoomId, on: boolean): RoomId
  * @param ids - The rooms chosen
  * @param now - The rooms now
  * @param list - Joins names into a list
+ * @param lowDelay - The cast is to have low delay, which "Plays in …" says
  * @returns The line's sentences; none with no room chosen
  */
 export function roomsLine(
   ids: readonly RoomId[],
   now: RoomsNow,
   list: (names: readonly string[]) => string,
+  lowDelay = false,
 ): CastLine[] {
   return castBarLines(
     planCast(ids, now.rooms, { regroup: true, transport: now.sonos.transportStates }),
@@ -174,6 +176,6 @@ export function roomsLine(
     (room) => availabilityOf(room, now),
     (room) => castHolding(room, now.casts),
     list,
-    { nameAll: true },
+    { nameAll: true, lowDelay },
   );
 }

@@ -186,6 +186,12 @@ describe('roomsLine', () => {
     ]);
   });
 
+  it('should say that the cast is to have low delay', () => {
+    expect(roomsLine(['Kitchen'], house(), list, true)).toEqual([
+      { key: 'cast_plays_in_low_delay', params: { names: 'Kitchen' } },
+    ]);
+  });
+
   it("should say only that a room leaves its cast, not the cast's own Sonos group", () => {
     const cast = ['Kitchen', 'Office'];
     const now = house({ together: cast, casting: cast, held: cast, playing: ['Kitchen'] });

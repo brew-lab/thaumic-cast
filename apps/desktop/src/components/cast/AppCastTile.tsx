@@ -162,6 +162,7 @@ export function AppCastTile({ cast, lone, words }: AppCastTileProps): JSX.Elemen
         art: cast.icon ?? undefined,
         title: cast.name,
         subtitle: titleRooms(cast).map(roomName).join(' + '),
+        lowDelay: cast.lowDelay ? t('low_delay') : undefined,
         playing: cast.sounding,
       }}
       stop={{

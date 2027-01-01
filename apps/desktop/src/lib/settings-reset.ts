@@ -47,7 +47,7 @@ export interface ResettableSettings {
   diagnostics: boolean;
   /** "Start no louder than", for the apps cast from here. */
   startLimit: StartLimit;
-  /** Low delay, for the apps cast from here: the choice, also while nothing can have it. */
+  /** Low delay, for the apps cast from here: the setting, also while nothing can have it. */
   lowDelay: boolean;
   /** Speaker monitoring, as the core holds it. */
   speakerMonitor: SpeakerMonitorSetting;

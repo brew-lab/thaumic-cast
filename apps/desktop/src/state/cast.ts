@@ -78,6 +78,7 @@ import {
   saveTiles,
   saveToldEndings,
   toldEndings,
+  type LowDelay,
   type StartLimit,
 } from '../lib/cast-memory';
 import {
@@ -96,6 +97,7 @@ import {
   castingSpeakers,
   castingStreams,
   debouncedFetchGroups,
+  driftToggle,
   forgetStreams,
   groups,
   noteNeverFetched,
@@ -220,8 +222,8 @@ const firstView = (): CastView => ({
   failure: null,
 });
 
-/** Whether this computer's apps can be cast; null until the core has said. */
-export const canCastApps = signal<boolean | null>(null);
+/** Whether this computer's apps can be cast. */
+export const canCastApps = signal(false);
 
 /** What the Cast page keeps. */
 export const castView = signal<CastView>(firstView());
@@ -232,8 +234,17 @@ export const spoken = signal<Words | null>(null);
 /** "Start no louder than". */
 export const startLimit = signal<StartLimit>(loadStartLimit());
 
-/** Casts from here ask for low delay. The core decides whether they get it. */
-export const lowDelay = signal<boolean>(loadLowDelay());
+/** Low delay: the setting, and the choice beside Cast. */
+export const lowDelay = signal<LowDelay>(loadLowDelay());
+
+/**
+ * Whether a cast from here can have low delay: it is on in Settings, and so is clock drift
+ * correction, without which the core gives none.
+ */
+export const lowDelayOffered = computed(() => lowDelay.value.on && driftToggle.value.checked);
+
+/** Whether the next cast is to have low delay, as the bar shows it. */
+export const nextLowDelay = computed(() => lowDelayOffered.value && lowDelay.value.chosen);
 
 /** The levels known, by speaker IP. */
 const levels = signal<Record<string, Partial<RoomVolume>>>({});
@@ -859,7 +870,7 @@ export async function startCast(): Promise<void> {
       app.id,
       castRooms(chosen),
       volume,
-      lowDelay.peek(),
+      nextLowDelay.peek(),
     );
     const refused = refusedIps(results);
     if (refused.length === results.length) {
@@ -1044,14 +1055,25 @@ export function setStartLimit(limit: StartLimit): void {
   saveStartLimit(limit);
 }
 
+const keepLowDelay = (next: LowDelay): void => {
+  lowDelay.value = next;
+  saveLowDelay(next);
+};
+
 /**
- * Sets and keeps whether casts from here ask for low delay, from the next one on.
+ * Turns low delay on or off in Settings. Once on, it is chosen until the user chooses against it.
  * @param on - On
+ * @returns Nothing
  */
-export function setLowDelay(on: boolean): void {
-  lowDelay.value = on;
-  saveLowDelay(on);
-}
+export const setLowDelay = (on: boolean): void => keepLowDelay({ on, chosen: true });
+
+/**
+ * Chooses beside Cast whether the next casts have low delay.
+ * @param chosen - They do
+ * @returns Nothing
+ */
+export const chooseLowDelay = (chosen: boolean): void =>
+  keepLowDelay({ ...lowDelay.peek(), chosen });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Starting up

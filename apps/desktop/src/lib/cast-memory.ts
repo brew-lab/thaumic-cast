@@ -29,6 +29,14 @@ export interface StartLimit {
 /** On at 30, as in the extension and on Android. */
 export const START_LIMIT_DEFAULT: StartLimit = { on: true, level: 30 };
 
+/** Low delay, for the apps cast from here. */
+export interface LowDelay {
+  /** On in Settings: each cast can have it. */
+  on: boolean;
+  /** What was last chosen beside Cast. */
+  chosen: boolean;
+}
+
 /**
  * Reads a stored value.
  * @param storage - Where
@@ -108,17 +116,20 @@ export function loadStartLimit(): StartLimit {
 export const saveStartLimit = (limit: StartLimit): void => write(kept, START_LIMIT_KEY, limit);
 
 /**
- * Reads whether casts from here ask for low delay.
- * @returns True once the user has turned it on
+ * Reads low delay.
+ * @returns Off until the user has turned it on, and chosen until they choose against it
  */
-export const loadLowDelay = (): boolean => read(kept, LOW_DELAY_KEY)?.on === true;
+export function loadLowDelay(): LowDelay {
+  const stored = read(kept, LOW_DELAY_KEY);
+  return { on: stored?.on === true, chosen: stored?.chosen !== false };
+}
 
 /**
- * Keeps whether casts from here ask for low delay.
- * @param on - On
+ * Keeps low delay.
+ * @param lowDelay - The setting and the choice
  * @returns Nothing
  */
-export const saveLowDelay = (on: boolean): void => write(kept, LOW_DELAY_KEY, { on });
+export const saveLowDelay = (lowDelay: LowDelay): void => write(kept, LOW_DELAY_KEY, lowDelay);
 
 /**
  * Reads what was kept for each cast's tile, so that a reloaded window still has it.
