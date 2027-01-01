@@ -193,6 +193,88 @@ class RoomSetTest {
     }
 
     @Test
+    fun `a room that did not join and plays after all is chosen again`() {
+        // Refused as the cast starts, then when asked for again.
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen)
+        set.add(listOf(study))
+        set.send("2")
+        set.answer("2")
+        assertEquals(listOf(kitchen), set.choice)
+        assertTrue(set.joined(study))
+        assertEquals(listOf(kitchen, study), set.playing)
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a room that did not join and was then removed is not chosen when it plays after all`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen)
+        // It is not in the cast, so nothing is to stop.
+        assertNull(set.remove(study))
+        set.joined(study)
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
+    fun `the room of a move that failed is chosen beside the others when it plays after all`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.only(study)
+        set.send("2")
+        set.answer("2")
+        set.joined(study)
+        assertEquals(listOf(kitchen, study), set.playing)
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a move also leaves a room that had not joined when it was asked for`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen)
+        set.only(office)
+        set.send("2")
+        // It plays after all before the move lands: the user has asked to leave it.
+        set.joined(study)
+        assertEquals(listOf(office), set.choice)
+        assertEquals(listOf(study.ip, kitchen.ip), set.answer("2", office)!!.stops)
+        assertEquals(listOf(office), set.choice)
+    }
+
+    @Test
+    fun `a room that did not join is not chosen when it plays after a move has left it`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen)
+        set.only(office)
+        set.send("2")
+        set.answer("2", office)
+        set.joined(study)
+        assertEquals(listOf(office), set.choice)
+    }
+
+    @Test
+    fun `a move that failed chooses a room that joined late while it was pending`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen)
+        set.only(office)
+        set.send("2")
+        set.joined(study)
+        set.answer("2")
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a move that failed keeps a room that had not joined when it was asked for`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen)
+        set.only(office)
+        set.send("2")
+        set.answer("2")
+        set.joined(study)
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
     fun `a move whose room did not join leaves the choice to the rooms that play`() {
         val set = asked(kitchen)
         set.answer("1", kitchen)
