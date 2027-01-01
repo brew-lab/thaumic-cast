@@ -43,7 +43,7 @@ test('settings rows end their controls in one column from 25rem', async ({ page 
     };
   });
   expect(result.tracks).toBe(2);
-  expect(result.ends.length).toBeGreaterThan(3);
+  expect(result.ends.length).toBeGreaterThan(2);
   expect(new Set(result.ends).size, JSON.stringify(result.ends)).toBe(1);
 });
 

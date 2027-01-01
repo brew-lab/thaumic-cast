@@ -12,6 +12,9 @@ export interface SettingsRowControl {
   'aria-describedby'?: string;
 }
 
+/** A control, or a function that is given the row's label id and description. */
+type SettingsRowSlot = ComponentChildren | ((a11y: SettingsRowControl) => ComponentChildren);
+
 /** Props for {@link SettingsRow}. */
 export interface SettingsRowProps {
   /**
@@ -24,8 +27,8 @@ export interface SettingsRowProps {
   help?: ComponentChildren;
   /** A note read at full strength: what it needs, or what locks it. */
   note?: ComponentChildren;
-  /** The control, or a function that is given the row's label id and description. */
-  control: ComponentChildren | ((a11y: SettingsRowControl) => ComponentChildren);
+  /** The control at the row's end. Leave it out when `detail` is the row's one control. */
+  control?: SettingsRowSlot;
   /**
    * How much room the control needs. narrow: a Switch, a Select of 15rem or less; wide:
    * anything wider (the SegmentedControl, a long Select), which stacks under the help in a
@@ -34,8 +37,11 @@ export interface SettingsRowProps {
    * label and the help.
    */
   controlWidth?: 'narrow' | 'wide' | 'action';
-  /** A dependent control under the row, shown by the caller while the row's Switch is on. */
-  detail?: ComponentChildren;
+  /**
+   * A control as wide as the row, under its words: a Slider. Under a Switch, the caller shows
+   * it while the Switch is on.
+   */
+  detail?: SettingsRowSlot;
   /** Needs another setting: the name and help at 38 %, the note at full strength. */
   disabled?: boolean;
   /**
@@ -63,7 +69,7 @@ export interface SettingsRowProps {
  * @param props.note - What it needs, or what locks it
  * @param props.control - The control
  * @param props.controlWidth - narrow, wide or action
- * @param props.detail - A dependent control under the row
+ * @param props.detail - A control as wide as the row, under its words
  * @param props.disabled - Needs another setting
  * @param props.locked - Set by an environment variable
  * @param props.error - The row's error
@@ -86,6 +92,8 @@ export function SettingsRow({
     .filter(Boolean)
     .join(' ');
   const a11y: SettingsRowControl = { labelId, 'aria-describedby': described || undefined };
+  const slot = (content: SettingsRowSlot): ComponentChildren =>
+    typeof content === 'function' ? content(a11y) : content;
 
   return (
     <div
@@ -95,7 +103,7 @@ export function SettingsRow({
         disabled && styles.disabled,
         locked && styles.locked,
       )}
-      data-width={controlWidth}
+      data-width={control ? controlWidth : undefined}
       data-setrow=""
       role={label ? 'group' : undefined}
       aria-labelledby={label ? labelId : undefined}
@@ -107,9 +115,11 @@ export function SettingsRow({
             {label}
           </p>
         )}
-        <div class={styles.control} data-settings-grid={label ? undefined : 'row'}>
-          {typeof control === 'function' ? control(a11y) : control}
-        </div>
+        {control && (
+          <div class={styles.control} data-settings-grid={label ? undefined : 'row'}>
+            {slot(control)}
+          </div>
+        )}
       </div>
       {help && (
         <p id={`${id}-help`} class={styles.help}>
@@ -134,7 +144,7 @@ export function SettingsRow({
           <span>{error}</span>
         </p>
       )}
-      {detail && <div class={styles.detail}>{detail}</div>}
+      {detail && <div class={styles.detail}>{slot(detail)}</div>}
     </div>
   );
 }

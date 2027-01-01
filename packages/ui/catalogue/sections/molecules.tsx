@@ -17,7 +17,7 @@ import { SegmentedControl } from '../../src/SegmentedControl';
 import { Select } from '../../src/Select';
 import { SettingsRow } from '../../src/SettingsRow';
 import { SettingsSection } from '../../src/SettingsSection';
-import { Slider } from '../../src/Slider';
+import { Slider, type SliderProps } from '../../src/Slider';
 import { Switch } from '../../src/Switch';
 import { TextInput } from '../../src/TextInput';
 import { Toast } from '../../src/Toast';
@@ -111,8 +111,29 @@ const THEME = [
 ] as const;
 
 /**
- * The rows of one settings card: narrow, wide and action controls, a Switch with its
- * detail slot, disabled, locked and error.
+ * The desktop's Speaker head start: a Slider as wide as its row.
+ * @param props - What the row gives it
+ * @returns The Slider
+ */
+function HeadStart(props: Pick<SliderProps, 'disabled' | 'aria-describedby'>): JSX.Element {
+  const [ms, setMs] = useState(500);
+  return (
+    <Slider
+      label="Speaker head start"
+      max={2000}
+      step={250}
+      value={ms}
+      format={(value) => (value === 0 ? 'Off' : `${value} ms`)}
+      onChange={setMs}
+      readout={7}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The rows of one settings card: narrow, wide and action controls, a Slider and a Switch with
+ * the detail slot, disabled, locked and error.
  * @returns The rows
  */
 export function SettingsRows(): JSX.Element {
@@ -139,15 +160,19 @@ export function SettingsRows(): JSX.Element {
       <SettingsRow
         label="Speaker head start"
         help="Audio handed to each speaker in advance, so it has something to be getting on with when the Wi-Fi stalls."
+        detail={(a11y) => <HeadStart {...a11y} />}
+      />
+      <SettingsRow
+        label="Smoothing"
+        help="Audio held back at the start of a cast, to cover gaps on the way from the browser."
         control={(a11y) => (
           <Select
-            label="Speaker head start"
+            label="Smoothing"
             hideLabel
-            value={250}
+            value={200}
             options={[
               { value: 0, label: 'Off' },
-              { value: 250, label: '250 ms' },
-              { value: 500, label: '500 ms' },
+              { value: 200, label: '200 ms' },
             ]}
             onChange={noop}
             aria-describedby={a11y['aria-describedby']}
@@ -206,16 +231,16 @@ export function SettingsRows(): JSX.Element {
         }
       />
       <SettingsRow
-        label="Speaker head start"
+        label="Smoothing"
         disabled
-        help="Audio handed to each speaker in advance."
-        note="Needs speaker monitoring, which is where the numbers come from."
+        help="Audio held back at the start of a cast."
+        note="Needs Quality set to Luxurious, or to Bespoke with PCM."
         control={(a11y) => (
           <Select
-            label="Speaker head start"
+            label="Smoothing"
             hideLabel
-            value={250}
-            options={[{ value: 250, label: '250 ms' }]}
+            value={200}
+            options={[{ value: 200, label: '200 ms' }]}
             onChange={noop}
             disabled
             aria-describedby={a11y['aria-describedby']}
@@ -227,17 +252,7 @@ export function SettingsRows(): JSX.Element {
         locked
         help="Audio handed to each speaker in advance."
         note="THAUMIC_HEAD_START sets this to 500 ms, and an environment variable outranks a setting."
-        control={(a11y) => (
-          <Select
-            label="Speaker head start"
-            hideLabel
-            value={500}
-            options={[{ value: 500, label: '500 ms' }]}
-            onChange={noop}
-            disabled
-            aria-describedby={a11y['aria-describedby']}
-          />
-        )}
+        detail={(a11y) => <HeadStart {...a11y} disabled />}
       />
       <SettingsRow
         label="Theme"

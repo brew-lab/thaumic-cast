@@ -123,8 +123,7 @@ export function OptionsPageFrame(): JSX.Element {
             <SettingsSection title="Finer points">
               <Switch
                 label="Video sync"
-                description="Plays each page's sound early by as much as the speakers play late, so a film's lips and words arrive together. Pages already open need a reload, and a cast of the whole browser cannot be synced. PCM casts only."
-                note="Takes effect when you next start a cast."
+                description="Plays each page's sound early by as much as the speakers play late, so a film's lips and words arrive together. Pages already open need a reload. Takes effect when you next start a cast."
                 checked={sync}
                 onChange={setSync}
               />
