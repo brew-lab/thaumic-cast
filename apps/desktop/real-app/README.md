@@ -65,7 +65,9 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
   disabled without speaker monitoring, the reserve Meter on a casting card after an injected
   reading (`POST /health`; the fake speakers have no playout clock, so the monitor never measures
   one here), Low delay's Switch (kept over a reload; without clock drift correction disabled, off
-  and saying why, and back as it was with it), what Settings says while a cast plays and a changed
+  and saying why, and back as it was with it), the Speaker head start's Slider (free with low
+  delay on, saying which casts go without it; saved on release and not during the drag; a value set
+  by hand shown where it stands), what Settings says while a cast plays and a changed
   setting waits for the next one (once, at the window's end, in view together with the setting, until
   it is put back), and Reset all settings: with settings changed it
   asks first in the Dialog, Cancel changes nothing and gives focus back, Reset puts every setting back to its default (read back

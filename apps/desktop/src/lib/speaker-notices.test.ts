@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import type { SpeakerNotice } from '@thaumic-cast/protocol';
+import { HEAD_START_MS_MAX, type SpeakerNotice } from '@thaumic-cast/protocol';
 
 import en from '../locales/en.json';
 import extensionEn from '../../../extension/src/locales/en.json';
 import {
   HEAD_START_NOTICE_MEMORY_MS,
-  HEAD_START_OPTIONS_MS,
+  HEAD_START_STEP_MS,
   currentReadings,
   dismissNotice,
   emptyDismissals,
-  headStartOptions,
   isNoticeDismissed,
   noticeOffersSettings,
   speakerNoticeLines,
@@ -39,14 +38,8 @@ function keys(notice: SpeakerNotice, context = ctx()): string[] {
   return speakerNoticeLines(notice, context).map((line) => line.key);
 }
 
-describe('headStartOptions', () => {
-  it('should offer off and the ladder up to 2000 ms', () => {
-    expect(headStartOptions(500)).toEqual(
-      [0, 250, 500, 750, 1000, 1500, 2000].map((ms) => ({ ms, custom: false })),
-    );
-  });
-
-  it("should offer every step the core's notices may suggest", () => {
+describe('the head start Slider', () => {
+  it("should stop at every step the core's notices may suggest", () => {
     const constants = readFileSync(
       new URL('../../../../packages/thaumic-core/src/protocol_constants.rs', import.meta.url),
       'utf8',
@@ -54,13 +47,8 @@ describe('headStartOptions', () => {
     const match = /pub const HEAD_START_LADDER_MS: \[u32; \d+\] = \[([^\]]+)\];/.exec(constants);
     expect(match).not.toBeNull();
     const ladder = match![1].split(',').map((step) => Number(step.trim()));
-    expect(HEAD_START_OPTIONS_MS).toEqual([0, ...ladder]);
-  });
-
-  it('should show an off-ladder value as a custom option in order', () => {
-    const options = headStartOptions(600);
-    expect(options.map((o) => o.ms)).toEqual([0, 250, 500, 600, 750, 1000, 1500, 2000]);
-    expect(options.filter((o) => o.custom)).toEqual([{ ms: 600, custom: true }]);
+    expect(ladder.filter((ms) => ms % HEAD_START_STEP_MS !== 0)).toEqual([]);
+    expect(Math.max(...ladder)).toBe(HEAD_START_MS_MAX);
   });
 });
 
