@@ -21,6 +21,8 @@ export const EXT = resolve(process.env.REALEXT_EXT ?? join(HERE, '..', 'dist'));
 export const SHOTS = resolve(process.env.REALEXT_SHOTS ?? join(HERE, 'shots'));
 /** Where the desktop app's download goes (DOWNLOAD_URL in @thaumic-cast/shared). */
 export const DOWNLOAD_PAGE = 'https://www.thaumiccast.com/download/';
+/** Where the privacy policy is (PRIVACY_URL in @thaumic-cast/shared). */
+export const PRIVACY_PAGE = 'https://www.thaumiccast.com/privacy/';
 
 /** The fake household's control API (real_ext_companion in thaumic-core). */
 export const CONTROL = 'http://127.0.0.1:49499';

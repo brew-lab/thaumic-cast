@@ -194,13 +194,14 @@ export async function resize(o, width, scale, height = 900) {
 }
 
 /**
- * Clicks the Switch of the row named `name`, the way a user does.
+ * Brings the Switch of the row named `name` into view.
  * @param {import('./lib.mjs').Target} o - The options page
  * @param {string} name - The row's name
- * @param {ScrollLogicalPosition} [block] - Where in the window it is pressed
+ * @param {ScrollLogicalPosition} [block] - Where in the window
+ * @returns {Promise<{x: number, y: number}>} Its centre, to click
  */
-export async function clickSwitch(o, name, block = 'center') {
-  const at = await o.eval(
+const showSwitch = (o, name, block = 'center') =>
+  o.eval(
     `
     const sw = [...document.querySelectorAll('button[role=switch]')]
       .find((b) => b.closest('[data-setrow]').innerText.trim().startsWith(args.name));
@@ -209,7 +210,15 @@ export async function clickSwitch(o, name, block = 'center') {
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`,
     { name, block },
   );
-  await o.clickAt(at);
+
+/**
+ * Clicks the Switch of the row named `name`, the way a user does.
+ * @param {import('./lib.mjs').Target} o - The options page
+ * @param {string} name - The row's name
+ * @param {ScrollLogicalPosition} [block] - Where in the window it is pressed
+ */
+export async function clickSwitch(o, name, block) {
+  await o.clickAt(await showSwitch(o, name, block));
 }
 
 /**
@@ -226,7 +235,7 @@ export const store = (o, settings) =>
   );
 
 /** Where Check for updates sends an unpacked copy (DOWNLOAD_URL in @thaumic-cast/shared). */
-const { DOWNLOAD_PAGE } = lib;
+const { DOWNLOAD_PAGE, PRIVACY_PAGE } = lib;
 
 /**
  * Reads About's Updates row: its name, help, note, Button and where the Button ends against
@@ -324,6 +333,15 @@ async function updatesPass(env, o, { check, dark }) {
     opened,
   );
   const page = env.ctx.pages().find((x) => x.url().includes('/src/options/'));
+  await page?.bringToFront();
+  await env.watchNewTabs();
+  await o.click('#about button', lib.t('privacy_policy_read'));
+  const policy = await env.newTab();
+  check(
+    'options: Privacy policy opens the policy on the website in a new tab',
+    policy === PRIVACY_PAGE,
+    policy,
+  );
   await page?.bringToFront();
 
   // ── Stand in for a store install ──
@@ -763,6 +781,89 @@ async function lowDelayPass(o, { check, shot }) {
 }
 
 /**
+ * Finer points as Chrome on Windows has it, which encodes AAC too, beside a desktop app that can
+ * capture it, all three stood in for (§11 call 116). A cast that is not PCM disables Video sync. Browser-wide capture is above what it
+ * disables, and switching it moves nothing under the pointer, though a Notice further up the
+ * page comes and goes with it.
+ * @param {import('./lib.mjs').Target} o - The options page
+ * @param {object} t - The check's helpers
+ * @param {(name: string, ok: boolean, detail?: unknown) => void} t.check - Records a check
+ * @param {(target: object, step: string) => Promise<string>} t.shot - Saves a screenshot
+ */
+async function windowsPass(o, { check, shot }) {
+  const reload = async () => {
+    await o.eval(`await chrome.storage.session.remove('codecSupportCache')`);
+    await o.cdp.send('Page.reload');
+    await lib.sleep(1200);
+  };
+  const capture = lib.t('capture_mode_browser_enable');
+  const sync = lib.t('video_sync_enable');
+  const awake = lib.t('keep_tab_audible_enable');
+  const rows = () =>
+    o.eval(
+      `return args.names.map((name) => {
+        const row = [...document.querySelectorAll('[data-setrow]')]
+          .find((r) => r.innerText.trim().startsWith(name));
+        const sw = row.querySelector('button[role=switch]');
+        return { on: sw.ariaChecked === 'true', disabled: sw.disabled, text: row.innerText,
+          top: Math.round(sw.getBoundingClientRect().top) };
+      })`,
+      { names: [capture, sync, awake] },
+    );
+  const comesTo = async (name, ok) => {
+    let seen;
+    await lib.until(async () => ok(...(seen = await rows())));
+    check(name, ok(...seen), seen);
+  };
+  const says = (row, key) => row.disabled && row.text.includes(lib.t(key));
+
+  const { identifier } = await o.cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `
+      const agent = navigator.userAgent.replace(/\\([^)]*\\)/, '(Windows NT 10.0; Win64; x64)');
+      Object.defineProperties(navigator, {
+        userAgent: { get: () => agent },
+        userAgentData: { get: () => ({ brands: [{ brand: 'Google Chrome' }] }) },
+      });
+      AudioEncoder.isConfigSupported = async (config) => ({ supported: true, config });
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = async (...args) => {
+        const answer = await send(...args);
+        return answer && 'browserCapture' in answer
+          ? { ...answer, appType: 'desktop', browserCapture: true }
+          : answer;
+      };`,
+  });
+  await store(o, { audioMode: 'low', videoSyncEnabled: true });
+  await reload();
+  await comesTo(
+    'options: a cast that is not PCM disables Video sync, which stays on and says what it needs',
+    (_, s, a) => s.on && says(s, 'video_sync_needs_pcm') && !a.disabled,
+  );
+  await store(o, { captureMode: 'browser' });
+  await comesTo(
+    'options: Browser-wide capture stands above what it disables',
+    (c, s, a) =>
+      [c, s, a].every((row) => row.on) &&
+      says(s, 'not_used_browser_capture') &&
+      says(a, 'not_used_browser_capture') &&
+      c.top < s.top &&
+      s.top < a.top,
+  );
+  const at = await showSwitch(o, capture);
+  await lib.sleep(400);
+  await shot(o, '11-options-windows-browser-capture');
+  const [before] = await rows();
+  await o.clickAt(at);
+  await comesTo(
+    `options: switching Browser-wide capture leaves its Switch where it is (${before.top})`,
+    (c, s, a) => !c.on && !a.disabled && Math.abs(c.top - before.top) <= 1,
+  );
+  await store(o, { audioMode: 'high', videoSyncEnabled: false });
+  await o.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  await reload();
+}
+
+/**
  * Runs the options page pass.
  * @param {object} env - What lib.launch() returned
  * @param {object} t - The check's helpers
@@ -1064,8 +1165,9 @@ export async function optionsPass(env, { check, shot, dark, scale }) {
     { before, saved },
   );
 
-  // ── Low delay (§11 call 115) ───────────────────────────────────────────
+  // ── Low delay (§11 call 115), and what stops what (call 116) ───────────
   await lowDelayPass(o, { check, shot });
+  await windowsPass(o, { check, shot });
 
   // ── The Toast's bar: sticky, 0 tall without a Toast, never over focus ──
   await resize(o, 400, scale, 640);

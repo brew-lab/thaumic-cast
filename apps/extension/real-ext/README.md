@@ -52,7 +52,9 @@ edge, Bespoke with Advanced open (its rows on one control column, the readout's 
 Selects' edge), "Enter the address" with nothing saved (the warning Notice keeps its own padding,
 its glyph inside it, the section's gap round it), nothing moving when a setting saves, Low delay's
 Switch (Audio's readout and Smoothing following it, free with Video sync on, and why it is disabled
-in mono), the Toast's bar (0 tall without a Toast, sticky with one, never over focus), Reset all
+in mono), what stops other settings (Video sync and Keep the tab awake under browser-wide capture,
+Video sync on a cast that is not PCM, and Browser-wide capture above them and still under the
+pointer once switched; Chrome on Windows and its AAC encoder are stood in for), the Toast's bar (0 tall without a Toast, sticky with one, never over focus), Reset all
 settings (it asks first in the Dialog, Cancel changes nothing, Reset puts the defaults back and keeps the companion's
 address), About's Check for updates (unpacked, it opens the download page; a stand-in store install, its
 manifest given an `update_url` and `requestUpdateCheck` answering from a list, says each answer

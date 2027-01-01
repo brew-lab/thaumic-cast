@@ -33,6 +33,7 @@ import type {
   VideoSyncReason,
   VideoSyncStatus,
 } from '@thaumic-cast/protocol';
+import { videoSyncBlock } from '../../lib/video-sync-block';
 import { MAX_LEAD_MS } from '../../video-sync-hook/protocol';
 import type { FrameHookStatus } from './lead-api';
 
@@ -283,8 +284,8 @@ export class LeadController {
    * @returns The reason, or null when the cast qualifies
    */
   private castGate(): VideoSyncReason | null {
-    if (this.facts.captureMode !== 'tab') return 'browser-capture';
-    if (this.facts.codec !== 'pcm') return 'pcm-only';
+    const block = videoSyncBlock(this.facts.captureMode, this.facts.codec);
+    if (block) return block;
     if (this.missingEstimates >= COMPANION_OLD_AFTER_EVENTS && !this.everEstimated) {
       return 'companion-old';
     }
