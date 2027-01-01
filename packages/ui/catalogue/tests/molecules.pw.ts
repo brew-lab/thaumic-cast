@@ -5,7 +5,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { COPY_CONFIRM_MS } from '../../src/tokens';
-import { openSections, stopClock } from './open';
+import { openSections, recordSaid, stopClock } from './open';
 
 const light = (page: Page, id: string) => page.locator(`#${id} [data-scheme="light"]`);
 
@@ -142,24 +142,11 @@ test('Esc and X dismiss a toast; it never takes focus', async ({ page }) => {
 test('a toast is said once, politely, by the Announcer', async ({ page }) => {
   const section = light(page, 'toast');
   await section.getByRole('button', { name: 'Dismiss' }).first().click();
-  // Record what the polite region says from here on.
-  await page.evaluate(() => {
-    const region = document.querySelector('[role="status"]')!;
-    const said: string[] = [];
-    (window as unknown as { said: string[] }).said = said;
-    new MutationObserver(() => said.push(region.textContent ?? '')).observe(region, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-  });
+  const said = await recordSaid(page);
   await section.getByRole('button', { name: 'Show the toast again' }).click();
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said))
-    .toContain('Garden left this cast');
+  await expect.poll(() => said.jsonValue()).toContain('Garden left this cast');
   await page.waitForTimeout(500);
-  const said = await page.evaluate(() => (window as unknown as { said: string[] }).said);
-  expect(said.filter((m) => m === 'Garden left this cast')).toHaveLength(1);
+  expect((await said.jsonValue()).filter((m) => m === 'Garden left this cast')).toHaveLength(1);
 });
 
 test('an Esc that hides a tooltip leaves the toast (and its Undo) alone', async ({ page }) => {

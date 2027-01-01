@@ -9,6 +9,7 @@
  * - Every `@supports (feature)` block that needs one of them is deleted, and every
  *   `@supports not (feature)` block is unwrapped, so the fallbacks apply: the generated
  *   token repeats, the pressed corner that stays, the instant fold, the fixed IP box.
+ * - `position-area` is taken out of every rule, as it would move what the Tooltip places itself.
  *
  * It is a test of the fallbacks, not of the engine: it cannot remove a feature the page uses
  * outside an `@supports` (check-ds.ts holds those). Two catalogue-only effects follow from
@@ -28,6 +29,7 @@ const FLOOR_MISSING = [
   'interpolate-size',
   'base-select',
   'anchor-name',
+  'position-area',
   'from red',
 ];
 
@@ -72,6 +74,7 @@ function lowerRules(list: CSSStyleSheet | CSSGroupingRule): void {
       i -= 1;
       continue;
     }
+    if (rule instanceof CSSStyleRule) rule.style.removeProperty('position-area');
     if (rule instanceof CSSGroupingRule) lowerRules(rule);
   }
 }

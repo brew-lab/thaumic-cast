@@ -61,6 +61,13 @@ export const GROUP: GroupVolumeStrings = {
   pick: PICK_ROW,
 };
 
+/** The words of low delay, the choice beside Cast. */
+export const LOW_DELAY = {
+  label: 'Low delay',
+  on: { lead: 'Low delay on', text: 'Best for video. Music may cut out.' },
+  off: { lead: 'Low delay off', text: 'Turn it on for video.' },
+};
+
 /** Video sync's words (main's locale), with Fine-tune for the specimen's first room. */
 export const SYNC: VideoSyncStrings = {
   label: 'Video sync',

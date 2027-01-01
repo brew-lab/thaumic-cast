@@ -14,7 +14,7 @@ export interface TabCardProps {
    */
   media: Omit<
     MediaHeaderProps,
-    'size' | 'level' | 'titleId' | 'disclosure' | 'transport' | 'band' | 'playing'
+    'size' | 'level' | 'titleId' | 'disclosure' | 'transport' | 'band' | 'playing' | 'lowDelay'
   >;
   /**
    * Where it can go. Without it the card is its head alone: another tab casts, and this one's

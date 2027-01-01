@@ -13,10 +13,16 @@ export interface IconButtonProps extends DataAttributes {
   glyph: GlyphName;
   /** The accessible name, required: "Mute Kitchen", "Remove Kitchen", "Settings". */
   label: string;
-  /** quiet (no fill; the default) or tonal (`--container-high`: Settings, Play and Pause). */
-  kind?: 'quiet' | 'tonal';
-  /** sm 1.75rem (28) or md 2rem (32), on both densities (F-size). */
-  size?: 'sm' | 'md';
+  /**
+   * quiet (no fill; the default), tonal (`--container-high`: Settings, Play and Pause) or
+   * outline (an outline Button's edge and ink: the CastBar's Cancel).
+   */
+  kind?: 'quiet' | 'tonal' | 'outline';
+  /**
+   * sm 1.75rem (28) or md 2rem (32), on both densities (F-size); lg is as tall as the md Button
+   * it stands beside (36 in the popup, 44 in a window).
+   */
+  size?: 'sm' | 'md' | 'lg';
   /** A state that stays down (mute): `aria-pressed`, with the glyph swapped, never a fill. */
   pressed?: boolean;
   /** The glyph while pressed, e.g. `volume-off` for mute. */
@@ -25,6 +31,8 @@ export interface IconButtonProps extends DataAttributes {
   expanded?: boolean;
   /** Busy: the Clacks replace the glyph; focus stays. */
   busy?: boolean;
+  /** Held while something else runs: it keeps its look, and a press does nothing. */
+  held?: boolean;
   /** Disabled. */
   disabled?: boolean;
   /** Show the name in a Tooltip on hover and focus (the desktop; DESIGN.md A-iconbtn). */
@@ -46,21 +54,23 @@ export interface IconButtonProps extends DataAttributes {
 }
 
 /**
- * The icon-only action (DESIGN.md A-iconbtn). Quiet or tonal, never filled. The box is
- * 28 or 32 on every surface, and an `::after` hit area grows it to `--hit-min` (44 in a
- * window and under touch). Mute keeps one name; `aria-pressed` carries its state and the glyph swaps.
+ * The icon-only action (DESIGN.md A-iconbtn). Quiet, tonal or outlined, never filled. The box is
+ * 28 or 32 on every surface, or as tall as the md Button beside it, and an `::after` hit area
+ * grows it to `--hit-min` (44 in a window and under touch). Mute keeps one name; `aria-pressed`
+ * carries its state and the glyph swaps.
  * A disclosure (`expanded`, with the `chevron-down` glyph) keeps one name too, and its chevron turns.
  * A `mark` dot sits at the corner, outside the shape the focus and the press draw, so neither
  * clips it and nothing moves.
  * @param props - Component props
  * @param props.glyph - The glyph
  * @param props.label - The accessible name
- * @param props.kind - quiet or tonal
- * @param props.size - sm or md
+ * @param props.kind - quiet, tonal or outline
+ * @param props.size - sm, md or lg
  * @param props.pressed - On, for a state that stays down
  * @param props.pressedGlyph - The glyph while pressed
  * @param props.expanded - Open, for a button that opens something in place
  * @param props.busy - Busy
+ * @param props.held - Held as it is
  * @param props.disabled - Disabled
  * @param props.tooltip - Show the name in a Tooltip
  * @param props.mark - Something waits behind the button: the corner dot
@@ -77,6 +87,7 @@ export function IconButton({
   pressedGlyph,
   expanded,
   busy = false,
+  held = false,
   disabled = false,
   tooltip = false,
   mark = false,
@@ -95,12 +106,12 @@ export function IconButton({
       aria-pressed={pressed === undefined ? undefined : pressed}
       aria-expanded={expanded}
       aria-busy={busy ? 'true' : undefined}
-      aria-disabled={busy ? 'true' : undefined}
+      aria-disabled={busy || held ? 'true' : undefined}
       aria-describedby={rest['aria-describedby']}
       aria-controls={rest['aria-controls']}
       disabled={disabled}
       onClick={(event) => {
-        if (!busy) onPress?.(event);
+        if (!busy && !held) onPress?.(event);
       }}
       onKeyDown={onKeyDown}
       {...press}

@@ -224,7 +224,6 @@ test('md in the popup is only the owned sizes: Cast, Add, the sets and the list 
     /^Cast( to N rooms?)?$/,
     /^Starting…$/,
     /^Add N rooms?( to .+)?$/,
-    /^Cancel$/,
     /^Add a room$/,
     /^N rooms$/,
     /^Rooms$/,

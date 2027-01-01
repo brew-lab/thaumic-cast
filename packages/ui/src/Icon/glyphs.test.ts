@@ -5,10 +5,10 @@ import { GLYPH_NAMES, GLYPHS } from './glyphs';
 describe('glyph inventory', () => {
   it('should hold exactly the F-icons list from DESIGN.md', async () => {
     const design = await readFile(new URL('../../DESIGN.md', import.meta.url), 'utf8');
-    const row = /\|\s*F-icons\s*\|[^|]*\|\s*33 glyphs plus the mark: ([^.]+)\./.exec(design);
+    const row = /\|\s*F-icons\s*\|[^|]*\|\s*34 glyphs plus the mark: ([^.]+)\./.exec(design);
     expect(row).not.toBeNull();
     const listed = row![1].split(',').map((s) => s.trim());
-    expect(listed).toHaveLength(33);
+    expect(listed).toHaveLength(34);
     expect<string[]>(GLYPH_NAMES).toEqual(listed);
   });
 

@@ -5,7 +5,14 @@
  * fewer of them.
  */
 import { readFileSync } from 'node:fs';
-import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type FrameLocator,
+  type JSHandle,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 
 /** Every section id, in page order, as sections/index.ts lists them. */
 export const SECTION_IDS: string[] = [
@@ -73,6 +80,35 @@ export async function openOnly(page: Page, address: string, ids: string[]): Prom
   await untilReady(page);
   await expect(page.locator('main > section.section[id]')).toHaveCount(ids.length);
 }
+
+/**
+ * The bounding box of an element, or a failure.
+ * @param el - The element
+ * @returns Its box
+ */
+export async function box(
+  el: Locator,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  const b = await el.boundingBox();
+  if (!b) throw new Error('not laid out');
+  return b;
+}
+
+/**
+ * Records what the Announcer's polite region says from here on.
+ * @param page - The test's page
+ * @returns What it has said, in order, read with `jsonValue()`
+ */
+export const recordSaid = (page: Page): Promise<JSHandle<string[]>> =>
+  page.evaluateHandle(() => {
+    const region = document.querySelector('[role="status"]')!;
+    const said: string[] = [];
+    new MutationObserver(() => region.textContent && said.push(region.textContent)).observe(
+      region,
+      { childList: true, characterData: true, subtree: true },
+    );
+    return said;
+  });
 
 /**
  * Reads a duration token where an element sees it.

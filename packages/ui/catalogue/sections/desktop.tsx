@@ -9,7 +9,6 @@ import type { JSX } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { AnnouncerProvider } from '../../src/Announcer';
 import { Button } from '../../src/Button';
-import { CastBar } from '../../src/CastBar';
 import { CopyField } from '../../src/CopyField';
 import { DescriptionList } from '../../src/DescriptionList';
 import { DesktopShell } from '../../src/DesktopShell';
@@ -28,6 +27,7 @@ import { WizardShell } from '../../src/WizardShell';
 import { WizardStep } from '../../src/WizardStep';
 import { useScheme } from '../scheme';
 import { Pressed, fakeClipboard } from './molecules';
+import { Bar } from './popup';
 
 /**
  * One window: an iframe of a frame of the catalogue, in the panel's scheme.
@@ -367,8 +367,8 @@ const BAR_LINES = [
 
 /**
  * The desktop window, as the app draws it: `?frame=desktop&view=speakers|server|notfound`, with
- * `&toast=1` for a Toast in the toast row, `&bar=1` for a view's pinned action and `&long=1`
- * for a view long enough to scroll.
+ * `&toast=1` for a Toast in the toast row, `&bar=1` for a view's pinned action (`&bar=low-delay`
+ * with that choice) and `&long=1` for a view long enough to scroll.
  * @returns The frame
  */
 export function DesktopFrame(): JSX.Element {
@@ -377,18 +377,19 @@ export function DesktopFrame(): JSX.Element {
   const [toast, setToast] = useState(params.get('toast') === '1');
   const [said, setSaid] = useState(0);
   const long = params.get('long') === '1';
+  const bar = params.get('bar');
   // As in the app, where the bar is drawn from signals: a Toast that comes or goes does not
   // draw it again.
   const castBar = useMemo(
     () => (
-      <CastBar
+      <Bar
         label="Cast to 2 rooms"
-        busyLabel="Starting…"
         onAction={async () => setSaid((n) => (n + 1) % BAR_LINES.length)}
         lines={BAR_LINES[said]}
+        lowDelay={bar === 'low-delay' || undefined}
       />
     ),
-    [said],
+    [said, bar],
   );
   return (
     <AnnouncerProvider>
@@ -412,7 +413,7 @@ export function DesktopFrame(): JSX.Element {
             />
           )
         }
-        bar={params.get('bar') === '1' && castBar}
+        bar={bar && castBar}
       >
         {view === 'notfound' ? (
           <NotFoundView />

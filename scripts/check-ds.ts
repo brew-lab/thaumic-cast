@@ -209,7 +209,7 @@ export async function checkDesignSystem(): Promise<Finding[]> {
 
   // The glyph inventory.
   const design = await read('packages/ui/DESIGN.md');
-  const row = /\|\s*F-icons\s*\|[^|]*\|\s*33 glyphs plus the mark: ([^.]+)\./.exec(design);
+  const row = /\|\s*F-icons\s*\|[^|]*\|\s*34 glyphs plus the mark: ([^.]+)\./.exec(design);
   const listed = row ? row[1].split(',').map((s) => s.trim()) : [];
   const glyphs: string[] = GLYPH_NAMES;
   for (const g of listed.filter((n) => !glyphs.includes(n))) {

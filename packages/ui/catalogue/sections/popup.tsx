@@ -30,7 +30,17 @@ import {
 import { StartLevel } from '../../src/StartLevel';
 import type { StartLevelLevel } from '../../src/StartLevel/start';
 import { Frames } from './containers';
-import { CAST_ROW, GROUP, MEDIA, PICK_ROW, PICKER, START, SYNC, SYNC_EXTRA } from './popup-strings';
+import {
+  CAST_ROW,
+  GROUP,
+  LOW_DELAY,
+  MEDIA,
+  PICK_ROW,
+  PICKER,
+  START,
+  SYNC,
+  SYNC_EXTRA,
+} from './popup-strings';
 
 const noop = (): void => {};
 const never = (): Promise<void> => new Promise(() => {});
@@ -1125,18 +1135,91 @@ export function UpdateAvailableSpecimen(): JSX.Element {
 /**
  * A CastBar whose actions run until shown otherwise.
  * @param props - The bar
+ * @param props.lowDelay - Low delay at first, where the cast has the choice of it; the line that
+ *   says where it plays then says it too, as `castBarLines` does
  * @returns The bar
  */
-function Bar(props: Partial<CastBarProps> & { label: string }): JSX.Element {
+export function Bar({
+  lowDelay,
+  ...props
+}: Omit<Partial<CastBarProps>, 'choice'> & { label: string; lowDelay?: boolean }): JSX.Element {
   const [failure, setFailure] = useState(props.failure);
+  const [checked, setChecked] = useState(lowDelay);
   return (
     <CastBar
       busyLabel="Starting…"
       onAction={() => new Promise((resolve) => setTimeout(resolve, 1200))}
       dismissLabel="Dismiss"
       {...props}
+      lines={props.lines?.map((line) =>
+        checked ? line.replace(/^(Plays (?:in|everywhere).*)\.$/, '$1 with low delay.') : line,
+      )}
+      choice={
+        checked === undefined
+          ? undefined
+          : {
+              label: LOW_DELAY.label,
+              checked,
+              ...(checked ? LOW_DELAY.on : LOW_DELAY.off),
+              onChange: setChecked,
+            }
+      }
       failure={failure && { ...failure, onDismiss: () => setFailure(undefined) }}
     />
+  );
+}
+
+/** A line above Cast that takes three rows in the popup. */
+const THREE_ROWS = [
+  'Study stops what it is playing.',
+  'Kitchen leaves its Sonos group until you stop.',
+  'Music in Patio and Upstairs Bathroom and Landing starts again from the top.',
+];
+
+/**
+ * CastBar with a choice, low delay: on, off, under a warning and a failure, with Cancel, with
+ * nothing chosen, and starting; in both densities.
+ * @returns The specimen
+ */
+export function CastBarChoiceSpecimen(): JSX.Element {
+  return (
+    <div class="popup-specimens">
+      {(['popup', 'desktop'] as const).map((density) => (
+        <div key={density} data-density={density}>
+          <PopupColumn label={density}>
+            <Bar label="Cast to 1 room" lines={['Plays in Living Room.']} lowDelay />
+            <Bar label="Cast to 1 room" lines={['Plays in Patio.']} lowDelay={false} />
+            <Bar label="Cast to 2 rooms" lines={THREE_ROWS} lowDelay />
+            <Bar
+              label="Cast to 3 rooms"
+              lines={['Plays in Kitchen, Patio, and Study.']}
+              cancel={{ label: 'Cancel', onCancel: noop }}
+              lowDelay
+            />
+            <Bar label="Cast" disabled lines={['Choose a room to cast to.']} lowDelay />
+            <Bar label="Cast" disabled lines={['Choose a room to cast to.']} lowDelay={false} />
+            <PressedOnMount>
+              <Bar
+                label="Cast to 4 rooms"
+                lines={['Plays everywhere.']}
+                onAction={never}
+                lowDelay={false}
+              />
+            </PressedOnMount>
+            <Bar
+              label="Cast to 5 rooms"
+              lines={['Plays everywhere.']}
+              failure={{
+                lead: 'The cast did not start',
+                text: 'Trying again costs nothing and sometimes works.',
+                onDismiss: noop,
+              }}
+              lowDelay
+            />
+          </PopupColumn>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -1540,6 +1623,8 @@ export function TabCardSpecimen(): JSX.Element {
  * @param props.slot - Problems in the slot
  * @param props.note - A tile note
  * @param props.sync - Video sync on
+ * @param props.lowDelay - The cast has low delay
+ * @param props.playing - Sound is going out
  * @returns The tile
  */
 function Tile({
@@ -1551,6 +1636,8 @@ function Tile({
   slot = [],
   note = false,
   sync = false,
+  lowDelay = false,
+  playing = true,
 }: {
   title: string;
   seed?: readonly [number, number, number];
@@ -1560,6 +1647,8 @@ function Tile({
   slot?: NoticeSlotItem[];
   note?: boolean;
   sync?: boolean;
+  lowDelay?: boolean;
+  playing?: boolean;
 }): JSX.Element {
   const [open, setOpen] = useState(startOpen);
   const [expanded, setExpanded] = useState(false);
@@ -1573,7 +1662,8 @@ function Tile({
       art: seed && poster(seed),
       title,
       subtitle: names.join(' + '),
-      playing: true,
+      lowDelay: lowDelay ? LOW_DELAY.label : undefined,
+      playing,
       band: seed && artBand(seed),
       transport,
       onGoToTab: noop,
@@ -1651,7 +1741,7 @@ function TrackSkip(): JSX.Element {
 /**
  * CastTile: a single cast open with no chevron; several rooms open with video sync and a
  * tile note; compact tiles with and without a slot line; one room on a red band; a cast with no
- * artwork, open and compact; a track skip that changes the band.
+ * artwork, open and compact; a track skip that changes the band; low delay, its bolt in the live dot's place.
  * @returns The specimen
  */
 export function CastTileSpecimen(): JSX.Element {
@@ -1702,6 +1792,39 @@ export function CastTileSpecimen(): JSX.Element {
         <p class="label">a new track: the band fades to its colour, and out with no artwork</p>
         <TrackSkip />
       </div>
+      {(['popup', 'desktop'] as const).map((density) => (
+        <div
+          key={density}
+          class="popup-specimen popup-ground"
+          data-density={density}
+          data-specimen={`low-delay-${density}`}
+        >
+          <p class="label">
+            low delay, {density}: the bolt in the live dot's place, unlit while paused
+          </p>
+          <div class="stack">
+            <Tile title="Reel title" seed={SEEDS.video} rooms={['Living Room']} single lowDelay />
+            <Tile
+              title="Scene title"
+              seed={SEEDS.pastel}
+              rooms={['Kitchen', 'Patio']}
+              single
+              lowDelay
+            />
+            <Tile
+              title="Film title"
+              seed={SEEDS.red}
+              rooms={['Living Room']}
+              single
+              lowDelay
+              playing={false}
+            />
+            <Tile title="Drone title" rooms={['Kitchen', 'Patio', 'Study']} lowDelay />
+            <Tile title="Loop title" seed={SEEDS.neon} rooms={['Patio']} lowDelay playing={false} />
+            <Tile title="Tone title" rooms={['Study']} />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1889,7 +2012,10 @@ export function PopupShellSpecimen(): JSX.Element {
         </div>
       </div>
       <div class="popup-specimen">
-        <p class="label">live, scrolling: the rows of the line above Cast move nothing</p>
+        <p class="label">
+          live, scrolling, with low delay: neither the rows of the line above Cast nor a press on
+          the bolt move anything
+        </p>
         <LivePopup
           frame="live-long"
           names={['Attic', 'Den', ...FOUR, 'Upstairs Bathroom and Landing']}

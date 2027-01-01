@@ -21,7 +21,8 @@ import { StatusDot } from '../../src/StatusDot';
 import { StepIndicator } from '../../src/StepIndicator';
 import { Switch } from '../../src/Switch';
 import { TextInput } from '../../src/TextInput';
-import { Tooltip } from '../../src/Tooltip';
+import { Tooltip, anchorName } from '../../src/Tooltip';
+import { LOW_DELAY } from './popup-strings';
 
 /**
  * The F-grammar states a specimen can force without a pointer. `data-force` draws hover,
@@ -368,11 +369,15 @@ const ICON_KINDS: { title: string; props: IconButtonProps }[] = [
   { title: 'Remove', props: { glyph: 'stop', label: 'Remove Kitchen' } },
   { title: 'Dismiss sm', props: { glyph: 'x', label: 'Dismiss', size: 'sm' } },
   { title: 'Back', props: { glyph: 'chevron-start', label: 'Back' } },
+  {
+    title: 'Cancel lg',
+    props: { glyph: 'x', label: 'Cancel', kind: 'outline', size: 'lg' },
+  },
 ];
 
 /**
- * IconButton: quiet and tonal, every state, the mark, a disclosure's arrow, both densities, the
- * desktop Tooltip.
+ * IconButton: quiet, tonal and outline, every state, the mark, a disclosure's arrow, both
+ * densities, the desktop Tooltip.
  * @returns The specimen
  */
 export function IconButtonSpecimen(): JSX.Element {
@@ -1138,10 +1143,12 @@ export function ArtworkSpecimen(): JSX.Element {
 }
 
 /**
- * Tooltip: hover or focus the button; it shows after the delay, at once on focus.
+ * Tooltip: hover or focus the button; it shows after the delay, at once on focus. Then a toggle's
+ * hint, in both its states, over the words above it.
  * @returns The specimen
  */
 export function TooltipSpecimen(): JSX.Element {
+  const id = useId();
   return (
     <div class="stack">
       <Cluster>
@@ -1156,6 +1163,23 @@ export function TooltipSpecimen(): JSX.Element {
           <IconButton glyph="refresh" label="Ask again" />
         </Tooltip>
       </div>
+      <span class="label">A toggle's hint: its state, over the words above it</span>
+      {(['popup', 'desktop'] as const).flatMap((density) =>
+        [LOW_DELAY.on, LOW_DELAY.off].map(({ lead, text }) => {
+          const words = `${id}-${density}-${lead}`.replace(/\W/g, '-');
+          return (
+            <div key={words} class="tooltip-hint" data-density={density}>
+              <span id={words} style={{ 'anchor-name': anchorName(words) }}>
+                Kitchen leaves its Sonos group until you stop. Music in Patio starts again from the
+                top.
+              </span>
+              <Tooltip lead={lead} content={text} above={words} defaultOpen>
+                <IconButton glyph="zap" label="Low delay" kind="tonal" size="lg" />
+              </Tooltip>
+            </div>
+          );
+        }),
+      )}
     </div>
   );
 }

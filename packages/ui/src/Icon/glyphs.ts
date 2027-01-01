@@ -1,5 +1,5 @@
 /*
- * The glyph inventory (DESIGN.md F-icons): the 33 glyphs the v1 UI draws, and nothing else.
+ * The glyph inventory (DESIGN.md F-icons): the 34 glyphs the v1 UI draws, and nothing else.
  * Draw one with <Icon glyph="…" />. Every glyph sits on a 24-unit grid; all but `stop` are
  * stroked in currentColor. `chevron-start` and `external` mirror under right-to-left text.
  *
@@ -316,6 +316,17 @@ export const GLYPHS = {
     nodes: [
       ['circle', { cx: '12', cy: '12', r: '10' }],
       ['path', { d: 'M12 18a6 6 0 0 0 0-12v12z' }],
+    ],
+  },
+  /** Lucide `zap`: low delay. Hollow while it is off, and solid, by `fill`, while it is on. */
+  zap: {
+    nodes: [
+      [
+        'path',
+        {
+          d: 'M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z',
+        },
+      ],
     ],
   },
 } as const satisfies Record<string, Glyph>;
