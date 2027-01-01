@@ -1292,8 +1292,16 @@ impl FakeSonosSystem {
 
     /// The `ZoneGroupState` document describing [`Self::zone_groups`].
     pub fn zone_group_state_xml(&self) -> String {
+        self.zone_group_state_as(&self.zone_groups())
+    }
+
+    /// The `ZoneGroupState` document describing `zone_groups`.
+    fn zone_group_state_as(
+        &self,
+        zone_groups: &[(Arc<FakeSpeaker>, Vec<Arc<FakeSpeaker>>)],
+    ) -> String {
         let satellites = |primary: &FakeSpeaker| self.satellites_of(primary);
-        xml::zone_group_state(&self.zone_groups(), &satellites, self.port)
+        xml::zone_group_state(zone_groups, &satellites, self.port)
     }
 
     /// The satellites bonded to `primary`, in speaker order.
@@ -1373,6 +1381,23 @@ impl FakeSonosSystem {
         for read in ["GetZoneGroupState", "groups:1 getGroups"] {
             self.fail(&ip, read, failure);
         }
+    }
+
+    /// Has `name` alone answer with `view` on either route: each group as its
+    /// leader and its members, in room names, the leader among them or not.
+    pub fn hold_view_on(&self, name: &str, view: &[(&str, &[&str])]) {
+        let view: Vec<_> = view
+            .iter()
+            .map(|(leader, members)| {
+                let members = members.iter().map(|m| Arc::clone(self.speaker_named(m)));
+                (Arc::clone(self.speaker_named(leader)), members.collect())
+            })
+            .collect();
+        let uuid = self.speaker_named(name).uuid.clone();
+        let xml = self.zone_group_state_as(&view);
+        self.held_views.lock().insert(uuid.clone(), xml);
+        let groups = lan::groups_as(self, &view);
+        self.lan.held_groups.lock().insert(uuid, groups);
     }
 
     /// Like [`Self::hold_grouping`], but with no coordinator named for the

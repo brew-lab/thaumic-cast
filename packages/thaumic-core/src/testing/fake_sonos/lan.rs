@@ -619,7 +619,14 @@ fn groups_seen_by(system: &FakeSonosSystem, speaker: &FakeSpeaker) -> Value {
 
 /// The `getGroups` body for the household's model.
 fn groups(system: &FakeSonosSystem) -> Value {
-    let zone_groups = system.zone_groups();
+    groups_as(system, &system.zone_groups())
+}
+
+/// The `getGroups` body for `zone_groups`.
+pub(super) fn groups_as(
+    system: &FakeSonosSystem,
+    zone_groups: &[(Arc<FakeSpeaker>, Vec<Arc<FakeSpeaker>>)],
+) -> Value {
     let groups: Vec<Value> = zone_groups
         .iter()
         .map(|(coordinator, members)| group_json(coordinator, members))
