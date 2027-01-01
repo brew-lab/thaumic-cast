@@ -10,12 +10,13 @@
 use std::time::Duration;
 
 use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
+use crate::protocol_constants::GENA_SUBSCRIPTION_TIMEOUT_SECS;
 use crate::sonos::gena::GenaError;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 
-use super::fake_sonos::Call;
-use super::harness::{within, TestSystem};
+use super::fake_sonos::{Call, Failure};
+use super::harness::{eventually, within, TestSystem};
 
 /// Proves: seeding the topology subscribes ZoneGroupTopology on the first
 /// speaker and AVTransport plus GroupRenderingControl on every coordinator,
@@ -156,10 +157,10 @@ async fn a_foreign_track_uri_ends_the_session_as_a_source_change() {
 #[tokio::test]
 async fn a_subscription_inside_the_renewal_buffer_is_renewed_by_sid() {
     within("renewal", async {
-        // Granted 60s: inside the 300s buffer, so the first check renews it.
+        // Granted 30s: inside the renewal buffer, so the first check renews it.
         let sys = TestSystem::builder()
             .speakers(["Kitchen"])
-            .gena_timeout_secs(60)
+            .gena_timeout_secs(30)
             .build()
             .await;
         let kitchen = sys.ip("Kitchen");
@@ -182,7 +183,8 @@ async fn a_subscription_inside_the_renewal_buffer_is_renewed_by_sid() {
             .await;
         assert_eq!(renew.arg("SID"), Some(sid.as_str()));
         assert_eq!(renew.arg("CALLBACK"), None, "a renewal carries no callback");
-        assert_eq!(renew.arg("TIMEOUT"), Some("Second-3600"));
+        let asked = format!("Second-{GENA_SUBSCRIPTION_TIMEOUT_SECS}");
+        assert_eq!(renew.arg("TIMEOUT"), Some(asked.as_str()));
         assert!(
             sys.fake
                 .subscription(&kitchen, SonosService::AVTransport)
@@ -517,6 +519,118 @@ async fn a_speaker_in_no_cast_is_not_asked_whether_it_stopped() {
     assert!(!sys.fake.calls_since(from).iter().any(asked));
 }
 
+/// A cast playing in the Kitchen, which has said so and says nothing more.
+async fn playing_in_the_kitchen() -> (TestSystem, String, String) {
+    let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+    let kitchen = sys.ip("Kitchen");
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    let ours = sys.fake.speaker_named("Kitchen").current_uri();
+    say(&sys, &kitchen, TransportState::Playing, &ours).await;
+    (sys, kitchen, stream)
+}
+
+/// Has the speaker at `ip` report `state` on `uri`, and waits until clients hear
+/// it.
+async fn say(sys: &TestSystem, ip: &str, state: TransportState, uri: &str) {
+    let sent = transport_sent(sys, ip).len();
+    sys.fake.notify_av_transport(ip, state, uri).await;
+    let heard = || transport_sent(sys, ip).len() > sent;
+    eventually(Duration::from_secs(5), "its report", heard).await;
+}
+
+/// Waits until clients have heard that the speaker at `ip` stopped.
+async fn told_stopped(sys: &TestSystem, ip: &str) {
+    sys.events
+        .wait_for_sonos(|event| {
+            matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+                if speaker_ip == ip && *state == TransportState::Stopped)
+        })
+        .await;
+}
+
+/// Proves: a room whose cast was stopped is asked, and clients hear STOPPED
+/// before the 500 ms after which they show it as in use, with its own event
+/// late; and that a PLAYING of the cast that comes later still is put right.
+#[tokio::test]
+async fn a_room_whose_stopped_event_is_late_is_reported_stopped_after_its_cast() {
+    let (sys, kitchen, stream) = playing_in_the_kitchen().await;
+    let ours = sys.fake.speaker_named("Kitchen").current_uri();
+    sys.coordinator().remove_stream_async(&stream).await;
+    let in_time =
+        tokio::time::timeout(Duration::from_millis(480), told_stopped(&sys, &kitchen)).await;
+    assert!(in_time.is_ok(), "told too late");
+
+    say(&sys, &kitchen, TransportState::Playing, &ours).await;
+    let put_right = || transport_sent(&sys, &kitchen).last() == Some(&TransportState::Stopped);
+    eventually(Duration::from_secs(5), "put right", put_right).await;
+}
+
+/// Proves: the same for a room last heard starting, which shows as loading.
+#[tokio::test]
+async fn a_room_last_heard_starting_is_reported_stopped_after_its_cast() {
+    let (sys, kitchen, stream) = playing_in_the_kitchen().await;
+    let ours = sys.fake.speaker_named("Kitchen").current_uri();
+    say(&sys, &kitchen, TransportState::Transitioning, &ours).await;
+    sys.coordinator().remove_stream_async(&stream).await;
+    within("stopped", told_stopped(&sys, &kitchen)).await;
+}
+
+/// Proves: the same for a cast whose client went away, which sends the room no
+/// stop: it stops by itself, once it has played what it was sent.
+#[tokio::test]
+async fn a_room_whose_casts_client_went_away_is_reported_stopped() {
+    let (sys, kitchen, stream) = playing_in_the_kitchen().await;
+    sys.coordinator().remove_stream(&stream);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    sys.fake.go_idle("Kitchen");
+    within("stopped", told_stopped(&sys, &kitchen)).await;
+}
+
+/// Proves: a room that is asked while the next cast is still starting in it, and
+/// reads as stopped, is reported playing once it plays, with its own event late.
+#[tokio::test]
+async fn a_room_asked_between_two_casts_is_reported_playing_in_the_next() {
+    let (sys, kitchen, stream) = playing_in_the_kitchen().await;
+    sys.coordinator().remove_stream_async(&stream).await;
+    let slow = Failure::Delay(Duration::from_millis(600));
+    sys.fake.fail(&kitchen, "Play", slow);
+    let next = sys.new_stream();
+    assert!(sys.start(&next, &["Kitchen"], false).await[0].success);
+    assert_eq!(
+        transport_sent(&sys, &kitchen),
+        [TransportState::Playing, TransportState::Stopped]
+    );
+    let playing = || transport_sent(&sys, &kitchen).last() == Some(&TransportState::Playing);
+    eventually(Duration::from_secs(3), "PLAYING", playing).await;
+}
+
+/// Proves: with no event heard from any speaker, a cast's end records nothing,
+/// which would hide that none reaches the companion.
+#[tokio::test]
+async fn a_room_never_heard_of_is_not_reported_after_its_cast() {
+    let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+    let stream = sys.new_stream();
+    assert!(sys.start(&stream, &["Kitchen"], false).await[0].success);
+    sys.coordinator().remove_stream_async(&stream).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(sys.services.sonos_state.transport_states.is_empty());
+}
+
+/// Proves: a room cast to again at once is not reported stopped for the cast
+/// that left it.
+#[tokio::test]
+async fn a_room_cast_to_again_is_not_reported_stopped_for_the_last_cast() {
+    let (sys, kitchen, stream) = playing_in_the_kitchen().await;
+    sys.coordinator().remove_stream_async(&stream).await;
+    let next = sys.new_stream();
+    // Cannot reach the companion yet, so it reads as stopped in the new cast.
+    sys.fake.firewall("Kitchen", Duration::ZERO);
+    assert!(sys.start(&next, &["Kitchen"], false).await[0].success);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(transport_sent(&sys, &kitchen), [TransportState::Playing]);
+}
+
 /// Proves: a room that has only ever followed another, and so has no transport
 /// state recorded, shows the music it inherits when the room it followed joins
 /// a cast and its first AVTransport event is lost: the companion reads it once
@@ -642,10 +756,10 @@ async fn a_subscribe_with_upnp_off_is_refused_as_such() {
 #[tokio::test]
 async fn a_renewal_refused_for_upnp_off_reports_the_subscription_lost() {
     within("upnp off renewal", async {
-        // Granted 60s: inside the 300s buffer, so the first check renews it.
+        // Granted 30s: inside the renewal buffer, so the first check renews it.
         let sys = TestSystem::builder()
             .speakers(["Kitchen"])
-            .gena_timeout_secs(60)
+            .gena_timeout_secs(30)
             .build()
             .await;
         let kitchen = sys.ip("Kitchen");

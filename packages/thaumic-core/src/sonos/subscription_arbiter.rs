@@ -20,7 +20,7 @@ use std::sync::Arc;
 use dashmap::DashSet;
 use tokio::sync::mpsc;
 
-use super::gena::{GenaResult, GenaSubscriptionManager};
+use super::gena::{GenaResult, GenaSubscriptionManager, SonosEvent};
 use super::routed::HouseholdRoute;
 use super::services::SonosService;
 
@@ -71,6 +71,12 @@ impl SubscriptionArbiter {
     #[must_use]
     pub fn route(&self) -> &Arc<HouseholdRoute> {
         &self.route
+    }
+
+    /// Hands on a state the companion read itself as if its speaker had
+    /// reported it (see [`GenaSubscriptionManager::report`]).
+    pub(crate) fn report(&self, event: SonosEvent) {
+        self.gena.report(event);
     }
 
     /// Returns whether a speaker IP is in an active sync session.

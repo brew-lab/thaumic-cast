@@ -213,6 +213,35 @@ async fn a_follower_given_the_stream_when_its_leader_leaves_carries_the_cast() {
     .await;
 }
 
+/// Proves: a cast's leader that leaves its group in the Sonos app is asked, and
+/// clients hear that it stopped with its own event late.
+#[tokio::test]
+async fn a_leader_that_left_is_reported_stopped_with_its_event_late() {
+    within("old leader stopped", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let (old_leader, followers) = cast(&sys, &stream, &["Kitchen", "Office"]).await;
+        report_stream(&sys, &stream, &old_leader).await;
+
+        sys.fake
+            .make_standalone_externally(&name_of(&sys, &old_leader));
+        sys.refresh_topology().await;
+        report_stream(&sys, &stream, &followers[0]).await;
+        assert_leads(&sys, &stream, &followers[0]);
+        sys.events
+            .wait_for_sonos(|event| {
+                matches!(event, SonosEvent::TransportState { speaker_ip, state, .. }
+                    if *speaker_ip == old_leader && *state == TransportState::Stopped)
+            })
+            .await;
+        assert_cast_plays_on(&sys, &stream);
+    })
+    .await;
+}
+
 /// Proves: after the leader left and a follower took the cast on, a room
 /// added to the cast joins the room that plays it now, not the one that
 /// left, and that room can be added back.

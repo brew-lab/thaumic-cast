@@ -14,8 +14,8 @@ import java.util.concurrent.Executors
  * The process's one owner of the embedded core ([NativeCore]).
  *
  * Holders name why core is wanted: a Thaumic screen showing ([screenShown]) or a live cast
- * (the capture service). Core starts with the first holder and stops [GRACE_MS] after the last
- * one leaves, so a rotation or the hand-over from the screen to a cast never restarts it. Each
+ * (the capture service). Core starts with the first holder and stops once the last has left, for a
+ * screen [GRACE_MS] later, so a rotation or the hand-over to a cast never restarts it. Each
  * start makes one token, which everyone shares until the stop. A start that fails (Wi-Fi still
  * connecting, say) is tried again every [RETRY_MS] while something holds core.
  *
@@ -27,8 +27,12 @@ import java.util.concurrent.Executors
 // It holds only the application's Context, which lives as long as the process.
 @SuppressLint("StaticFieldLeak")
 object CoreHost {
-    /** How long core outlives its last holder. */
-    const val GRACE_MS = 10_000L
+    /**
+     * How long core outlives a screen that was its last holder. Android takes an app off the network
+     * 2 s after it leaves the foreground, and core must end its subscriptions at the speakers before
+     * that.
+     */
+    private const val GRACE_MS = 1_000L
 
     /** How long after a failed start core is tried again, while something still holds it. */
     private const val RETRY_MS = 5_000L
@@ -78,19 +82,19 @@ object CoreHost {
     }
 
     /**
-     * Takes one hold of [holder] away; core stops [GRACE_MS] after the last. A holder with no
+     * Takes one hold of [holder] away; core stops [graceMs] after the last. A holder with no
      * hold is ignored.
      */
-    fun release(holder: String) {
+    fun release(holder: String, graceMs: Long = 0) {
         synchronized(lock) {
             val count = holders[holder] ?: return
             if (count > 1) holders[holder] = count - 1 else holders.remove(holder)
-            if (holders.isEmpty() && wanted) main.postDelayed(stopLater, GRACE_MS)
+            if (holders.isEmpty() && wanted) main.postDelayed(stopLater, graceMs)
         }
     }
 
     /**
-     * Calls [ready] on the core-control thread, after any start queued before it, with the
+     * Calls [ready] on the core-control thread, after any start or stop queued before it, with the
      * running core, or null if it did not start (or has stopped since).
      */
     fun whenReady(ready: (CoreAddress?) -> Unit) {
@@ -111,7 +115,7 @@ object CoreHost {
     fun screenHidden() {
         if (!screensHold || InSight.shown) return
         screensHold = false
-        release(SCREEN)
+        release(SCREEN, GRACE_MS)
     }
 
     /** Has the running core hand each speaker that connects from now on [ms] of audio in advance. */
@@ -167,7 +171,7 @@ object CoreHost {
             control?.close()
             control = null
             Connection.coreStopped()
-            Log.i(TAG, "core: stopping, with no holder for ${GRACE_MS / 1000} s")
+            Log.i(TAG, "core: stopping, with no holder left")
             // Queued under lock, so it runs before any start that follows it.
             exec.execute {
                 releaseNetwork()

@@ -200,7 +200,7 @@ impl GenaSubscriptionManager {
             ip.to_string(),
             service,
             callback_url.to_string(),
-            3600,
+            crate::protocol_constants::GENA_SUBSCRIPTION_TIMEOUT_SECS,
         );
     }
 
@@ -266,39 +266,46 @@ impl GenaSubscriptionManager {
 
                 let to_renew = self.store.get_expiring(GENA_RENEWAL_BUFFER_SECS);
 
-                for (sid, ip, service, _callback_url) in to_renew {
-                    match self.client.renew(&ip, service, &sid).await {
-                        Ok(timeout_secs) => {
-                            self.store.update_expiry(&sid, timeout_secs);
-                            log::debug!(
-                                "[GENA] Renewed subscription {} for {} ({})",
-                                sid,
-                                ip,
-                                service.name()
-                            );
-                        }
-                        Err(e) => {
-                            log::error!(
-                                "[GENA] Failed to renew subscription {} for {}: {}",
-                                sid,
-                                ip,
-                                e
-                            );
-
-                            // Drop it and let the topology monitor rebuild it.
-                            // Re-subscribing from here would reuse the callback
-                            // URL the subscription was made with, which after an
-                            // address change is exactly the stale URL the next
-                            // refresh is about to drop - so the monitor, which
-                            // always subscribes with the current URL, does it
-                            // instead. SubscriptionLost triggers that refresh.
-                            self.store.remove(&sid);
-                            self.emit_subscription_lost(ip, service, e.to_string());
-                        }
-                    }
-                }
+                // All at once, so that a speaker that does not answer does not
+                // use up the time the others have left.
+                let renewals = to_renew
+                    .into_iter()
+                    .map(|(sid, ip, service, _callback_url)| self.renew(sid, ip, service));
+                futures::future::join_all(renewals).await;
             }
         });
+    }
+
+    /// Renews the subscription `sid` to `service` at `ip`.
+    async fn renew(&self, sid: String, ip: String, service: SonosService) {
+        match self.client.renew(&ip, service, &sid).await {
+            Ok(timeout_secs) => {
+                self.store.update_expiry(&sid, timeout_secs);
+                log::debug!(
+                    "[GENA] Renewed subscription {} for {} ({})",
+                    sid,
+                    ip,
+                    service.name()
+                );
+            }
+            Err(e) => {
+                log::error!(
+                    "[GENA] Failed to renew subscription {} for {}: {}",
+                    sid,
+                    ip,
+                    e
+                );
+
+                // Drop it and let the topology monitor rebuild it.
+                // Re-subscribing from here would reuse the callback URL the
+                // subscription was made with, which after an address change is
+                // exactly the stale URL the next refresh is about to drop - so
+                // the monitor, which always subscribes with the current URL,
+                // does it instead. SubscriptionLost triggers that refresh.
+                self.store.remove(&sid);
+                self.emit_subscription_lost(ip, service, e.to_string());
+            }
+        }
     }
 
     /// Subscribes to a service on a Sonos speaker.

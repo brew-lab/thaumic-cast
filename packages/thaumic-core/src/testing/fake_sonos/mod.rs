@@ -98,6 +98,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::protocol_constants::GENA_SUBSCRIPTION_TIMEOUT_SECS;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
 use crate::utils::now_millis;
@@ -121,9 +122,6 @@ const STREAM_END: &str = "bytes=4294901804-";
 
 /// How long [`FakeSonosSystem::wait_for_call`] waits before failing the test.
 const WAIT_FOR_CALL_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// GENA subscription lifetime granted by default, in seconds.
-const DEFAULT_GENA_TIMEOUT_SECS: u64 = 3600;
 
 /// One SOAP action or GENA request a fake speaker received.
 #[derive(Debug, Clone)]
@@ -969,7 +967,7 @@ impl FakeSonosSystem {
             subscriptions: Mutex::new(HashMap::new()),
             next_sid: AtomicUsize::new(1),
             notify_seq: AtomicUsize::new(0),
-            gena_timeout_secs: AtomicU64::new(DEFAULT_GENA_TIMEOUT_SECS),
+            gena_timeout_secs: AtomicU64::new(GENA_SUBSCRIPTION_TIMEOUT_SECS),
             upnp_enabled: AtomicBool::new(true),
             lan_authentication: AtomicBool::new(false),
             household_id: Arc::new(Mutex::new(FAKE_HOUSEHOLD_ID.to_string())),
