@@ -47,8 +47,8 @@ function companion(regroup: boolean): void {
     })) as unknown as typeof fetch;
 }
 
-const cast = (roomIds: string[], startLevels?: Record<string, number>) =>
-  handleStartCast({ type: 'START_CAST', payload: { roomIds, startLevels } });
+const cast = (roomIds: string[], startLevels?: Record<string, number>, lowDelay = false) =>
+  handleStartCast({ type: 'START_CAST', payload: { roomIds, startLevels, lowDelay } });
 
 /** The companion says that a room plays the cast. */
 const started = (speakerIp: string): BroadcastEvent => ({
@@ -272,13 +272,24 @@ describe('handleStartCast with browser-wide capture', () => {
   });
 });
 
-describe('handleStartCast with low delay on', () => {
+describe('handleStartCast with low delay', () => {
+  const castLowDelay = () => cast(['RINCON_KITCHEN'], undefined, true);
   const audio = { headStartMs: 500, headStartFixed: false, speakerMonitor: true };
 
-  beforeEach(async () => {
+  beforeEach(() => {
     companion(true);
     brokerReplies.playbackResult = (speakerIp) => ({ speakerIp, success: true });
-    await saveExtensionSettings({ lowDelay: true });
+  });
+
+  it('should go by what was chosen beside Cast, whatever is stored by then', async () => {
+    setCompanionAudio({ ...audio, lowDelay: true });
+    for (const lowDelay of [true, false]) {
+      await saveExtensionSettings({ lowDelay: !lowDelay, lowDelayChosen: !lowDelay });
+      expect(await cast(['RINCON_KITCHEN'], undefined, lowDelay)).toMatchObject({ success: true });
+      const { encoderConfig } = getSession(1)!;
+      expect(encoderConfig.lowDelay).toBe(lowDelay || undefined);
+      clearAllSessions();
+    }
   });
 
   it('should ask for it unless the companion has said it cannot', async () => {
@@ -292,7 +303,7 @@ describe('handleStartCast with low delay on', () => {
     ] as const) {
       setConnected(connected);
       setCompanionAudio(companionAudio);
-      expect(await cast(['RINCON_KITCHEN'])).toMatchObject({ success: true });
+      expect(await castLowDelay()).toMatchObject({ success: true });
       const { encoderConfig } = getSession(1)!;
       expect([connected, companionAudio, encoderConfig.lowDelay]).toEqual([
         connected,
@@ -315,7 +326,7 @@ describe('handleStartCast with low delay on', () => {
         setCompanionAudio(companionAudio);
         return { speakerIp, success: true };
       };
-      expect(await cast(['RINCON_KITCHEN'])).toMatchObject({ success: true });
+      expect(await castLowDelay()).toMatchObject({ success: true });
       expect([companionAudio, getSession(1)!.encoderConfig.lowDelay]).toEqual([
         companionAudio,
         gives || undefined,

@@ -85,6 +85,16 @@ describe('loadExtensionSettings', () => {
     });
   });
 
+  it('should have low delay chosen from the start, and keep a choice against it', async () => {
+    // Turned on before there was a choice.
+    storeSettings({ lowDelay: true });
+    expect(await loadExtensionSettings()).toMatchObject({ lowDelay: true, lowDelayChosen: true });
+
+    await saveExtensionSettings({ lowDelayChosen: false });
+    await saveExtensionSettings({ theme: 'dark' });
+    expect(await loadExtensionSettings()).toMatchObject({ lowDelay: true, lowDelayChosen: false });
+  });
+
   it('should replace a start limit outside 0 to 100 with the default', async () => {
     storeSettings({ language: 'en', startCeilingEnabled: false, startCeiling: 150 });
 

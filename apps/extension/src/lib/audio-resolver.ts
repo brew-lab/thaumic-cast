@@ -26,12 +26,7 @@ export const BROWSER_CAPTURE_FRAME_DURATION_MS = 10;
 /** The stored settings the resolver reads. */
 export type AudioResolverSettings = Pick<
   ExtensionSettings,
-  | 'audioMode'
-  | 'customAudioSettings'
-  | 'pcmSmoothingMs'
-  | 'pcmFrameDurationMs'
-  | 'captureMode'
-  | 'lowDelay'
+  'audioMode' | 'customAudioSettings' | 'pcmSmoothingMs' | 'pcmFrameDurationMs' | 'captureMode'
 >;
 
 /**
@@ -65,10 +60,7 @@ export type FallBehindPlacement = 'format' | 'advanced' | null;
 
 /** Which audio controls do something for the cast the settings produce. */
 export interface AudioControls {
-  /**
-   * Smoothing: any PCM cast, including one browser-wide capture forces to PCM,
-   * unless it is played with low delay.
-   */
+  /** Smoothing: any PCM cast, including one browser-wide capture forces to PCM. */
   smoothing: boolean;
   /** Frame size: a PCM tab cast. Core fixes it under browser-wide capture. */
   frameSize: boolean;
@@ -91,7 +83,7 @@ export interface ResolvedAudio {
    * to capture: it will refuse this cast.
    */
   captureRefused: boolean;
-  /** What keeps low delay from this cast, whether or not it is on; null when nothing does. */
+  /** What keeps low delay from this cast, asked for or not; null when nothing does. */
   lowDelayBlocked: LowDelayBlock | null;
   /** What keeps video sync from this cast, whether or not it is on; null when nothing does. */
   videoSyncBlocked: VideoSyncBlock | null;
@@ -125,12 +117,13 @@ function fallBehindPlacement(settings: AudioResolverSettings): FallBehindPlaceme
  * says PCM and keeps the Quality choice's rate and channels as the declared
  * values core replaces.
  *
- * With low delay on, either cast asks for it unless something is in the way (see
+ * Either cast can be played with low delay unless something is in the way (see
  * {@link LowDelayBlock}).
  *
  * @param settings - The stored audio settings and capture mode
  * @param codecSupport - Runtime codec support info
  * @param companion - What the companion can do; leave out when unknown
+ * @param lowDelay - Whether this cast is to have low delay
  * @returns The effective config, the tab-cast config and the applicable controls
  * @throws Error if no supported codecs are found
  */
@@ -138,6 +131,7 @@ export function resolveAudio(
   settings: AudioResolverSettings,
   codecSupport: SupportedCodecsResult,
   companion?: CompanionCapability,
+  lowDelay = false,
 ): ResolvedAudio {
   const tabConfig = resolveAudioMode(
     settings.audioMode,
@@ -167,7 +161,7 @@ export function resolveAudio(
       bitsPerSample: DEFAULT_BITS_PER_SAMPLE,
       frameDurationMs: BROWSER_CAPTURE_FRAME_DURATION_MS,
     }),
-    ...(settings.lowDelay && lowDelayBlocked === null && { lowDelay: true }),
+    ...(lowDelay && lowDelayBlocked === null && { lowDelay: true }),
   };
   const isPcm = config.codec === 'pcm';
 
@@ -179,7 +173,7 @@ export function resolveAudio(
     lowDelayBlocked,
     videoSyncBlocked: videoSyncBlock(settings.captureMode, tabConfig.codec),
     controls: {
-      smoothing: isPcm && !config.lowDelay,
+      smoothing: isPcm,
       frameSize: isPcm && !browserWide,
       bitDepth:
         settings.audioMode === 'custom' &&

@@ -5,11 +5,12 @@
  * and ensure consistency across background, options, and offscreen contexts.
  *
  * Note: Actual codec detection (detectSupportedCodecs) must be called from
- * a window context (options page or offscreen document) since AudioEncoder
- * is not available in service workers.
+ * a window context (popup, options page or offscreen document) since
+ * AudioEncoder is not available in service workers.
  */
 
-import type { SupportedCodecsResult } from '@thaumic-cast/protocol';
+import { detectSupportedCodecs, type SupportedCodecsResult } from '@thaumic-cast/protocol';
+import { noop } from './noop';
 
 /** Storage key for caching codec detection results in session storage. */
 const CODEC_CACHE_KEY = 'codecSupportCache';
@@ -29,4 +30,18 @@ export async function getCachedCodecSupport(): Promise<SupportedCodecsResult | n
  */
 export async function setCachedCodecSupport(result: SupportedCodecsResult): Promise<void> {
   await chrome.storage.session.set({ [CODEC_CACHE_KEY]: result });
+}
+
+/**
+ * Reads codec support, detecting it the first time it is asked for in a browser
+ * session. Only for a window context.
+ * @returns The codec support
+ */
+export async function loadCodecSupport(): Promise<SupportedCodecsResult> {
+  const cached = await getCachedCodecSupport();
+  if (cached) return cached;
+  const result = await detectSupportedCodecs();
+  // Not waited for: it only saves the next one the detection.
+  void setCachedCodecSupport(result).catch(noop);
+  return result;
 }

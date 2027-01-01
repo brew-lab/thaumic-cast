@@ -31,14 +31,16 @@ for run in $RUNS; do
   scale="${run%%:*}"
   scheme="${run##*:}"
   log="$(mktemp)"
-  "$BIN" testing::real_ext_companion::real_ext_companion --ignored --nocapture --exact >"$log" 2>&1 &
+  # Its log says what each cast asked it for, which check.mjs reads.
+  REALEXT_LOG="${REALEXT_LOG:-info}" "$BIN" testing::real_ext_companion::real_ext_companion \
+    --ignored --nocapture --exact >"$log" 2>&1 &
   companion=$!
   for _ in $(seq 1 40); do
     grep -q "REALEXT control" "$log" && break
     sleep 0.25
   done
   echo "== $scale $scheme =="
-  SCALE="$scale" SCHEME="$scheme" xvfb-run -a -s "-screen 0 1400x1000x24" \
+  COMPANION_LOG="$log" SCALE="$scale" SCHEME="$scheme" xvfb-run -a -s "-screen 0 1400x1000x24" \
     node "$HERE/check.mjs" || status=1
   kill "$companion" 2>/dev/null || true
   wait "$companion" 2>/dev/null || true

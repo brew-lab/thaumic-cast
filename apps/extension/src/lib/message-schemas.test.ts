@@ -57,21 +57,25 @@ describe('primitive schemas', () => {
 
 describe('StartCastMessageSchema', () => {
   it('should carry the chosen rooms, and refuse an empty room id', () => {
-    const message = (roomIds: string[]) => ({ type: 'START_CAST', payload: { roomIds } });
+    const message = (roomIds: string[]) => ({
+      type: 'START_CAST',
+      payload: { roomIds, lowDelay: false },
+    });
 
     expect(StartCastMessageSchema.safeParse(message([KITCHEN_ROOM])).success).toBe(true);
     // An empty choice reaches the background, which says no room is chosen.
     expect(StartCastMessageSchema.safeParse(message([])).success).toBe(true);
     expect(StartCastMessageSchema.safeParse(message([''])).success).toBe(false);
-    expect(StartCastMessageSchema.safeParse({ type: 'START_CAST', payload: {} }).success).toBe(
-      false,
-    );
+    expect(
+      StartCastMessageSchema.safeParse({ type: 'START_CAST', payload: { lowDelay: false } })
+        .success,
+    ).toBe(false);
   });
 
   it('should let the background choose the encoder when none is given', () => {
     const parsed = StartCastMessageSchema.parse({
       type: 'START_CAST',
-      payload: { roomIds: [KITCHEN_ROOM] },
+      payload: { roomIds: [KITCHEN_ROOM], lowDelay: false },
     });
 
     expect(parsed.payload.encoderConfig).toBeUndefined();
@@ -80,7 +84,7 @@ describe('StartCastMessageSchema', () => {
   it('should accept hand-set start levels from 0 to 100 keyed by room', () => {
     const message = (startLevels: unknown) => ({
       type: 'START_CAST',
-      payload: { roomIds: [KITCHEN_ROOM], startLevels },
+      payload: { roomIds: [KITCHEN_ROOM], startLevels, lowDelay: false },
     });
 
     expect(StartCastMessageSchema.safeParse(message({ [KITCHEN_ROOM]: 45 })).success).toBe(true);

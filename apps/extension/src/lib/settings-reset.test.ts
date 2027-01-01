@@ -30,6 +30,7 @@ const changed: ExtensionSettings = {
   smoothingMigrationNotice: { from: 500, to: 300 },
   videoSyncEnabled: true,
   lowDelay: true,
+  lowDelayChosen: false,
   keepTabAudible: false,
   startCeilingEnabled: false,
   startCeiling: 55,

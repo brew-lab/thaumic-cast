@@ -28,7 +28,7 @@ async function castRows(p) {
  * @param {import('./lib.mjs').Target} p - The popup
  * @returns {Promise<string[][]>} Room names per cast
  */
-function casts(p) {
+export function casts(p) {
   return p.eval(`return chrome.runtime.sendMessage({ type: 'GET_ACTIVE_CASTS' })
     .then((r) => r.casts.map((c) => c.speakerNames))`);
 }

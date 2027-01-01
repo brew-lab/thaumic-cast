@@ -414,9 +414,10 @@ external emitter, which the desktop shell uses for its window.
 | Companion | Port, advertised address, topology refresh, artwork, data directory, strict stream access                                                | The server's config (`apps/server/src/config.rs`); the desktop app uses core's defaults                          | Start-up                          |
 | Client    | Companion address, theme, language, capture mode, keep tab audible, whether video sync controls show, dismissed notices                  | `chrome.storage.local` in the extension (`lib/settings.ts`); the desktop window keeps its theme in local storage | Immediately, for that client only |
 
-Low delay is also stored by the desktop window, in its local storage, which sends it with
-`start_app_cast`, and by the Android app, which sends it in `HANDSHAKE`. Core decides once, as it
-creates the stream, whether the cast gets it; rooms added later join that stream.
+Low delay is a setting of each app that adds a choice beside Cast, and the app keeps the last one. The
+popup sends it with `START_CAST`, the desktop window with `start_app_cast`, and the Android app in
+`HANDSHAKE`. Core decides once, as it creates the stream, whether the cast gets it; rooms added later
+join that stream.
 
 The three speaker settings can each come from a flag (server only), an environment variable, a file
 or the default, in that order. `CompanionSettings::load` settles them once at start-up, records

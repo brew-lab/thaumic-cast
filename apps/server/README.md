@@ -169,9 +169,9 @@ reports, so with `speaker_monitor` off it runs as `off`, and the server says so 
 ### Low delay (experimental)
 
 A PCM cast can play with as little delay as the speaker can take. Each app has its own switch for it, **Low delay
-(experimental)**, for the casts started from that app: under Finer points in the extension's Settings, and under
-Casting in those of the desktop app and the Android app. Nothing needs setting here. It covers 16-bit stereo PCM at
-44.1 or 48 kHz; every other cast plays as usual.
+(experimental)**, under Finer points in the extension's Settings, and under Casting in those of the desktop app and
+the Android app. It adds a button beside Cast that chooses it for each cast. Nothing needs setting here. It covers
+16-bit stereo PCM at 44.1 or 48 kHz; every other cast plays as usual.
 
 Audio is passed on as it arrives, without smoothing and without the speaker head start, whatever the extension or
 `pcm_connect_burst_ms` asks for. About 50 seconds into a cast the server measures how much audio the speaker holds,

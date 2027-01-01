@@ -104,6 +104,8 @@ export const StartCastMessageSchema = z.object({
      * limit from the settings.
      */
     startLevels: z.record(RoomIdSchema, VolumeSchema).optional(),
+    /** Whether the cast is to have low delay, as the popup showed it when Cast was pressed. */
+    lowDelay: z.boolean(),
   }),
 });
 export type StartCastMessage = z.infer<typeof StartCastMessageSchema>;

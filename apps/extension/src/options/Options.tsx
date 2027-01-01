@@ -39,7 +39,7 @@ export function Options(): JSX.Element {
   const [removed, setRemoved] = useState<RemovedSet | null>(null);
   const connection = useConnectionStatus();
   const companion = useMemo(
-    () => ({ companionAudio: connection.companionAudio, appType: connection.appType }),
+    () => ({ companionAudio: connection.companionAudio ?? null, appType: connection.appType }),
     [connection.companionAudio, connection.appType],
   );
   // Nothing is known about a companion that is not connected, whatever the

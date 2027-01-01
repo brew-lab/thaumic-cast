@@ -105,8 +105,9 @@ export function AdvancedSection({
     if (granted) await onUpdate({ videoSyncEnabled: true });
   }, [settings.videoSyncEnabled, onUpdate]);
 
+  // Turning it on is asking for it, so the button beside Cast starts from on.
   const handleLowDelayToggle = useCallback(async () => {
-    await onUpdate({ lowDelay: !settings.lowDelay });
+    await onUpdate({ lowDelay: !settings.lowDelay, lowDelayChosen: true });
   }, [settings.lowDelay, onUpdate]);
 
   const handleKeepTabAudibleToggle = useCallback(async () => {

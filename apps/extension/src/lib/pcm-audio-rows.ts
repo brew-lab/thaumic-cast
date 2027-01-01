@@ -3,9 +3,8 @@
  *
  * The rows the options page adds to its audio summary for a PCM stream: the
  * sample rate (which follows the capture device), the smoothing, the speaker
- * head start the companion sends, and the delay the two add together; or, for a
- * cast with low delay, that it has it. Kept free of i18n so the choice of wording
- * can be tested.
+ * head start the companion sends, and the delay the two add together. Kept free
+ * of i18n so the choice of wording can be tested.
  */
 
 import type { AppType, CompanionAudio } from '@thaumic-cast/protocol';
@@ -55,32 +54,17 @@ export function headStartValue(ctx: PcmRowsContext): NoticeLine {
  * smoothing off it is the head start alone, which is what the companion holds
  * until a late frame makes it play silence and adds that much.
  *
- * With low delay the companion uses neither, so one row says so in their place.
- *
  * @param smoothingMs - The smoothing the stream runs with, in ms
  * @param ctx - The companion's settings and type
- * @param lowDelay - Whether the stream is played with low delay
  * @returns The rows, in display order
  */
-export function pcmAudioRows(
-  smoothingMs: number,
-  ctx: PcmRowsContext,
-  lowDelay = false,
-): AudioSummaryRow[] {
-  const sampleRate: AudioSummaryRow = {
-    key: 'sample-rate',
-    labelKey: 'audio_sample_rate',
-    value: { key: 'audio_sample_rate_follows_capture' },
-  };
-  if (lowDelay) {
-    return [
-      sampleRate,
-      { key: 'low-delay', labelKey: 'audio_low_delay', value: { key: 'audio_low_delay_on' } },
-    ];
-  }
-
+export function pcmAudioRows(smoothingMs: number, ctx: PcmRowsContext): AudioSummaryRow[] {
   const rows: AudioSummaryRow[] = [
-    sampleRate,
+    {
+      key: 'sample-rate',
+      labelKey: 'audio_sample_rate',
+      value: { key: 'audio_sample_rate_follows_capture' },
+    },
     {
       key: 'smoothing',
       labelKey: 'audio_smoothing',

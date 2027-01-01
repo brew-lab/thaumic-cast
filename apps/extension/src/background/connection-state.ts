@@ -68,9 +68,9 @@ export interface ConnectionState {
   /**
    * The companion's speaker-side audio settings (speaker head start, speaker
    * monitor), from `INITIAL_STATE` and kept current by `companionAudioChanged`.
-   * Null until reported, and from companions that predate them.
+   * Undefined until heard from, and null from companions that predate them.
    */
-  companionAudio: CompanionAudio | null;
+  companionAudio: CompanionAudio | null | undefined;
 }
 
 /** Current connection state */
@@ -87,7 +87,7 @@ let state: ConnectionState = {
   regroup: null,
   appVersion: null,
   protocolVersion: null,
-  companionAudio: null,
+  companionAudio: undefined,
 };
 
 /**
@@ -117,7 +117,7 @@ const storage = persistenceManager.register<ConnectionState>(
         regroup: s.regroup ?? null,
         appVersion: s.appVersion ?? null,
         protocolVersion: s.protocolVersion ?? null,
-        companionAudio: s.companionAudio ?? null,
+        companionAudio: s.companionAudio,
       };
     },
   },
@@ -288,7 +288,7 @@ export function clearConnectionState(): void {
     regroup: null,
     appVersion: null,
     protocolVersion: null,
-    companionAudio: null,
+    companionAudio: undefined,
   };
   storage.schedule();
 }

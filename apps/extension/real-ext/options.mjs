@@ -6,9 +6,9 @@
 // Start no louder than first in Finer points, the readouts (Audio's and About's) ruled with
 // every value on the end edge, Bespoke with Advanced open (rules inside, controls and the
 // readout's values on the card's end edge, every row's help on one edge, the wide row's too),
-// nothing moving when a setting saves, Low delay's Switch and what Audio then says, the Toast's
-// bar sticky with the focused control never under it, a Notice in a section keeping its own
-// padding, Reset all settings (asks first,
+// nothing moving when a setting saves, Low delay's Switch and what it needs, the Toast's bar
+// sticky with the focused control never under it, a Notice in a section keeping its own padding,
+// Reset all settings (asks first,
 // Cancel changes nothing, Reset puts the defaults back and keeps the companion's address),
 // About's Check for updates (the download page unpacked, each answer of a stand-in store),
 // About's Show again (the popup opened on the onboarding's first step, or the toolbar note), and
@@ -676,10 +676,9 @@ async function introductionPass(env, o, { check, dark }) {
 }
 
 /**
- * Low delay, in Finer points, on a stereo PCM cast (Luxurious): on, Audio's readout says so in
- * place of the smoothing and Advanced hides Smoothing, with Video sync on as well. In mono the
- * Switch is disabled, keeps its position and says why, and the readout is as it was, but not
- * under browser-wide capture.
+ * Low delay, in Finer points, on a stereo PCM cast (Luxurious): turning it on chooses it for the
+ * next cast too, with Video sync on as well. In mono the Switch is disabled, keeps its position
+ * and says why, but not under browser-wide capture.
  * Video sync is stored, not clicked: its Switch asks the browser for access first.
  * @param {import('./lib.mjs').Target} o - The options page
  * @param {object} t - The check's helpers
@@ -689,7 +688,7 @@ async function introductionPass(env, o, { check, dark }) {
 async function lowDelayPass(o, { check, shot }) {
   const notes = ['low_delay_needs_pcm', 'low_delay_needs_companion'];
   const facts = async () => {
-    const row = await o.eval(
+    const { text, ...seen } = await o.eval(
       `
       const rowOf = (name) => [...document.querySelectorAll('[data-setrow]')]
         .find((r) => r.innerText.trim().startsWith(name));
@@ -697,24 +696,17 @@ async function lowDelayPass(o, { check, shot }) {
         row.querySelector('button[role=switch]').getAttribute('aria-checked') === 'true';
       const row = rowOf(args.name);
       row.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const { extensionSettings } = await chrome.storage.local.get('extensionSettings');
       return {
         on: isOn(row),
         disabled: row.querySelector('button[role=switch]').disabled,
         text: row.innerText,
+        chosen: extensionSettings.lowDelayChosen,
         videoSync: isOn(rowOf(args.videoSync)),
-        smoothing: Boolean(document.getElementById('audio-smoothing')),
       };`,
       { name: lib.t('low_delay_enable'), videoSync: lib.t('video_sync_enable') },
     );
-    const lists = await readouts(o, lib.t('audio_section_title'));
-    return {
-      on: row.on,
-      disabled: row.disabled,
-      note: notes.find((key) => row.text.includes(lib.t(key))) ?? null,
-      videoSync: row.videoSync,
-      smoothing: row.smoothing,
-      terms: lists.flatMap((l) => l.rows.map((r) => r.term)),
-    };
+    return { ...seen, note: notes.find((key) => text.includes(lib.t(key))) ?? null };
   };
   // The page takes a stored or clicked setting a moment later.
   const comesTo = async (name, ok) => {
@@ -727,28 +719,22 @@ async function lowDelayPass(o, { check, shot }) {
     await lib.sleep(400);
     await shot(o, step);
   };
-  const says = (f, key) => f.terms.includes(lib.t(key));
-  const asUsual = (f) => !says(f, 'audio_low_delay') && says(f, 'audio_added_delay') && f.smoothing;
-  const lowDelay = (f) =>
-    says(f, 'audio_low_delay') &&
-    !says(f, 'audio_smoothing') &&
-    !says(f, 'audio_added_delay') &&
-    !f.smoothing;
+  const free = (f) => !f.disabled && f.note === null;
 
-  await store(o, { audioMode: 'high' });
+  await store(o, { audioMode: 'high', lowDelayChosen: false });
   await comesTo(
     'options: Low delay is off and free to turn on, on a stereo PCM cast',
-    (f) => !f.on && !f.disabled && f.note === null && asUsual(f),
+    (f) => !f.on && !f.chosen && free(f),
   );
   await clickSwitch(o, lib.t('low_delay_enable'));
   await comesTo(
-    "options: with Low delay on, Audio's readout says so, without the smoothing",
-    (f) => f.on && !f.disabled && f.note === null && lowDelay(f),
+    'options: turning Low delay on chooses it for the next cast',
+    (f) => f.on && f.chosen && free(f),
   );
   await store(o, { videoSyncEnabled: true });
   await comesTo(
     'options: Low delay stays on, and free to turn off, with Video sync on',
-    (f) => f.videoSync && f.on && !f.disabled && f.note === null && lowDelay(f),
+    (f) => f.videoSync && f.on && free(f),
   );
   await settledShot('11-options-low-delay-video-sync');
   // Mono is what no preset sends; a preset may fall back to PCM where the browser lacks its codec.
@@ -759,13 +745,13 @@ async function lowDelayPass(o, { check, shot }) {
   await store(o, { audioMode: 'custom', customAudioSettings: mono });
   await comesTo(
     'options: on a mono PCM cast, Low delay is disabled and says what it needs',
-    (f) => f.on && f.disabled && f.note === 'low_delay_needs_pcm' && asUsual(f),
+    (f) => f.on && f.disabled && f.note === 'low_delay_needs_pcm',
   );
   // Captured whole, the browser is cast as stereo PCM, whatever is chosen.
   await store(o, { captureMode: 'browser' });
   await comesTo(
     'options: under browser-wide capture Low delay is on whatever Quality says',
-    (f) => f.on && !f.disabled && f.note === null && lowDelay(f),
+    (f) => f.on && free(f),
   );
   await store(o, {
     audioMode: 'high',
@@ -774,10 +760,7 @@ async function lowDelayPass(o, { check, shot }) {
     videoSyncEnabled: false,
   });
   await clickSwitch(o, lib.t('low_delay_enable'));
-  await comesTo(
-    'options: Low delay turned off leaves Audio as it was',
-    (f) => !f.on && !f.disabled && asUsual(f),
-  );
+  await comesTo('options: Low delay is turned off again', (f) => !f.on && free(f));
 }
 
 /**
