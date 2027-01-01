@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Room, RoomId, RoomSets, SetView, SonosStateSnapshot } from '@thaumic-cast/protocol';
 import {
   EMPTY_ROOM_SETS,
+  choiceAfterCast,
   choiceOnOpen,
   parseRoomSets,
   refOf,
@@ -55,6 +56,8 @@ export interface RoomChoice {
   save: SaveSetForm;
   /** Chooses again, among these rooms, as when the popup opened, and shuts the save form. */
   reopen: (among: readonly Room[]) => void;
+  /** Chooses Last cast's rooms, as the picker comes back after a cast, and shuts the save form. */
+  comeBack: () => void;
 }
 
 /**
@@ -62,9 +65,8 @@ export interface RoomChoice {
  * stored sets are read (the old speaker selection migrates into Last cast
  * once) and the choice starts as `choiceOnOpen` says, once this browser's
  * casts are known, so a room another tab casts to is never chosen. The
- * choice is popup state: Last cast
- * is written by the background only when a cast starts. Sets live on this
- * device and are never synced.
+ * choice is popup state: Last cast is written by the background only. Sets live
+ * on this device and are never synced.
  * @param rooms - The rooms here now
  * @param state - The Sonos state
  * @param castingIps - The speakers this browser casts to
@@ -119,6 +121,13 @@ export function useRoomChoice(
     setForm(SHUT_FORM);
   };
 
+  const comeBack = (): void => {
+    // With no room here, the choice is made once they are, as on open.
+    if (rooms.length === 0) started.current = false;
+    setChoice(choiceAfterCast(sets, rooms, state, castingIps));
+    setForm(SHUT_FORM);
+  };
+
   const chooseSet = useCallback(
     (id: string) => {
       const view = views.find((v) => v.id === id);
@@ -163,5 +172,5 @@ export function useRoomChoice(
     onCancel: () => setForm(SHUT_FORM),
   };
 
-  return { ready, choice: present, toggle, sets: views, chooseSet, save, reopen };
+  return { ready, choice: present, toggle, sets: views, chooseSet, save, reopen, comeBack };
 }

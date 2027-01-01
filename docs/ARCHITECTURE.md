@@ -396,9 +396,10 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   request goes through the same engine, with the restore.
 
 The extension keeps its own record of the casts for the popup. `lib/room-sets.ts` keeps Last cast
-and the saved sets in `chrome.storage.local` (never synced). `background/away-log.ts` keeps what
-happened while the popup was shut in `chrome.storage.session`, and `background/toolbar-badge.ts`
-shows "!" on the toolbar button for what needs a look.
+(the rooms the user cast to, with those added and without those removed) and the saved sets in
+`chrome.storage.local` (never synced). `background/away-log.ts` keeps what happened while the
+popup was shut in `chrome.storage.session`, and `background/toolbar-badge.ts` shows "!" on the
+toolbar button for what needs a look.
 
 Services emit through the `EventEmitter` trait. `BroadcastEventBridge` (`events/bridge.rs`) puts
 events on the broadcast channel every WebSocket connection reads, and forwards them to an optional

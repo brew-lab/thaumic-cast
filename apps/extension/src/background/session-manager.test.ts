@@ -346,6 +346,8 @@ describe('restoring persisted sessions', () => {
           keepTabAudible: true,
           roomIds: [],
           roomTargets: {},
+          askedRooms: [],
+          removingIps: [],
           leftSpeakerIps: [],
           joinedAt: {},
         },

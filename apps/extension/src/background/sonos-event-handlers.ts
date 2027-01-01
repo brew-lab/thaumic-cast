@@ -41,6 +41,7 @@ import {
   isOwnStream,
   removeSession,
   removeSpeakerFromSession,
+  undoRemoval,
   keepLeftSpeakers,
   type ActiveCastSession,
 } from './session-manager';
@@ -796,6 +797,9 @@ function normalizeStopReason(reason: string | undefined): SpeakerRemovalReason {
   return 'playback_stopped';
 }
 
+/** What the companion answers when a speaker it was asked to stop does not play the cast. */
+const SESSION_NOT_FOUND = 'Session not found';
+
 /**
  * Handles playback stop failure events.
  * Notifies popup so user can retry.
@@ -812,6 +816,7 @@ function handlePlaybackStopFailed(streamId: string, speakerIp: string, error: st
   }
 
   log.warn(`Failed to stop playback on ${speakerIp}: ${error}`);
+  if (error !== SESSION_NOT_FOUND) undoRemoval(session, speakerIp);
 
   // Notify popup so it can show error toast (speaker remains in session for retry)
   notifyPopup({

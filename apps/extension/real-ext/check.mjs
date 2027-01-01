@@ -4,7 +4,7 @@
 // outcome, and saves a screenshot per step. Exit 1 on any failure. See README.md.
 import * as lib from './lib.mjs';
 import { clickSwitch, optionsPass, resize, store } from './options.mjs';
-import { choose as chooseRooms, pickerRows, roomsPass } from './rooms.mjs';
+import { choose as chooseRooms, lastCastPass, pickerRows, roomsPass } from './rooms.mjs';
 
 const { check, until } = lib;
 const scale = Number(process.env.SCALE ?? 1);
@@ -1884,6 +1884,7 @@ try {
 
   // ── Rooms joining and leaving casts, over and over (rooms.mjs) ────────
   problems.push(...(await roomsPass(env, { check, shot, dark })));
+  problems.push(...(await lastCastPass(env, { check, shot, dark })));
 
   // ── What other people do, with the list at its end ────────────────────
   // The words of the bar's line take one row or more. Scrolled to its end once, the list must

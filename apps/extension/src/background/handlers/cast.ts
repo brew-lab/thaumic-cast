@@ -42,7 +42,6 @@ import { getActiveTab, getActiveTabId } from '../../lib/tab-utils';
 import { loadExtensionSettings } from '../../lib/settings';
 import { startLimitOf } from '../../lib/start-level';
 import { playbackTargets } from '../../lib/cast-plan';
-import { recordLastCast } from '../../lib/room-sets';
 import { getCachedCodecSupport } from '../../lib/codec-cache';
 import { nextCastSettings } from '../../lib/next-cast';
 import { describeEncoderConfig } from '../../lib/presets';
@@ -52,6 +51,8 @@ import { getCachedState, updateCache } from '../metadata-cache';
 import {
   registerSession,
   addToSession,
+  beginRemoval,
+  changeAskedRooms,
   claimStream,
   hasSession,
   getSession,
@@ -59,6 +60,7 @@ import {
   getAllSessions,
   hasTabCaptureSessions,
   hasBrowserCaptureSessions,
+  undoRemoval,
 } from '../session-manager';
 import { getSpeakerGroups, getSonosState } from '../sonos-state';
 import { recordJoinFailed } from '../away-log';
@@ -352,10 +354,10 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         {
           ids: castRooms.map((room) => room.id),
           targets: Object.fromEntries(castRooms.map((room) => [room.id, plan.targetOf[room.id]])),
+          asked: castRooms.map(refOf),
         },
         kept.keepTabAudible,
       );
-      await recordLastCast(castRooms.map(refOf));
 
       // A room that did not start gets its row line and Try again in the popup, or a line
       // in the away log when the popup has shut.
@@ -456,6 +458,7 @@ export async function handleRemoveSpeaker(msg: RemoveSpeakerMessage): Promise<Ex
     return { success: false, error: 'Speaker not in session' };
   }
 
+  beginRemoval(session, speakerIp);
   try {
     // Pass 'user_removed' reason - server will propagate it in the PlaybackStopped event
     const success = await offscreenBroker.stopPlaybackSpeaker(
@@ -463,13 +466,12 @@ export async function handleRemoveSpeaker(msg: RemoveSpeakerMessage): Promise<Ex
       speakerIp,
       'user_removed',
     );
-    if (!success) {
-      return { success: false, error: 'Failed to send command' };
-    }
-    return { success: true };
+    if (success) return { success: true };
   } catch {
-    return { success: false, error: 'Failed to send command' };
+    // Not sent, as when it says so.
   }
+  undoRemoval(session, speakerIp);
+  return { success: false, error: 'Failed to send command' };
 }
 
 /**
@@ -499,6 +501,9 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
   if (plan.rooms.length === 0) {
     return { success: false, error: 'error_no_speakers_selected', rooms: [] };
   }
+
+  // As they are asked for: the cast may end before they answer.
+  changeAskedRooms(session, { add: plan.rooms.map(refOf) });
 
   // The rooms already in the cast are added at once; the others start.
   const playing = (room: Room): boolean =>
@@ -535,6 +540,11 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
     }
   }
 
+  // The cast ended while they were joining, and the tab may have its next one.
+  if (getSession(tabId) !== session) {
+    return { success: false, error: 'No active session', rooms: [] };
+  }
+
   const joined = (room: Room): boolean =>
     playing(room) || results.get(plan.targetOf[room.id])?.success === true;
   const added = plan.rooms.filter(joined);
@@ -544,12 +554,13 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
     ids: added.map((room) => room.id),
     targets: Object.fromEntries(added.map((room) => [room.id, plan.targetOf[room.id]])),
   });
+  // With the whole cast ending, none of them was refused.
+  const refused = castEnded ? [] : plan.rooms.filter((room) => !joined(room));
+  if (refused.length > 0) changeAskedRooms(session, { drop: refused.map((room) => room.id) });
 
   // A popup that shut while the rooms were joining hears of a failure in its away line, unless
   // the whole cast ended: the line then leads with that.
-  for (const room of plan.rooms) {
-    if (!castEnded && !joined(room)) await recordJoinFailed(tabId, room.name);
-  }
+  for (const room of refused) await recordJoinFailed(tabId, room.name);
 
   return {
     success: added.length > 0,
