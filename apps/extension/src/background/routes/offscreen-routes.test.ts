@@ -218,7 +218,7 @@ describe('SONOS_EVENT route (notice-related stream events)', () => {
   it('should drop a malformed companionAudioChanged without touching the settings', async () => {
     await streamEvent({ type: 'companionAudioChanged', headStartMs: 'lots', timestamp: NOW });
 
-    expect(getConnectionState().companionAudio).toBeNull();
+    expect(getConnectionState().companionAudio).toBeUndefined();
     expect(notifications).toEqual([]);
   });
 });

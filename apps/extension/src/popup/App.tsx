@@ -46,6 +46,7 @@ import type {
 } from '../lib/messages';
 import { autoStopMessageKey } from '../lib/auto-stop-message';
 import { withEnding, type Ending } from '../lib/cast-endings';
+import { offersLowDelay } from '../lib/low-delay-offer';
 import { castBarFailure, placeNotices, type SlotPlan, type Words } from '../lib/popup-notices';
 import {
   addableRooms,
@@ -60,6 +61,7 @@ import { pickerState } from '../lib/picker-state';
 import { captureHealthAlert } from '../lib/popup-copy';
 import { isWindowsPlatform } from '../lib/settings';
 import { NO_REPLY_DISMISSED_KEY } from '../lib/speaker-notices';
+import { startLimitOf } from '../lib/start-level';
 import { noop } from '../lib/noop';
 import { versionMismatchActionKey } from '../lib/versionCheck';
 import { useChromeMessage } from './hooks/useChromeMessage';
@@ -78,7 +80,7 @@ import { useCastMoved } from './hooks/useCastMoved';
 import { useRooms } from './hooks/useRooms';
 import { useRoomChoice } from './hooks/useRoomChoice';
 import { useStartLevels } from './hooks/useStartLevels';
-import { useCastSettings } from './hooks/useCastSettings';
+import { useCastSettings, type CastSettings } from './hooks/useCastSettings';
 import { useAwayEvents } from './hooks/useAwayEvents';
 import { useWords } from './hooks/useWords';
 import { Onboarding } from './components/Onboarding';
@@ -174,15 +176,16 @@ export function App(): JSX.Element | null {
     completeOnboarding,
     skipOnboarding,
   } = useOnboarding();
+  const castSettings = useCastSettings();
 
   // P-states: nothing is painted until the stored state is read.
-  if (onboardingLoading) return null;
+  if (onboardingLoading || !castSettings) return null;
 
   if (!onboardingComplete) {
     return <Onboarding onComplete={completeOnboarding} onSkip={skipOnboarding} />;
   }
 
-  return <MainPopup />;
+  return <MainPopup {...castSettings} />;
 }
 
 /**
@@ -191,9 +194,13 @@ export function App(): JSX.Element | null {
  * not casting (its head alone while others cast, until "Cast this tab"), and
  * the StickyActionBar holding the Toast and the CastBar.
  * Every notice sits at its source (P-notices).
+ * @param props - The cast settings
+ * @param props.settings - The stored settings
+ * @param props.codecSupport - What this browser encodes
+ * @param props.chooseLowDelay - Chooses low delay for the next cast, or against it
  * @returns The rendered main popup
  */
-function MainPopup(): JSX.Element {
+function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JSX.Element {
   const words = useWords();
   const { t, say: sayWords, list } = words;
   const { say } = useAnnouncer();
@@ -211,12 +218,19 @@ function MainPopup(): JSX.Element {
   const rooms = useRooms(sonos.state);
   const choice = useRoomChoice(rooms, sonos.state, castingIps, !castsLoading);
   const start = useStartLevels();
-  const { limit, captureMode } = useCastSettings();
+  const limit = startLimitOf(settings) ?? null;
+  const { companionAudio } = connection;
+  const lowDelayOffered = useMemo(
+    () => offersLowDelay(settings, codecSupport, companionAudio),
+    [settings, codecSupport, companionAudio],
+  );
+  // The next cast is to have low delay.
+  const lowDelay = lowDelayOffered && settings.lowDelayChosen;
   const { companion, hasMismatch, showMismatchWarning, dismissMismatchWarning } =
     useCompanionVersion(connection);
   const capture = useCaptureHealth();
   const speakerNotices = useSpeakerNotices(casts, sonos.speakerGroups, {
-    companionAudio: connection.companionAudio,
+    companionAudio: companionAudio ?? null,
     appType: connection.appType,
   });
   const ingestGaps = useIngestGaps(casts, connection.appType);
@@ -540,7 +554,7 @@ function MainPopup(): JSX.Element {
     setStarting(true);
     const message: StartCastMessage = {
       type: 'START_CAST',
-      payload: { roomIds, startLevels: start.levelsFor(roomIds) },
+      payload: { roomIds, startLevels: start.levelsFor(roomIds), lowDelay },
     };
     try {
       const response: ExtensionResponse = await chrome.runtime.sendMessage(message);
@@ -577,7 +591,7 @@ function MainPopup(): JSX.Element {
     } finally {
       setStarting(false);
     }
-  }, [choice.choice, start, rooms, casts]);
+  }, [choice.choice, start, rooms, casts, lowDelay]);
 
   const handleStop = useCallback(
     async (cast: ActiveCast): Promise<void> => {
@@ -648,7 +662,7 @@ function MainPopup(): JSX.Element {
     });
 
   // ── This tab ──────────────────────────────────────────────────────────
-  const browserMode = captureMode === 'browser';
+  const browserMode = settings.captureMode === 'browser';
   const ownCast = casts.find((cast) =>
     browserMode ? cast.captureMode === 'browser' : cast.tabId === currentTab?.tabId,
   );
@@ -740,13 +754,14 @@ function MainPopup(): JSX.Element {
   // By the cast first: the speakers' groups catch up a moment after a room joins one.
   const doing = (room: Room) =>
     holderOf(room) ? 'casting' : roomAvailability(room, sonos.state, castingIps);
-  const linesFor = (ids: RoomId[], together: boolean): string[] =>
+  const linesFor = (ids: RoomId[], together: boolean, withLowDelay = false): string[] =>
     castBarLines(
       planCast(ids, rooms, { regroup: together, transport: sonos.state.transportStates }),
       rooms,
       doing,
       (room) => holderOf(room) ?? sessionIn(room)?.streamId,
       list,
+      { lowDelay: withLowDelay },
     ).map(sayWords);
 
   const pickRow = (room: Room, checked: boolean, onChecked: (on: boolean) => void): PickerRoom => {
@@ -799,8 +814,8 @@ function MainPopup(): JSX.Element {
       : choice.choice.length === 0
         ? [t('error_no_speakers_selected')]
         : connected
-          ? linesFor(choice.choice, regroup)
-          : [sayWords(castPlaysIn(chosenRooms, rooms, list))];
+          ? linesFor(choice.choice, regroup, lowDelay)
+          : [sayWords(castPlaysIn(chosenRooms, rooms, list, lowDelay))];
 
   const tabMedia = browserMode
     ? {
@@ -1142,6 +1157,17 @@ function MainPopup(): JSX.Element {
         disabled={choice.choice.length === 0 || !connected || !connection.desktopAppUrl}
         // Under running casts the rooms can be put away.
         cancel={noCasts ? undefined : { label: t('cancel'), onCancel: () => askPicker(false) }}
+        choice={
+          lowDelayOffered
+            ? {
+                label: t('low_delay'),
+                lead: t(lowDelay ? 'low_delay_on' : 'low_delay_off'),
+                text: t(lowDelay ? 'low_delay_on_hint' : 'low_delay_off_hint'),
+                checked: lowDelay,
+                onChange: chooseLowDelay,
+              }
+            : undefined
+        }
         onAction={handleCast}
       />
     ) : showTabCard ? (

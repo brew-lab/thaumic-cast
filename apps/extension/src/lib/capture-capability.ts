@@ -24,12 +24,23 @@ export interface CaptureCompanion {
 }
 
 /**
+ * Whether the companion gives low delay. One that leaves it out of its audio settings, or
+ * reports none, predates it and cannot.
+ * @param companionAudio - Its speaker-side audio settings; null when it reports none, undefined
+ *   when not yet known
+ * @returns Its answer, undefined when unknown
+ */
+export const givesLowDelay = (
+  companionAudio: CompanionAudio | null | undefined,
+): boolean | undefined =>
+  companionAudio === undefined ? undefined : companionAudio?.lowDelay === true;
+
+/**
  * Works out what the companion can do.
  *
  * On browser-wide capture its own answer wins. A server that predates the
- * answer still cannot capture: only the desktop app ever could. On low delay, a
- * companion that leaves it out of its audio settings, or reports none, predates
- * it and cannot give it. Anything else is unknown.
+ * answer still cannot capture: only the desktop app ever could. Anything else
+ * is unknown.
  *
  * @param companion - What the connection state holds about the companion
  * @returns The capability, with each answer undefined when unknown
@@ -39,7 +50,7 @@ export function companionCapability(companion: CaptureCompanion): CompanionCapab
   const { appType, browserCapture, companionAudio } = companion;
   return {
     browserCapture: browserCapture ?? (appType === 'server' ? false : undefined),
-    lowDelay: companionAudio === undefined ? undefined : companionAudio?.lowDelay === true,
+    lowDelay: givesLowDelay(companionAudio),
   };
 }
 

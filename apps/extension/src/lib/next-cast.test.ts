@@ -77,7 +77,8 @@ const SETTINGS: {
   audioSettingsVersion: { to: 0, keptBy: 'none' },
   smoothingMigrationNotice: { to: { from: 200, to: 500 }, keptBy: 'none' },
   videoSyncEnabled: { to: true, keptBy: 'all' },
-  lowDelay: { to: true, keptBy: 'all' },
+  lowDelay: { to: true, keptBy: 'none' },
+  lowDelayChosen: { to: false, keptBy: 'none' },
   keepTabAudible: { to: false, keptBy: 'tab' },
   startCeilingEnabled: { to: false, keptBy: 'none' },
   startCeiling: { to: 80, keptBy: 'none' },
@@ -148,6 +149,14 @@ describe('castKeepsOldSettings', () => {
     const realtime = settings({ captureMode: 'browser' });
     realtime.customAudioSettings = { ...realtime.customAudioSettings, latencyMode: 'realtime' };
     expect(castKeepsOldSettings(castWith(browser), castWith(realtime))).toBe(false);
+  });
+
+  it('should not count low delay, which is chosen for each cast', () => {
+    for (const captureMode of ['tab', 'browser'] as const) {
+      const next = castWith(settings({ captureMode }));
+      const cast = { ...next, encoderConfig: { ...next.encoderConfig, lowDelay: true } };
+      expect(castKeepsOldSettings(cast, next)).toBe(false);
+    }
   });
 
   it('should count the capture mode, even where the format would match', () => {

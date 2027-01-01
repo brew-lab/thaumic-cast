@@ -8,6 +8,7 @@ import {
   resolveAudio,
   type AudioControls,
   type AudioResolverSettings,
+  type CompanionCapability,
   type LowDelayBlock,
 } from './audio-resolver';
 
@@ -63,7 +64,6 @@ function stored(overrides: Partial<AudioResolverSettings>): AudioResolverSetting
     pcmSmoothingMs: 300,
     pcmFrameDurationMs: 40,
     captureMode: 'tab',
-    lowDelay: false,
     ...overrides,
   };
 }
@@ -363,7 +363,7 @@ describe('resolveAudio for low delay', () => {
     customAudioSettings: { ...CUSTOM.pcm, channels: 1 as const },
   };
 
-  /** What keeps low delay from each cast. One that nothing keeps it from asks for it. */
+  /** What keeps low delay from each cast. */
   const CASES: { settings: Partial<AudioResolverSettings>; blocked: LowDelayBlock | null }[] = [
     { settings: { audioMode: 'high' }, blocked: null },
     { settings: { audioMode: 'mid' }, blocked: 'format' },
@@ -375,41 +375,33 @@ describe('resolveAudio for low delay', () => {
     { settings: { ...monoPcm, captureMode: 'browser' }, blocked: null },
   ];
 
-  it('should ask for it wherever the cast can have it, and name what is in the way elsewhere', () => {
+  it('should ask for it wherever the cast can have it, and change nothing else', () => {
     for (const { settings, blocked } of CASES) {
-      const asks = blocked === null;
-      const on = resolveAudio(stored({ ...settings, lowDelay: true }), SUPPORT.flac);
-      expect([settings, on.config.lowDelay ?? false]).toEqual([settings, asks]);
-      expect([settings, on.lowDelayBlocked]).toEqual([settings, blocked]);
-      // An ordinary cast's config does not mention it.
-      expect('lowDelay' in on.config).toBe(asks);
-      // Smoothing does nothing for a cast with low delay.
-      expect(on.controls.smoothing).toBe(on.config.codec === 'pcm' && !asks);
-      expect(EncoderConfigSchema.safeParse(on.config).success).toBe(true);
+      const without = resolveAudio(stored(settings), SUPPORT.flac);
+      const wanted = resolveAudio(stored(settings), SUPPORT.flac, undefined, true);
+      // A cast without it does not mention it.
+      expect('lowDelay' in without.config).toBe(false);
+      const config = blocked === null ? { ...without.config, lowDelay: true } : without.config;
+      expect(wanted).toEqual({ ...without, config });
+      expect(EncoderConfigSchema.safeParse(wanted.config).success).toBe(true);
     }
   });
 
-  it('should not ask while it is off, and still say what is in the way', () => {
+  it('should name what is in the way, whether or not it is asked for', () => {
     for (const { settings, blocked } of CASES) {
-      const off = resolveAudio(stored(settings), SUPPORT.flac);
-      expect('lowDelay' in off.config).toBe(false);
-      expect(off.lowDelayBlocked).toBe(blocked);
-      expect(off.controls.smoothing).toBe(off.config.codec === 'pcm');
+      const { lowDelayBlocked } = resolveAudio(stored(settings), SUPPORT.flac);
+      expect([settings, lowDelayBlocked]).toEqual([settings, blocked]);
     }
   });
 
   it('should ask nothing of a companion that cannot, and name it first', () => {
     for (const { settings } of CASES) {
-      const on = stored({ ...settings, lowDelay: true });
-      const refused = resolveAudio(on, SUPPORT.flac, { lowDelay: false });
+      const resolve = (companion?: CompanionCapability) =>
+        resolveAudio(stored(settings), SUPPORT.flac, companion, true);
+      const refused = resolve({ lowDelay: false });
       expect(refused.lowDelayBlocked).toBe('companion');
-      // The cast plays as with the switch off, its smoothing included.
-      const off = resolveAudio(stored(settings), SUPPORT.flac);
-      expect(refused.config).toEqual(off.config);
-      expect(refused.controls).toEqual(off.controls);
-      expect(resolveAudio(on, SUPPORT.flac, { lowDelay: true })).toEqual(
-        resolveAudio(on, SUPPORT.flac),
-      );
+      expect('lowDelay' in refused.config).toBe(false);
+      expect(resolve({ lowDelay: true })).toEqual(resolve());
     }
   });
 });

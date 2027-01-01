@@ -85,7 +85,6 @@ export function AudioSection({
   const showBitDepth = resolved?.controls.bitDepth ?? false;
   const fallBehindPlacement = resolved?.controls.fallBehind ?? null;
   const showAdvanced = showSmoothing || showFrameSize || fallBehindPlacement === 'advanced';
-  const lowDelay = resolved?.config.lowDelay ?? false;
 
   // Ask the browser about the exact combination a tab cast would encode.
   const combinationSupported = useCombinationSupport(resolvedConfig);
@@ -315,12 +314,12 @@ export function AudioSection({
 
   const pcmRows = useMemo(() => {
     if (!isPcm || !resolvedConfig) return [];
-    return pcmAudioRows(resolvedConfig.jitterBufferMs, companion, lowDelay).map((row) => ({
+    return pcmAudioRows(resolvedConfig.jitterBufferMs, companion).map((row) => ({
       key: row.key,
       label: t(row.labelKey),
       value: t(row.value.key, row.value.params),
     }));
-  }, [isPcm, resolvedConfig, companion, lowDelay, t]);
+  }, [isPcm, resolvedConfig, companion, t]);
 
   const resolvedRows = useMemo(() => {
     if (!resolvedConfig) return [];

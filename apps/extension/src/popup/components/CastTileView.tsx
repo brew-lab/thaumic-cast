@@ -105,6 +105,7 @@ export function CastTileView({
         art: image,
         title,
         subtitle: roomsName,
+        lowDelay: cast.encoderConfig.lowDelay ? t('low_delay') : undefined,
         playing,
         band: dominant ? artBand(dominant.oklch) : undefined,
         transport,

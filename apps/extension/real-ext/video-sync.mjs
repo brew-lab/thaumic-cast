@@ -1,5 +1,5 @@
 // The video sync pass of the real-extension check: a film (film.html) is cast to two rooms in one
-// group, as usual and then with Low delay. The room that leads is a fake speaker that plays in time.
+// group, as usual and then with low delay, as chosen beside Cast. The room that leads is a fake speaker that plays in time.
 // The film's sound has a note every second, and the speaker notes when it plays one, so the pass
 // measures how late the sound arrives rather than going by what the extension says. It takes about a minute and a half, as a speaker is first
 // measured 50 s into a cast with Low delay, and is no part of the default run. It starts its own
@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import * as lib from './lib.mjs';
+import { chooseLowDelay } from './low-delay.mjs';
 import { clickSwitch } from './options.mjs';
 import { choose } from './rooms.mjs';
 
@@ -59,10 +60,11 @@ async function look(p) {
 
 /**
  * Loads the film afresh, casts it, does `during`, and stops the cast.
+ * @param {'on' | 'off'} lowDelay - What is chosen beside Cast
  * @param {(p: import('./lib.mjs').Target, start: object) => Promise<void>} during - Given the
  *   popup, and what it showed first of the cast
  */
-async function castFilm(during) {
+async function castFilm(lowDelay, during) {
   await page.bringToFront();
   await page.goto(`http://127.0.0.1:${lib.AUDIO_PORT}/`);
   if (!(await lib.until(() => page.evaluate(() => 'film' in window), 30_000))) {
@@ -75,6 +77,7 @@ async function castFilm(during) {
     await lib.sleep(1200);
   }
   await choose(p, [ROOM, MEMBER]);
+  await chooseLowDelay(p, lowDelay);
   await p.click('button', lib.t('target_speaker'));
   const casting = async () => (await look(p)).phase !== undefined;
   if (!(await lib.until(casting, 10_000))) {
@@ -178,9 +181,10 @@ try {
   };
   await o.click('label', lib.t('audio_mode_high'));
   await flip('video_sync_enable');
+  await flip('low_delay_enable');
 
   let tuned;
-  await castFilm(async (p) => {
+  await castFilm('off', async (p) => {
     await p.eval(
       `${SLIDER} slider.value = 200;
       for (const type of ['input', 'change']) slider.dispatchEvent(new Event(type, { bubbles: true }));`,
@@ -189,8 +193,7 @@ try {
     await lib.sleep(400);
     tuned = (await look(p)).fineTune;
   });
-  await flip('low_delay_enable');
-  await castFilm(async (p, first) => {
+  await castFilm('on', async (p, first) => {
     check(
       'low delay: Fine-tune starts at 0, whatever it is for other casts to that speaker',
       tuned === 200 && first.fineTune === 0,
@@ -198,8 +201,7 @@ try {
     );
     await watchLowDelay(p, first);
   });
-  await flip('low_delay_enable');
-  await castFilm(async (_, { fineTune }) =>
+  await castFilm('off', async (_, { fineTune }) =>
     check('without low delay: Fine-tune is what it was', fineTune === tuned, { fineTune, tuned }),
   );
 } catch (e) {

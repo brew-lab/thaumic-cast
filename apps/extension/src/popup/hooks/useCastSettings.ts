@@ -1,55 +1,58 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useState } from 'preact/hooks';
+import type { SupportedCodecsResult } from '@thaumic-cast/protocol';
+import { loadCodecSupport } from '../../lib/codec-cache';
 import {
   getDefaultExtensionSettings,
   loadExtensionSettings,
   parseStoredExtensionSettings,
+  saveExtensionSettings,
   type ExtensionSettings,
 } from '../../lib/settings';
-import { startLimitOf } from '../../lib/start-level';
 import { noop } from '../../lib/noop';
 import { useMountedRef } from './useMountedRef';
 import { useStorageListener } from './useStorageListener';
 
-/** The settings the popup's cast controls read. */
+/** What the popup's cast controls read. */
 export interface CastSettings {
-  /** "Start no louder than", or null when the user turned it off. */
-  limit: number | null;
-  /** Whether a cast captures one tab or the whole browser. */
-  captureMode: ExtensionSettings['captureMode'];
+  /** The stored settings. */
+  settings: ExtensionSettings;
+  /** What this browser encodes; null while low delay, which it decides, is off. */
+  codecSupport: SupportedCodecsResult | null;
+  /** Chooses low delay for the next cast, or against it, and keeps the choice. */
+  chooseLowDelay: (on: boolean) => void;
 }
 
 /**
- * Picks what the popup reads from the settings.
- * @param settings - The extension settings
- * @returns The start limit and the capture mode
+ * The settings, kept up to date when the options page changes them.
+ * @returns The settings, or null until they are read: what they decide is then in the popup's first
+ *   frame
  */
-function castSettingsOf(settings: ExtensionSettings): CastSettings {
-  return { limit: startLimitOf(settings) ?? null, captureMode: settings.captureMode };
-}
-
-/**
- * The start limit and the capture mode from the settings, kept up to date
- * when the options page changes them.
- * @returns The settings
- */
-export function useCastSettings(): CastSettings {
-  const [settings, setSettings] = useState<CastSettings>(() =>
-    castSettingsOf(getDefaultExtensionSettings()),
-  );
+export function useCastSettings(): CastSettings | null {
+  const [read, setRead] = useState<Omit<CastSettings, 'chooseLowDelay'> | null>(null);
   const mountedRef = useMountedRef();
 
+  /**
+   * Takes the settings, with what the popup needs beside them.
+   * @param settings - The settings
+   */
+  const take = async (settings: ExtensionSettings): Promise<void> => {
+    const codecSupport = settings.lowDelay ? await loadCodecSupport().catch(() => null) : null;
+    if (mountedRef.current) setRead({ settings, codecSupport });
+  };
+
   useEffect(() => {
-    loadExtensionSettings()
-      .then((loaded) => {
-        if (mountedRef.current) setSettings(castSettingsOf(loaded));
-      })
-      .catch(noop);
+    loadExtensionSettings().catch(getDefaultExtensionSettings).then(take);
   }, []);
 
   useStorageListener<unknown>('extensionSettings', (stored) => {
     const parsed = parseStoredExtensionSettings(stored);
-    if (parsed) setSettings(castSettingsOf(parsed));
+    if (parsed) void take(parsed);
   });
 
-  return settings;
+  const chooseLowDelay = useCallback((on: boolean): void => {
+    setRead((prev) => prev && { ...prev, settings: { ...prev.settings, lowDelayChosen: on } });
+    saveExtensionSettings({ lowDelayChosen: on }).catch(noop);
+  }, []);
+
+  return read && { ...read, chooseLowDelay };
 }

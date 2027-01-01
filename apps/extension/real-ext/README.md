@@ -46,7 +46,12 @@ that loses a room must play on in the rest, Stop must put every room back, and "
 what the household plays. Then Last cast (`lastCastPass` in the same file): a room is added to a cast and
 another removed, and the picker must come back with the rooms the cast ended with, in the popup that
 saw it all, in one opened after it and in one opened while it ran. Stop must not be followed by where
-the cast "plays", and a room the desktop app takes must be unticked. Last, the options page pass (`options.mjs`) at a 1200, 600 and 400 px
+the cast "plays", and a room the desktop app takes must be unticked. Then the low delay pass
+(`low-delay.mjs`), with Low delay turned on in Settings: the choice beside Cast is there and on from the
+popup's first frame, a press turns it off, the line above Cast says which, and the popup opened again
+remembers it. Two tabs cast at once, one chosen with low delay and one without: the companion's log,
+which `run.sh` keeps for it, must say that only the first asked for it, and only that one's tile may have
+the bolt. Last, the options page pass (`options.mjs`) at a 1200, 600 and 400 px
 window: the sections in the drawing's order, one content column and one scroller, a rule between
 items and none under a heading or round a Notice, every row's control on the card's end edge
 (Theme's on its line from a 25rem card), Quality two by two from Economical, Start no louder than
@@ -54,8 +59,8 @@ first in Finer points, the readouts (Audio's and About's) ruled with every value
 edge, Bespoke with Advanced open (its rows on one control column, the readout's values on the
 Selects' edge), "Enter the address" with nothing saved (the warning Notice keeps its own padding,
 its glyph inside it, the section's gap round it), nothing moving when a setting saves, Low delay's
-Switch (Audio's readout and Smoothing following it, free with Video sync on, and why it is disabled
-in mono), what stops other settings (Video sync and Keep the tab awake under browser-wide capture,
+Switch (turning it on chooses it for the next cast, it is free with Video sync on, and it says why
+it is disabled in mono), what stops other settings (Video sync and Keep the tab awake under browser-wide capture,
 Video sync on a cast that is not PCM, and Browser-wide capture above them and still under the
 pointer once switched; Chrome on Windows and its AAC encoder are stood in for), the Toast's bar (0 tall without a Toast, sticky with one, never over focus), Reset all
 settings (it asks first in the Dialog, Cancel changes nothing, Reset puts the defaults back and keeps the companion's
@@ -104,10 +109,11 @@ in one group, where the room that leads comes second by name. That room is a fak
 in time: it starts once it holds 415 ms, and at first reports its position 210 ms ahead of the audio,
 as a Play:1 does. The film's sound has a note every second and the speaker notes
 when it plays one, so what is checked is how late the sound arrives, and not only what the
-extension says. With Low delay and Video sync on: the popup says "Locking on…" until the companion
+extension says. Low delay and Video sync are on throughout, and the choice beside Cast says which cast
+has low delay. In the one that has it: the popup says "Locking on…" until the companion
 has measured the speaker and left out what it holds too much, then "In step"; the page is given one
 lead for the whole cast; the sound comes earlier by that lead, and in step it arrives with the
-picture; the speaker never runs dry; and Fine-tune starts at 0, while casts without Low delay keep
+picture; the speaker never runs dry; and Fine-tune starts at 0, while the casts without it keep
 theirs. It takes about a minute and a half, since such a speaker is first measured 50 s into the
 cast, so it is no part of the default run.
 

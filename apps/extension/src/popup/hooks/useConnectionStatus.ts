@@ -45,8 +45,8 @@ export interface ConnectionStatus {
   appVersion: string | null;
   /** Wire-protocol semver from `INITIAL_STATE` (null on pre-0.4.0 builds). */
   protocolVersion: string | null;
-  /** The companion's speaker-side audio settings (null until reported, or on older builds). */
-  companionAudio: CompanionAudio | null;
+  /** The companion's speaker-side audio settings (undefined until heard from, null on older builds). */
+  companionAudio: CompanionAudio | null | undefined;
   /** Triggers a connection retry attempt (sets phase to 'checking') */
   retry: () => Promise<void>;
 }
@@ -65,7 +65,7 @@ interface ConnectionState {
   regroup: boolean | null;
   appVersion: string | null;
   protocolVersion: string | null;
-  companionAudio: CompanionAudio | null;
+  companionAudio: CompanionAudio | null | undefined;
 }
 
 /** Actions that can update connection state */
@@ -94,7 +94,7 @@ export const initialConnectionState: ConnectionState = {
   regroup: null,
   appVersion: null,
   protocolVersion: null,
-  companionAudio: null,
+  companionAudio: undefined,
 };
 
 /**
@@ -157,7 +157,7 @@ export function connectionReducer(
         regroup: regroup ?? null,
         appVersion: appVersion ?? null,
         protocolVersion: protocolVersion ?? null,
-        companionAudio: companionAudio ?? null,
+        companionAudio,
       };
     }
 

@@ -3,6 +3,7 @@
 // popup through what reviews of the screenshot harness and the catalogue missed, checks each
 // outcome, and saves a screenshot per step. Exit 1 on any failure. See README.md.
 import * as lib from './lib.mjs';
+import { lowDelayPass } from './low-delay.mjs';
 import { clickSwitch, optionsPass, resize, store } from './options.mjs';
 import { choose as chooseRooms, lastCastPass, pickerRows, roomsPass } from './rooms.mjs';
 
@@ -47,16 +48,20 @@ const lineSpot = (target) =>
     return { line: true, above: l.bottom <= c.top + 0.5 && before, before,
       l: [l.top, l.bottom], c: [c.top, c.bottom] }`);
 
+/** Finds the buttons of the bar at the popup's end, but for a message's X, and names one. */
+const BAR = `const nameOf = (b) =>
+    b.innerText.trim().split('\\n')[0] || b.getAttribute('aria-label');
+  const buttons = [...document.querySelectorAll('[data-sticky-bar] button')]
+    .filter((b) => nameOf(b) !== '${lib.t('dismiss')}');`;
+
 /**
  * The buttons of the bar at the popup's end.
  * @param {import('./lib.mjs').Target} page - The popup
- * @returns {Promise<{name: string, off: boolean, busy: boolean}[]>} Each one's words and state
+ * @returns {Promise<{name: string, off: boolean, busy: boolean}[]>} Each one's name and state
  */
 const barOf = (page) =>
-  page.eval(`return [...document.querySelectorAll('[data-sticky-bar] button')]
-    .filter((b) => b.innerText.trim())
-    .map((b) => ({ name: b.innerText.trim().split('\\n')[0], off: b.disabled,
-      busy: b.getAttribute('aria-busy') === 'true' }))`);
+  page.eval(`${BAR} return buttons.map((b) => ({ name: nameOf(b), off: b.disabled,
+    busy: b.getAttribute('aria-busy') === 'true' }))`);
 
 /**
  * What has focus.
@@ -784,9 +789,7 @@ try {
   // A double-click: its second click lands on whatever the first one put under the pointer.
   const doubleClick = async (name) => {
     const at = await p2.eval(
-      `const b = [...document.querySelectorAll('[data-sticky-bar] button')]
-        .find((b) => b.innerText.trim().startsWith(args.name));
-      const r = b.getBoundingClientRect();
+      `${BAR} const r = buttons.find((b) => nameOf(b) === args.name).getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };`,
       { name },
     );
@@ -1134,7 +1137,7 @@ try {
   const shut = await until(
     async () =>
       (await addButtons()) === 0 &&
-      !(await p.text()).includes(lib.t('cancel')) &&
+      !(await barOf(p)).some((button) => button.name === lib.t('cancel')) &&
       (await p.text()).includes(everywhere),
     8000,
   );
@@ -1659,12 +1662,9 @@ try {
   const endsLine = lib.t('hint_end_cast', { count: 1, names: 'Bedroom' });
   const endsSaid = await until(async () => (await pf.text()).includes(endsLine));
   check("taking a cast's only room says that the cast ends", endsSaid, await pf.text());
-  await pf.record(`return {
-      now: [...document.querySelectorAll('[data-sticky-bar] button')]
-        .filter((b) => b.innerText.trim() && !b.disabled && b.getAttribute('aria-busy') !== 'true')
-        .map((b) => b.innerText.trim()).join('|'),
-      busy: Boolean(document.querySelector('[data-sticky-bar] [aria-busy=true]')),
-    }`);
+  await pf.record(`${BAR} const busy = (b) => b.getAttribute('aria-busy') === 'true';
+    return { now: buttons.filter((b) => !b.disabled && !busy(b)).map(nameOf).join('|'),
+      busy: buttons.some(busy) }`);
   await keyPress(pf, lib.t('target_speaker'));
   const tookIt = await until(
     () =>
@@ -1885,6 +1885,9 @@ try {
   // ── Rooms joining and leaving casts, over and over (rooms.mjs) ────────
   problems.push(...(await roomsPass(env, { check, shot, dark })));
   problems.push(...(await lastCastPass(env, { check, shot, dark })));
+
+  // ── Low delay, chosen for each cast (low-delay.mjs) ───────────────────
+  problems.push(...(await lowDelayPass(env, { check, shot, dark })));
 
   // ── What other people do, with the list at its end ────────────────────
   // The words of the bar's line take one row or more. Scrolled to its end once, the list must

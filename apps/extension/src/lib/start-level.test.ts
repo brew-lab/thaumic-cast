@@ -36,7 +36,11 @@ describe('the start slider before Cast', () => {
     const pending = { [KITCHEN]: 45, [STUDY]: 12 };
     const message = {
       type: 'START_CAST',
-      payload: { roomIds: [KITCHEN], startLevels: handSetLevelsOf([KITCHEN], pending) },
+      payload: {
+        roomIds: [KITCHEN],
+        startLevels: handSetLevelsOf([KITCHEN], pending),
+        lowDelay: false,
+      },
     };
 
     const parsed = StartCastMessageSchema.parse(message);

@@ -133,7 +133,7 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
   let tab: chrome.tabs.Tab | null | undefined;
 
   try {
-    const { roomIds, startLevels } = msg.payload;
+    const { roomIds, startLevels, lowDelay } = msg.payload;
     if (planCast(roomIds, roomsOf(getSonosState().groups)).rooms.length === 0) {
       throw new Error('error_no_speakers_selected');
     }
@@ -199,6 +199,7 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
         browserCapture,
         companionAudio: connected ? companionAudio : undefined,
       }),
+      lowDelay,
     );
     if (captureRefused) {
       // Not stopped here: what the companion said at discovery may be out of
