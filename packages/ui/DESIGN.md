@@ -950,7 +950,7 @@ What the floors lack, and the fallback each one ships:
 | `::details-content`, `interpolate-size` | Chrome 125 to 130, WebKit before 18.4 | the Disclosure opens and shuts at once                                               |
 | `field-sizing`                          | WebKit before 26.2                    | the fixed `--ch-ip` box                                                              |
 | `appearance: base-select`, `:open`      | Chrome 125 to 134, the WebKit floors  | the native `<select>` and the OS list                                                |
-| `position-area`                         | Chrome 125 to 128, the WebKit floor   | the Tooltip's JS placer                                                              |
+| `position-area`                         | Chrome 125 to 128, the WebKit floor   | the Tooltip's JS placer, again at each scroll                                        |
 | `popover`                               | the WebKit floor                      | the tip moved to the end of the shell, shown by JS                                   |
 | scroll-state queries                    | Chrome 125 to 132, all WebKit         | the bar hairline is always shown (Phase 3)                                           |
 | `scrollbar-gutter`                      | the WebKit floor                      | none needed: overlay scrollbars take no room                                         |

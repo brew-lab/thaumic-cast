@@ -142,6 +142,16 @@ export function Tooltip({
     if (above && tip.current?.hasAttribute('data-open')) place();
   });
 
+  // By an anchor it moves with what it stands over; placed, it has to be moved as that scrolls.
+  useEffect(() => {
+    if (anchoring) return;
+    const follow = (): void => {
+      if (tip.current?.hasAttribute('data-open')) place();
+    };
+    window.addEventListener('scroll', follow, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', follow, { capture: true });
+  }, [place]);
+
   const maybeHide = (): void => {
     // Let the pointer cross from the trigger onto the tooltip without it closing.
     clear();
