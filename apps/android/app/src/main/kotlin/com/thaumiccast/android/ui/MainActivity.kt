@@ -242,6 +242,10 @@ class MainActivity : ComponentActivity() {
                             return RoomSetStore.save(this@MainActivity, name, present) != null
                         }
 
+                        override fun chooseLowDelay(on: Boolean) {
+                            Settings.update(this@MainActivity) { it.copy(lowDelayChosen = on) }
+                        }
+
                         override fun cast() {
                             // Only the chosen rooms found on this Wi-Fi are cast to; Cast is disabled without one.
                             val present = RoomChoice.get(this@MainActivity).filter { c -> rooms.any { it.id == c.id } }
@@ -402,7 +406,7 @@ class MainActivity : ComponentActivity() {
                     settingsComposed = true
                 }
                 // Apart from the rest of the cast, whose changes would recompose Settings while it is hidden.
-                val startedWith by remember { derivedStateOf { cast.startedWith } }
+                val castHeadStartMs by remember { derivedStateOf { cast.headStartMs } }
                 val settled by remember { derivedStateOf { swap.value == if (settingsOpen) 1f else 0f } }
                 // The screen the swap last came to rest on (true: Settings). It stays on screen
                 // through a back gesture given up, so nothing on it is said twice.
@@ -467,6 +471,7 @@ class MainActivity : ComponentActivity() {
                                     roomSets = roomSets,
                                     tileOffer = tileOffer,
                                     starts = starts,
+                                    lowDelay = settings.nextLowDelay,
                                 )
                                 MotionTrace.endSection()
                         },
@@ -500,7 +505,7 @@ class MainActivity : ComponentActivity() {
                                         replaying = true
                                         onboarding = true
                                     },
-                                    startedWith = startedWith,
+                                    castHeadStartMs = castHeadStartMs,
                                 )
                                 MotionTrace.endSection()
                             }

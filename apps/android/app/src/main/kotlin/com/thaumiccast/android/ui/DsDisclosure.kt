@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -21,6 +22,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsShape
@@ -53,15 +55,17 @@ internal fun SemanticsPropertyReceiver.disclosure(open: Boolean, onOpen: (Boolea
  * `--space-3` below it and says what the summary did, which fades from its place as the content
  * comes, and TalkBack no longer hears it. The fold's height, the two fades and the chevron's turn
  * are one `SPRING_SPATIAL` movement ([Fold], [folded]); the content stays composed while shut, so
- * opening builds nothing. [trace] names the fold for debug and benchmark builds (MotionTrace).
+ * opening builds nothing. [inline] is what the label draws between its words. [trace] names the
+ * fold for debug and benchmark builds (MotionTrace).
  */
 @Composable
 fun DsDisclosure(
-    label: String,
+    label: AnnotatedString,
     summary: String,
     open: Boolean,
     onOpen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    inline: Map<String, InlineTextContent> = emptyMap(),
     trace: String? = null,
     content: @Composable () -> Unit,
 ) {
@@ -95,6 +99,7 @@ fun DsDisclosure(
                     maxLines = 1,
                     // A translation longer than the row ends in "…" rather than being cut.
                     overflow = TextOverflow.Ellipsis,
+                    inlineContent = inline,
                 )
                 BasicText(
                     summary,

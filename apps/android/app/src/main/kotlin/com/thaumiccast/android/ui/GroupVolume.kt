@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,10 +26,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import com.thaumiccast.android.Words
@@ -41,6 +48,7 @@ import com.thaumiccast.android.ui.theme.DsGlyphs
 import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
+import com.thaumiccast.android.ui.theme.Glyph
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
 
@@ -105,6 +113,8 @@ interface GroupActions {
  * @param playing the rooms that play the cast, in order.
  * @param joining the rooms joining it, each shown "Joining…" at the level it joins at.
  * @param joinLevels the level each joining room was asked to start at, by player UUID.
+ * @param lowDelay the cast has low delay: its bolt follows what names its rooms, the only room's
+ *   name or their count.
  * @param limit the level a room starts no louder than, or null.
  * @param rooms the rooms core has found, for a joining room's level.
  * @param levels the cast's levels.
@@ -119,6 +129,7 @@ fun GroupVolume(
     playing: List<ChosenRoom>,
     joining: List<ChosenRoom>,
     joinLevels: Map<String, Int>,
+    lowDelay: Boolean,
     limit: Int?,
     rooms: List<Room>,
     levels: CastLevels,
@@ -150,13 +161,13 @@ fun GroupVolume(
                 for (room in playing) {
                     key(room.id) {
                         val level = rowLevels.of(room.ip) ?: CastLevel()
-                        CastRow(room.name, level, aligned = several, joining = false, actions, remove = room.takeIf { shape.removable })
+                        CastRow(room.name, level, aligned = several, joining = false, lowDelay && !several, actions, remove = room.takeIf { shape.removable })
                     }
                 }
                 for (room in joining) {
                     key(room.id) {
                         val level = joinLevelOf(room, joinLevels, limit, rooms)
-                        CastRow(room.name, CastLevel(volume = level), aligned = several, joining = true, actions, remove = null)
+                        CastRow(room.name, CastLevel(volume = level), aligned = several, joining = true, lowDelay && !several, actions, remove = null)
                     }
                 }
             }
@@ -187,7 +198,7 @@ fun GroupVolume(
         // arrived (a second room's answer lands late): its height glides to the new one. A room
         // that has joined changes none, as it was counted while it joined.
         val glide = rememberHeightGlide(count, GROUP_SHAPE)
-        Parts(playing, joining, levels, several, count, expanded, add, actions, rows, addPart, foldFocus, Modifier.glides(glide))
+        Parts(playing, joining, lowDelay, levels, several, count, expanded, add, actions, rows, addPart, foldFocus, Modifier.glides(glide))
     }
 }
 
@@ -217,6 +228,7 @@ internal fun groupShape(playing: Int, joining: Int): GroupShape = GroupShape(pla
 private fun Parts(
     playing: List<ChosenRoom>,
     joining: List<ChosenRoom>,
+    lowDelay: Boolean,
     levels: CastLevels,
     several: Boolean,
     count: Int,
@@ -249,11 +261,12 @@ private fun Parts(
         // levels it had when it opened, so a drag, which moves them, does not lay it out again.
         val atOpening = remember(expanded) { levels }
         DsDisclosure(
-            words.roomsCount(count = count),
+            withLowDelay(words.roomsCount(count = count), lowDelay, words),
             summaryOf(playing, joining, if (expanded) atOpening else levels, words),
             expanded,
             actions::fold,
             Modifier.focusRequester(foldFocus),
+            inline = boltInText(),
             trace = ROOMS_FOLD,
         ) {
             rows()
@@ -262,6 +275,32 @@ private fun Parts(
                 addPart(add)
             }
         }
+    }
+}
+
+/**
+ * What [names] the cast's rooms, and after it, on a cast with [lowDelay], the bolt of Cast's own
+ * button ([boltInText]). TalkBack hears its words: "Kitchen, Low delay", "2 rooms, Low delay".
+ */
+private fun withLowDelay(names: String, lowDelay: Boolean, words: Words): AnnotatedString = buildAnnotatedString {
+    append(names)
+    if (lowDelay) appendInlineContent(BOLT, ", ${words.lowDelay}")
+}
+
+private const val BOLT = "bolt"
+
+/**
+ * How [withLowDelay]'s bolt is drawn: solid, as on Cast's button while it is on, in the names' ink.
+ * It is one map for as long as the ink and the density hold: BasicText and [DsDisclosure] tell
+ * maps apart by instance, so a new one would compose the fold again at every step of a drag.
+ */
+@Composable
+private fun boltInText(): Map<String, InlineTextContent> {
+    val ink = LocalDsColors.current.onSurface
+    val density = LocalDensity.current
+    return remember(ink, density) {
+        val box = with(density) { Placeholder((DsSpace.s1 + DsSize.iconSm).toSp(), DsSize.iconSm.toSp(), PlaceholderVerticalAlign.TextCenter) }
+        mapOf(BOLT to InlineTextContent(box) { Glyph(DsGlyphs.zap, ink, DsSize.iconSm, Modifier.padding(start = DsSpace.s1), filled = true) })
     }
 }
 
@@ -290,7 +329,7 @@ private fun summaryOf(playing: List<ChosenRoom>, joining: List<ChosenRoom>, leve
 /**
  * RoomRow `cast` (M-roomrow): the room's name and its status ([CastRowHead]) over its volume line,
  * with the Remove slot when [aligned] with other rows, holding Remove when [remove] is the room
- * to take out. [joining], the line is inert at [level].
+ * to take out. [joining], the line is inert at [level]. A cast's only room has the bolt of its [lowDelay].
  */
 @Composable
 private fun CastRow(
@@ -298,12 +337,13 @@ private fun CastRow(
     level: CastLevel,
     aligned: Boolean,
     joining: Boolean,
+    lowDelay: Boolean,
     actions: GroupActions,
     remove: ChosenRoom?,
 ) {
     val words = words()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DsSpace.s1)) {
-        CastRowHead(name, joining)
+        CastRowHead(withLowDelay(name, lowDelay, words), joining)
         VolumeLine(
             name = name,
             volume = level.volume,
@@ -329,13 +369,19 @@ private fun CastRow(
  * of its own under it. So it never cuts the name, and a room that starts to play moves nothing.
  */
 @Composable
-private fun CastRowHead(name: String, joining: Boolean) {
+private fun CastRowHead(name: AnnotatedString, joining: Boolean) {
     val c = LocalDsColors.current
     val words = words()
     val ink = if (joining) c.onSurfaceVariant else Color.Transparent
     Layout(
         {
-            BasicText(name, style = body(DsType.text3, c.onSurface, strong = true), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            BasicText(
+                name,
+                style = body(DsType.text3, c.onSurface, strong = true),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                inlineContent = boltInText(),
+            )
             Row(
                 Modifier.clearAndSetSemantics {},
                 verticalAlignment = Alignment.CenterVertically,

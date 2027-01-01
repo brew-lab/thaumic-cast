@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -97,12 +98,13 @@ fun ButtonStatesPreview() = Surface {
 @LightDark
 @Composable
 fun IconButtonPreview() = Surface {
-    Caption("quiet md · tonal md (Settings) · quiet md filled (Remove) · quiet sm (X)")
+    Caption("quiet md · tonal md (Settings) · quiet md filled (Remove) · quiet sm (X) · outline (Cancel)")
     Row(horizontalArrangement = Arrangement.spacedBy(gapTarget)) {
         DsIconButton(DsGlyphs.volume, "Mute", none)
         DsIconButton(DsGlyphs.settings, "Settings", none, kind = IconButtonKind.TONAL)
         DsIconButton(DsGlyphs.stop, "Remove Kitchen", none, filled = true)
         DsIconButton(DsGlyphs.x, "Dismiss", none, small = true)
+        DsIconButton(DsGlyphs.x, "Cancel", none, kind = IconButtonKind.OUTLINE)
     }
     Caption("a disclosure trigger, shut and open (a room's start level)")
     Row(horizontalArrangement = Arrangement.spacedBy(gapTarget)) {
@@ -156,9 +158,9 @@ fun CheckboxDisclosureDividerPreview() = Surface {
         DsCheckbox(checked = true, hovered = false, t = { 1f })
     }
     Caption("disclosure: shut, then open over a divider")
-    DsDisclosure("3 rooms", "Kitchen 30 · Office 44 · Study muted", open = false, onOpen = {}) {}
+    DsDisclosure(AnnotatedString("3 rooms"), "Kitchen 30 · Office 44 · Study muted", open = false, onOpen = {}) {}
     DsDivider()
-    DsDisclosure("3 rooms", "Kitchen 30 · Office 44 · Study muted", open = true, onOpen = {}) {
+    DsDisclosure(AnnotatedString("3 rooms"), "Kitchen 30 · Office 44 · Study muted", open = true, onOpen = {}) {
         BasicText("The rooms' lines", style = body(DsType.text3, LocalDsColors.current.onSurface))
     }
 }

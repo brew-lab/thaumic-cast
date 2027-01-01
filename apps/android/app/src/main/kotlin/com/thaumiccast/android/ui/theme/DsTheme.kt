@@ -191,7 +191,8 @@ fun mixOklch(ink: Color, pct: Float, base: Color): Color {
  * The control shape at [t] of its morph: 0 is the rest corner (`--radius-control`, round), 1 the
  * bevel (`corner-shape: bevel` at `--shape-bevel`). In between the corner grows and its curve
  * flattens to the straight cut, as the CSS corner morph does. [spread] grows it outward for the
- * focus ring, which traces the current shape as a box-shadow spread does.
+ * focus ring, which traces the current shape as a box-shadow spread does. At an end where it is
+ * [joined] to another control, its rest corners are tight.
  */
 @Stable
 class MorphShape(
@@ -199,29 +200,37 @@ class MorphShape(
     private val bevel: Dp,
     private val t: Float,
     private val spread: Dp = 0.dp,
+    val joined: Joined? = null,
 ) : Shape {
     /** The same shape grown by [by] on every side. */
-    fun spread(by: Dp): MorphShape = MorphShape(rest, bevel, t, spread + by)
+    fun spread(by: Dp): MorphShape = MorphShape(rest, bevel, t, spread + by, joined)
 
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val s = with(density) { spread.toPx() }
         // A round corner's radius grows by the spread; a 45° cut by (2 - √2) of it.
         val grow = lerp(1f, 2f - sqrt(2f), t)
-        val r = (with(density) { lerp(rest.toPx(), bevel.toPx(), t) } + s * grow)
-            .coerceAtMost(minOf(size.width, size.height) / 2)
+        fun corner(tight: Boolean): Float {
+            val round = if (tight) rest * JOINED_CORNER else rest
+            return (with(density) { lerp(round.toPx(), bevel.toPx(), t) } + s * grow)
+                .coerceAtMost(minOf(size.width, size.height) / 2)
+        }
+        val start = corner(joined == Joined.START)
+        val end = corner(joined == Joined.END)
+        // The corners on the left, and those on the right.
+        val (l, r) = if (layoutDirection == LayoutDirection.Ltr) start to end else end to start
         val k = KAPPA * (1 - t)
         val w = size.width
         val h = size.height
         val path = Path().apply {
-            moveTo(r, 0f)
+            moveTo(l, 0f)
             lineTo(w - r, 0f)
             cubicTo(w - r + k * r, 0f, w, r - k * r, w, r)
             lineTo(w, h - r)
             cubicTo(w, h - r + k * r, w - r + k * r, h, w - r, h)
-            lineTo(r, h)
-            cubicTo(r - k * r, h, 0f, h - r + k * r, 0f, h - r)
-            lineTo(0f, r)
-            cubicTo(0f, r - k * r, r - k * r, 0f, r, 0f)
+            lineTo(l, h)
+            cubicTo(l - k * l, h, 0f, h - l + k * l, 0f, h - l)
+            lineTo(0f, l)
+            cubicTo(0f, l - k * l, l - k * l, 0f, l, 0f)
             close()
         }
         return Outline.Generic(path)
@@ -230,7 +239,19 @@ class MorphShape(
     private companion object {
         /** A cubic's handle length for a quarter circle, as a fraction of the radius. */
         const val KAPPA = 0.5523f
+
+        /** A tight corner's radius, as a fraction of the control's (packages/ui `--castbar-in`). */
+        const val JOINED_CORNER = 3 / 8f
     }
+}
+
+/** The end of a control that meets another one, `--space-1` away, the two making one block (C-castbar). */
+enum class Joined {
+    /** Its start: the bolt, after Cast. */
+    START,
+
+    /** Its end: Cast, before the bolt. */
+    END,
 }
 
 /** How near its end a spring's progress counts as there: a step too small to see on a card. */
@@ -479,7 +500,8 @@ fun Modifier.controlSurface(
  * A pressable control's surface ([controlSurface]) from its [state], read in the draw: its shape
  * between [rest] and [bevel] at the morph, its [fill] (which may mix in the layer), the ring on
  * focus, and an [edge] of `--line-hair` inside it when not transparent (an outline Button's).
- * A control that keeps its shape ([morphs] false: the Switch's track) stays at [rest].
+ * A control that keeps its shape ([morphs] false: the Switch's track) stays at [rest]. One that is
+ * [joined] to another has its ring drawn over that one, and a gap past it to part the two.
  */
 fun Modifier.controlSurface(
     state: ControlState,
@@ -490,8 +512,9 @@ fun Modifier.controlSurface(
     focus: Color,
     edge: Color = Color.Transparent,
     morphs: Boolean = true,
+    joined: Joined? = null,
 ): Modifier = drawBehind {
-    val shape = MorphShape(rest, bevel, if (morphs) state.morph else 0f)
+    val shape = MorphShape(rest, bevel, if (morphs) state.morph else 0f, joined = joined)
     drawControl(shape, fill(), state.focused, ringGap, focus)
     if (edge.alpha == 0f) return@drawBehind
     val w = DsShape.lineHair.toPx()
@@ -503,7 +526,9 @@ private fun DrawScope.drawControl(shape: MorphShape, fill: Color, focused: Boole
     drawOutline(shape.createOutline(size, layoutDirection, this), fill)
     if (!focused) return
     val bold = DsShape.lineBold
-    for ((at, color) in listOf(bold / 2 to ringGap, bold * 1.5f to focus)) {
+    val bands = if (shape.joined == null) listOf(ringGap, focus) else listOf(ringGap, focus, ringGap)
+    bands.forEachIndexed { i, color ->
+        val at = bold * (i + 0.5f)
         val s = at.toPx()
         val ring = shape.spread(at).createOutline(Size(size.width + 2 * s, size.height + 2 * s), layoutDirection, this)
         translate(-s, -s) { drawOutline(ring, color, style = Stroke(bold.toPx())) }

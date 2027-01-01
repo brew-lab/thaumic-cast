@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.thaumiccast.android.R
 import com.thaumiccast.android.Words
 import com.thaumiccast.android.cast.CastLevels
@@ -50,6 +51,7 @@ import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
+import com.thaumiccast.android.ui.theme.Joined
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.words
 import java.util.Locale
@@ -70,6 +72,9 @@ interface CastActions : GroupActions {
 
     /** Saves the chosen rooms as a set named [name]; false when the name is empty. */
     fun saveSet(name: String): Boolean
+
+    /** Chooses whether the next cast has low delay, which is kept for those after it. */
+    fun chooseLowDelay(on: Boolean)
 
     /** Starts a cast to the chosen rooms. */
     fun cast()
@@ -130,9 +135,10 @@ interface CastActions : GroupActions {
  * cast ended. Then the line that says what the cast does to its rooms, or where it plays
  * ([barLine]), or that no room is chosen, and Cast, which reads
  * "Cast to {{count}} rooms" ("Allow and cast" while the microphone is missing, [castLabelOf])
- * and is disabled until it can start a cast (C-castbar). While a cast starts, all of that stays
- * and Cast is busy, reading "Starting…" with the Clacks, so nothing on the screen moves until a
- * room plays (F-shift); the picker, whose rooms the cast has taken, takes no touch and shows them
+ * and is disabled until it can start a cast (C-castbar). While low delay is offered, its bolt is
+ * joined to Cast ([LowDelayButton]), and a touch on that shows its hint over the bar. While a
+ * cast starts, all of that stays and Cast is busy, reading "Starting…" with the Clacks, so
+ * nothing on the screen moves until a room plays (F-shift); the picker, whose rooms the cast has taken, takes no touch and shows them
  * as they were when Cast was pressed, and the rooms joining are said. As in the popup, Stop arrives with the live card; until then the media card
  * and the tile can stop it.
  *
@@ -164,6 +170,7 @@ interface CastActions : GroupActions {
  * @param roomSets Last cast and the saved sets, which the picker offers above its rooms.
  * @param tileOffer the Quick Settings tile is still to be offered ([offersTile]).
  * @param starts the levels rooms are set by hand to start at, in the picker and the add list.
+ * @param lowDelay whether the next cast is to have low delay, or null while that is not offered.
  */
 @Composable
 fun CastScreen(
@@ -183,6 +190,7 @@ fun CastScreen(
     roomSets: RoomSets = RoomSets(),
     tileOffer: Boolean = false,
     starts: StartLevels = remember { StartLevels() },
+    lowDelay: Boolean? = null,
 ) {
     val words = words()
     val picker = pickerState(network == Permit.ALLOWED, problem, rooms.size)
@@ -208,6 +216,9 @@ fun CastScreen(
     // cast changes its rooms' levels and what they play, which is no news about them.
     if (view == CastView.PICKER) held.rooms = rooms
     val offered = held.rooms ?: rooms
+    // Put away as a cast starts, as its bolt can no longer be changed.
+    val hint = remember(view == CastView.PICKER) { HintState() }
+    val hinting = rememberPresent(lowDelay?.takeIf { hint.shown }, HINT)
     val present = offered.filter { it.id in chosen }
     val presentIds = present.map { it.id }
     val views = remember(roomSets, offered, presentIds) { setViews(roomSets, offered, presentIds) }
@@ -263,6 +274,10 @@ fun CastScreen(
                 val starting = barView == CastView.STARTING
                 // The rooms joining are said as the cast starts, as the live card says those still to join.
                 if (starting && !playing) SayOnArrival(cast.joining.joinToString(" ") { words.roomJoining(name = it.name) })
+                val line = { withDelay: Boolean ->
+                    if (picker == PickerState.READY) barLine(presentIds, offered, words, locale, withDelay) ?: words.errorNoSpeakersSelected else null
+                }
+                val said = line(false)
                 CastBar(
                     label = when (castLabelOf(starting, microphone, ready)) {
                         // The popup's busyLabel: the shared "Starting…".
@@ -274,7 +289,10 @@ fun CastScreen(
                     onCast = actions::cast,
                     enabled = ready || starting,
                     busy = starting,
-                    line = if (picker == PickerState.READY) barLine(presentIds, offered, words, locale) ?: words.errorNoSpeakersSelected else null,
+                    line = if (lowDelay == true) line(true) else said,
+                    said = said,
+                    lowDelay = lowDelay,
+                    hint = hint,
                     notice = castLineOf(microphone, ended)?.let { it to named },
                     actions = actions,
                 )
@@ -314,6 +332,7 @@ fun CastScreen(
     }
     Page(
         words.targetSpeaker,
+        Modifier.endsHint(hint),
         pane = stringResource(R.string.app_name),
         onSettings = actions::openSettings,
         arrival = arrival,
@@ -323,6 +342,9 @@ fun CastScreen(
             idleSide -> ({ 1 - change.p() })
             liveAdd != null && !toasting -> addFold::p
             else -> null
+        },
+        hint = hinting.value?.let { on ->
+            { DsHint(if (on) words.lowDelayOn else words.lowDelayOff, lowDelayHint(on, words), hinting.fold) }
         },
         heading = { CastTitle(change, words.targetSpeaker, words.casting, live = playing || begun, it) },
     ) {
@@ -477,7 +499,7 @@ private fun LiveCast(
         )
         Present(cast.note?.takeIf { it !is CastNote.Removed }) { RoomLine(it, words, actions) }
         Present(Unit.takeIf { showsNoSound(cast) }) { DsNoticeLine(Tone.INFO, words.noSoundLead, text = words.noSoundText) }
-        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, limit, rooms, levels, expanded, add, addFold, settled, starts, actions)
+        GroupVolume(cast.rooms, cast.joining, cast.joinLevels, cast.lowDelay, limit, rooms, levels, expanded, add, addFold, settled, starts, actions)
     }
 }
 
@@ -508,9 +530,11 @@ private fun noteLead(note: CastNote, words: Words, locale: Locale): String = whe
 
 /**
  * The CastBar (C-castbar): its [notice] line ([CastBarNotice]), the polite [line] ([BarWords])
- * while there are rooms to choose from, said once when it changes, then Cast, full width, `--space-3` apart, so each
- * line is read just before the Cast it is about. [busy] while a cast starts: Cast keeps its
- * place and size and shows the Clacks, and a press does nothing (A-button busy, not said).
+ * while there are rooms to choose from, then Cast, `--space-3` apart, so each line is read just
+ * before the Cast it is about. Cast is as wide as the bar, or up to the bolt joined to its end
+ * while [lowDelay] is offered. When the line changes it is said once as [said], which leaves low
+ * delay out, as the bolt says that itself. [busy] while a cast starts: Cast keeps its place and
+ * size and shows the Clacks, and a press does nothing (A-button busy, not said), on the bolt too.
  */
 @Composable
 private fun CastBar(
@@ -519,29 +543,43 @@ private fun CastBar(
     enabled: Boolean,
     busy: Boolean,
     line: String?,
+    said: String?,
+    lowDelay: Boolean?,
+    hint: HintState,
     notice: Pair<CastLine, String>?,
     actions: CastActions,
 ) {
     Box {
-        DsAnnouncer(line.orEmpty())
+        DsAnnouncer(said.orEmpty())
         PresentColumn(DsSpace.s3) {
             Present(notice) { (line, named) -> CastBarNotice(line, named, actions) }
             BarWords(line)
-            DsButton(
-                label,
-                onCast,
-                Modifier.fillMaxWidth(),
-                enabled = enabled,
-                status = if (busy) ButtonStatus.BUSY else ButtonStatus.IDLE,
-                trace = CAST_WORDS,
-            )
+            // Cast alone sets the height, and the bolt is measured after it, as tall, however many
+            // rows its words take. A Row asks for the height ahead (IntrinsicSize), while words that
+            // change are still as narrow as the last ones and wrap, so the bar jumped.
+            Box {
+                DsButton(
+                    label,
+                    onCast,
+                    Modifier.fillMaxWidth().padding(end = if (lowDelay == null) 0.dp else LowDelayWidth + DsSpace.s1),
+                    enabled = enabled,
+                    status = if (busy) ButtonStatus.BUSY else ButtonStatus.IDLE,
+                    joined = if (lowDelay == null) null else Joined.END,
+                    trace = CAST_WORDS,
+                )
+                lowDelay?.let {
+                    Box(Modifier.matchParentSize(), Alignment.CenterEnd) {
+                        LowDelayButton(it, actions::chooseLowDelay, enabled, held = busy, hint)
+                    }
+                }
+            }
         }
     }
 }
 
 /**
- * The CastBar's add mode: the line that says what adding the chosen rooms does, then Cancel
- * (outline, which shuts the add list) and "Add {{count}} rooms" (filled, the plus glyph), which
+ * The CastBar's add mode: the line that says what adding the chosen rooms does, then Cancel (an
+ * outlined X, which shuts the add list) and "Add {{count}} rooms" (filled, the plus glyph), which
  * is "Add a room" and disabled until a room is chosen.
  */
 @Composable
@@ -551,8 +589,8 @@ private fun AddBar(add: AddRooms, actions: CastActions, modifier: Modifier) {
         DsAnnouncer(add.line.orEmpty())
         PresentColumn(DsSpace.s3) {
             BarWords(add.line)
-            Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3)) {
-                DsButton(words.cancel, { actions.openAdd(false) }, kind = ButtonKind.OUTLINE)
+            Row(horizontalArrangement = Arrangement.spacedBy(DsSpace.s3), verticalAlignment = Alignment.CenterVertically) {
+                DsIconButton(DsGlyphs.x, words.cancel, { actions.openAdd(false) }, kind = IconButtonKind.OUTLINE)
                 val n = add.chosen.size
                 DsButton(
                     if (n > 0) words.addNRooms(count = n) else words.addRoom,
@@ -682,17 +720,17 @@ private fun endedText(problem: CastProblem, named: String, words: Words): String
 /**
  * The line above Cast, or above Add, for the rooms with ids [chosen]: what the cast does to its
  * rooms and their Sonos groups, or where it plays when it does nothing to any ([castBarLines]);
- * null with no room chosen.
+ * null with no room chosen. Where it plays says whether it is to have [lowDelay].
  */
-internal fun barLine(chosen: List<String>, rooms: List<Room>, words: Words, locale: Locale): String? =
+internal fun barLine(chosen: List<String>, rooms: List<Room>, words: Words, locale: Locale, lowDelay: Boolean = false): String? =
     castBarLines(planCast(chosen, rooms), rooms).map { line ->
         val names = listOfNames(line.names, locale)
         when (line.says) {
             BarSays.STOPS -> words.hintReplaceSource(count = line.names.size, names = names)
             BarSays.LEAVES -> words.castLeavesGroup(count = line.names.size, name = line.names.first(), names = names)
             BarSays.RESTARTS -> words.castMusicRestarts(names = names)
-            BarSays.PLAYS_IN -> words.castPlaysIn(names = names)
-            BarSays.PLAYS_EVERYWHERE -> words.castPlaysEverywhere
+            BarSays.PLAYS_IN -> if (lowDelay) words.castPlaysInLowDelay(names = names) else words.castPlaysIn(names = names)
+            BarSays.PLAYS_EVERYWHERE -> if (lowDelay) words.castPlaysEverywhereLowDelay else words.castPlaysEverywhere
         }
     }.joinToString(" ").ifEmpty { null }
 

@@ -19,14 +19,28 @@ class Words(private val res: Resources) {
     fun castToNRooms(count: Int): String = res.getQuantityString(R.plurals.cast_to_n_rooms, count, count)
     /** `cast_plays_in`: "Plays in {{names}}.". */
     fun castPlaysIn(names: String): String = res.getString(R.string.cast_plays_in, names)
+    /** `cast_plays_in_low_delay`: "Plays in {{names}} with low delay.". */
+    fun castPlaysInLowDelay(names: String): String = res.getString(R.string.cast_plays_in_low_delay, names)
     /** `cast_plays_everywhere`: "Plays everywhere.". */
     val castPlaysEverywhere: String get() = res.getString(R.string.cast_plays_everywhere)
+    /** `cast_plays_everywhere_low_delay`: "Plays everywhere with low delay.". */
+    val castPlaysEverywhereLowDelay: String get() = res.getString(R.string.cast_plays_everywhere_low_delay)
     /** `cast_leaves_group`: "{{name}} leaves its Sonos group until you stop." / "{{names}} leave their Sonos groups until you stop.". */
     fun castLeavesGroup(count: Int, name: String, names: String): String = res.getQuantityString(R.plurals.cast_leaves_group, count, count, name, names)
     /** `cast_music_restarts`: "Music in {{names}} starts again from the top.". */
     fun castMusicRestarts(names: String): String = res.getString(R.string.cast_music_restarts, names)
     /** `starting`: "Starting…". */
     val starting: String get() = res.getString(R.string.starting)
+    /** `low_delay`: "Low delay". */
+    val lowDelay: String get() = res.getString(R.string.low_delay)
+    /** `low_delay_on`: "Low delay on". */
+    val lowDelayOn: String get() = res.getString(R.string.low_delay_on)
+    /** `low_delay_on_hint`: "Best for video. Music may cut out.". */
+    val lowDelayOnHint: String get() = res.getString(R.string.low_delay_on_hint)
+    /** `low_delay_off`: "Low delay off". */
+    val lowDelayOff: String get() = res.getString(R.string.low_delay_off)
+    /** `low_delay_off_hint`: "Turn it on for video.". */
+    val lowDelayOffHint: String get() = res.getString(R.string.low_delay_off_hint)
     /** `stop_cast`: "Stop". */
     val stopCast: String get() = res.getString(R.string.stop_cast)
     /** `stop_cast_named`: "Stop casting {{title}}". */
@@ -195,7 +209,7 @@ class Words(private val res: Resources) {
     val onboardingReadySubtitle: String get() = res.getString(R.string.onboarding_ready_subtitle)
     /** `low_delay_enable`: "Low delay (experimental)". */
     val lowDelayEnable: String get() = res.getString(R.string.low_delay_enable)
-    /** `low_delay_description`: "For watching video: the sound keeps closer to the picture, but the speakers cut out more easily. Leave it off for music, which has nothing to be late for. Takes effect when you next start a cast.". */
+    /** `low_delay_description`: "For watching video: the sound keeps closer to the picture, but the speakers cut out more easily. It adds a button beside Cast, so you can turn it off for music.". */
     val lowDelayDescription: String get() = res.getString(R.string.low_delay_description)
     /** `start_ceiling_enable`: "Start no louder than". */
     val startCeilingEnable: String get() = res.getString(R.string.start_ceiling_enable)
