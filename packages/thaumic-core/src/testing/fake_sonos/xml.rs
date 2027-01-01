@@ -151,8 +151,9 @@ pub(super) fn zone_group_state(
     let mut state = String::from("<ZoneGroupState><ZoneGroups>");
     for (coordinator, members) in groups {
         state.push_str(&format!(
-            r#"<ZoneGroup Coordinator="{uuid}" ID="{uuid}:1">"#,
-            uuid = coordinator.uuid
+            r#"<ZoneGroup Coordinator="{}" ID="{}">"#,
+            coordinator.uuid,
+            super::lan::group_id_led_by(coordinator)
         ));
         for member in members {
             let satellites = satellites_of(member);

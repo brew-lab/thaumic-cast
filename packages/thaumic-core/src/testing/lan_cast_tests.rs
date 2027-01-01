@@ -457,7 +457,8 @@ async fn assert_carried_on(sys: &TestSystem, stream: &str, leader: &str, followe
 
 /// Proves: on port 1443 a coordinator taken out of its group in the Sonos app
 /// leaves the cast playing in the other rooms, led by the one Sonos promoted.
-/// Left paused by the move, that room is told to play once.
+/// Left paused by the move, that room is told to play once. What that
+/// coordinator pushes is enough to know.
 #[tokio::test]
 async fn on_port_1443_a_cast_plays_on_when_its_leader_is_taken_out() {
     within("leader taken out", async {
@@ -465,6 +466,12 @@ async fn on_port_1443_a_cast_plays_on_when_its_leader_is_taken_out() {
         let patio = sys.ip("Patio");
         let stream = cast_on_three(&sys).await;
 
+        // Asked, it would say where the group went too.
+        sys.fake.fail(
+            &sys.ip("Kitchen"),
+            "playback:1 getPlaybackStatus",
+            Failure::Fault(500),
+        );
         sys.fake.coordinator_leaves_in_app("Kitchen");
         assert_carried_on(&sys, &stream, "Patio", "Den").await;
         until(|| sys.fake.speaker_named("Patio").is_fetching()).await;
@@ -521,7 +528,8 @@ async fn on_port_1443_a_promoted_room_that_cannot_be_joined_can_be_resumed() {
 }
 
 /// Proves: a cast stopped just as the household moves it leaves nothing
-/// behind on the room it was moved to.
+/// behind on the room it was moved to, nor on the one that leads if the stop
+/// takes that room out first.
 #[tokio::test]
 async fn on_port_1443_a_cast_stopped_as_it_is_moved_ends_where_it_went() {
     within("stopped as it moves", async {
@@ -534,8 +542,10 @@ async fn on_port_1443_a_cast_stopped_as_it_is_moved_ends_where_it_went() {
             sys.fake.coordinator_leaves_in_app("Kitchen");
         });
         until(|| !sys.services.route.is_held()).await;
-        until(|| sys.fake.lan_session("Patio").is_none()).await;
-        assert!(!sys.fake.speaker_named("Patio").is_fetching());
+        for room in ["Patio", "Den"] {
+            until(|| sys.fake.lan_session(room).is_none()).await;
+            assert!(!sys.fake.speaker_named(room).is_fetching(), "{room}");
+        }
         assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
     })
     .await;

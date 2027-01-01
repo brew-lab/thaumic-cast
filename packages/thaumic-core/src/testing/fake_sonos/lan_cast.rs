@@ -36,9 +36,12 @@
 //!   A follower can take itself out, whether or not its coordinator answers.
 //!   A coordinator that leaves promotes the first room left, which takes the
 //!   group's session and stays PAUSED, and the old coordinator's subscribers
-//!   get `groupCoordinatorChanged` (`GROUP_STATUS_MOVED`) naming it. The
-//!   promoted group's id is its own coordinator's, where hardware keeps the
-//!   old one: the fake derives every id from its coordinator.
+//!   get `groupCoordinatorChanged` (`GROUP_STATUS_MOVED`) naming it.
+//! * A room asked about a group that another one leads, or about a session
+//!   there, answers the same `GROUP_STATUS_MOVED`, with that one's address. This
+//!   has been recorded from a follower and from the coordinator that left, and
+//!   is assumed of any other room. What `groupVolume:1` and `groups:1` answer
+//!   has not been recorded: the fake refuses them.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -81,13 +84,13 @@ pub(super) async fn answer(
     target: &str,
     out: &mpsc::UnboundedSender<String>,
 ) -> Option<Result<Value, Value>> {
-    let mut on_my_group = target == group_id(speaker) && leads(speaker);
-    if let Some(moved) = system.lan.moved_groups.lock().get(target) {
-        if moved["playerId"] != speaker.uuid {
-            return Some(Err(moved.clone()));
-        }
-        // The promoted room still goes by the group's old id.
-        on_my_group = true;
+    let of_session = session_group(system, target);
+    let group = of_session.as_deref().unwrap_or(target);
+    let mut leaders = system.speakers.iter().filter(|s| leads(s));
+    let leader = leaders.find(|s| group_id(s) == group);
+    let on_my_group = leader.is_some_and(|leader| leader.uuid == speaker.uuid);
+    if let Some(leader) = leader.filter(|_| !on_my_group) {
+        return Some(Err(moved_to(system, leader)));
     }
     let result = match (frame.namespace(), command) {
         (PLAYBACK, _) if !on_my_group => Err(not_here(target)),
@@ -196,11 +199,7 @@ pub(super) fn modify_members(
         let Some(member) = system.speakers.iter().find(|s| s.uuid == id) else {
             continue;
         };
-        if member.uuid == speaker.uuid && leads(speaker) {
-            coordinator_leaves(system, speaker, TransportState::Paused);
-        } else {
-            system.leave_group(member, None);
-        }
+        system.take_out(member);
         system.knows_of_its_move(member);
     }
     let leads = system
@@ -214,8 +213,8 @@ pub(super) fn modify_members(
     json!({ "_objectType": "groupInfo", "group": group })
 }
 
-/// What a call for a group that `promoted` leads now is answered by the
-/// coordinator that left it.
+/// What a call for a group that `promoted` leads now is answered by any other
+/// room.
 pub(super) fn moved_to(system: &FakeSonosSystem, promoted: &FakeSpeaker) -> Value {
     json!({
         "_objectType": "groupCoordinatorChanged",
@@ -227,9 +226,13 @@ pub(super) fn moved_to(system: &FakeSonosSystem, promoted: &FakeSpeaker) -> Valu
 }
 
 /// The coordinator `speaker` leaves its group: the first room left is
-/// promoted and takes the group's session, in `state`; `speaker`'s
+/// promoted and takes the group's session, in `left_in`; `speaker`'s
 /// subscribers are told where the group went.
-fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker, left_in: TransportState) {
+pub(super) fn coordinator_leaves(
+    system: &FakeSonosSystem,
+    speaker: &FakeSpeaker,
+    left_in: TransportState,
+) {
     let old_group = group_id(speaker);
     let promoted = system.followers_of(speaker).first().cloned();
     let lan = speaker.state.lock().lan.clone();
@@ -243,13 +246,8 @@ fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker, left_in: 
     let Some(promoted) = promoted else {
         return;
     };
-    let session = system.lan.sessions.lock().remove(&old_group);
-    if let Some(session) = session {
-        system
-            .lan
-            .sessions
-            .lock()
-            .insert(group_id(&promoted), session);
+    // The session is the group's, whose id the promoted room has now.
+    if system.lan.sessions.lock().contains_key(&old_group) {
         let mut state = promoted.state.lock();
         let radio = lan.item_id.as_deref();
         let radio = radio.is_some_and(|id| id.starts_with("stream-"));
@@ -259,13 +257,11 @@ fn coordinator_leaves(system: &FakeSonosSystem, speaker: &FakeSpeaker, left_in: 
             left_in => left_in,
         };
     }
-    let moved = moved_to(system, &promoted);
-    if system.lan.moves_untold.load(Ordering::SeqCst) {
-        system.lan.moved_groups.lock().insert(old_group, moved);
-    } else {
+    if !system.lan.moves_untold.load(Ordering::SeqCst) {
+        let moved = moved_to(system, &promoted);
         let kind = "groupCoordinatorChanged";
         let text = event_as("global", kind, "groupId", &old_group, moved);
-        system.push_lan_text(PLAYBACK, &old_group, &text);
+        system.push_lan_text(Some(speaker), PLAYBACK, &old_group, &text);
     }
     system.push_status(&promoted);
 }
@@ -383,7 +379,8 @@ fn evict(system: &FakeSonosSystem, speaker: &FakeSpeaker, session: &LanSession, 
         &session.id,
         json!({ "_objectType": "sessionError", "errorCode": "ERROR_SESSION_EVICTED", "reason": reason }),
     );
-    system.push_lan_text(SESSION, &session.id, &text);
+    // Which sockets hear of it has not been recorded: here, all of them.
+    system.push_lan_text(None, SESSION, &session.id, &text);
     speaker.abort_fetch();
     {
         let mut state = speaker.state.lock();
@@ -537,7 +534,8 @@ fn status_event(speaker: &FakeSpeaker) -> String {
 impl FakeSonosSystem {
     /// Pushes the status of the group `speaker` leads to its subscribers.
     pub(super) fn push_status(&self, speaker: &FakeSpeaker) {
-        self.push_lan_text(PLAYBACK, &group_id(speaker), &status_event(speaker));
+        let status = status_event(speaker);
+        self.push_lan_text(Some(speaker), PLAYBACK, &group_id(speaker), &status);
     }
 
     /// A loaded item's body ended on its own: the speaker moves on to the
@@ -603,7 +601,7 @@ impl FakeSonosSystem {
             json!({ "_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_FAILED",
                     "reason": "ERROR_CANT_REACH_SERVER", "itemId": item }),
         );
-        self.push_lan_text(PLAYBACK, &group_id(speaker), &text);
+        self.push_lan_text(Some(speaker), PLAYBACK, &group_id(speaker), &text);
         self.push_status(speaker);
     }
 

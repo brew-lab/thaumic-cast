@@ -13,8 +13,8 @@
 //!   been recorded yet.
 //! * `playerVolume:1` reads and sets the speaker's own level and mute, the
 //!   ones RenderingControl reads and sets; `groupVolume:1` the group level and
-//!   mute GroupRenderingControl does, on the group's coordinator only. Each
-//!   group's id is `<coordinator>:1`, as in `GetZoneGroupState`. A fixed
+//!   mute GroupRenderingControl does, on the group's coordinator only. Group
+//!   ids are those in `GetZoneGroupState` (see [`GroupIds`]). A fixed
 //!   output refuses `setVolume` (the error code is assumed; none has been
 //!   recorded).
 //! * `groups:1 subscribe` pushes the household's groups whenever they
@@ -113,8 +113,6 @@ pub(super) struct LanState {
     pub joins_refused: std::sync::atomic::AtomicBool,
     /// See [`FakeSonosSystem::run_dry`].
     pub dry: std::sync::atomic::AtomicBool,
-    /// What a call for a group that moved untold is answered, by its old id.
-    pub moved_groups: Mutex<std::collections::HashMap<String, Value>>,
     /// Session ids handed out so far.
     pub next_session: std::sync::atomic::AtomicUsize,
 }
@@ -139,7 +137,7 @@ pub(super) async fn info(State(ctx): State<Ctx>, headers: HeaderMap) -> Response
         "device": { "id": speaker.uuid, "name": speaker.name, "modelDisplayName": "Play:1" },
         "householdId": *system.household_id().lock(),
         "playerId": speaker.uuid,
-        "groupId": format!("{}:1", speaker.coordinator_uuid()),
+        "groupId": group_id(speaker),
     }))
     .into_response()
 }
@@ -420,9 +418,47 @@ pub(super) fn not_here(target: &str) -> Value {
     )
 }
 
-/// The id of the group `speaker` is in.
+/// The id of each group in the household, by the UUID of the room leading it.
+///
+/// As on hardware, a group keeps its id when rooms join or leave, and when its
+/// leader leaves and another room is promoted. The room that left gets a new
+/// one (firmware 86.10, 2026-10-26: Office left the group ending in `:207` to
+/// Kitchen, and got one ending in `:208`).
+#[derive(Default)]
+pub(super) struct GroupIds {
+    by_leader: std::collections::HashMap<String, String>,
+    given: usize,
+}
+
+impl GroupIds {
+    /// The id of the group `leader` leads.
+    fn of(&self, leader: &str) -> String {
+        let id = self.by_leader.get(leader).cloned();
+        id.unwrap_or_else(|| format!("{leader}:1"))
+    }
+
+    /// `room` leaves its group for a new one of its own. If it led the group,
+    /// `promoted` leads it from now on.
+    pub(super) fn leave(&mut self, room: &str, promoted: Option<&str>) {
+        if let Some(promoted) = promoted {
+            let id = self.of(room);
+            self.by_leader.insert(promoted.to_string(), id);
+        }
+        self.given += 1;
+        let id = format!("{room}:{}", self.given + 1);
+        self.by_leader.insert(room.to_string(), id);
+    }
+}
+
+/// The id of the group `speaker` is in (see [`GroupIds`]).
 pub(super) fn group_id(speaker: &FakeSpeaker) -> String {
-    format!("{}:1", speaker.coordinator_uuid())
+    let leader = speaker.coordinator_uuid();
+    speaker.group_ids.lock().of(&leader)
+}
+
+/// The id of the group `leader` is listed as leading.
+pub(super) fn group_id_led_by(leader: &FakeSpeaker) -> String {
+    leader.group_ids.lock().of(&leader.uuid)
 }
 
 pub(super) fn leads(speaker: &FakeSpeaker) -> bool {
@@ -493,18 +529,30 @@ fn set_group(system: &FakeSonosSystem, speaker: &FakeSpeaker, body: &Value, fiel
 }
 
 impl FakeSonosSystem {
-    /// Sends `body` in `namespace` to every socket subscribed to it for
-    /// `target`, forgetting sockets that have closed.
-    fn push_lan(&self, namespace: &str, target: &str, body: Value) {
-        self.push_lan_text(namespace, target, &event(namespace, target, body));
+    /// Sends `body` in `namespace` to every socket of `from` subscribed to it
+    /// for `target`, forgetting sockets that have closed.
+    fn push_lan(&self, from: &FakeSpeaker, namespace: &str, target: &str, body: Value) {
+        let text = event(namespace, target, body);
+        self.push_lan_text(Some(from), namespace, target, &text);
     }
 
-    /// Sends `text` to every socket subscribed to `namespace` for `target`,
-    /// forgetting sockets that have closed.
-    pub(super) fn push_lan_text(&self, namespace: &str, target: &str, text: &str) {
+    /// Sends `text` to every socket subscribed to `namespace` for `target`, if
+    /// given only those of the speaker `from`, forgetting sockets that have
+    /// closed. What is about a group comes from the room that leads it, as the
+    /// one that has left it can still have subscribers under the same id. Only
+    /// that the group moved comes from the room that left.
+    pub(super) fn push_lan_text(
+        &self,
+        from: Option<&FakeSpeaker>,
+        namespace: &str,
+        target: &str,
+        text: &str,
+    ) {
         let text = text.to_string();
+        let from = from.map(FakeSpeaker::ip_string);
         self.lan.subscribers.lock().retain(|s| {
-            if s.namespace != namespace || s.target != target {
+            let sent = from.as_ref().map_or(true, |ip| s.speaker_ip == *ip);
+            if !sent || s.namespace != namespace || s.target != target {
                 return !s.out.is_closed();
             }
             s.out.send(text.clone()).is_ok()
@@ -545,42 +593,30 @@ impl FakeSonosSystem {
         held.lock().insert(speaker.uuid.clone(), seen);
     }
 
-    /// [`Self::hold_lan_groups_on`], with the group `left` leads now under the
-    /// id it keeps once `left` has left it to `promoted`, as on hardware (see
-    /// [`super::lan_cast`]): `left`, asked for that id, says where it went.
-    /// Returns the id.
-    pub fn hold_left_group_on(&self, name: &str, left: &str, promoted: &str) -> String {
-        self.hold_lan_groups_on(name);
-        let left = &self.speaker_named(left).uuid;
-        let id = format!("{left}:0");
-        let mut held = self.lan.held_groups.lock();
-        let seen = held.get_mut(&self.speaker_named(name).uuid);
-        if let Some(groups) = seen.and_then(|seen| seen["groups"].as_array_mut()) {
-            for group in groups
-                .iter_mut()
-                .filter(|g| g["coordinatorId"] == json!(left))
-            {
-                group["id"] = json!(id);
-            }
-        }
-        let moved = lan_cast::moved_to(self, self.speaker_named(promoted));
-        self.lan.moved_groups.lock().insert(id.clone(), moved);
-        id
+    /// The id of the group the room `name` is in now.
+    pub fn lan_group(&self, name: &str) -> String {
+        group_id(self.speaker_named(name))
     }
 
     /// Pushes the household's groups to their subscribers, after a regroup.
     pub(super) fn push_groups(&self) {
-        self.push_lan_text("groups:1", "", &groups_event(groups(self)));
+        self.push_lan_text(None, "groups:1", "", &groups_event(groups(self)));
     }
 
     /// Pushes `speaker`'s own level to its subscribers.
     pub(super) fn push_player_volume(&self, speaker: &FakeSpeaker) {
-        self.push_lan(PLAYER_VOLUME, &speaker.uuid, player_volume(speaker));
+        self.push_lan(
+            speaker,
+            PLAYER_VOLUME,
+            &speaker.uuid,
+            player_volume(speaker),
+        );
     }
 
     /// Pushes the level of the group `coordinator` leads to its subscribers.
     pub(super) fn push_group_volume(&self, coordinator: &FakeSpeaker) {
         self.push_lan(
+            coordinator,
             GROUP_VOLUME,
             &group_id(coordinator),
             group_volume(coordinator),
@@ -593,7 +629,7 @@ impl FakeSonosSystem {
 pub(super) fn group_json(coordinator: &FakeSpeaker, members: &[Arc<FakeSpeaker>]) -> Value {
     json!({
         "_objectType": "group",
-        "id": format!("{}:1", coordinator.uuid),
+        "id": group_id_led_by(coordinator),
         "name": coordinator.name,
         "coordinatorId": coordinator.uuid,
         "playerIds": members.iter().map(|m| m.uuid.clone()).collect::<Vec<_>>(),

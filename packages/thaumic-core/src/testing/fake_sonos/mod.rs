@@ -307,6 +307,8 @@ pub(crate) struct FakeSpeaker {
     /// [`FakeSonosSystem::stop_reading`]); replaced when it is plugged in
     /// again.
     deaf: Mutex<CancellationToken>,
+    /// The household's group ids (see [`lan::GroupIds`]).
+    group_ids: Arc<Mutex<lan::GroupIds>>,
 }
 
 impl FakeSpeaker {
@@ -318,7 +320,7 @@ impl FakeSpeaker {
         held.unwrap_or_else(|| system.zone_group_state_xml())
     }
 
-    fn new(name: &str, ip: Ipv4Addr) -> Self {
+    fn new(name: &str, ip: Ipv4Addr, group_ids: Arc<Mutex<lan::GroupIds>>) -> Self {
         let tag: String = name
             .chars()
             .filter(char::is_ascii_alphanumeric)
@@ -354,6 +356,7 @@ impl FakeSpeaker {
             fetcher,
             plug: Mutex::new(CancellationToken::new()),
             deaf: Mutex::new(CancellationToken::new()),
+            group_ids,
         }
     }
 
@@ -638,6 +641,8 @@ impl FakeSpeaker {
                 };
                 if joining.is_some() {
                     system.knows_of_its_move(self);
+                } else if !lan::leads(self) {
+                    self.group_ids.lock().leave(&self.uuid, None);
                 }
                 let mut state = self.state.lock();
                 state.transport = transport;
@@ -941,6 +946,7 @@ impl FakeSonosSystem {
             !names.is_empty() && names.len() < 200,
             "between 1 and 199 fake speakers"
         );
+        let group_ids = Arc::new(Mutex::new(lan::GroupIds::default()));
         let speakers: Vec<Arc<FakeSpeaker>> = names
             .iter()
             .enumerate()
@@ -948,6 +954,7 @@ impl FakeSonosSystem {
                 Arc::new(FakeSpeaker::new(
                     name,
                     Ipv4Addr::new(127, 0, 0, 2 + index as u8),
+                    Arc::clone(&group_ids),
                 ))
             })
             .collect();
@@ -1336,7 +1343,7 @@ impl FakeSonosSystem {
     /// to its first member first. Push a topology NOTIFY or refresh for the
     /// services to see it.
     pub fn regroup_externally(&self, member: &str, coordinator: &str) {
-        self.leave_group(self.speaker_named(member), None);
+        self.take_out(self.speaker_named(member));
         self.group(coordinator, &[member]);
         self.push_groups();
     }
@@ -1344,8 +1351,18 @@ impl FakeSonosSystem {
     /// Makes `name` standalone from outside, as someone in the Sonos app
     /// would, promoting a member if it coordinated others.
     pub fn make_standalone_externally(&self, name: &str) {
-        self.leave_group(self.speaker_named(name), None);
+        self.take_out(self.speaker_named(name));
         self.push_groups();
+    }
+
+    /// Takes `speaker` out of its group. One that led it hands it on, a cast
+    /// and all.
+    fn take_out(&self, speaker: &FakeSpeaker) {
+        if lan::leads(speaker) {
+            lan_cast::coordinator_leaves(self, speaker, TransportState::Paused);
+        } else {
+            self.leave_group(speaker, None);
+        }
     }
 
     /// Has `GetZoneGroupState` go on answering with the grouping as it is now,
@@ -1382,7 +1399,8 @@ impl FakeSonosSystem {
     }
 
     /// Has `name` alone answer with `view` on either route: each group as its
-    /// leader and its members, in room names, the leader among them or not.
+    /// leader and its members, in room names, the leader among them or not. The
+    /// ids are those the leaders' groups have now.
     pub fn hold_view_on(&self, name: &str, view: &[(&str, &[&str])]) {
         let view: Vec<_> = view
             .iter()
@@ -1573,6 +1591,11 @@ impl FakeSonosSystem {
     fn leave_group(&self, speaker: &FakeSpeaker, promote: Option<&str>) {
         let mut followers = self.followers_of(speaker);
         followers.sort_by_key(|member| promote != Some(member.uuid.as_str()));
+        let promoted = followers.first().map(|member| member.uuid.as_str());
+        if promoted.is_some() || !lan::leads(speaker) {
+            let mut ids = speaker.group_ids.lock();
+            ids.leave(&speaker.uuid, promoted);
+        }
         speaker.abort_fetch();
         let (uri, transport) = {
             let mut state = speaker.state.lock();
