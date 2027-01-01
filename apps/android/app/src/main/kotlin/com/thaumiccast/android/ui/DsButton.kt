@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import com.thaumiccast.android.ui.theme.ControlState
 import com.thaumiccast.android.ui.theme.DsColors
 import com.thaumiccast.android.ui.theme.DsGlyphs
@@ -32,6 +33,7 @@ import com.thaumiccast.android.ui.theme.DsSize
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
 import com.thaumiccast.android.ui.theme.Glyph
+import com.thaumiccast.android.ui.theme.Joined
 import com.thaumiccast.android.ui.theme.LocalDsColors
 import com.thaumiccast.android.ui.theme.MorphShape
 import com.thaumiccast.android.ui.theme.animateDsColor
@@ -143,6 +145,7 @@ fun buttonPaint(
  *   lines up with the text column above it.
  * @param onInk re-points an outline or quiet Button's ink to what it sits on (a notice's).
  * @param ringGap what it sits on, which the gap of its focus ring shows.
+ * @param joined the end at which it meets another control, if it does (Cast, before its bolt).
  * @param trace the name debug and benchmark builds time its change of words under, if not
  *   "button-words" (MotionTrace): two Buttons changing at once under one name cut each other.
  */
@@ -163,6 +166,7 @@ fun DsButton(
     flush: Boolean = false,
     onInk: Color? = null,
     ringGap: Color = LocalDsColors.current.surface,
+    joined: Joined? = null,
     trace: String? = null,
 ) {
     val c = LocalDsColors.current
@@ -184,6 +188,8 @@ fun DsButton(
     Row(
         modifier
             .then(if (flush) Modifier.pullStart(pad) else Modifier)
+            // Its focus ring is drawn over the control it is joined to.
+            .then(if (joined != null && state.focused) Modifier.zIndex(1f) else Modifier)
             .heightIn(min = if (small) DsSize.controlSm else DsSize.controlMd)
             .controlSurface(
                 state,
@@ -193,6 +199,7 @@ fun DsButton(
                 ringGap,
                 c.focus,
                 edge = paint.edge,
+                joined = joined,
             )
             .pressFeedback(live, enabled)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = press)
@@ -204,7 +211,7 @@ fun DsButton(
             // they turn; at rest they fit, and nothing is clipped.
             .graphicsLayer {
                 clip = turning.value
-                if (clip) shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, state.morph)
+                if (clip) shape = MorphShape(DsShape.radiusControl, DsShape.shapeBevel, state.morph, joined = joined)
             }
             .padding(start = pad, end = if (expanded != null) padIcon else pad),
         horizontalArrangement = Arrangement.spacedBy(DsSpace.s2, Alignment.CenterHorizontally),

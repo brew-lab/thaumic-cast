@@ -340,6 +340,21 @@ class CastStateEndedTest {
     }
 
     @Test
+    fun `a cast keeps the low delay and the head start it started with until it ends`() {
+        CastState.headStart(500)
+        assertNull("no cast is live", CastState.flow.value.headStartMs)
+        CastState.starting(listOf(office), lowDelay = true)
+        CastState.headStart(500)
+        CastState.rooms(listOf(office), listOf(kitchen))
+        CastState.rooms(listOf(kitchen), emptyList())
+        assertTrue(CastState.flow.value.lowDelay)
+        assertEquals(500, CastState.flow.value.headStartMs)
+        CastState.ended(null, emptyList())
+        assertFalse(CastState.flow.value.lowDelay)
+        assertNull(CastState.flow.value.headStartMs)
+    }
+
+    @Test
     fun `a cast called off takes the place of why the last one ended, until its X`() {
         CastState.ended(CastProblem.CAST_FAILED, listOf(office))
         CastState.calledOff()

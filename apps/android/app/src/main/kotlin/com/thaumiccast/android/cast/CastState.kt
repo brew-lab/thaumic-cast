@@ -3,7 +3,6 @@ package com.thaumiccast.android.cast
 import com.thaumiccast.android.rooms.ChosenRoom
 import com.thaumiccast.android.rooms.Room
 import com.thaumiccast.android.rooms.named
-import com.thaumiccast.android.settings.AppSettings
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -141,7 +140,10 @@ internal fun CastNote.given(playing: List<ChosenRoom>): CastNote? {
  * @property heard whether any sound has been captured since the cast began, as the desktop app's
  *   casts have it: until then the screen says there is none.
  * @property note the latest line about the live cast's rooms, or null.
- * @property startedWith the settings as the live cast read them to start, or null until it has.
+ * @property lowDelay whether the live cast has low delay, which it keeps for as long as it runs.
+ * @property headStartMs the head start the live cast started with, or null until it has one. A
+ *   change of the setting waits for the next cast (DESIGN.md §11 call 103); the phone's mute and
+ *   the start limit are followed while a cast plays.
  */
 data class CastState(
     val phase: CastPhase = CastPhase.IDLE,
@@ -151,7 +153,8 @@ data class CastState(
     val problem: CastProblem? = null,
     val heard: Boolean = false,
     val note: CastNote? = null,
-    val startedWith: AppSettings? = null,
+    val lowDelay: Boolean = false,
+    val headStartMs: Int? = null,
 ) {
     /** A cast is running, starting or playing. */
     val live: Boolean get() = phase != CastPhase.IDLE
@@ -181,11 +184,11 @@ data class CastState(
         val joinFailures: SharedFlow<List<ChosenRoom>> = failedJoins
 
         /**
-         * A cast to [rooms] started capturing; they join once core is ready, each at its level in
-         * [joinLevels] if it has one.
+         * A cast to [rooms] started capturing, with [lowDelay] or without; they join once core is
+         * ready, each at its level in [joinLevels] if it has one.
          */
-        internal fun starting(rooms: List<ChosenRoom>, joinLevels: Map<String, Int> = emptyMap()) {
-            current.value = CastState(CastPhase.STARTING, joining = rooms, joinLevels = joinLevels)
+        internal fun starting(rooms: List<ChosenRoom>, joinLevels: Map<String, Int> = emptyMap(), lowDelay: Boolean = false) {
+            current.value = CastState(CastPhase.STARTING, joining = rooms, joinLevels = joinLevels, lowDelay = lowDelay)
         }
 
         /**
@@ -219,9 +222,9 @@ data class CastState(
             current.update { if (it.live) it.copy(rooms = named(it.rooms, found), joining = named(it.joining, found)) else it }
         }
 
-        /** The live cast started with [settings]. Ignored once it has ended. */
-        internal fun startedWith(settings: AppSettings) {
-            current.update { if (it.live) it.copy(startedWith = settings) else it }
+        /** The live cast started with a head start of [ms]. Ignored once it has ended. */
+        internal fun headStart(ms: Int) {
+            current.update { if (it.live) it.copy(headStartMs = ms) else it }
         }
 
         /** The live cast has captured its first sound. Ignored once the cast has ended. */

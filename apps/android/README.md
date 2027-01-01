@@ -12,7 +12,9 @@ itself, over JNI, and the speakers fetch the stream from the phone.
 - **UI:** one Compose screen (`ui/`) and a Quick Settings tile. Before a cast, the room picker
   chooses any number of rooms (as the extension's checkbox rows do), each with a slider for the
   level it starts at, kept for that cast only (`cast/StartLevels.kt`). The line above Cast says
-  what the cast does to its rooms (`rooms/CastPlan.kt`), and Cast reads "Cast to 2 rooms". A room
+  what the cast does to its rooms (`rooms/CastPlan.kt`), and Cast reads "Cast to 2 rooms". With
+  low delay turned on in Settings, a bolt joined to Cast chooses it for each cast
+  (`ui/LowDelayButton.kt`); the last choice is kept, and the tile's casts have it too. A room
   is "In use" while something other than this phone's cast plays there, once that has held for half a
   second (`rooms/TransportStates.kt`). During a cast, the cast's rooms as the extension's
   open cast tile shows them (`ui/GroupVolume.kt`): one room is its volume line (mute, slider and

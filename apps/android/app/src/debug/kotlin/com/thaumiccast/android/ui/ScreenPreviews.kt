@@ -53,6 +53,7 @@ internal object None : CastActions {
     override fun toggle(room: Room) = Unit
     override fun chooseSet(set: SetView) = Unit
     override fun saveSet(name: String) = true
+    override fun chooseLowDelay(on: Boolean) = Unit
     override fun cast() = Unit
     override fun stop() = Unit
     override fun undo(removed: CastNote.Removed) = Unit
@@ -106,7 +107,8 @@ private fun Show(
     expanded: Boolean = false,
     add: AddRooms? = null,
     tileOffer: Boolean = false,
-) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None, tileOffer = tileOffer) }
+    lowDelay: Boolean? = null,
+) = DsTheme { CastScreen(rooms, chosen, cast, levels, network, microphone, problem, false, 30, expanded, add, None, tileOffer = tileOffer, lowDelay = lowDelay) }
 
 @Screen @Narrow @Composable fun Idle3() = Show()
 @Screen @Composable fun IdleNoneChosen() = Show(chosen = emptyList())
@@ -163,6 +165,58 @@ private val addLiving = AddRooms(false, listOf(three[2]), emptyList(), null)
 @Screen @Composable fun CalledOff() = Ended(CastProblem.CALLED_OFF, emptyList())
 // The Quick Settings tile's offer, once the first cast plays.
 @Screen @Narrow @Composable fun TileOffer() = Show(cast = live2, levels = two, tileOffer = true)
+
+// Low delay chosen for the next cast, beside Cast: on, off, with no room chosen, as the cast starts,
+// and while the cast that has it plays.
+private val quiet = listOf("K", "L")
+@Screen @Narrow @SmallestLargeText @Composable fun LowDelayOn() = Show(chosen = quiet, lowDelay = true)
+@Screen @Composable fun LowDelayOff() = Show(chosen = quiet, lowDelay = false)
+@Screen @Composable fun LowDelayNoneChosen() = Show(chosen = emptyList(), lowDelay = true)
+@Screen @Composable fun LowDelayOffNoneChosen() = Show(chosen = emptyList(), lowDelay = false)
+@Screen @Composable fun LowDelayStarting() = Show(chosen = quiet, cast = CastState(CastPhase.STARTING, joining = listOf(k, l)), lowDelay = true)
+@Preview(name = "rtl", widthDp = 412, heightDp = 560)
+@Composable fun LowDelayOnRtl() = Directed(rtl = true) { LowDelayHint(on = true) }
+@Screen @Narrow @Composable fun LiveLowDelay1() = Show(
+    cast = CastState(CastPhase.PLAYING, listOf(k), heard = true, lowDelay = true),
+    levels = one,
+    add = AddRooms(false, three.drop(1), emptyList(), null),
+)
+@Screen @Narrow @Composable fun LiveLowDelay2() = Show(cast = live2.copy(lowDelay = true), levels = two, add = addLiving)
+@Screen @Narrow @SmallestLargeText @Composable fun LiveLowDelayAdd() = Show(
+    cast = live2.copy(lowDelay = true),
+    levels = two,
+    expanded = true,
+    add = adding(ten.drop(3).take(3), "R0"),
+)
+
+/** The first room just chosen: Cast's words are still as narrow as "Cast", and the bar is as tall as at rest. */
+@Composable
+private fun FirstRoom(lowDelay: Boolean?) = CompositionLocalProvider(LocalTurnStill provides TurnStill(ButtonFace("Cast", ButtonStatus.IDLE, null), 0.1f)) {
+    Show(chosen = listOf("L"), lowDelay = lowDelay)
+}
+
+@Screen @Composable fun FirstRoomChosen() = FirstRoom(lowDelay = null)
+@Screen @Composable fun FirstRoomChosenLowDelay() = FirstRoom(lowDelay = true)
+
+/** The bolt's hint over the bar, held as it is just before it goes. */
+@Composable
+private fun LowDelayHint(on: Boolean, rooms: List<Room> = three, ended: CastState = CastState()) =
+    CompositionLocalProvider(LocalPresenceStill provides PresenceStill(HINT, 0f, listOf(on))) {
+        Show(rooms = rooms, chosen = quiet, cast = ended, lowDelay = on)
+    }
+
+@Screen @Narrow @SmallestLargeText @Tablet @Composable fun LowDelayHintOn() = LowDelayHint(on = true)
+@Screen @Composable fun LowDelayHintOff() = LowDelayHint(on = false)
+
+// Over a line of several rows, over a failure, and over a Toast, none of whose words it covers.
+private val busy = listOf(
+    Room("K", "Kitchen", "10.0.0.2", volume = 12, groupedWith = listOf("Patio"), playing = true, coordinatorId = "K"),
+    Room("L", "Living Room", "10.0.0.4", volume = 60, playing = true),
+    Room("P", "Patio", "10.0.0.5", volume = 41, groupedWith = listOf("Kitchen"), playing = true, coordinatorId = "K"),
+)
+@Screen @Composable fun LowDelayHintWarning() = LowDelayHint(on = false, rooms = busy)
+@Screen @Composable fun LowDelayHintFailure() = LowDelayHint(on = true, ended = CastState(rooms = listOf(k), problem = CastProblem.PLAYBACK_FAILED))
+@Screen @Composable fun LowDelayHintToast() = LowDelayHint(on = true, ended = CastState(rooms = listOf(k), problem = CastProblem.ROOM_STOPPED))
 
 // The first-run tour's steps on Android 17, before and after each refusal, its bar stacked at
 // twice the font size, right to left, and its dots round beside octagons, for the owner's choice.
@@ -239,21 +293,11 @@ annotation class SmallestLargeText
 @Screen @Composable fun TourDotsOctagon() = Tour(OnboardingStep.SOUND, network = Permit.ALLOWED, octagon = true)
 
 /** The settings, with a speaker added by hand. */
-@Screen @Narrow @Composable fun SettingsPage() = DsTheme {
+@Screen @Narrow @LargeText @Composable fun SettingsPage() = DsTheme {
     SettingsScreen(AppSettings(), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, onIntroduction = {})
-}
-
-/** The settings with Low delay on, which hides Speaker head start. */
-@Screen @Narrow @LargeText @Composable fun SettingsLowDelay() = DsTheme {
-    SettingsScreen(AppSettings(lowDelay = true), "0.1.0", listOf("192.168.1.40"), null, {}, {}, {}, onIntroduction = {})
-}
-
-/** Low delay turned on while a cast plays without it. */
-@Screen @Narrow @LargeText @Composable fun SettingsLowDelayWaits() = DsTheme {
-    SettingsScreen(AppSettings(lowDelay = true), "0.1.0", emptyList(), null, {}, {}, {}, startedWith = AppSettings())
 }
 
 /** Speaker head start changed while a cast plays. */
 @Screen @Narrow @Composable fun SettingsHeadStartWaits() = DsTheme {
-    SettingsScreen(AppSettings(headStartMs = 1000), "0.1.0", emptyList(), null, {}, {}, {}, startedWith = AppSettings())
+    SettingsScreen(AppSettings(headStartMs = 1000), "0.1.0", emptyList(), null, {}, {}, {}, castHeadStartMs = 500)
 }

@@ -86,7 +86,9 @@ import kotlin.math.roundToInt
  * change or the add list, fading in step, and the scroll gives up or takes back its room with it;
  * at 0 it is not placed. A bar whose words take more than one row ([risingWords]) takes room for
  * the last alone and rises over the end of the page by the others ([barRise]), so what they say
- * moves nothing; the page scrolls that much further ([barReach]), so nothing stays covered.
+ * moves nothing; the page scrolls that much further ([barReach]), so nothing stays covered. A
+ * [hint] stands on the bar, at the end of its column, over the page and not over any of the bar's
+ * words, and goes where the bar goes; what shows it takes care of its coming and going.
  *
  * The app draws edge to edge, under transparent system bars. The status bar's inset (and a
  * cutout's) is kept outside the scroll, so the page scrolls away below the status bar on the
@@ -103,12 +105,14 @@ import kotlin.math.roundToInt
 @Composable
 fun Page(
     title: String,
+    modifier: Modifier = Modifier,
     pane: String = title,
     onSettings: (() -> Unit)? = null,
     arrival: FocusRequester? = null,
     toast: (@Composable () -> Unit)? = null,
     bar: (@Composable () -> Unit)? = null,
     barShown: (() -> Float)? = null,
+    hint: (@Composable () -> Unit)? = null,
     heading: (@Composable (Modifier) -> Unit)? = null,
     scroll: ScrollState = rememberScrollState(),
     content: @Composable () -> Unit,
@@ -131,7 +135,7 @@ fun Page(
         }
     }
     Column(
-        Modifier
+        modifier
             .fillMaxSize()
             .background(ground)
             .semantics { paneTitle = pane }
@@ -155,9 +159,7 @@ fun Page(
                                 layout(placeable.width, placeable.height + inset) { placeable.place(0, 0) }
                             }
                             .padding(DsSpace.s5)
-                            .wrapContentWidth()
-                            .widthIn(max = DsSize.pageMax)
-                            .fillMaxWidth(),
+                            .pageColumn(),
                     ) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = DsSize.controlMd),
@@ -190,12 +192,20 @@ fun Page(
                         )
                     }
                 }
+                hint?.let {
+                    // In the bar's column, so it ends where the bar's actions do.
+                    Box(
+                        Modifier.layoutId(ON_BAR).padding(horizontal = DsSpace.s5).pageColumn(),
+                        contentAlignment = Alignment.TopEnd,
+                    ) { it() }
+                }
             },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { measurables, constraints ->
             val loose = constraints.copy(minHeight = 0)
             val barPlaceable = measurables.firstOrNull { it.layoutId == BAR }?.measure(loose)
             val barHeight = barPlaceable?.height ?: 0
+            val hintPlaceable = measurables.firstOrNull { it.layoutId == ON_BAR }?.measure(loose)
             over = barPlaceable?.let { barRise(it[WordsTop], it[LastRowTop], DsSpace.s3.roundToPx()) } ?: 0
             // The scroll is only looked at: the page is not laid out again as it scrolls.
             Snapshot.withoutReadObservation { reach = barReach(over, reach, scroll.value, scroll.maxValue) }
@@ -205,11 +215,17 @@ fun Page(
             layout(constraints.maxWidth, constraints.maxHeight) {
                 page.place(0, 0)
                 // Wholly away, it is not placed, so it is not drawn, hit or focused.
-                if (shown() > 0f) barPlaceable?.place(0, constraints.maxHeight - barHeight)
+                if (shown() == 0f) return@layout
+                val top = constraints.maxHeight - barHeight
+                barPlaceable?.place(0, top)
+                hintPlaceable?.place(0, top - hintPlaceable.height + ((1 - shown()) * barHeight).roundToInt())
             }
         }
     }
 }
+
+/** The column everything on a page keeps to, in the middle of it: as wide as the page, up to `--page-max`. */
+private fun Modifier.pageColumn(): Modifier = wrapContentWidth().widthIn(max = DsSize.pageMax).fillMaxWidth()
 
 /** Where the words of a bar start, and where their last row does ([risingWords]). */
 private val WordsTop = HorizontalAlignmentLine(::min)
@@ -244,6 +260,7 @@ internal const val SETTINGS_TAG = "settings"
 
 private const val SCROLL = "scroll"
 private const val BAR = "bar"
+private const val ON_BAR = "onBar"
 
 /**
  * The page's column: the header and the Cards, `--space-4` apart, at least as tall as the room

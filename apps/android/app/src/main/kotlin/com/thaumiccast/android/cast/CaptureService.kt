@@ -92,6 +92,9 @@ class CaptureService : Service() {
 
     /** The level each of them starts at, by player UUID, when one was given (a level set by hand). */
     private var startLevels: Map<String, Int> = emptyMap()
+
+    /** Whether the cast has low delay: what was chosen as it started, whatever the setting is since. */
+    private var lowDelay = false
     private var holdsCore = false
     private var media: CastMediaSession? = null
 
@@ -133,6 +136,7 @@ class CaptureService : Service() {
         val token = CastMediaSession(this) { stop("stopped from the media card", null) }.also { media = it }.token
         if (consent != null) {
             live = true
+            lowDelay = Settings.flow(this).value.nextLowDelay == true
             take(rooms, intent.levels())
         }
         steps.start { gen ->
@@ -194,19 +198,19 @@ class CaptureService : Service() {
                 }
                 if (!live) return@post
                 val settings = Settings.flow(this)
-                val startedWith = settings.value
-                CoreHost.headStart(startedWith.headStartMs)
+                val headStartMs = settings.value.headStartMs
+                CoreHost.headStart(headStartMs)
                 val next = StreamSender(
                     core,
                     chosen,
                     startLevels,
                     ::roomAt,
                     { settings.value.limit },
-                    startedWith.lowDelay,
+                    lowDelay,
                     senderEvents(gen),
                 ).also { it.start() }
                 sender = next
-                CastState.startedWith(startedWith)
+                CastState.headStart(headStartMs)
                 CastVolume.attach(next)
             }
         }
@@ -335,7 +339,7 @@ class CaptureService : Service() {
     private fun take(rooms: List<ChosenRoom>, levels: Map<String, Int>) {
         chosen = rooms
         startLevels = levels.filterKeys { id -> rooms.any { it.id == id } }
-        CastState.starting(rooms, startLevels)
+        CastState.starting(rooms, startLevels, lowDelay)
     }
 
     @SuppressLint("MissingPermission") // ConsentActivity has RECORD_AUDIO before this starts.

@@ -20,7 +20,8 @@ import com.thaumiccast.android.ui.MainActivity
 
 /**
  * An invisible trampoline, from the screen or the tile, that starts a cast to the chosen rooms,
- * each at its level set by hand on the screen, if it has one ([StartLevels.next]).
+ * each at its level set by hand on the screen, if it has one ([StartLevels.next]), and with low
+ * delay or without as it was last chosen there.
  *
  * It shows the system's capture consent and hands the consent to [CaptureService]. The service
  * must start while this activity is in the foreground: Android 14 and up refuse a media

@@ -16,7 +16,6 @@ import com.thaumiccast.android.core.AddTry
 import com.thaumiccast.android.rooms.RemovedSet
 import com.thaumiccast.android.rooms.SavedSet
 import com.thaumiccast.android.settings.AppSettings
-import com.thaumiccast.android.settings.waitsForNextCast
 import com.thaumiccast.android.ui.theme.DsCh
 import com.thaumiccast.android.ui.theme.DsSpace
 import com.thaumiccast.android.ui.theme.DsType
@@ -64,7 +63,7 @@ class SettingsSets(
  * @param arrival takes focus to the title when the page arrives ([Page]).
  * @param sets the saved sets and what can be done to them; without, no Saved sets card.
  * @param onIntroduction shows the first-run tour again; without, no Introduction row.
- * @param startedWith the settings the live cast started with, if one is live.
+ * @param castHeadStartMs the head start the live cast started with, if one is live.
  */
 @Composable
 fun SettingsScreen(
@@ -78,7 +77,7 @@ fun SettingsScreen(
     arrival: FocusRequester? = null,
     sets: SettingsSets? = null,
     onIntroduction: (() -> Unit)? = null,
-    startedWith: AppSettings? = null,
+    castHeadStartMs: Int? = null,
 ) {
     val words = words()
     val browser = LocalUriHandler.current
@@ -94,22 +93,19 @@ fun SettingsScreen(
     Page(words.settingsTitle, arrival = arrival, toast = toast) {
         CastingCard(
             settings,
-            startedWith,
             onLimitOn = { on -> onChange { it.copy(startLimitOn = on) } },
             onLimit = { level -> onChange { it.copy(startLimit = level) } },
-            onLowDelay = { on -> onChange { it.copy(lowDelay = on) } },
+            onLowDelay = { on -> onChange { it.offerLowDelay(on) } },
             onMute = { on -> onChange { it.copy(mutePhone = on) } },
         )
         DsCard(words.onboardingStepSpeakers) {
             PresentColumn(DsSpace.s4) {
-                // Every cast from this phone goes without a head start while Low delay is on.
-                Present(settings.headStartMs.takeIf { !settings.lowDelay }) { headStartMs ->
-                    PresentColumn(DsSpace.s4) {
-                        HeadStart(headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
-                        NextCastNotice(startedWith, settings) { it.headStartMs }
-                        DsDivider()
-                    }
+                HeadStart(settings.headStartMs) { ms -> onChange { it.copy(headStartMs = ms) } }
+                // Under the slider, so that stays where the finger is.
+                Present(Unit.takeIf { castHeadStartMs != null && castHeadStartMs != settings.headStartMs }) {
+                    DsNotice(Tone.INFO, lead = null, text = words.nextCastNotice(count = 1))
                 }
+                DsDivider()
                 AddressField(added, lastTry, onAdd, onRemove)
             }
         }
@@ -143,13 +139,12 @@ private fun UriHandler.openOrLog(url: String) {
 }
 
 /**
- * The level a cast starts no louder than, a Switch and its Slider while it is on; whether it
- * starts with low delay; and whether the phone is muted while it casts.
+ * The level a cast starts no louder than, a Switch and its Slider while it is on; whether low
+ * delay is offered for each cast; and whether the phone is muted while it casts.
  */
 @Composable
 private fun CastingCard(
     settings: AppSettings,
-    startedWith: AppSettings?,
     onLimitOn: (Boolean) -> Unit,
     onLimit: (Int) -> Unit,
     onLowDelay: (Boolean) -> Unit,
@@ -163,22 +158,10 @@ private fun CastingCard(
             Present(settings.startLimit.takeIf { settings.startLimitOn }) { DsSlider(words.startCeilingEnable, it, onLimit, readout = DsCh.CH_VOLUME) }
         }
         DsDivider()
-        PresentColumn(DsSpace.s2) {
-            DsSwitch(words.lowDelayEnable, words.lowDelayDescription, settings.lowDelay, onLowDelay)
-            NextCastNotice(startedWith, settings) { it.lowDelay }
-        }
+        DsSwitch(words.lowDelayEnable, words.lowDelayDescription, settings.lowDelay, onLowDelay)
         DsDivider()
         DsSwitch(words.mutePhone, words.mutePhoneDescription, settings.mutePhone, onMute)
     }
-}
-
-/**
- * Says that the cast playing now keeps the setting [of] reads as it was, while that is so
- * ([waitsForNextCast]). It opens under the setting, so the control stays where the finger is.
- */
-@Composable
-private fun NextCastNotice(startedWith: AppSettings?, now: AppSettings, of: (AppSettings) -> Any) {
-    Present(Unit.takeIf { waitsForNextCast(startedWith, now, of) }) { DsNotice(Tone.INFO, lead = null, text = words().nextCastNotice(count = 1)) }
 }
 
 /**

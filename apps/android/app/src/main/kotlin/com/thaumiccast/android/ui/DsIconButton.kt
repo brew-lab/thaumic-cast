@@ -88,6 +88,9 @@ enum class IconButtonKind {
 
     /** `--container-high` fill: Settings. */
     TONAL,
+
+    /** No fill, an outline Button's ink and edge, and as tall as one: Cancel, before Add. */
+    OUTLINE,
 }
 
 /**
@@ -103,7 +106,8 @@ internal val gapTarget: Dp = maxOf(DsSpace.s3, DsSize.hitMin - DsSize.controlXs)
  * md size the spec gives a page header's actions, `--control-md` with the glyph at `--icon-lg`,
  * so it stands level with the title and the main action rather than shrinking beside them.
  * Quiet has no fill and tonal ([kind]) `--container-high`;
- * the ink is `--on-surface-variant`, or [onInk] where it sits on a notice or the Toast. [filled]
+ * the ink is `--on-surface-variant`, or [onInk] where it sits on a notice or the Toast. Outline
+ * has an outline Button's colours and height, as it stands beside a Button. [filled]
  * draws a glyph packages/ui fills. The state layer mixes the ink into the box; focus and press
  * take the bevel. Its hit area reaches `--hit-min` under touch (DsTheme). TalkBack hears [label]
  * as a button. [ringGap] is what it sits on, which the gap of its focus ring shows.
@@ -130,13 +134,22 @@ fun DsIconButton(
     val c = LocalDsColors.current
     val source = remember { MutableInteractionSource() }
     val state = rememberControlState(source)
-    val ink = onInk ?: c.onSurfaceVariant
+    val outline = kind == IconButtonKind.OUTLINE
+    val ink = onInk ?: if (outline) c.primary else c.onSurfaceVariant
     val bg = if (kind == IconButtonKind.TONAL) c.containerHigh else Color.Transparent
     val bevel = if (small) DsShape.shapeBevelShort else DsShape.shapeBevel
     Box(
         modifier
-            .size(if (header) DsSize.controlMd else if (small) DsSize.controlXs else DsSize.controlSm)
-            .controlSurface(state, DsShape.radiusControl, bevel, { mixOklch(ink, state.layer, bg) }, ringGap, c.focus)
+            .size(if (header || outline) DsSize.controlMd else if (small) DsSize.controlXs else DsSize.controlSm)
+            .controlSurface(
+                state,
+                DsShape.radiusControl,
+                bevel,
+                { mixOklch(ink, state.layer, bg) },
+                ringGap,
+                c.focus,
+                edge = if (outline) c.outline else Color.Transparent,
+            )
             .pressFeedback(state)
             .clickable(source, indication = null, role = Role.Button, onClick = onPress)
             .semantics {

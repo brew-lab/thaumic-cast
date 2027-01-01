@@ -8,13 +8,20 @@
         <item quantity="other">Cast to %1$d rooms</item>
     </plurals>
     <string name="cast_plays_in">Plays in %1$s.</string>
+    <string name="cast_plays_in_low_delay">Plays in %1$s with low delay.</string>
     <string name="cast_plays_everywhere">Plays everywhere.</string>
+    <string name="cast_plays_everywhere_low_delay">Plays everywhere with low delay.</string>
     <plurals name="cast_leaves_group">
         <item quantity="one">%2$s leaves its Sonos group until you stop.</item>
         <item quantity="other">%3$s leave their Sonos groups until you stop.</item>
     </plurals>
     <string name="cast_music_restarts">Music in %1$s starts again from the top.</string>
     <string name="starting">Starting…</string>
+    <string name="low_delay">Low delay</string>
+    <string name="low_delay_on">Low delay on</string>
+    <string name="low_delay_on_hint">Best for video. Music may cut out.</string>
+    <string name="low_delay_off">Low delay off</string>
+    <string name="low_delay_off_hint">Turn it on for video.</string>
     <string name="stop_cast">Stop</string>
     <string name="stop_cast_named">Stop casting %1$s</string>
     <string name="dismiss">Dismiss</string>
@@ -117,7 +124,7 @@
     <string name="onboarding_ready_title">Ready to cast</string>
     <string name="onboarding_ready_subtitle">That was all of it</string>
     <string name="low_delay_enable">Low delay (experimental)</string>
-    <string name="low_delay_description">For watching video: the sound keeps closer to the picture, but the speakers cut out more easily. Leave it off for music, which has nothing to be late for. Takes effect when you next start a cast.</string>
+    <string name="low_delay_description">For watching video: the sound keeps closer to the picture, but the speakers cut out more easily. It adds a button beside Cast, so you can turn it off for music.</string>
     <string name="start_ceiling_enable">Start no louder than</string>
     <string name="start_ceiling_description">A cast starts at the level the room is already at, turned down to this if it is higher. Turn it up once the sound has started.</string>
     <string name="settings_manual_speakers">Added by IP address</string>

@@ -72,4 +72,11 @@ class ButtonPaintTest {
         assertEquals(ButtonPaint(none, on, on, none), paint(ButtonKind.QUIET, onInk = on))
         assertEquals(paint(ButtonKind.FILLED), paint(ButtonKind.FILLED, onInk = on))
     }
+
+    @Test
+    fun `the bolt has Cast's fill while it is on, a quieter one while it is off, and Cast's grey with no room`() {
+        assertEquals(paint(ButtonKind.FILLED), lowDelayPaint(on = true, enabled = true, c))
+        assertEquals(ButtonPaint(c.containerHigh, c.onSurfaceVariant, c.onSurfaceVariant, none), lowDelayPaint(on = false, enabled = true, c))
+        for (on in listOf(true, false)) assertEquals(paint(ButtonKind.FILLED, enabled = false), lowDelayPaint(on, enabled = false, c))
+    }
 }
