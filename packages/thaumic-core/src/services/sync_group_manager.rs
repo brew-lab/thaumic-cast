@@ -1650,17 +1650,17 @@ impl SyncGroupManager {
         seen
     }
 
-    /// Has the rooms at `elsewhere` say themselves where they are, and the old
-    /// partners of `leaving` that `seen` has with a room that has left for a
-    /// cast (see [`Household::unplace_partners`]). What they say counts over
-    /// what was read (see [`Self::believed`]). Of the rooms that do not answer,
-    /// those at `elsewhere` stay where they are listed, and nobody is known to
-    /// lead the partners.
-    async fn ask_rooms(&self, seen: &mut Household, elsewhere: Vec<String>, leaving: &[Leaving]) {
-        let mut in_casts = self.room_uuids(seen, &self.sessions.all_sessions());
-        in_casts.extend(leaving.iter().map(|room| room.uuid.clone()));
-        let mut ask = elsewhere;
-        ask.extend(seen.unplace_partners(leaving, &in_casts));
+    /// Asks the rooms at `ask` where they are, and those whose place in the
+    /// list decides where `leaving` go back to, if it is in doubt (see
+    /// [`Household::unplace`]). Their word counts over the list (see
+    /// [`Self::believed`]). With no answer, the leader of an old partner stays
+    /// unknown, and any other room stays where it is listed.
+    async fn ask_rooms(&self, seen: &mut Household, mut ask: Vec<String>, leaving: &[Leaving]) {
+        let sessions = self.sessions.all_sessions().into_iter();
+        let casts = sessions
+            .filter_map(|s| Some((self.room_uuid(seen, &s.speaker_ip)?, s.coordinator_uuid)))
+            .collect();
+        ask.extend(seen.unplace(leaving, &casts));
         let said = self.believed(self.own_groups(&ask).await).await;
         seen.trust(said.into_iter().map(|(ip, g)| (ip, g.coordinator_uuid)));
     }
@@ -1828,9 +1828,9 @@ impl SyncGroupManager {
         if leaving.is_empty() {
             return 0;
         }
-        // The rooms of every cast too: a list can have one that follows
-        // another still leading the group it left. The leaving rooms can still
-        // have the sessions that are ending.
+        // The rooms as well as their leaders: the list can still have a room
+        // where it was before its cast. The leaving rooms can still have the
+        // sessions that are ending.
         let sessions = self.sessions.all_sessions();
         let mut busy = self.room_uuids(seen, &sessions);
         busy.extend(sessions.into_iter().filter_map(|s| s.coordinator_uuid));
@@ -3505,8 +3505,7 @@ impl Household {
     /// given there, whatever the read says (see [`Self::moved`]).
     fn trust(&mut self, following: impl IntoIterator<Item = (String, String)>) {
         for (ip, coordinator_uuid) in following {
-            let uuid = self.listed().find(|(_, at)| **at == ip);
-            if let Some(uuid) = uuid.map(|(uuid, _)| uuid.clone()) {
+            if let Some(uuid) = self.uuid_of(&ip) {
                 self.coordinator_of
                     .insert(uuid, Some(coordinator_uuid.clone()));
             }
@@ -3516,7 +3515,10 @@ impl Household {
 
     /// The player UUID of the speaker at `ip`.
     fn uuid_of(&self, ip: &str) -> Option<String> {
-        uuid_of(&self.groups, ip)
+        let mut listed = self.listed();
+        listed
+            .find(|(_, at)| *at == ip)
+            .map(|(uuid, _)| uuid.clone())
     }
 
     /// The UUID and IP of every speaker listed, in a group with a leader or not.
@@ -3528,36 +3530,44 @@ impl Household {
             .chain(leaderless.map(|d| (&d.uuid, &d.ip)))
     }
 
-    /// Forgets whom the old partners of `leaving` follow if the list has them
-    /// following one of the rooms `in_casts`. Returns the IPs of all that now
-    /// follow nobody known, but for those in a cast themselves: they are the
-    /// ones to ask.
+    /// Forgets whom an old partner of `leaving` follows where that is one of
+    /// them, or a room of `casts`: the list can be from before the cast took
+    /// that one out of its group. Returns the IPs of the rooms to ask: the
+    /// partners in no cast that follow nobody known, and every room that is
+    /// listed under one of `leaving` and is not in a cast with it. Those were
+    /// taken off its cast, or someone has added them to it since.
     ///
-    /// When a cast takes the leader of a group, Sonos makes one of the rooms
-    /// left behind the new one. So the list is from before that, or someone has
-    /// moved the room since. The room itself knows, while others can trail (see
-    /// [`SyncGroupManager::own_groups`]).
-    fn unplace_partners(&mut self, leaving: &[Leaving], in_casts: &HashSet<String>) -> Vec<String> {
+    /// `casts` has each room that a cast plays in, to the leader it has there.
+    fn unplace(
+        &mut self,
+        leaving: &[Leaving],
+        casts: &HashMap<String, Option<String>>,
+    ) -> Vec<String> {
+        let left: HashSet<&String> = leaving.iter().map(|room| &room.uuid).collect();
         let partners: HashSet<&String> = leaving
             .iter()
             .flat_map(|room| &room.old_group.partners)
             .collect();
-        let placed = |uuid: &String| {
-            let leader = self.coordinator_of.get(uuid).and_then(Option::as_ref);
-            leader.is_some_and(|leader| leader == uuid || !in_casts.contains(leader))
-        };
-        let unplaced: Vec<(String, String)> = self
-            .listed()
-            .filter(|(uuid, _)| partners.contains(uuid) && !placed(uuid))
-            .map(|(uuid, ip)| (uuid.clone(), ip.clone()))
-            .collect();
-        for (uuid, _) in &unplaced {
-            self.coordinator_of.insert(uuid.clone(), None);
+        let mut ask = HashSet::new();
+        for (uuid, leader) in &mut self.coordinator_of {
+            let in_cast = casts.get(uuid);
+            if left.contains(uuid) || (leader.is_some() && in_cast == Some(leader)) {
+                continue;
+            }
+            let under_left = leader.as_ref().is_some_and(|l| left.contains(l));
+            let partner = partners.contains(uuid);
+            if partner {
+                *leader = leader
+                    .take()
+                    .filter(|l| l == uuid || !(left.contains(l) || casts.contains_key(l)));
+            }
+            if under_left || (partner && leader.is_none() && in_cast.is_none()) {
+                ask.insert(uuid.clone());
+            }
         }
-        unplaced
-            .into_iter()
-            .filter(|(uuid, _)| !in_casts.contains(uuid))
-            .map(|(_, ip)| ip)
+        self.listed()
+            .filter(|(uuid, _)| ask.contains(*uuid))
+            .map(|(_, ip)| ip.clone())
             .collect()
     }
 
@@ -3593,15 +3603,6 @@ impl Household {
                 .filter(|(_, c)| led(c))
                 .all(|(room, _)| rooms.contains(room))
     }
-}
-
-/// The player UUID of the speaker at `ip` in `groups`.
-fn uuid_of(groups: &[ZoneGroup], ip: &str) -> Option<String> {
-    groups
-        .iter()
-        .flat_map(|g| &g.members)
-        .find(|m| m.ip == ip)
-        .map(|m| m.uuid.clone())
 }
 
 /// Marks the rooms one of which is being handed a paused cast, until dropped
@@ -3900,6 +3901,43 @@ mod tests {
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].ip, "ip-Patio");
         assert_eq!(plan[0].coordinator_uuid, "RINCON_Hall");
+    }
+
+    /// Kitchen led Den, and leaves the cast it leads, which plays in Study as
+    /// well. Another cast plays in Office and Patio.
+    #[test]
+    fn only_rooms_that_decide_where_a_room_goes_back_to_are_asked() {
+        let asked = |groups: &[&[&str]]| {
+            let mut seen = seen(groups, &[]);
+            let leaving = [leaving("Kitchen", "Kitchen", &["Den"])];
+            let casts = [
+                ("Kitchen", "Kitchen"),
+                ("Study", "Kitchen"),
+                ("Office", "Office"),
+                ("Patio", "Office"),
+            ]
+            .map(|(room, leader)| (format!("RINCON_{room}"), Some(format!("RINCON_{leader}"))));
+            let mut ask = seen.unplace(&leaving, &casts.into());
+            ask.sort();
+            (ask, seen.coordinator_of)
+        };
+        let (ask, leads) = asked(&[
+            &["Kitchen", "Study", "Den", "Hall", "Patio"],
+            &["Office", "Attic"],
+        ]);
+        assert_eq!(ask, ["ip-Den", "ip-Hall", "ip-Patio"]);
+        assert_eq!(leads["RINCON_Den"], None);
+        for room in ["Hall", "Patio"] {
+            let leader = leads[&format!("RINCON_{room}")].as_deref();
+            assert_eq!(leader, Some("RINCON_Kitchen"), "{room}");
+        }
+
+        let (ask, _) = asked(&[
+            &["Kitchen", "Study"],
+            &["Den"],
+            &["Office", "Patio", "Attic"],
+        ]);
+        assert!(ask.is_empty(), "{ask:?}");
     }
 
     #[test]

@@ -1110,6 +1110,37 @@ async fn a_room_goes_back_to_the_old_partner_that_is_in_no_cast(route) {
 }
 
 both_routes! {
+/// Proves: a room that led a group goes back to it after a cast it led, though
+/// its list still has a room with it that was taken off the cast, and may be in
+/// another one by then.
+async fn a_room_goes_back_though_one_taken_off_the_cast_is_listed_with_it(route) {
+    for cast_again in [false, true] {
+        within("taken off, still listed", async {
+            let sys = four_rooms(route, &[&["Kitchen", "Den"]]).await;
+            let stream = cast(&sys, &["Kitchen"]).await;
+            start(&sys, &stream, &["Office"]).await;
+            trail(&sys, &["Kitchen"]);
+            sys.coordinator()
+                .stop_playback_speaker(&stream, &sys.ip("Office"), None)
+                .await;
+            if cast_again {
+                cast(&sys, &["Office"]).await;
+            }
+
+            sys.coordinator().remove_stream_async(&stream).await;
+            assert_eq!(
+                group_of(&sys, "Kitchen"),
+                ["Den", "Kitchen"],
+                "cast_again={cast_again}\n{}",
+                sys.fake.format_log()
+            );
+        })
+        .await;
+    }
+}
+}
+
+both_routes! {
 /// Proves: a room does not go after an old partner that a second cast has
 /// taken, to where the list read had that one before.
 async fn a_room_does_not_follow_an_old_partner_into_a_group_it_has_left(route) {
@@ -1126,6 +1157,82 @@ async fn a_room_does_not_follow_an_old_partner_into_a_group_it_has_left(route) {
     })
     .await;
 }
+}
+
+both_routes! {
+/// Proves: a room that someone added to the cast's leader in the Sonos app
+/// stays with it after a stop, though it does not say where it is, and though
+/// it was in another cast until then.
+async fn a_room_stays_with_one_that_was_added_to_it(route) {
+    for from_a_cast in [false, true] {
+        within("a silent room added", async {
+            let sys = two_ready_made_groups(route).await;
+            let stream = cast(&sys, &["Kitchen"]).await;
+            if from_a_cast {
+                cast(&sys, &["Office", "Hall"]).await;
+            }
+            sys.fake.fail_grouping_on("Hall", Failure::Hang);
+            sys.fake.regroup_externally("Hall", "Kitchen");
+
+            sys.coordinator().remove_stream_async(&stream).await;
+            assert_eq!(
+                group_of(&sys, "Kitchen"),
+                ["Hall", "Kitchen"],
+                "from_a_cast={from_a_cast}\n{}",
+                sys.fake.format_log()
+            );
+        })
+        .await;
+    }
+}
+}
+
+both_routes! {
+/// Proves: while the first old partner does not say where it is, a room does
+/// not go after another one that someone has put in a group of its own.
+async fn a_room_does_not_join_strangers_while_an_old_partner_is_silent(route) {
+    within("a silent partner, one moved on", async {
+        let sys = four_rooms(route, &[&["Kitchen", "Den", "Hall"]]).await;
+        let stream = cast(&sys, &["Kitchen"]).await;
+        sys.fake.make_standalone_externally("Den");
+        sys.fake.regroup_externally("Hall", "Office");
+        let view: &[(&str, &[&str])] =
+            &[("Kitchen", &["Kitchen", "Den"]), ("Office", &["Office", "Hall"])];
+        sys.fake.hold_view_on("Kitchen", view);
+        sys.fake.fail_grouping_on("Den", Failure::Hang);
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(
+            group_of(&sys, "Kitchen"),
+            ["Kitchen"],
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
+}
+}
+
+/// Proves: two rooms of a group go back to each other while the third does not
+/// say where it is. On UPnP only: a cast does not get both out of their group
+/// at once over port 1443.
+#[tokio::test]
+async fn rooms_go_back_to_each_other_while_an_old_partner_is_silent() {
+    within("a silent partner of two", async {
+        let sys = four_rooms(Route::Upnp, &[&["Kitchen", "Den", "Hall"]]).await;
+        let stream = cast(&sys, &["Office", "Kitchen", "Den"]).await;
+        sys.fake.hold_view_on("Office", KITCHEN_LEADS_TWO);
+        sys.fake.fail_grouping_on("Hall", Failure::Hang);
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(
+            group_of(&sys, "Kitchen"),
+            ["Den", "Kitchen"],
+            "{}",
+            sys.fake.format_log()
+        );
+    })
+    .await;
 }
 
 /// Proves: a stop with a list that is up to date asks no other room.
