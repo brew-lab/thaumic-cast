@@ -205,7 +205,7 @@ async function toastGeometry(page: Page, text: string, nth = 0): Promise<ToastGe
       action: button ? json(button.getBoundingClientRect()) : null,
       glyph: json(toast.firstElementChild!.querySelector('svg')!.getBoundingClientRect()),
       x: json(toast.lastElementChild!.querySelector('button')!.getBoundingClientRect()),
-      edge: button ? getComputedStyle(button, '::before').borderBlockStartColor : '',
+      edge: button ? getComputedStyle(button).borderBlockStartColor : '',
       ink: getComputedStyle(toast).color,
     };
   });

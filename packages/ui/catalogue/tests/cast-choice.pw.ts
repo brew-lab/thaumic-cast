@@ -197,6 +197,46 @@ test('a press on the choice does not say the line again, and what others do is s
   expect(await heard.jsonValue()).toEqual([await line.textContent()]);
 });
 
+/*
+ * Windows scales its screens by 125 %, 150 % and 175 %, where a border is cut down to whole
+ * pixels of the screen and a length is not. So the browser is started at that scale: a page's
+ * emulated deviceScaleFactor leaves the border at 1px, and so hides what it does.
+ */
+for (const scale of [1.25, 1.5, 1.75]) {
+  test(`at ${scale * 100} % the choice is drawn exactly as tall as Cast`, async ({
+    playwright,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'only Chromium can be started at a scale');
+    const browser = await playwright.chromium.launch({
+      args: [`--force-device-scale-factor=${scale}`],
+    });
+    try {
+      const page = await browser.newPage({ viewport: null, deviceScaleFactor: undefined });
+      await openSections(page, OPEN);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(scale);
+      for (const density of ['popup', 'desktop']) {
+        const { cast, choice } = partsOf(bars(page, density), 'Cast to 1 room');
+        // On, it has Cast's own fill.
+        await expect(choice).toHaveAttribute('aria-pressed', 'true');
+        // Away from the window's edges, which would cut the strips off.
+        await cast.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const [a, b] = [await box(cast), await box(choice)];
+        // A strip down the plain fill of each, from above it to below it. The same rows drawn
+        // in the same colour are the same picture.
+        const strip = (x: number): Promise<Buffer> =>
+          page.screenshot({
+            clip: { x: Math.round(x), y: Math.floor(a.y) - 4, width: 4, height: a.height + 8 },
+          });
+        const drawn = await strip(a.x + 16);
+        expect(drawn.equals(await strip(b.x + 8)), density).toBe(true);
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
 test('while the cast starts the choice keeps its look and its state', async ({ page }) => {
   await openSections(page, OPEN);
   const off = bars(page).getByRole('button', { name: 'Low delay', pressed: false }).first();
@@ -220,8 +260,7 @@ test('with nothing chosen the choice is as grey as Cast, and keeps its bolt', as
     els
       .filter((el) => el.matches(':disabled'))
       .map((el) => {
-        // A Button's fill is its ::before's.
-        const cast = getComputedStyle(el.parentElement!.previousElementSibling!, '::before');
+        const cast = getComputedStyle(el.parentElement!.previousElementSibling!);
         return {
           asCast: getComputedStyle(el).backgroundColor === cast.backgroundColor,
           solid: getComputedStyle(el.querySelector('svg')!).fillOpacity,

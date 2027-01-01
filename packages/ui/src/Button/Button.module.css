@@ -28,7 +28,6 @@
     --btn-pull: calc(0 * var(--btn-pad));
 
     position: relative;
-    isolation: isolate;
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -47,9 +46,9 @@
     margin-inline-start: calc(-1 * var(--btn-pull));
     padding-block: 0;
     padding-inline: var(--btn-pad);
-    border: var(--line-hair) solid transparent;
+    border: var(--line-hair) solid var(--btn-edge);
     border-radius: var(--btn-radius);
-    background: transparent;
+    background: var(--btn-fill);
     color: var(--btn-fg);
     font-family: var(--font-body);
     font-size: var(--btn-font);
@@ -62,42 +61,16 @@
     -webkit-tap-highlight-color: transparent;
 
     /*
-     * The ink, fill and layer fade as painted colours (here and on the surface), never as the
-     * registered --layer, --btn-bg and --btn-fg: WebKit drops the corner's morph while a
-     * registered custom property transitions on the same element (§11 call 79).
+     * The ink, fill and layer fade as painted colours, never as the registered --layer,
+     * --btn-bg and --btn-fg: WebKit drops the corner's morph while a registered custom
+     * property transitions on the same element (§11 call 79).
      */
     transition:
       color var(--dur-change) var(--ease-effects),
+      background-color var(--dur-effects) var(--ease-effects),
+      border-color var(--dur-change) var(--ease-effects),
       border-radius var(--dur-shape) var(--ease-effects),
       corner-shape var(--dur-shape) var(--ease-effects);
-  }
-
-  /*
-   * The surface: the fill, the edge and the state layer are painted here, under the words,
-   * and take the Button's radius and corner shape, so the focus ring traces the same shape.
-   */
-  .button::before {
-    content: '';
-    position: absolute;
-    inset: calc(-1 * var(--line-hair));
-    border: var(--line-hair) solid var(--btn-edge);
-    border-radius: inherit;
-    background: var(--btn-fill);
-    pointer-events: none;
-    transition:
-      background-color var(--dur-effects) var(--ease-effects),
-      border-color var(--dur-change) var(--ease-effects);
-  }
-
-  @supports (corner-shape: bevel) {
-    .button::before {
-      corner-shape: inherit;
-    }
-  }
-
-  .button > * {
-    position: relative;
-    z-index: var(--z-raised);
   }
 
   /* The hit area reaches the target minimum (2.75rem on the desktop) without a bigger box. */
@@ -358,7 +331,7 @@
    * were from the edge that stays (script sets the place), and clipped to the box as they
    * fade up and out.
    */
-  .button > .ghost {
+  .ghost {
     position: absolute;
     inset: 0;
     overflow: clip;
@@ -416,7 +389,7 @@
 
   /*
    * Shapes appear only on focus and press; hover is colour (DESIGN.md §1). Focus-visible
-   * takes the bevel with the ring, and a press morphs the surface to it and back, with no
+   * takes the bevel with the ring, and a press morphs the Button to it and back, with no
    * scale. Every kind takes it, danger included. A busy Button keeps the bevel while focused
    * but ignores a press, so it stays round under the pointer; a disabled one never reshapes.
    * A press that itself makes the Button busy (an onAction click) plays out: its hold
@@ -488,8 +461,7 @@
   }
 
   @media (forced-colors: active) {
-    .button,
-    .button::before {
+    .button {
       border-color: currentcolor;
     }
 
