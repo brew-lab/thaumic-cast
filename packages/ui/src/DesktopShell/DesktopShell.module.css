@@ -42,7 +42,7 @@
     container: content / inline-size;
     min-inline-size: 0;
     overflow-y: auto;
-    scroll-padding-block-end: calc(var(--bar-over, 0rem));
+    scroll-padding-block-end: calc(var(--bar-over, 0rem) + var(--space-3));
   }
 
   .view {
@@ -59,7 +59,7 @@
   }
 
   /*
-   * The bar: the view's one action, on --surface with a Divider on its edge. It keeps room for
+   * The bar: the view's one action or its Notice, on --surface with a Divider on its edge. It keeps room for
    * one row of the action's line and rises over main by the others, as the popup's does
    * (StickyActionBar), so main is always as tall.
    */

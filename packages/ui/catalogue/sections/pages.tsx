@@ -43,7 +43,8 @@ const THEME = [
 
 /**
  * The options page on its own, as the iframe draws it: `?frame=options`, with `&busy=1` for
- * the loading state and `&failed=1` for the page's save failure. Remove a set for the Toast.
+ * the loading state and `&failed=1` for the page's save failure. Remove a set for the Toast, and
+ * turn on Keep the tab awake for the Notice in the bar.
  * @returns The page
  */
 export function OptionsPageFrame(): JSX.Element {
@@ -86,6 +87,14 @@ export function OptionsPageFrame(): JSX.Element {
                 },
               }}
               onDismiss={() => setRemoved(null)}
+            />
+          )
+        }
+        bar={
+          awake && (
+            <Notice
+              tone="info"
+              text="The cast playing now keeps its settings. Changes apply from the next cast."
             />
           )
         }

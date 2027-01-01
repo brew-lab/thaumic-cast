@@ -1,3 +1,5 @@
+import { prefersReducedMotion } from './utils/motion';
+
 /** The theme preference: follow the system, or force light or dark. */
 export type ThemePreference = 'auto' | 'light' | 'dark';
 
@@ -19,9 +21,7 @@ export function applyTheme(
     document.documentElement.dataset.theme = pref;
   };
   // The cross-fade is motion, so reduced motion swaps the theme at once.
-  const still =
-    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (transition && !still && typeof document.startViewTransition === 'function') {
+  if (transition && !prefersReducedMotion() && typeof document.startViewTransition === 'function') {
     document.startViewTransition(apply);
   } else {
     apply();

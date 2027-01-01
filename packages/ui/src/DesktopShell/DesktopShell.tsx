@@ -2,6 +2,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { useRef } from 'preact/hooks';
 import { Divider } from '../Divider';
 import { useFocusKeeper } from '../utils/focus';
+import { useKeepInView } from '../utils/keep-in-view';
 import { cx } from '../utils/cx';
 import { keepClicksOnOneControl } from '../utils/double-click';
 import styles from './DesktopShell.module.css';
@@ -17,6 +18,11 @@ export interface DesktopShellProps {
    * the row is 0 tall without one.
    */
   bar?: ComponentChildren;
+  /**
+   * What the view says wherever it is scrolled to, in the same place: that a change waits for
+   * the next cast (Settings).
+   */
+  notice?: ComponentChildren;
   /**
    * The view runs the main's full width (Rooms, for its card grid). Otherwise the view
    * keeps to `--page-max` (Server, Settings, Not found).
@@ -35,13 +41,14 @@ export interface DesktopShellProps {
  * the scroller, and is 0 tall until a Toast opens it, so a Toast never covers the focused
  * control. The bar sits under the toast row by the same rule, on --surface with a Divider on
  * its edge, its content on the view's inline edges; it keeps room for one row of a CastBar's
- * line, and rises over the view by the others (`useBarRise`). When the focused control goes away (Stop
- * all casts once nothing casts), focus moves to the next control rather than falling to the
- * page.
+ * line, and rises over the view by the others (`useBarRise`). It holds the view's Notice too,
+ * and the setting whose use brought that stays in view (`useKeepInView`). When the focused control goes away (Stop all
+ * casts once nothing casts), focus moves to the next control rather than falling to the page.
  * @param props - Component props
  * @param props.rail - The Rail
  * @param props.toast - The Toast
  * @param props.bar - The view's pinned action
+ * @param props.notice - The view's pinned Notice
  * @param props.wide - The view runs the full width
  * @param props.children - The view
  * @returns The window's frame
@@ -50,11 +57,13 @@ export function DesktopShell({
   rail,
   toast,
   bar,
+  notice,
   wide = false,
   children,
 }: DesktopShellProps): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   useFocusKeeper(ref);
+  useKeepInView(Boolean(notice));
   return (
     <div
       ref={ref}
@@ -75,11 +84,14 @@ export function DesktopShell({
               </div>
             )}
           </div>
-          {bar && (
+          {(notice || bar) && (
             <div class={styles.bar} data-toast={toast ? '' : undefined}>
               <Divider />
               <div class={styles.edge} data-scroller="">
-                <div class={styles.edgeContent}>{bar}</div>
+                <div class={styles.edgeContent}>
+                  {notice}
+                  {bar}
+                </div>
               </div>
             </div>
           )}
