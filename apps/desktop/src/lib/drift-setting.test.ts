@@ -26,6 +26,8 @@ describe('driftToggleState', () => {
     expect(state.disabled).toBe(true);
     expect(state.checked).toBe(false);
     expect(state.hint?.key).toBe('settings.drift_needs_monitor');
+    // Turning the monitor on is what helps, even where an environment variable says on.
+    expect(driftToggleState({ mode: 'on', envOverride: 'on' }, false)).toEqual(state);
   });
 
   it('should disable the toggle while its settings load', () => {

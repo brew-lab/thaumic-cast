@@ -1,5 +1,5 @@
 /**
- * Speaker Notice Wording, Dismissal and the Head Start Ladder
+ * Speaker Notice Wording and Dismissal
  *
  * The core decides every speaker notice and sends the figures its wording
  * needs; this module only picks the words and remembers what the user
@@ -23,34 +23,10 @@
 import type { SpeakerNotice } from '@thaumic-cast/protocol';
 
 /**
- * The speaker head starts the settings select offers, in ms, `0` being off.
- * The non-zero steps match `HEAD_START_LADDER_MS` in thaumic-core, the steps
- * a head-start notice suggests.
+ * One step of the speaker head start's Slider, in ms, as on Android. Every step of
+ * `HEAD_START_LADDER_MS` in thaumic-core, which a head-start notice suggests, is one of them.
  */
-export const HEAD_START_OPTIONS_MS: readonly number[] = [0, 250, 500, 750, 1000, 1500, 2000];
-
-/** One option of the head start select. */
-export interface HeadStartOption {
-  /** The head start, in ms. */
-  ms: number;
-  /** Whether the value is off the ladder (set in the settings file), shown as custom. */
-  custom: boolean;
-}
-
-/**
- * The options the head start select shows: the ladder, plus the current value
- * as a custom option when it is off the ladder, in order.
- * @param currentMs - The head start in effect, in ms
- * @returns The options, sorted by value
- */
-export function headStartOptions(currentMs: number): HeadStartOption[] {
-  const options = HEAD_START_OPTIONS_MS.map((ms) => ({ ms, custom: false }));
-  if (!HEAD_START_OPTIONS_MS.includes(currentMs)) {
-    options.push({ ms: currentMs, custom: true });
-    options.sort((a, b) => a.ms - b.ms);
-  }
-  return options;
-}
+export const HEAD_START_STEP_MS = 250;
 
 /** The latest notice the core stands for one speaker. */
 export interface SpeakerNoticeReading {

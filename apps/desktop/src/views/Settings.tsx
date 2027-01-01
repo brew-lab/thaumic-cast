@@ -20,7 +20,7 @@ import {
   type SpeakerMonitorSetting,
 } from '../state/store';
 import { canCastApps, lowDelay, setLowDelay, setStartLimit, startLimit } from '../state/cast';
-import { headStartOptions } from '../lib/speaker-notices';
+import { HEAD_START_STEP_MS } from '../lib/speaker-notices';
 import { driftModeForToggle, driftToggleState } from '../lib/drift-setting';
 import { speakerMonitorOverrideKey } from '../lib/speaker-monitor-setting';
 import { useTranslation } from 'react-i18next';
@@ -29,7 +29,6 @@ import { open } from '@tauri-apps/plugin-shell';
 import {
   AddressField,
   Button,
-  Cluster,
   DescriptionList,
   Dialog,
   PageHeader,
@@ -41,8 +40,8 @@ import {
   Switch,
   type AddressResult,
 } from '@thaumic-cast/ui';
-import { PROTOCOL_VERSION } from '@thaumic-cast/protocol';
-import { createLogger, DOWNLOAD_URL } from '@thaumic-cast/shared';
+import { HEAD_START_MS_MAX, PROTOCOL_VERSION } from '@thaumic-cast/protocol';
+import { createLogger, DOWNLOAD_URL, PRIVACY_URL } from '@thaumic-cast/shared';
 import { useCastsKeepingSettings } from '../hooks/useCastsKeepingSettings';
 import i18n, { resources, SupportedLocale } from '../lib/i18n';
 import { hasLanguageChoice } from '../lib/language-choice';
@@ -75,7 +74,8 @@ const LANGUAGE_NAMES: Record<SupportedLocale, string> = {
  *   diagnostics and speakers added by IP address
  * - Reset all settings, which asks first in a Dialog, as Disconnect does, and puts
  *   every setting above back to its default except the speakers added by IP address
- * - About: the versions, Check for updates and Show again for the onboarding
+ * - About: the versions, Check for updates, Show again for the onboarding and the
+ *   privacy policy
  * @returns The rendered Settings page
  */
 export function Settings() {
@@ -192,12 +192,13 @@ export function Settings() {
     }
   };
 
-  const handleHeadStartChange = async (ms: number) => {
+  // The Slider has moved there already, and may be moving again by the time this is saved.
+  const handleHeadStartCommit = async (ms: number) => {
     try {
-      setHeadStartState(await setHeadStart(ms));
+      await setHeadStart(ms);
     } catch (error) {
       log.error('Failed to set the speaker head start:', error);
-      // Re-read so the select stops showing a value that was not saved.
+      // Re-read so the Slider stops showing a value that was not saved.
       getHeadStart()
         .then(setHeadStartState)
         .catch(() => {});
@@ -287,12 +288,19 @@ export function Settings() {
   const limit = startLimit.value;
   const availableLanguages = Object.keys(resources) as SupportedLocale[];
   const headStartMs = headStart?.envOverride ?? headStart?.ms ?? null;
+  // A value set by hand may stand between two steps: finer ones let the handle stand by it.
+  const headStartStep = (headStartMs ?? 0) % HEAD_START_STEP_MS === 0 ? HEAD_START_STEP_MS : 50;
   const monitorOn = speakerMonitor ? (speakerMonitor.envOverride ?? speakerMonitor.enabled) : null;
   const monitorOverrideKey = speakerMonitorOverrideKey(speakerMonitor);
   const driftToggle = driftToggleState(drift, monitorOn);
   const driftOn = drift && speakerMonitor ? driftToggle.checked : null;
   const lowDelayOn = lowDelay.value && driftOn !== false;
   useCastsKeepingSettings(driftOn === null ? null : lowDelayOn);
+  let headStartNote: string | undefined;
+  if (headStart?.envOverride === 0) headStartNote = t('settings.head_start_env_off');
+  else if (headStart?.envOverride != null) {
+    headStartNote = t('settings.head_start_env', { value: headStart.envOverride });
+  } else if (canCastApps.value && lowDelayOn) headStartNote = t('settings.head_start_low_delay');
 
   return (
     <>
@@ -403,34 +411,24 @@ export function Settings() {
           label={t('settings.head_start')}
           help={t('settings.head_start_description')}
           locked={headStart?.envOverride != null}
-          note={
-            headStart?.envOverride != null
-              ? headStart.envOverride === 0
-                ? t('settings.head_start_env_off')
-                : t('settings.head_start_env', { value: headStart.envOverride })
-              : undefined
-          }
-          control={(a11y) =>
-            headStartMs !== null && (
-              <Select
-                id="settings-head-start"
-                label={t('settings.head_start')}
-                hideLabel
-                value={headStartMs}
-                options={headStartOptions(headStartMs).map(({ ms, custom }) => ({
-                  value: ms,
-                  label: custom
-                    ? t('settings.head_start_custom', { value: ms })
-                    : ms === 0
-                      ? t('settings.head_start_off')
-                      : t('settings.head_start_ms', { value: ms }),
-                }))}
-                onChange={handleHeadStartChange}
-                disabled={headStart === null || headStart.envOverride !== null}
-                aria-describedby={a11y['aria-describedby']}
-              />
-            )
-          }
+          note={headStartNote}
+          detail={(a11y) => (
+            <Slider
+              id="settings-head-start"
+              label={t('settings.head_start')}
+              max={HEAD_START_MS_MAX}
+              step={headStartStep}
+              value={headStartMs ?? undefined}
+              format={(ms) =>
+                ms === 0 ? t('settings.head_start_off') : t('settings.head_start_ms', { value: ms })
+              }
+              readout={7}
+              onChange={(ms) => setHeadStartState((setting) => setting && { ...setting, ms })}
+              onCommit={handleHeadStartCommit}
+              disabled={headStart === null || headStart.envOverride !== null}
+              aria-describedby={a11y['aria-describedby']}
+            />
+          )}
         />
 
         <Switch
@@ -507,17 +505,20 @@ export function Settings() {
             },
           ]}
         />
-        <Cluster>
-          <Button
-            kind="link"
-            icon="external"
-            onClick={handleCheckForUpdates}
-            aria-describedby="settings-updates-hint"
-          >
-            {t('settings.check_for_updates')}
-          </Button>
-        </Cluster>
-        <p id="settings-updates-hint">{t('settings.check_for_updates_description')}</p>
+        <SettingsRow
+          label={t('settings.updates')}
+          help={t('settings.check_for_updates_description')}
+          controlWidth="action"
+          control={(a11y) => (
+            <Button
+              icon="external"
+              onClick={handleCheckForUpdates}
+              aria-describedby={a11y['aria-describedby']}
+            >
+              {t('settings.check_for_updates')}
+            </Button>
+          )}
+        />
         <SettingsRow
           label={t('settings.introduction')}
           help={t('settings.introduction_description')}
@@ -525,6 +526,20 @@ export function Settings() {
           control={(a11y) => (
             <Button onClick={handleShowIntroduction} aria-describedby={a11y['aria-describedby']}>
               {t('settings.introduction_show')}
+            </Button>
+          )}
+        />
+        <SettingsRow
+          label={t('privacy_policy')}
+          help={t('privacy_policy_description')}
+          controlWidth="action"
+          control={(a11y) => (
+            <Button
+              icon="external"
+              onClick={() => open(PRIVACY_URL)}
+              aria-describedby={a11y['aria-describedby']}
+            >
+              {t('privacy_policy_read')}
             </Button>
           )}
         />

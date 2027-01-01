@@ -344,9 +344,26 @@ async function checkLowDelay(a) {
       ...((await low.isDisabled()) ? ['disabled'] : []),
       ...((await note.isVisible()) ? ['says why'] : []),
     ].join(', ');
+  // Casts from elsewhere still use the head start, so it says so and can be changed.
+  const headStart = a.page.locator('#settings-head-start');
+  const headStartShows = async () =>
+    [
+      (await headStart.isEnabled()) ? 'free to change' : 'disabled',
+      ...((await a.page.getByText(lib.t('settings.head_start_low_delay')).isVisible())
+        ? ['says which casts go without it']
+        : []),
+    ].join(', ');
   await a.goto('/settings');
   await comesTo('Low delay at first', shows, 'off');
+  await comesTo('the head start without low delay', headStartShows, 'free to change');
   await low.click();
+  await comesTo(
+    'the head start with low delay',
+    headStartShows,
+    'free to change, says which casts go without it',
+  );
+  await headStart.scrollIntoViewIfNeeded();
+  await a.shot(`12-settings-head-start-low-delay-${tag}`);
   const { promise: known, resolve: tell } = Promise.withResolvers();
   // Once: in WebKit a route slows every request, and a later step would cut some short.
   await a.page.route(
@@ -365,10 +382,51 @@ async function checkLowDelay(a) {
   await a.shot(`12-settings-low-delay-${tag}`);
   await drift.click();
   await comesTo('Low delay without drift correction', shows, 'off, disabled, says why');
+  await comesTo('the head start while low delay is blocked', headStartShows, 'free to change');
   await low.scrollIntoViewIfNeeded();
   await a.shot(`12-settings-low-delay-blocked-${tag}`);
   await drift.click();
   await comesTo('Low delay with it again', shows, 'on');
+}
+
+/**
+ * The speaker head start's Slider: it saves what it is let go at, not every step of a drag, and a
+ * value set by hand between two steps is shown where it stands. Leaves it as it was.
+ * @param {import('./lib.mjs').App} a - The app, on Settings
+ */
+async function checkHeadStart(a) {
+  const slider = a.page.locator('#settings-head-start');
+  const saved = async () => (await lib.ipc('get_pcm_connect_burst_ms')).ms;
+  const shows = async () =>
+    slider.evaluate((el) => `${el.value}, read as ${el.getAttribute('aria-valuetext')}`);
+  // The page asks what waits once a change is saved; leaving before it hears would cut that short.
+  const settled = (act) =>
+    Promise.all([a.page.waitForResponse('**/ipc/speaker_settings_wait'), act()]);
+  const before = await saved();
+  await slider.scrollIntoViewIfNeeded();
+  const box = await slider.boundingBox();
+  const at = (ms) => [box.x + (box.width * ms) / 2000, box.y + box.height / 2];
+  await a.page.mouse.move(...at(before));
+  await a.page.mouse.down();
+  await a.page.mouse.move(...at(1250), { steps: 6 });
+  await comesTo('the head start, dragged', shows, '1250, read as 1250 ms');
+  await comesTo('the head start saved during the drag', saved, before);
+  await settled(() => a.page.mouse.up());
+  await comesTo('the head start saved on release', saved, 1250);
+  await settled(() => slider.press('Home'));
+  await comesTo('the head start at its start', shows, '0, read as Off');
+  await comesTo('the head start saved off', saved, 0);
+
+  // By the rail, as loading the page anew would cut short what it is asking.
+  const go = (name) => a.page.getByRole('link', { name: lib.t(name) }).click();
+  await go('nav.speakers');
+  await lib.ipc('set_pcm_connect_burst_ms', { ms: 600 });
+  await go('nav.settings');
+  await comesTo('a head start set by hand', shows, '600, read as 600 ms');
+  await slider.scrollIntoViewIfNeeded();
+  await a.shot(`12-settings-head-start-by-hand-${tag}`);
+  await settled(() => slider.fill(String(before)));
+  await comesTo('the head start put back', saved, before);
 }
 
 /**
@@ -401,14 +459,10 @@ async function checkNextCast(a) {
   const low = a.page.getByRole('switch', { name: lib.t('low_delay_enable') });
   const drift = a.page.getByRole('switch', { name: lib.t('settings.drift') });
   const headStart = a.page.locator('#settings-head-start');
-  const ms = await headStart.inputValue();
+  const ms = String((await lib.ipc('get_pcm_connect_burst_ms')).ms);
   const settings = {
     'low delay': [low, () => low.click(), () => low.click()],
-    'the head start': [
-      headStart,
-      () => headStart.selectOption('1000'),
-      () => headStart.selectOption(ms),
-    ],
+    'the head start': [headStart, () => headStart.fill('1000'), () => headStart.fill(ms)],
     'drift correction': [drift, () => drift.click(), () => drift.click()],
   };
   const waits = 'what waits for the next cast';
@@ -449,11 +503,7 @@ async function checkReset(a) {
   if (await autostart.isChecked()) await autostart.click();
   await autostart.click();
   const headStart = a.page.locator('#settings-head-start');
-  const other = await headStart.evaluate(
-    (el, ms) => [...el.options].map((o) => o.value).find((v) => v !== String(ms)),
-    defaults.pcmConnectBurstMs,
-  );
-  await headStart.selectOption(other);
+  await headStart.fill(String(defaults.pcmConnectBurstMs + 250));
   await a.page.getByRole('switch', { name: /^Clock drift correction/ }).click();
   await a.page.waitForTimeout(400);
   const before = await savedSettings(a);
@@ -1207,6 +1257,7 @@ try {
         );
         await stopEverything();
         await checkLowDelay(a);
+        await checkHeadStart(a);
         await checkReset(a);
       }
     }
@@ -1242,6 +1293,13 @@ try {
           (help) => document.body.innerText.includes(help),
           lib.t('settings.introduction_description'),
         )),
+    );
+    await button(a, lib.t('settings.check_for_updates')).click();
+    await button(a, lib.t('privacy_policy_read')).click();
+    await comesTo(
+      'what About opens for updates and the privacy policy',
+      () => a.page.evaluate(() => window.__REALAPP_OPENED__.map((o) => o.path).join()),
+      'https://www.thaumiccast.com/download/,https://www.thaumiccast.com/privacy/',
     );
     for (const dark of [false, true]) {
       await a.page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });

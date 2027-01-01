@@ -49,15 +49,15 @@ export function driftToggleState(
   monitorOn: boolean | null,
 ): DriftToggleState {
   if (drift === null || monitorOn === null) return { checked: false, disabled: true, hint: null };
+  if (!monitorOn) {
+    return { checked: false, disabled: true, hint: { key: 'settings.drift_needs_monitor' } };
+  }
   if (drift.envOverride !== null) {
     return {
-      checked: monitorOn && drift.envOverride === 'on',
+      checked: drift.envOverride === 'on',
       disabled: true,
       hint: { key: driftEnvKey(drift.envOverride) },
     };
-  }
-  if (!monitorOn) {
-    return { checked: false, disabled: true, hint: { key: 'settings.drift_needs_monitor' } };
   }
   return { checked: drift.mode === 'on', disabled: false, hint: null };
 }
