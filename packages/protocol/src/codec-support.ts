@@ -109,24 +109,30 @@ export async function detectSupportedCodecs(): Promise<SupportedCodecsResult> {
       }
     } else {
       // Test bitrate support (using default 48kHz)
-      for (const bitrate of bitrates) {
-        const isSupported = await isCodecSupported(codec, bitrate);
-        supported.push({ codec, bitrate, supported: isSupported });
-
-        if (isSupported) {
-          codecHasSupport = true;
-        }
-      }
+      const tested = await Promise.all(
+        bitrates.map(async (bitrate) => ({
+          codec,
+          bitrate,
+          supported: await isCodecSupported(codec, bitrate),
+        })),
+      );
+      supported.push(...tested);
+      codecHasSupport = tested.some((one) => one.supported);
     }
 
     // Test sample rate support (using default bitrate for the codec)
     if (codecHasSupport) {
       availableCodecs.push(codec);
 
-      for (const sampleRate of SUPPORTED_SAMPLE_RATES) {
-        const isSupported = await isCodecSupported(codec, defaultBitrateForCodec, sampleRate);
-        sampleRateSupport.push({ codec, sampleRate, supported: isSupported });
-      }
+      sampleRateSupport.push(
+        ...(await Promise.all(
+          SUPPORTED_SAMPLE_RATES.map(async (sampleRate) => ({
+            codec,
+            sampleRate,
+            supported: await isCodecSupported(codec, defaultBitrateForCodec, sampleRate),
+          })),
+        )),
+      );
     }
   }
 
