@@ -85,7 +85,7 @@ onTransportState((speakerIp, state) => void handleTransportState(speakerIp, stat
  */
 export const START_GRACE_MS = JITTER_BUFFER_MS_MAX + HEAD_START_MS_MAX + 2000;
 
-/** Tracks recently removed speakers to dedupe events from multiple sources */
+/** When each speaker last left a cast, for a report of it that comes late */
 const recentlyRemovedSpeakers = new Map<string, number>();
 const REMOVAL_DEDUPE_MS = 2000;
 
@@ -247,7 +247,7 @@ async function handleTransportState(speakerIp: string, state: TransportState): P
         return;
       }
       log.warn(`Speaker ${speakerIp} stopped while casting - removing from session`);
-      await handleSpeakerRemoval(speakerIp, 'speaker_stopped');
+      await handleSpeakerRemoval(session, speakerIp, 'speaker_stopped');
       return;
     }
   }
@@ -397,7 +397,15 @@ async function sendMediaControlToTab(
  */
 async function handleSourceChanged(speakerIp: string, currentUri: string): Promise<void> {
   log.warn(`Source changed on ${speakerIp}: ${currentUri}`);
-  await handleSpeakerRemoval(speakerIp, 'source_changed');
+  const session = getSessionBySpeakerIp(speakerIp);
+  if (!session) return;
+  // The companion reports one removal twice: `playbackStopped`, which names the cast, then this,
+  // which does not. The speaker may play in a new cast by now.
+  if (Date.now() - (recentlyRemovedSpeakers.get(speakerIp) ?? 0) < REMOVAL_DEDUPE_MS) {
+    log.debug(`Ignoring a late source change on ${speakerIp}`);
+    return;
+  }
+  await handleSpeakerRemoval(session, speakerIp, 'source_changed');
 }
 
 /**
@@ -571,39 +579,21 @@ export async function stopCastOrThrow(tabId: number): Promise<void> {
 }
 
 /**
- * Handles removal of a speaker from an active cast session.
- * Consolidates the common pattern of:
- * 1. Deduping rapid removals from multiple event sources
- * 2. Finding session (by speaker IP or pre-resolved)
- * 3. Ending the cast if it is the last speaker, or removing it and saying so
+ * Takes a speaker out of a cast and says so, or ends the cast if it is the last one.
  *
- * Deduplication is needed because a single speaker stop can trigger both
- * a GENA transportState:Stopped event and a stream playbackStopped event.
- *
+ * @param session - The cast that holds the speaker
  * @param speakerIp - The speaker IP address being removed
  * @param reason - Why the speaker is being removed
- * @param preResolvedSession - The cast that holds the speaker, when it is known (avoids lookup by
- *   speaker IP)
  * @param stillHeld - Whether the companion may still hold a session for the speaker: false
  *   when it stopped the speaker itself
  * @returns Resolves when the speaker has been removed and notifications sent
  */
 async function handleSpeakerRemoval(
+  session: ActiveCastSession,
   speakerIp: string,
   reason: SpeakerRemovalReason,
-  preResolvedSession?: ActiveCastSession,
   stillHeld = true,
 ): Promise<void> {
-  // Dedupe rapid removals from multiple event sources (GENA + stream events)
-  const lastRemoval = recentlyRemovedSpeakers.get(speakerIp);
-  if (lastRemoval && Date.now() - lastRemoval < REMOVAL_DEDUPE_MS) {
-    log.debug(`Ignoring duplicate removal for ${speakerIp} (reason: ${reason})`);
-    return;
-  }
-
-  const session = preResolvedSession ?? getSessionBySpeakerIp(speakerIp);
-  if (!session) return;
-
   recentlyRemovedSpeakers.set(speakerIp, Date.now());
 
   const tabId = session.tabId;
@@ -777,9 +767,8 @@ async function handlePlaybackStopped(
     log.warn(`Speaker ${speakerIp} could not be moved off UPnP, which was switched off`);
   }
 
-  // Delegate to shared removal logic with pre-resolved session
   // The companion stopped it, so it holds no session for it.
-  await handleSpeakerRemoval(speakerIp, normalizeStopReason(reason), session, false);
+  await handleSpeakerRemoval(session, speakerIp, normalizeStopReason(reason), false);
 }
 
 /**

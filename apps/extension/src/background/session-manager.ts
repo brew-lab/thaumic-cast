@@ -66,6 +66,12 @@ function releaseKeepAwake(): void {
   }
 }
 
+/** A room the user asked a cast for. */
+export interface AskedRoom extends RoomRef {
+  /** It was said not to have joined, so Last cast leaves it out unless it joins after all. */
+  refused?: true;
+}
+
 /**
  * Internal representation of an active cast session.
  * Supports multi-group casting (one stream to multiple speaker groups).
@@ -84,11 +90,11 @@ export interface ActiveCastSession {
   /** The target (a speakerIps entry) each chosen room plays through, keyed by room id. */
   roomTargets: Record<string, string>;
   /**
-   * The rooms the user asked for, in order, which Last cast keeps: those cast to and those
-   * added, less those they removed. A room that left by itself stays, and one that joined in
-   * the Sonos app was never asked for.
+   * The rooms the user asked for, in order, which Last cast keeps but for the refused: those
+   * cast to and those added, less those they removed. A room that left by itself stays, and one
+   * that joined in the Sonos app was never asked for.
    */
-  askedRooms: RoomRef[];
+  askedRooms: AskedRoom[];
   /** Speakers the user is taking out, until the companion says each has stopped or will not. */
   removingIps: string[];
   /**
@@ -132,7 +138,7 @@ export interface SessionRooms {
   /** The target each plays through, keyed by room id. */
   targets: Record<string, string>;
   /** The rooms the user asked for, when a cast starts. */
-  asked?: RoomRef[];
+  asked?: AskedRoom[];
 }
 
 /** In-memory storage of active sessions by tab ID */
@@ -265,7 +271,7 @@ export function registerSession(
   });
 
   leaveOtherCasts(tabId, rooms.ids);
-  void recordLastCast(rooms.asked ?? []);
+  void recordLastCast(notRefused(rooms.asked ?? []));
 
   // Request keep-awake on first session to prevent system throttling
   if (wasEmpty) {
@@ -314,6 +320,15 @@ function roomRefs(ids: readonly RoomId[]): RoomRef[] {
 }
 
 /**
+ * The rooms Last cast keeps of those a cast was asked for.
+ * @param asked - The rooms asked for
+ * @returns Those that were not refused
+ */
+function notRefused(asked: readonly AskedRoom[]): RoomRef[] {
+  return asked.filter(({ refused }) => !refused);
+}
+
+/**
  * Changes the rooms the user asked a cast for. They are Last cast, unless a later cast runs.
  * With none left that was asked for, the rooms the cast has stand in. Taking out its last room
  * is a stop, which changes nothing.
@@ -324,17 +339,21 @@ function roomRefs(ids: readonly RoomId[]): RoomRef[] {
  */
 export function changeAskedRooms(
   session: ActiveCastSession,
-  { add = [], drop = [] }: { add?: readonly RoomRef[]; drop?: readonly RoomId[] },
+  { add = [], drop = [] }: { add?: readonly AskedRoom[]; drop?: readonly RoomId[] },
 ): void {
   const staying = session.roomIds.filter(
     (id) => !drop.includes(id) && !session.removingIps.includes(session.roomTargets[id]!),
   );
   if (staying.length === 0 && add.length === 0) return;
   const moved = [...drop, ...add.map(({ id }) => id)];
+  const refused = session.askedRooms.filter((room) => room.refused).map(({ id }) => id);
   session.askedRooms = [...session.askedRooms.filter(({ id }) => !moved.includes(id)), ...add];
   persistSessions();
+  // Last cast never had the refused, and may be that of a later cast that is over.
+  if (add.length === 0 && drop.every((id) => refused.includes(id))) return;
   if ([...sessions.values()].some(({ startedAt }) => startedAt > session.startedAt)) return;
-  void recordLastCast(session.askedRooms.length > 0 ? session.askedRooms : roomRefs(staying));
+  const last = notRefused(session.askedRooms);
+  void recordLastCast(last.length > 0 ? last : roomRefs(staying));
 }
 
 /**
@@ -484,6 +503,9 @@ export function addToSession(
     if (target) session.roomTargets[id] = target;
   }
   leaveOtherCasts(tabId, rooms.ids);
+  // Said not to have joined, and here after all.
+  const late = session.askedRooms.filter(({ id, refused }) => refused && rooms.ids.includes(id));
+  if (late.length > 0) changeAskedRooms(session, { add: late.map(refOf) });
 
   persistSessions();
   notifySessionsChanged();

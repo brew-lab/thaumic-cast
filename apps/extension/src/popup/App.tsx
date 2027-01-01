@@ -913,11 +913,14 @@ function MainPopup(): JSX.Element {
     const failedRows: GroupVolumeRoom[] = (joinFailed[cast.streamId] ?? []).flatMap((f) => {
       const room = rooms.find((r) => r.id === f.roomId);
       if (!room || inCast(cast, room)) return [];
-      const forget = () =>
+      const forget = () => {
         setJoinFailed((prev) => ({
           ...prev,
           [cast.streamId]: (prev[cast.streamId] ?? []).filter((x) => x.roomId !== f.roomId),
         }));
+        // It may still join.
+        void removeSpeaker(tabId, room.ip);
+      };
       return [
         {
           room: { id: f.roomId, name: f.name },

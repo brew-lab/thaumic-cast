@@ -26,10 +26,7 @@ import { setSonosState } from './sonos-state';
 const ENCODER = createEncoderConfig({ codec: 'pcm' });
 const ROOMS = ['Kitchen', 'Office', 'Study', 'Patio'];
 const idOf = (room: string): string => `RINCON_${room.toUpperCase()}`;
-
-/** A speaker's second removal within two seconds is ignored, so each test has its own IPs. */
-let test = 0;
-const ipOf = (room: string): string => `10.2.${test}.${ROOMS.indexOf(room)}`;
+const ipOf = (room: string): string => `10.2.0.${ROOMS.indexOf(room)}`;
 
 const roomsFor = (names: string[]) => ({
   ids: names.map(idOf),
@@ -60,7 +57,7 @@ async function add(tabId: number, names: string[], refused: string[] = []): Prom
 const pressRemove = (tabId: number, name: string) =>
   handleRemoveSpeaker({ type: 'REMOVE_SPEAKER', payload: { tabId, speakerIp: ipOf(name) } });
 
-const tell = (type: string, tabId: number, name: string, rest: object): Promise<void> =>
+const tell = (type: string, tabId: number, name: string, rest?: object): Promise<void> =>
   handleSonosEvent({
     category: 'stream',
     timestamp: 0,
@@ -69,6 +66,9 @@ const tell = (type: string, tabId: number, name: string, rest: object): Promise<
     speakerIp: ipOf(name),
     ...rest,
   } as unknown as BroadcastEvent);
+
+/** The companion says a room plays a cast: one that joins late, or was added in the Sonos app. */
+const joins = (tabId: number, name: string): Promise<void> => tell('playbackStarted', tabId, name);
 
 /** The companion says a room stopped playing a cast. */
 const stopped = (tabId: number, name: string, reason = 'user_removed'): Promise<void> =>
@@ -81,7 +81,6 @@ async function lastCast(): Promise<string[]> {
 }
 
 beforeEach(() => {
-  test += 1;
   clock = installFakeClock();
   resetChromeStub();
   resetBrokerCalls();
@@ -102,6 +101,60 @@ describe('Last cast', () => {
     await castTo(1, 'Kitchen');
     await add(1, ['Study', 'Office'], ['Office']);
     expect(await lastCast()).toEqual(['Kitchen', 'Study']);
+  });
+
+  it('should have a room that joins after it was refused, and not one nobody asked for', async () => {
+    await castTo(1, 'Kitchen');
+    await add(1, ['Study'], ['Study']);
+    await joins(1, 'Study');
+    await joins(1, 'Patio');
+    expect(getSession(1)?.speakerNames).toEqual(['Kitchen', 'Study', 'Patio']);
+    expect(await lastCast()).toEqual(['Kitchen', 'Study']);
+  });
+
+  it('should not have a refused room again once it was removed, before or after it joined', async () => {
+    await castTo(1, 'Kitchen');
+    await add(1, ['Study', 'Office'], ['Study', 'Office']);
+    expect(await pressRemove(1, 'Study')).toEqual({ success: true });
+    await joins(1, 'Study');
+
+    await joins(1, 'Office');
+    await pressRemove(1, 'Office');
+    await stopped(1, 'Office');
+    await joins(1, 'Office');
+    expect(getSession(1)?.speakerNames).toEqual(['Kitchen', 'Study', 'Office']);
+    expect(await lastCast()).toEqual(['Kitchen']);
+  });
+
+  it('should stay that of a later cast when a refused room is removed', async () => {
+    await castTo(1, 'Kitchen');
+    await add(1, ['Study'], ['Study']);
+    await castTo(2, 'Patio');
+    removeSession(2);
+    await pressRemove(1, 'Study');
+    expect(await lastCast()).toEqual(['Patio']);
+  });
+
+  it('should not have a room again that was removed before its refusal came', async () => {
+    await castTo(1, 'Kitchen');
+    brokerReplies.playbackResult = (speakerIp) => {
+      void pressRemove(1, 'Study');
+      return { speakerIp, success: false };
+    };
+    await add(1, ['Study']);
+    await joins(1, 'Study');
+    expect(getSession(1)?.speakerNames).toEqual(['Kitchen', 'Study']);
+    expect(await lastCast()).toEqual(['Kitchen']);
+  });
+
+  it("should not have a refused room again once it was in another tab's cast", async () => {
+    await castTo(1, 'Kitchen');
+    await add(1, ['Study'], ['Study']);
+    await castTo(2, 'Study');
+    removeSession(2);
+    await joins(1, 'Study');
+    await add(1, ['Office']);
+    expect(await lastCast()).toEqual(['Kitchen', 'Office']);
   });
 
   it('should have a room that was still joining when the cast ended', async () => {
