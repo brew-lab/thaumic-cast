@@ -355,20 +355,27 @@ async fn a_room_moved_on_before_a_list_had_it_in_the_cast_leaves_it(route) {
 }
 
 /// Proves: a cast stopped before the leader lists a room that joined it leaves
-/// that room alone again, though a move of ours is trusted over a list for
-/// less time than the lists have been seen to trail one.
+/// that room alone again: by its own word, as a move of ours is trusted over a
+/// list for less time than the lists have been seen to trail one, or by that
+/// move if the room does not answer.
 #[tokio::test]
 async fn a_stop_takes_out_a_room_the_leader_does_not_list_yet() {
-    within("stopped, list trails", async {
-        let sys = rooms_on(Route::Upnp, &["Kitchen", "Office"]).await;
-        trail(&sys, &["Kitchen"]);
-        let stream = cast(&sys, &["Kitchen", "Office"]).await;
-        sys.coordinator().settle_moves();
+    for silent in [false, true] {
+        within("stopped, list trails", async {
+            let sys = rooms_on(Route::Upnp, &["Kitchen", "Office"]).await;
+            trail(&sys, &["Kitchen"]);
+            let stream = cast(&sys, &["Kitchen", "Office"]).await;
+            if silent {
+                sys.fake.fail_grouping_on("Office", Failure::Hang);
+            } else {
+                sys.coordinator().settle_moves();
+            }
 
-        sys.coordinator().remove_stream_async(&stream).await;
-        assert_eq!(group_of(&sys, "Office"), ["Office"]);
-    })
-    .await;
+            sys.coordinator().remove_stream_async(&stream).await;
+            assert_eq!(group_of(&sys, "Office"), ["Office"], "silent: {silent}");
+        })
+        .await;
+    }
 }
 
 both_routes! {
@@ -856,6 +863,70 @@ const TWO_GROUPS: &[(&str, &[&str])] = &[
     ("Kitchen", &["Kitchen", "Den"]),
     ("Office", &["Office", "Hall"]),
 ];
+
+both_routes! {
+/// Proves: a room moved into another room's group in the Sonos app right after
+/// it joined the cast stays there when the cast is stopped, or the room taken
+/// off it, before the app has looked at the change (issue 608).
+async fn a_room_moved_on_right_after_it_joined_is_left_alone(route) {
+    for taken_off in [false, true] {
+        within("moved on, then stopped", async {
+            let sys = rooms_on(route, &["Kitchen", "Office", "Den"]).await;
+            let stream = cast(&sys, &["Kitchen", "Office"]).await;
+            sys.fake.regroup_externally("Office", "Den");
+
+            let cast = sys.coordinator();
+            if taken_off {
+                let office = sys.ip("Office");
+                cast.stop_playback_speaker(&stream, &office, None).await;
+            } else {
+                cast.remove_stream_async(&stream).await;
+            }
+            assert!(sys.session(&stream, "Office").is_none());
+            assert_eq!(group_of(&sys, "Office"), ["Den", "Office"]);
+            assert!(!cast.own_moves().contains_key(&sys.ip("Office")));
+        })
+        .await;
+    }
+}
+}
+
+both_routes! {
+/// Proves: two rooms moved into another room's group together, right after they
+/// joined the cast, both stay there when the cast is stopped.
+async fn rooms_moved_on_together_are_left_alone(route) {
+    within("two moved on, then stopped", async {
+        let sys = four_rooms(route, &[&["Kitchen"], &["Office"], &["Den"], &["Hall"]]).await;
+        let stream = cast(&sys, &["Kitchen", "Office", "Den"]).await;
+        sys.fake.regroup_externally("Office", "Hall");
+        sys.fake.regroup_externally("Den", "Hall");
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(group_of(&sys, "Hall"), ["Den", "Hall", "Office"]);
+    })
+    .await;
+}
+}
+
+both_routes! {
+/// Proves: a cast stopped right after its leader was taken out in the Sonos app
+/// puts its other rooms back, though Sonos has handed the cast to one of them
+/// and they all name that one now.
+async fn rooms_whose_leader_was_taken_out_go_back(route) {
+    within("leader taken out, then stopped", async {
+        let sys = four_rooms(route, &[&["Kitchen"], &["Hall", "Office"], &["Den"]]).await;
+        let stream = cast(&sys, &["Kitchen", "Office", "Den"]).await;
+        sys.fake.make_standalone_externally("Kitchen");
+
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(
+            sys.fake.grouping(),
+            [vec!["Den"], vec!["Hall", "Office"], vec!["Kitchen"]]
+        );
+    })
+    .await;
+}
+}
 
 /// Kitchen leads Den and Hall, as it is listed before a cast.
 const KITCHEN_LEADS_TWO: &[(&str, &[&str])] = &[

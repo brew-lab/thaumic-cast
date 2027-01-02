@@ -365,9 +365,13 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   sends a room back to its old partners' current coordinator with `rejoin_group`
   (`SetAVTransportURI` without Play, which the hardware plays on its own). Stop and Remove put back
   only a room that is still in the cast's group; a follower that the read has elsewhere is asked
-  itself. A failed join asks no room, and no restore asks the old partners: they are taken to be
-  where the read has them. Two whole groups merged for a cast are rebuilt from a fixed anchor.
-  Nothing is put back after a source change or a takeover, and restores at shutdown get 3 s in all.
+  itself. It is taken to be where a move of ours in the last 5 s put it only if it does not answer,
+  if it is still with rooms of its cast and one of those leads (its leader was taken out in the
+  app), or if Sonos moved it along in that time as the cast changed leader: it was told nothing, so
+  it can trail that itself. A failed join asks no room, and no restore asks the old partners: they
+  are taken to be where the read has them. Two whole groups merged for a cast are rebuilt from a
+  fixed anchor. Nothing is put back after a source change or a takeover, and restores at shutdown
+  get 3 s in all.
 - **Regroups in the Sonos app**: a room reporting a track other than the one its session expects
   is a source change, and its session (with its followers') ends, unless the track still plays the
   cast: the cast's own stream, while playing (it leads its group now, as when the leader leaves or

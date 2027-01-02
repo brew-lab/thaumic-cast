@@ -342,12 +342,18 @@ async fn a_room_taking_over_is_not_taken_for_one_that_left() {
 }
 
 /// Proves: that holds when the last thing the room reported is a STOPPED
-/// from before it was in the cast, whether it was added in the Sonos app or
-/// was grouped with the leader before the cast began (issue #476).
+/// from before it was in the cast, whether it was added in the Sonos app, was
+/// grouped with the leader before the cast began (issue #476), or was told to
+/// join by us.
 #[tokio::test]
 async fn a_room_taking_over_is_not_dropped_for_an_old_stop() {
     within("slow handover after a stop", async {
-        for grouped_before in [false, true] {
+        let both = &["Kitchen", "Office"][..];
+        for (came, rooms) in [
+            ("added in the app", &["Kitchen"][..]),
+            ("grouped before", both),
+            ("told to join", both),
+        ] {
             let sys = TestSystem::builder()
                 .speakers(["Kitchen", "Office", "Den"])
                 .build()
@@ -357,26 +363,24 @@ async fn a_room_taking_over_is_not_dropped_for_an_old_stop() {
                 .notify_av_transport(&office, TransportState::Stopped, "")
                 .await;
             let stream = sys.new_stream();
-            if grouped_before {
+            if came == "grouped before" {
                 sys.fake.regroup_externally("Office", "Kitchen");
                 sys.refresh_topology().await;
-                let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
-                assert!(results.iter().all(|r| r.success), "{results:?}");
-            } else {
-                let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
-                assert!(results.iter().all(|r| r.success), "{results:?}");
+            }
+            let results = sys.start_rooms(&stream, rooms, None).await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            if came == "added in the app" {
                 add_in_sonos_app(&sys, &stream, "Office").await;
             }
+            sys.refresh_topology().await;
+            sys.coordinator().settle_moves();
 
             sys.fake.hold_subscribes(&office, SonosService::AVTransport);
             sys.fake.make_standalone_externally("Kitchen");
             // Never done: Office does not answer the SUBSCRIBE.
             let refresh = tokio::time::timeout(PAST_CONFIRM, sys.refresh_topology()).await;
             assert!(refresh.is_err());
-            assert!(
-                sys.session(&stream, "Office").is_some(),
-                "grouped_before={grouped_before}"
-            );
+            assert!(sys.session(&stream, "Office").is_some(), "{came}");
         }
     })
     .await;
