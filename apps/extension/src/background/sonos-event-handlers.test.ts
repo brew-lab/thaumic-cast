@@ -38,7 +38,7 @@ import {
   stopCastOrThrow,
 } from './sonos-event-handlers';
 import { resetVideoSyncService } from './video-sync/service';
-import { getSonosState, setSonosState } from './sonos-state';
+import { getSonosState, setSonosState, updateTransportState } from './sonos-state';
 import { endAllCasts, handleWsConnected } from './handlers/connection';
 
 const ENCODER = createEncoderConfig({ codec: 'pcm' });
@@ -1322,6 +1322,88 @@ describe('stopCastOrThrow', () => {
     });
     await stopCastOrThrow(12);
     expect(hasSession(12)).toBe(false);
+  });
+});
+
+describe('the tab of a cast and its speakers', () => {
+  let speakerIp: string;
+
+  beforeEach(() => {
+    speakerIp = freshIp();
+    registerOwnCast(31, 'stream-tab', [speakerIp]);
+    answers(true);
+  });
+
+  /** Has the next starts answer that the speaker plays, or that it does not. */
+  function answers(success: boolean): void {
+    brokerReplies.playbackResult = (ip) => ({ speakerIp: ip, success });
+  }
+
+  /** Lets the speaker report a state, and the state hold until it counts. */
+  async function says(state: string): Promise<void> {
+    await handleSonosEvent(sonosEvent({ type: 'transportState', speakerIp, state }));
+    await pastSettling();
+  }
+
+  const told = (): unknown[] =>
+    tabMessages.map(({ message }) => (message as { action?: string }).action);
+
+  it('should start a tab that was cast while paused, once the speakers play', async () => {
+    await says('Playing');
+    expect(told()).toEqual(['play']);
+  });
+
+  it('should start a paused tab in its next cast, though it played as the last one stopped', async () => {
+    await says('Playing');
+    const stopped = stopCastOrThrow(31);
+    await onSourcePlaybackStarted(31);
+    await stopped;
+    registerOwnCast(31, 'stream-next', [speakerIp]);
+    await says('Playing');
+    expect(told()).toEqual(['play', 'play']);
+  });
+
+  it('should leave the tab alone when it is paused again before the speakers play', async () => {
+    await says('PAUSED_PLAYBACK');
+    // Play in the tab, and its pause, both before the speaker plays again.
+    await onSourcePlaybackStarted(31);
+    await says('Playing');
+    expect(told()).toEqual(['pause']);
+  });
+
+  it('should pause a tab that started by itself when the speakers pause again', async () => {
+    await says('PAUSED_PLAYBACK');
+    await onSourcePlaybackStarted(31);
+    await says('PAUSED_PLAYBACK');
+    expect(told()).toEqual(['pause', 'pause']);
+  });
+
+  it('should start the tab when the speakers play after they failed to start with it', async () => {
+    await says('PAUSED_PLAYBACK');
+    answers(false);
+    await onSourcePlaybackStarted(31);
+    await says('Playing');
+    expect(told()).toEqual(['pause', 'play']);
+  });
+
+  it('should start the tab when the only speaker that failed to start with it plays', async () => {
+    const playing = freshIp();
+    addToSession(31, [playing], ['Patio'], { ids: [], targets: {} });
+    updateTransportState(playing, 'Playing');
+    await says('PAUSED_PLAYBACK');
+    brokerReplies.playbackResult = (ip) => ({ speakerIp: ip, success: ip === playing });
+    await onSourcePlaybackStarted(31);
+    await says('Playing');
+    expect(told()).toEqual(['pause', 'play']);
+  });
+
+  it('should pause the tab with speakers that play although their start was said to fail', async () => {
+    await says('PAUSED_PLAYBACK');
+    answers(false);
+    brokerReplies.beforeAnswer = () => updateTransportState(speakerIp, 'Playing');
+    await onSourcePlaybackStarted(31);
+    await says('PAUSED_PLAYBACK');
+    expect(told()).toEqual(['pause', 'pause']);
   });
 });
 
