@@ -463,6 +463,39 @@ class RoomSetTest {
     }
 
     @Test
+    fun `a move back to a room whose stop failed stops the others`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.only(study)
+        set.send("2")
+        set.answer("2", study)
+        set.only(kitchen)
+        set.send("3")
+        // It never stopped, so it plays before its call is answered.
+        set.stopFailed(kitchen.ip, sessionGone = false)
+        assertEquals(listOf(study, kitchen), set.playing)
+        val answer = set.answer("3", kitchen)!!
+        assertEquals(listOf(kitchen), answer.joined)
+        assertEquals(listOf(study.ip), answer.stops)
+        assertEquals(listOf(kitchen), set.playing)
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
+    fun `a room added in the Sonos app and then moved to is chosen when its stop fails`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.joined(office)
+        assertEquals(listOf(kitchen.ip), set.only(office))
+        set.only(den)
+        set.send("2")
+        set.answer("2", den)
+        set.stopFailed(office.ip, sessionGone = false)
+        assertEquals(listOf(den, office), set.playing)
+        assertEquals(listOf(den, office), set.choice)
+    }
+
+    @Test
     fun `a stop core confirmed, or one for a room it had no session for, does not come back`() {
         val set = asked(kitchen, study, office)
         set.answer("1", kitchen, study, office)
