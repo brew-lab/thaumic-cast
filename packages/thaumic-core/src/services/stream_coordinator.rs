@@ -1122,7 +1122,7 @@ impl StreamCoordinator {
     /// be stopped, continued or kept in sync. Each coordinator's stream is
     /// loaded again over port 1443, from the live edge (a skip of about the
     /// head start); its rooms follow it as a group does. A cast that cannot
-    /// move (FLAC, or a speaker that refuses) is ended with
+    /// move (FLAC, or a speaker that refuses or never asks for it) is ended with
     /// [`SpeakerRemovalReason::MoveFailed`], so its client says why. So is a
     /// paused one: a load always plays, and one left as it is could not be
     /// resumed.
@@ -1133,7 +1133,7 @@ impl StreamCoordinator {
             .into_iter()
             .filter(|s| s.role == GroupRole::Coordinator)
             .collect();
-        let mut moved: Vec<String> = Vec::new();
+        let mut moved: Vec<(PlaybackSession, Instant)> = Vec::new();
         let mut failed: Vec<(String, String)> = Vec::new();
         for session in coordinators {
             // As every start does: under the speaker's start lock, for the
@@ -1163,6 +1163,7 @@ impl StreamCoordinator {
             }
             let metadata = stream.metadata.read().clone();
             let artwork_url = self.network.url_builder().artwork_url();
+            let since = Instant::now();
             self.sessions
                 .note_starting(&session.speaker_ip, &session.stream_url);
             match self
@@ -1192,9 +1193,7 @@ impl StreamCoordinator {
                         session.stream_id,
                         session.speaker_ip
                     );
-                    if !moved.contains(&session.stream_id) {
-                        moved.push(session.stream_id.clone());
-                    }
+                    moved.push((session, since));
                 }
                 Err(e) => {
                     log::warn!(
@@ -1207,11 +1206,18 @@ impl StreamCoordinator {
                 }
             }
         }
-        for stream_id in moved {
+        let streams: HashSet<&String> = moved.iter().map(|(s, _)| &s.stream_id).collect();
+        for stream_id in streams {
             self.emit_event(StreamEvent::CastMoved {
-                stream_id,
+                stream_id: stream_id.clone(),
                 timestamp: now_millis(),
             });
+        }
+        // Only now: a client told a cast ended before it hears it moved would
+        // take it to play on.
+        for (session, since) in moved {
+            self.sync_group
+                .note_leader_moved(&session.stream_id, &session.speaker_ip, since);
         }
         // A cast that could not move would play on with nothing able to
         // stop, continue or sync it: it is ended, and its client told why.
@@ -1570,6 +1576,37 @@ impl StreamCoordinator {
         self.sync_group.set_volume_source(volume);
     }
 
+    /// [`Self::cast_rooms`]. If a Play for a running cast, a request that names
+    /// the room leading it, fails on that room, the room is checked: often
+    /// nothing else finds one that lost power while the cast was paused. If it
+    /// is lost, another of the rooms plays the cast, or it ends (see
+    /// [`Self::check_leader`]). The results do not wait for the check; clients
+    /// hear of its outcome as of any lost leader.
+    pub(crate) async fn start_rooms(
+        self: &Arc<Self>,
+        request: RoomsRequest<'_>,
+        start_levels: Option<StartLevels<'_>>,
+    ) -> Vec<PlaybackResult> {
+        let stream_id = request.stream_id;
+        // A request that leaves the leader out only adds rooms: a paused cast
+        // stays paused.
+        let play = self
+            .cast_leader(stream_id)
+            .filter(|leader| {
+                let mut named = request.rooms.iter().zip(request.room_ips);
+                named.any(|(uuid, ip)| is_session_room(leader, uuid, ip))
+            })
+            .map(|leader| (leader.speaker_ip, self.sync_group.play_asked(stream_id)));
+        let mut leader_failed = false;
+        let results = self
+            .cast_rooms(request, start_levels, &mut leader_failed)
+            .await;
+        if let Some((leader_ip, asked)) = play.filter(|_| leader_failed && !abandoned()) {
+            self.check_leader_that_failed(stream_id, &leader_ip, asked);
+        }
+        results
+    }
+
     /// Plays a stream on exactly the rooms named, as one Sonos group (see
     /// [`super::regroup`] for how the group is chosen).
     ///
@@ -1587,11 +1624,13 @@ impl StreamCoordinator {
     /// No group volume is ever set and no satellite is ever named. Each room
     /// that left a group of other rooms records that group on its session.
     /// Results come back one per room, keyed by the room's own IP, the
-    /// coordinator first.
-    pub(crate) async fn start_rooms(
+    /// coordinator first. `leader_failed` is set if the room leading the running
+    /// cast is what failed: it could not be found leading, or did not resume.
+    async fn cast_rooms(
         &self,
         request: RoomsRequest<'_>,
         start_levels: Option<StartLevels<'_>>,
+        leader_failed: &mut bool,
     ) -> Vec<PlaybackResult> {
         let RoomsRequest {
             stream_id,
@@ -1694,6 +1733,7 @@ impl StreamCoordinator {
             let by = match unplaced {
                 LeaderUnplaced::Changed(why) => {
                     log::warn!("[Regroup] The coordinator of stream {stream_id}: {why}");
+                    *leader_failed = true;
                     return fail_all("The cast's group has changed");
                 }
                 LeaderUnplaced::Restarting(_) if abandoned() => {
@@ -1843,6 +1883,7 @@ impl StreamCoordinator {
                         .iter()
                         .map(|uuid| failed(&named(uuid), "Room not found")),
                 );
+                *leader_failed = resume;
                 return first;
             }
             if told {
@@ -2050,7 +2091,7 @@ impl StreamCoordinator {
                         legacy.rooms.len()
                     );
                     let results = self
-                        .start_rooms(
+                        .cast_rooms(
                             RoomsRequest {
                                 stream_id,
                                 rooms: &legacy.rooms,
@@ -2059,6 +2100,7 @@ impl StreamCoordinator {
                                 artwork_url,
                             },
                             None,
+                            &mut false,
                         )
                         .await;
                     // That client knows only the speakers it named: it hears

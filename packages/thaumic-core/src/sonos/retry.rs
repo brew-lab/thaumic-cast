@@ -40,6 +40,13 @@ pub(crate) fn abandoned() -> bool {
         .unwrap_or(false)
 }
 
+/// Runs `work`, to be spawned on another task, in the scope this speaker work
+/// runs in, if any (see [`run_abandonable`]): the same token abandons both.
+pub(crate) fn abandoned_with_this<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    let token = ABANDONED.try_with(Clone::clone).unwrap_or_default();
+    run_abandonable(token, work)
+}
+
 /// Retry delays for transient SOAP errors (exponential backoff).
 const RETRY_DELAYS_MS: [u64; 3] = [200, 500, 1000];
 

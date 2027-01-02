@@ -1246,7 +1246,7 @@ async fn a_segment_set_and_played_on_a_live_cast_loads_once_in_its_session() {
 }
 
 /// Waits until the services record the room at `ip` as `state`.
-async fn until_recorded(sys: &TestSystem, ip: &str, state: TransportState) {
+pub(super) async fn until_recorded(sys: &TestSystem, ip: &str, state: TransportState) {
     let states = &sys.services.sonos_state.transport_states;
     until(|| states.get(ip).is_some_and(|s| *s == state)).await;
 }
@@ -1810,7 +1810,13 @@ fn feed(sys: &TestSystem, stream: &str) {
 
 /// Has room `name`, which leads the cast of `stream`, report `state`: over UPnP
 /// a NOTIFY says so, and port 1443 has told it already.
-async fn says(sys: &TestSystem, route: Route, stream: &str, name: &str, state: TransportState) {
+pub(super) async fn says(
+    sys: &TestSystem,
+    route: Route,
+    stream: &str,
+    name: &str,
+    state: TransportState,
+) {
     if route == Route::Upnp {
         let uri = sys.session(stream, name).expect("it leads").sonos_uri();
         let ip = sys.ip(name);

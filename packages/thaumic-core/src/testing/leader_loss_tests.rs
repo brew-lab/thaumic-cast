@@ -16,7 +16,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{SonosEvent, SpeakerRemovalReason};
+use crate::events::{SonosEvent, SpeakerRemovalReason, StreamEvent};
 use crate::services::GroupRole;
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
@@ -26,6 +26,7 @@ use crate::stream::{AudioCodec, AudioFormat, LoggingStreamGuard};
 
 use super::fake_sonos::Failure;
 use super::harness::{both_routes, eventually, within, TestSystem};
+use super::lan_cast_tests::{says, until_recorded};
 
 /// Longest a leader takes to be noticed, with room to spare: a poll at the
 /// monitor's cadence (2-3 s apart) that fails, and the probes; with no room
@@ -711,8 +712,8 @@ async fn a_promotion_whose_cast_ends_gives_nobody_the_stream() {
     .await;
 }
 
-/// Waits until the cast of `stream`, which Kitchen was taken out of, has ended,
-/// and checks that it did not go back there.
+/// Waits until the cast of `stream`, which Kitchen was taken out of or lost
+/// from, has ended, and checks that it did not go back there.
 async fn ends_without_kitchen(sys: &TestSystem, stream: &str) {
     eventually(noticed_within(Route::Lan), "the end of the cast", || {
         sys.coordinator().get_stream(stream).is_none()
@@ -916,4 +917,161 @@ async fn a_network_lost_before_the_leader_fetches_ends_the_cast() {
         stopped_for(&sys, "Kitchen"),
         [Some(SpeakerRemovalReason::NetworkLost)]
     );
+}
+
+// ── A leader lost while its cast is paused ─────────────────────────────────
+
+/// Longest the check after a failed Play takes to act, with room to spare: the
+/// probes, and with no room to take the cast on, the probes again 3 s later.
+const CHECKED_WITHIN: Duration = Duration::from_secs(6);
+
+/// A cast of `codec` on `route` to `rooms`, led by the first, that someone
+/// paused in the Sonos app. An AAC cast's connection closes as it is paused, so
+/// nothing polls its leader; that of a PCM cast stays open here.
+async fn paused(route: Route, rooms: &[&str], codec: AudioCodec) -> (TestSystem, String) {
+    let (sys, stream) = monitored_household(route, &["Kitchen", "Den", "Patio"], codec).await;
+    let results = sys.start_rooms(&stream, rooms, None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    let leader = sys.ip(rooms[0]);
+    within("a paused cast", async {
+        says(&sys, route, &stream, rooms[0], TransportState::Playing).await;
+        until_recorded(&sys, &leader, TransportState::Playing).await;
+        sys.fake.pause_in_app(rooms[0]);
+        // An AAC cast is radio to Sonos, which it can only stop.
+        let now = sys.fake.speaker_named(rooms[0]).transport_state();
+        says(&sys, route, &stream, rooms[0], now).await;
+        until_recorded(&sys, &leader, TransportState::Paused).await;
+    })
+    .await;
+    (sys, stream)
+}
+
+/// Checks that none of `rooms` has asked for the stream, for as long as the
+/// check of a leader takes.
+async fn stays_quiet(sys: &TestSystem, rooms: &[&str]) {
+    tokio::time::sleep(CHECKED_WITHIN).await;
+    for room in rooms {
+        let room = sys.fake.speaker_named(room);
+        assert!(room.fetches().is_empty(), "{} plays", room.name);
+    }
+}
+
+both_routes! {
+/// Proves: when the leader of a paused cast is gone, pressing Play has another
+/// of its rooms play it, whether the household still lists the leader or not.
+async fn a_play_finds_the_leader_lost_while_paused(route) {
+    let cases = [
+        (AudioCodec::Aac, true),
+        (AudioCodec::Aac, false),
+        (AudioCodec::Pcm, true),
+        (AudioCodec::Pcm, false),
+    ];
+    let plays_on = cases.map(|(codec, listed)| async move {
+        let rooms = ["Kitchen", "Den"];
+        let (sys, stream) = paused(route, &rooms, codec).await;
+        sys.fake.unplug("Kitchen");
+        if !listed {
+            sys.fake.vanish("Kitchen");
+        }
+        let results = sys.start_rooms(&stream, &rooms, None).await;
+        assert!(results.iter().all(|r| !r.success), "{results:?}");
+        plays_on_in(&sys, &stream, "Den", "Kitchen").await;
+    });
+    futures::future::join_all(plays_on).await;
+}
+}
+
+/// Proves: with no other room to play it, the cast ends and says why.
+#[tokio::test]
+async fn a_play_ends_a_one_room_cast_whose_speaker_is_gone() {
+    let (sys, stream) = paused(Route::Upnp, &["Kitchen"], AudioCodec::Aac).await;
+    sys.fake.unplug("Kitchen");
+    sys.start_rooms(&stream, &["Kitchen"], None).await;
+    ends_without_kitchen(&sys, &stream).await;
+    let lost = Some(SpeakerRemovalReason::SpeakerLost);
+    assert_eq!(stopped_for(&sys, "Kitchen"), [lost]);
+}
+
+/// Proves: adding a room is no Play: a paused cast whose leader is gone stays
+/// silent in the rooms it has, and in the one added.
+#[tokio::test]
+async fn a_room_added_to_a_paused_cast_does_not_play_it() {
+    let (sys, stream) = paused(Route::Upnp, &["Kitchen", "Den"], AudioCodec::Aac).await;
+    sys.fake.unplug("Kitchen");
+    sys.fake.vanish("Kitchen");
+    sys.start_rooms(&stream, &["Patio"], None).await;
+    stays_quiet(&sys, &["Den", "Patio"]).await;
+}
+
+/// Proves: once the client that pressed Play has gone, no room is given the
+/// stream, though the leader was being checked for it.
+#[tokio::test]
+async fn a_play_nobody_waits_for_any_more_plays_nowhere() {
+    let rooms = ["Kitchen", "Den"];
+    let (sys, stream) = paused(Route::Upnp, &rooms, AudioCodec::Aac).await;
+    sys.fake.unplug("Kitchen");
+    let client = CancellationToken::new();
+    run_abandonable(client.clone(), sys.start_rooms(&stream, &rooms, None)).await;
+    // The leader has yet to answer, or not, to the check.
+    client.cancel();
+    stays_quiet(&sys, &["Den"]).await;
+}
+
+/// Proves: with no speaker in reach a Play changes nothing: the companion may
+/// only be off its network, and the next Play resumes the cast.
+#[tokio::test]
+async fn a_play_with_no_speaker_in_reach_leaves_the_cast() {
+    let rooms = ["Kitchen", "Den"];
+    let (sys, stream) = paused(Route::Upnp, &rooms, AudioCodec::Aac).await;
+    for room in ["Kitchen", "Den", "Patio"] {
+        sys.fake.unplug(room);
+    }
+    sys.start_rooms(&stream, &rooms, None).await;
+    tokio::time::sleep(CHECKED_WITHIN).await;
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Kitchen"));
+    assert!(sys.events.playback_stopped().is_empty());
+    for room in ["Kitchen", "Den", "Patio"] {
+        sys.fake.plug_in(room).await;
+    }
+    let results = sys.start_rooms(&stream, &rooms, None).await;
+    assert!(results[0].success, "{results:?}");
+    eventually(NOTICED_WITHIN, "Kitchen playing", || {
+        sys.fake.speaker_named("Kitchen").is_fetching()
+    })
+    .await;
+}
+
+/// Proves: a leader that refuses the Play is not taken for lost.
+#[tokio::test]
+async fn a_leader_that_refuses_a_play_keeps_the_cast() {
+    let rooms = ["Kitchen", "Den"];
+    let (sys, stream) = paused(Route::Upnp, &rooms, AudioCodec::Aac).await;
+    sys.fake
+        .fail(&sys.ip("Kitchen"), "Play", Failure::Fault(402));
+    let results = sys.start_rooms(&stream, &rooms, None).await;
+    assert!(!results[0].success, "{results:?}");
+    stays_quiet(&sys, &["Den"]).await;
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Kitchen"));
+}
+
+/// Proves: a cast moved to port 1443 whose leader takes the stream and cannot
+/// connect again ends, as one that could not move, once clients know it moved.
+#[tokio::test]
+async fn a_moved_cast_whose_leader_cannot_connect_again_ends() {
+    let rooms = ["Kitchen", "Den"];
+    let (sys, stream) = cast_on(Route::Upnp, &rooms, AudioCodec::Pcm).await;
+    sys.fake.firewall("Kitchen", Duration::from_secs(3));
+    sys.fake.set_upnp_enabled(false);
+    sys.refresh_topology().await;
+    eventually(NOTICED_WITHIN, "the end of the cast", || {
+        sys.coordinator().get_stream(&stream).is_none()
+    })
+    .await;
+    let failed = Some(SpeakerRemovalReason::MoveFailed);
+    assert_eq!(stopped_for(&sys, "Kitchen"), [failed]);
+    let events = sys.events.stream_events();
+    let first = |wanted: fn(&StreamEvent) -> bool| events.iter().position(wanted);
+    let moved = first(|e| matches!(e, StreamEvent::CastMoved { .. }));
+    let stopped = first(|e| matches!(e, StreamEvent::PlaybackStopped { .. }));
+    assert!(moved.is_some() && moved < stopped, "{events:?}");
 }
