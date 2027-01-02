@@ -1,5 +1,83 @@
 # @thaumic-cast/server
 
+## 0.16.0
+
+### Minor Changes
+
+- [#563](https://github.com/brew-lab/thaumic-cast/pull/563) [`bf1ec89`](https://github.com/brew-lab/thaumic-cast/commit/bf1ec89e53f001a7f535c2195f339ef67361eac5) Thanks [@skezo](https://github.com/skezo)! - feat(extension): try casts with less delay
+
+  You can now cast with less delay, so that when you watch video, the sound keeps closer to the picture. Turn on Low delay (experimental) in the extension's settings under Finer points, or in the desktop app's settings under Casting. It is off until you do.
+
+  There is then a button with a lightning bolt at the end of Cast. While it is filled, the next cast has low delay; press it before you cast music. The line above Cast says it too, and the bolt stays with the cast while it plays. Your last choice is kept.
+
+  - The price: speakers cut out more easily when the Wi-Fi stalls, and there may be a short skip or pause in the first minute. The warnings about a speaker about to cut out do not cover these casts.
+  - It needs a stereo PCM cast, which is what Luxurious sends, and the desktop app or server from this release with clock drift correction on.
+  - It works together with video sync. The sound is late for about the first minute, until the popup says "In step". Fine-tune is kept apart for low-delay casts and starts at no adjustment.
+  - It has been tried on a Play:1, a stereo pair, a group and a Playbar. If you try it on something else, tell us how it went.
+
+### Patch Changes
+
+- [#580](https://github.com/brew-lab/thaumic-cast/pull/580) [`b12afc3`](https://github.com/brew-lab/thaumic-cast/commit/b12afc39c810f4cf4191494d3e6025bd306b0310) Thanks [@skezo](https://github.com/skezo)! - fix(core): put a room back into its group after a short cast
+
+  - When a cast took a room out of a group you had made in the Sonos app and you stopped it soon after, the room could stay by itself. It now goes back to its group: the rooms it left are asked themselves who leads them.
+
+- [#590](https://github.com/brew-lab/thaumic-cast/pull/590) [`c386024`](https://github.com/brew-lab/thaumic-cast/commit/c386024c5b643b281a2bac4ba8dc213f730709df) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep playing when the leading room leaves and the speakers' message is lost
+
+  With UPnP off, an AAC or MP3 cast to several rooms could go silent when you took its leading room out of the group in the Sonos app. It took a connection fault at that moment: the speakers' message about the change was lost, and the app then either looked up the rooms again first or could not reach the room that had taken over. The cast now plays on in the rooms that are left. So does a PCM cast whose leading room you took out while the app had lost its network.
+
+- [#612](https://github.com/brew-lab/thaumic-cast/pull/612) [`eb0cad3`](https://github.com/brew-lab/thaumic-cast/commit/eb0cad348cbf8a410b45765ac2295a9d2de207ef) Thanks [@skezo](https://github.com/skezo)! - fix(core): leave a room alone that has just left the cast
+
+  Stopping a cast just after a room had left it could silence what that room was playing, or pull it out of its new group, if the room had joined the cast only seconds before. The app now asks the room where it is first.
+
+- [#607](https://github.com/brew-lab/thaumic-cast/pull/607) [`eefc604`](https://github.com/brew-lab/thaumic-cast/commit/eefc6040d3b06bf284cc625e235aff556cec463a) Thanks [@skezo](https://github.com/skezo)! - fix(core): drop a room that leaves a cast right after joining it
+
+  A room that left a cast within five seconds of joining it could stay listed in the cast for up to half a minute. It now goes within a few seconds.
+
+- [#556](https://github.com/brew-lab/thaumic-cast/pull/556) [`31d35af`](https://github.com/brew-lab/thaumic-cast/commit/31d35afc67fa40112ffcd24e9f67bdddc123592e) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop removing sound about six hours into a long cast
+
+  A long uncompressed (PCM) cast is sent in parts of about six hours. When the speakers went on to the second part, the app could take a jump in the position they report for extra sound. It then slowly removed that much real sound, and with video sync on the picture went out of step. This could happen with speakers grouped before the cast, and now and then with any speaker while video sync was on.
+
+- [#600](https://github.com/brew-lab/thaumic-cast/pull/600) [`5c7fa67`](https://github.com/brew-lab/thaumic-cast/commit/5c7fa67294f60e555bd989df99b598efb972a5ed) Thanks [@skezo](https://github.com/skezo)! - fix(core): notice a leading room that is lost before it starts to play
+
+  A cast to several rooms could go silent and never end when its leading room lost power just before it began to play: right after the cast started, or right after Sonos gave it the lead because you took the old leading room out. Another room now takes the cast on, and with no room left the cast ends. It also ends, and says so, when the app loses its network at that moment. And with UPnP off, a room you have just taken out of the group in the Sonos app no longer gets the cast back when the room that took over is lost or removed.
+
+- [#609](https://github.com/brew-lab/thaumic-cast/pull/609) [`2364ee5`](https://github.com/brew-lab/thaumic-cast/commit/2364ee58ba2648100bce45f7b19134a9db82f92e) Thanks [@skezo](https://github.com/skezo)! - fix(core): play on when the leading room is lost while paused
+
+  If the leading room of a cast lost power while the cast was paused, pressing Play in the browser tab did nothing in any room. Another room now takes the cast on and plays it, and with no room left the cast ends and says so. And if you turn UPnP off during a cast and its room can't connect to this computer again, the cast now ends and says so, where before it stayed silent and looked as if it was still playing.
+
+- [#524](https://github.com/brew-lab/thaumic-cast/pull/524) [`114151f`](https://github.com/brew-lab/thaumic-cast/commit/114151fbfae059cfebb274a8c10946ee4798bd65) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep what you cast out of the log
+
+  The log named the title, artist and site of everything you cast, and the track or station of anything else that took over a speaker. It no longer does, unless you set the server's log to debug or trace. An app on your computer is named only when it could not be cast.
+
+- [#582](https://github.com/brew-lab/thaumic-cast/pull/582) [`4a8bb9a`](https://github.com/brew-lab/thaumic-cast/commit/4a8bb9addb1f2ab931c06d7c3b5ba5cb3b416843) Thanks [@skezo](https://github.com/skezo)! - fix(core): show a room as free as soon as its cast stops
+
+  - A room could go on reading "In use" for a minute or more after you stopped a cast to it, in every app. The speakers were late to say that they had stopped, as they were still trying to reach a Thaumic Cast app that had been closed. Each room is now asked itself once its cast ends.
+  - The Android app now says goodbye to the speakers as soon as you leave it with no cast running. Android used to take it off the network first.
+  - An app that closes just as its cast ends now hears the speakers out first. A report that found nobody there held up their reports to every other app.
+  - An app that ends without a goodbye, in a crash or on a computer that goes to sleep, is forgotten by the speakers after 5 minutes instead of an hour.
+
+- [#534](https://github.com/brew-lab/thaumic-cast/pull/534) [`ebc3f2f`](https://github.com/brew-lab/thaumic-cast/commit/ebc3f2fad29121832f2ef5091504aac427e2c819) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): show what is casting where
+
+  - Each casting room on the Rooms page now shows what plays there: the title, artist and site of a browser's cast, or the name and icon of an app.
+  - On the Cast page, a room already in use names the cast that has it.
+  - The popup now names an app that this computer is casting to a room. Browsers on other devices are not told which app it is.
+  - If you take the only room of a cast, both apps say "The cast in Kitchen ends."
+
+- [#559](https://github.com/brew-lab/thaumic-cast/pull/559) [`42d9c71`](https://github.com/brew-lab/thaumic-cast/commit/42d9c712a6893c2e3650fc6d7fbcae9ba43f5a08) Thanks [@skezo](https://github.com/skezo)! - fix(core): play in every chosen room when you cast again at once
+
+  - When you stopped a cast to several rooms and started it again within a few seconds, a room could stay silent although it was shown as playing. The speakers take a while to tell each other that a room has moved, so each room is now asked itself where it is.
+  - A room you take off a cast no longer comes back by itself.
+  - Rooms that were not grouped before a cast are no longer left grouped after it.
+  - Pressing play in the tab soon after you cast no longer takes out a room that is playing.
+
+- [#523](https://github.com/brew-lab/thaumic-cast/pull/523) [`0734309`](https://github.com/brew-lab/thaumic-cast/commit/07343095a32c79dc5d78e4b177242f715e182057) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop reading a speaker's reply that is far too large
+
+  The apps and the server now give up on a reply larger than 1 MB when they ask a speaker something. Something else on the network that answers in a speaker's place could otherwise make them run out of memory. A real speaker's replies are far smaller.
+
+- [#521](https://github.com/brew-lab/thaumic-cast/pull/521) [`4e09055`](https://github.com/brew-lab/thaumic-cast/commit/4e0905503ec5c6ac226aa6c118411cb8ec9a84ef) Thanks [@skezo](https://github.com/skezo)! - fix(core): refuse oversized messages from a client
+
+  The app and the server now close a connection that sends a message larger than 1 MB. One huge message could otherwise use over a gigabyte of memory. Nothing the extension sends comes close to the limit.
+
 ## 0.15.1
 
 ## 0.15.0

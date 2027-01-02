@@ -1,5 +1,192 @@
 # @thaumic-cast/desktop
 
+## 0.16.0
+
+### Minor Changes
+
+- [#563](https://github.com/brew-lab/thaumic-cast/pull/563) [`bf1ec89`](https://github.com/brew-lab/thaumic-cast/commit/bf1ec89e53f001a7f535c2195f339ef67361eac5) Thanks [@skezo](https://github.com/skezo)! - feat(extension): try casts with less delay
+
+  You can now cast with less delay, so that when you watch video, the sound keeps closer to the picture. Turn on Low delay (experimental) in the extension's settings under Finer points, or in the desktop app's settings under Casting. It is off until you do.
+
+  There is then a button with a lightning bolt at the end of Cast. While it is filled, the next cast has low delay; press it before you cast music. The line above Cast says it too, and the bolt stays with the cast while it plays. Your last choice is kept.
+
+  - The price: speakers cut out more easily when the Wi-Fi stalls, and there may be a short skip or pause in the first minute. The warnings about a speaker about to cut out do not cover these casts.
+  - It needs a stereo PCM cast, which is what Luxurious sends, and the desktop app or server from this release with clock drift correction on.
+  - It works together with video sync. The sound is late for about the first minute, until the popup says "In step". Fine-tune is kept apart for low-delay casts and starts at no adjustment.
+  - It has been tried on a Play:1, a stereo pair, a group and a Playbar. If you try it on something else, tell us how it went.
+
+- [#534](https://github.com/brew-lab/thaumic-cast/pull/534) [`ebc3f2f`](https://github.com/brew-lab/thaumic-cast/commit/ebc3f2fad29121832f2ef5091504aac427e2c819) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): show what is casting where
+
+  - Each casting room on the Rooms page now shows what plays there: the title, artist and site of a browser's cast, or the name and icon of an app.
+  - On the Cast page, a room already in use names the cast that has it.
+  - The popup now names an app that this computer is casting to a room. Browsers on other devices are not told which app it is.
+  - If you take the only room of a cast, both apps say "The cast in Kitchen ends."
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): always say above Cast what the cast will do
+
+  - Once a room is chosen there is always a line above the Cast button, and above Add. It says "Plays in Kitchen." when there is nothing else to say. The line used to come and go as other people used the speakers, and the button could move just as you pressed it.
+  - The Android app now warns you when a room will stop what it is playing, and when music in another room will start again from the top.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): keep the room list still, and show whole room names
+
+  - The list of rooms no longer jumps when someone else starts or stops playing on a speaker. Each room has a line under its name that is always there. It shows how loud the room is now, and "In use" when something else is playing in it.
+  - Long room names are no longer cut off after one line. They wrap, up to three lines.
+  - Once you choose a room, its line also shows the volume the cast will start it at when that is not the volume it has now: "41 → 30". In the extension and the desktop app, the arrow at the end of the row changes it.
+  - A room in one of your casts says "Casting:" and what is playing. A room that somebody else is casting to now says "In use", like any other music.
+
+### Patch Changes
+
+- [#580](https://github.com/brew-lab/thaumic-cast/pull/580) [`b12afc3`](https://github.com/brew-lab/thaumic-cast/commit/b12afc39c810f4cf4191494d3e6025bd306b0310) Thanks [@skezo](https://github.com/skezo)! - fix(core): put a room back into its group after a short cast
+
+  - When a cast took a room out of a group you had made in the Sonos app and you stopped it soon after, the room could stay by itself. It now goes back to its group: the rooms it left are asked themselves who leads them.
+
+- [#570](https://github.com/brew-lab/thaumic-cast/pull/570) [`e8cd4fc`](https://github.com/brew-lab/thaumic-cast/commit/e8cd4fc997b728c1f26e77a251ca5dbe0fd618d0) Thanks [@skezo](https://github.com/skezo)! - fix: draw the line over the popup's Cast bar, and a greyed-out slider's handle in one colour
+
+- [#584](https://github.com/brew-lab/thaumic-cast/pull/584) [`7659c6b`](https://github.com/brew-lab/thaumic-cast/commit/7659c6b834f91bc514268b4c2e2d2becf4a77b83) Thanks [@skezo](https://github.com/skezo)! - fix: draw buttons at their true size on a scaled display, as tall as the controls beside them
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - fix(ui): make the rooms of a running cast easier to read
+
+  - Long room names are shown whole here too, with "Joining…" or "May cut out" in plain words beside them.
+  - A room that did not join says so once, on the line with Try again, and no longer beside its name as well.
+  - The heading over the rooms lists their volumes only while the rooms are hidden.
+
+- [#579](https://github.com/brew-lab/thaumic-cast/pull/579) [`6715601`](https://github.com/brew-lab/thaumic-cast/commit/67156013cb5ce781a065e2211b5f981c076d96c1) Thanks [@skezo](https://github.com/skezo)! - feat: make Cancel beside Cast and Add an X
+
+  Cancel is now an X in an outlined box, which leaves more room for what Cast and Add say.
+
+- [#529](https://github.com/brew-lab/thaumic-cast/pull/529) [`3941005`](https://github.com/brew-lab/thaumic-cast/commit/3941005dd73aeda9898ce2388f471a64303316a4) Thanks [@skezo](https://github.com/skezo)! - feat(extension): show what is casting first when several tabs cast
+
+  - While other tabs are casting, the popup opens on their casts, with the tab you are on in one short card under them. Press Cast this tab to choose its rooms.
+  - A room that another tab is casting to now names that cast in the room list.
+  - The popup now names the rooms a cast affects: "Kitchen leaves its cast." or "Kitchen stops what it is playing." It used to say that the whole cast would end, although it plays on in its other rooms.
+  - Go to tab now brings the tab's window forward when the tab is in another window.
+  - Cancel is off while a cast is starting, in the popup and in the desktop app, because it would not stop the cast.
+  - A double-click now acts on one button only, in the popup and in the desktop app. Its second click could start a cast or tick a room that had just appeared under the pointer.
+  - When a cast fails to start while Add a room is open, the desktop app now says so.
+  - The line above Cast now also says that a room stops what it is playing when music in another room starts again.
+
+- [#591](https://github.com/brew-lab/thaumic-cast/pull/591) [`c95c243`](https://github.com/brew-lab/thaumic-cast/commit/c95c24328b8d8b6df8071720c1e55d91ff8c5e8e) Thanks [@skezo](https://github.com/skezo)! - fix: in a Windows contrast theme, grey out the low delay button with Cast, and keep the list still when you choose a saved set
+
+- [#599](https://github.com/brew-lab/thaumic-cast/pull/599) [`33708f3`](https://github.com/brew-lab/thaumic-cast/commit/33708f36a53a1454d20a299d9e3a1735351b4481) Thanks [@skezo](https://github.com/skezo)! - fix: in a Windows contrast theme, draw an edge round a dialog and an open list, so you can see where they end
+
+- [#595](https://github.com/brew-lab/thaumic-cast/pull/595) [`ea3a2e2`](https://github.com/brew-lab/thaumic-cast/commit/ea3a2e28482aa7d1fe74cb03818002aa1b748997) Thanks [@skezo](https://github.com/skezo)! - fix: in a Windows contrast theme, show clearly what is on, off, ticked, busy or disabled, and draw a slider's track
+
+- [#571](https://github.com/brew-lab/thaumic-cast/pull/571) [`67ecd6b`](https://github.com/brew-lab/thaumic-cast/commit/67ecd6ba32e2727e71045e0ae9a8a53d47be7348) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): remember the rooms you add to a cast
+
+  - Last cast now keeps the rooms you add while a cast plays, and drops the ones you remove. It used to keep the rooms you had started with, also after a restart.
+  - A room that did not join is no longer part of Last cast, unless it joins after all.
+  - A room said not to have joined loses that note once it plays.
+
+- [#564](https://github.com/brew-lab/thaumic-cast/pull/564) [`cd6e93e`](https://github.com/brew-lab/thaumic-cast/commit/cd6e93eadb8a61cd1c306f64feb307ba56d6791b) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): say when a change waits for the next cast
+
+  Change Speaker monitoring, Speaker head start or Clock drift correction while a cast plays, and Settings now says that the cast keeps its settings and the change applies from the next one. The line goes once the settings match again, or the cast ends.
+
+- [#605](https://github.com/brew-lab/thaumic-cast/pull/605) [`d9f2eea`](https://github.com/brew-lab/thaumic-cast/commit/d9f2eea9afe7f58bd0065f6f6db141f728efd547) Thanks [@skezo](https://github.com/skezo)! - fix: keep a dialog's two buttons side by side, except in a very narrow window
+
+- [#590](https://github.com/brew-lab/thaumic-cast/pull/590) [`c386024`](https://github.com/brew-lab/thaumic-cast/commit/c386024c5b643b281a2bac4ba8dc213f730709df) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep playing when the leading room leaves and the speakers' message is lost
+
+  With UPnP off, an AAC or MP3 cast to several rooms could go silent when you took its leading room out of the group in the Sonos app. It took a connection fault at that moment: the speakers' message about the change was lost, and the app then either looked up the rooms again first or could not reach the room that had taken over. The cast now plays on in the rooms that are left. So does a PCM cast whose leading room you took out while the app had lost its network.
+
+- [#579](https://github.com/brew-lab/thaumic-cast/pull/579) [`7678b10`](https://github.com/brew-lab/thaumic-cast/commit/7678b1079738e1073f718e9656587846e55f2ef5) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep a hint with its button while the page scrolls
+
+  On macOS 12 to 14, a hint that was open stayed where it was when the page scrolled under it.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`3569d96`](https://github.com/brew-lab/thaumic-cast/commit/3569d96ebd19f1364db95d231ae8a5149faed70c) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep a room "In use" from one track to the next
+
+  When a speaker went on to its next track, the desktop app's Cast page and the Android app could show its room as free for a moment, and then as in use again. They now wait half a second before they believe it, as the extension does.
+
+- [#576](https://github.com/brew-lab/thaumic-cast/pull/576) [`7922346`](https://github.com/brew-lab/thaumic-cast/commit/7922346aa42865d32b38b990051de710a356ce28) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep the start level you set for a room you add
+
+  When you set a start level for a room in "Add a room", the level was forgotten as the cast ended, so the next cast could start that room quieter than you wanted. The room now comes back with its level, as the rooms you started with do.
+
+- [#612](https://github.com/brew-lab/thaumic-cast/pull/612) [`eb0cad3`](https://github.com/brew-lab/thaumic-cast/commit/eb0cad348cbf8a410b45765ac2295a9d2de207ef) Thanks [@skezo](https://github.com/skezo)! - fix(core): leave a room alone that has just left the cast
+
+  Stopping a cast just after a room had left it could silence what that room was playing, or pull it out of its new group, if the room had joined the cast only seconds before. The app now asks the room where it is first.
+
+- [#607](https://github.com/brew-lab/thaumic-cast/pull/607) [`eefc604`](https://github.com/brew-lab/thaumic-cast/commit/eefc6040d3b06bf284cc625e235aff556cec463a) Thanks [@skezo](https://github.com/skezo)! - fix(core): drop a room that leaves a cast right after joining it
+
+  A room that left a cast within five seconds of joining it could stay listed in the cast for up to half a minute. It now goes within a few seconds.
+
+- [#556](https://github.com/brew-lab/thaumic-cast/pull/556) [`31d35af`](https://github.com/brew-lab/thaumic-cast/commit/31d35afc67fa40112ffcd24e9f67bdddc123592e) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop removing sound about six hours into a long cast
+
+  A long uncompressed (PCM) cast is sent in parts of about six hours. When the speakers went on to the second part, the app could take a jump in the position they report for extra sound. It then slowly removed that much real sound, and with video sync on the picture went out of step. This could happen with speakers grouped before the cast, and now and then with any speaker while video sync was on.
+
+- [#600](https://github.com/brew-lab/thaumic-cast/pull/600) [`5c7fa67`](https://github.com/brew-lab/thaumic-cast/commit/5c7fa67294f60e555bd989df99b598efb972a5ed) Thanks [@skezo](https://github.com/skezo)! - fix(core): notice a leading room that is lost before it starts to play
+
+  A cast to several rooms could go silent and never end when its leading room lost power just before it began to play: right after the cast started, or right after Sonos gave it the lead because you took the old leading room out. Another room now takes the cast on, and with no room left the cast ends. It also ends, and says so, when the app loses its network at that moment. And with UPnP off, a room you have just taken out of the group in the Sonos app no longer gets the cast back when the room that took over is lost or removed.
+
+- [#609](https://github.com/brew-lab/thaumic-cast/pull/609) [`2364ee5`](https://github.com/brew-lab/thaumic-cast/commit/2364ee58ba2648100bce45f7b19134a9db82f92e) Thanks [@skezo](https://github.com/skezo)! - fix(core): play on when the leading room is lost while paused
+
+  If the leading room of a cast lost power while the cast was paused, pressing Play in the browser tab did nothing in any room. Another room now takes the cast on and plays it, and with no room left the cast ends and says so. And if you turn UPnP off during a cast and its room can't connect to this computer again, the cast now ends and says so, where before it stayed silent and looked as if it was still playing.
+
+- [#568](https://github.com/brew-lab/thaumic-cast/pull/568) [`70d05d8`](https://github.com/brew-lab/thaumic-cast/commit/70d05d8d7e4987ff2c30b209923534a9e29e4045) Thanks [@skezo](https://github.com/skezo)! - fix: show in every part of Settings that a change waits for the next cast
+
+  Change a setting while a cast plays, and the line that says it applies from the next cast now stays at the bottom of the window, whichever setting you changed.
+
+  - In the extension it used to sit at the top of Audio, often well out of sight. It now speaks up for Video sync and Keep the tab awake as well.
+  - In the desktop app, Casting now says that its settings are for apps cast from that window. The browser extension has settings of its own.
+
+- [#524](https://github.com/brew-lab/thaumic-cast/pull/524) [`114151f`](https://github.com/brew-lab/thaumic-cast/commit/114151fbfae059cfebb274a8c10946ee4798bd65) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep what you cast out of the log
+
+  The log named the title, artist and site of everything you cast, and the track or station of anything else that took over a speaker. It no longer does, unless you set the server's log to debug or trace. An app on your computer is named only when it could not be cast.
+
+- [#582](https://github.com/brew-lab/thaumic-cast/pull/582) [`4a8bb9a`](https://github.com/brew-lab/thaumic-cast/commit/4a8bb9addb1f2ab931c06d7c3b5ba5cb3b416843) Thanks [@skezo](https://github.com/skezo)! - fix(core): show a room as free as soon as its cast stops
+
+  - A room could go on reading "In use" for a minute or more after you stopped a cast to it, in every app. The speakers were late to say that they had stopped, as they were still trying to reach a Thaumic Cast app that had been closed. Each room is now asked itself once its cast ends.
+  - The Android app now says goodbye to the speakers as soon as you leave it with no cast running. Android used to take it off the network first.
+  - An app that closes just as its cast ends now hears the speakers out first. A report that found nobody there held up their reports to every other app.
+  - An app that ends without a goodbye, in a crash or on a computer that goes to sleep, is forgotten by the speakers after 5 minutes instead of an hour.
+
+- [#559](https://github.com/brew-lab/thaumic-cast/pull/559) [`42d9c71`](https://github.com/brew-lab/thaumic-cast/commit/42d9c712a6893c2e3650fc6d7fbcae9ba43f5a08) Thanks [@skezo](https://github.com/skezo)! - fix(core): play in every chosen room when you cast again at once
+
+  - When you stopped a cast to several rooms and started it again within a few seconds, a room could stay silent although it was shown as playing. The speakers take a while to tell each other that a room has moved, so each room is now asked itself where it is.
+  - A room you take off a cast no longer comes back by itself.
+  - Rooms that were not grouped before a cast are no longer left grouped after it.
+  - Pressing play in the tab soon after you cast no longer takes out a room that is playing.
+
+- [#569](https://github.com/brew-lab/thaumic-cast/pull/569) [`b3ae3fe`](https://github.com/brew-lab/thaumic-cast/commit/b3ae3fef6a89bac014a747cb3af98872f0de8dad) Thanks [@skezo](https://github.com/skezo)! - fix: show in Settings when one setting stops another
+
+  - **Extension:** Video sync is greyed out, and says why, when it cannot work: with browser-wide capture on, or with a Quality that is not PCM. Browser-wide capture now sits above the settings it switches off.
+  - **Extension:** the note on Low delay also names speaker monitoring, which it needs as much as clock drift correction.
+  - **Desktop app:** Speaker head start is a slider, as on Android, in steps of 250 ms. It is saved when you let go.
+  - **Desktop app:** Check for updates is a row like the others in About.
+  - **Both:** About links to the privacy policy.
+  - "Start no louder than" in the extension is now saved when you let go as well, and not at every step on the way.
+
+- [#562](https://github.com/brew-lab/thaumic-cast/pull/562) [`b4d59a6`](https://github.com/brew-lab/thaumic-cast/commit/b4d59a65d96da07f0b354f26963cf8da07dcdb68) Thanks [@skezo](https://github.com/skezo)! - fix(core): bring back the sound of an app that was silent at first on macOS 26
+
+  On macOS 26, if you cast an app that was still silent and it stuttered, the cast could stay silent, even once the app played. The desktop app now brings the sound back, as it already did when a cast lost its sound partway through.
+
+- [#523](https://github.com/brew-lab/thaumic-cast/pull/523) [`0734309`](https://github.com/brew-lab/thaumic-cast/commit/07343095a32c79dc5d78e4b177242f715e182057) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop reading a speaker's reply that is far too large
+
+  The apps and the server now give up on a reply larger than 1 MB when they ask a speaker something. Something else on the network that answers in a speaker's place could otherwise make them run out of memory. A real speaker's replies are far smaller.
+
+- [#518](https://github.com/brew-lab/thaumic-cast/pull/518) [`11ba694`](https://github.com/brew-lab/thaumic-cast/commit/11ba694c068065aac9d1c0e1b02eee3cefd129d3) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop cutting short holes into an app's sound on macOS 15
+
+  When an app stuttered while it was being cast, the desktop app reset its capture to bring the sound back. macOS 26 needs that, but macOS 15 recovers without it, and most resets cost another moment of sound there. On macOS 15 it is now reset only if the sound has not recovered after three seconds.
+
+- [#557](https://github.com/brew-lab/thaumic-cast/pull/557) [`4886d16`](https://github.com/brew-lab/thaumic-cast/commit/4886d167c0a750905910a8e13e6031fed52f2b21) Thanks [@skezo](https://github.com/skezo)! - fix(extension,desktop): say no speaker answered only once the search has ended
+
+  While the desktop app was still looking for speakers, for 5 to 8 seconds after its first start, the popup and the Rooms page already said that no speaker had answered, and told you to check them. They now say "Asking for rooms…" until the search has ended. The extension's introduction did the same, and it now also names the setting to switch on when the speakers refuse because Sonos UPnP is off. When speakers were found but do not reply, the desktop's Cast page no longer goes on asking, and its Rooms page no longer says that none were found.
+
+- [#558](https://github.com/brew-lab/thaumic-cast/pull/558) [`beb289b`](https://github.com/brew-lab/thaumic-cast/commit/beb289b6bc74fdedf889506aed0c9e29543c7c3f) Thanks [@skezo](https://github.com/skezo)! - fix(core): tell the extension when "Stop all casts" ends its cast
+
+  "Stop all casts" cut off every browser extension before it stopped the casts, so the popup could not say what had happened to yours. The extension now stays connected and says that the cast was stopped from the app. It says the same when you quit the app during a cast, and when a cast of the whole browser is stopped before it has begun.
+
+- [#585](https://github.com/brew-lab/thaumic-cast/pull/585) [`1cec3d6`](https://github.com/brew-lab/thaumic-cast/commit/1cec3d6639350639c1397de164f152b6eacce6ce) Thanks [@skezo](https://github.com/skezo)! - fix: keep even space round a switch's thumb on a scaled display, and keep the thumb still when you press it with animations off
+
+- [#560](https://github.com/brew-lab/thaumic-cast/pull/560) [`049d883`](https://github.com/brew-lab/thaumic-cast/commit/049d883fe9f736f90c337ad2d19daa2ed2fcb444) Thanks [@skezo](https://github.com/skezo)! - fix(core): make up for the time that Windows leaves out when an app starts to play
+
+  On Windows, when an app or a browser that had been quiet started to play, up to a fifth of a second was missing from the cast. The rooms then had that much less sound in hand, and some time later a small hiccup could stop the sound for a moment. The desktop app now puts silence where the time is missing, so the rooms keep their reserve.
+
+- [#521](https://github.com/brew-lab/thaumic-cast/pull/521) [`4e09055`](https://github.com/brew-lab/thaumic-cast/commit/4e0905503ec5c6ac226aa6c118411cb8ec9a84ef) Thanks [@skezo](https://github.com/skezo)! - fix(core): refuse oversized messages from a client
+
+  The app and the server now close a connection that sends a message larger than 1 MB. One huge message could otherwise use over a gigabyte of memory. Nothing the extension sends comes close to the limit.
+
+- Updated dependencies [[`e8cd4fc`](https://github.com/brew-lab/thaumic-cast/commit/e8cd4fc997b728c1f26e77a251ca5dbe0fd618d0), [`7659c6b`](https://github.com/brew-lab/thaumic-cast/commit/7659c6b834f91bc514268b4c2e2d2becf4a77b83), [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016), [`6715601`](https://github.com/brew-lab/thaumic-cast/commit/67156013cb5ce781a065e2211b5f981c076d96c1), [`bf1ec89`](https://github.com/brew-lab/thaumic-cast/commit/bf1ec89e53f001a7f535c2195f339ef67361eac5), [`3941005`](https://github.com/brew-lab/thaumic-cast/commit/3941005dd73aeda9898ce2388f471a64303316a4), [`c95c243`](https://github.com/brew-lab/thaumic-cast/commit/c95c24328b8d8b6df8071720c1e55d91ff8c5e8e), [`33708f3`](https://github.com/brew-lab/thaumic-cast/commit/33708f36a53a1454d20a299d9e3a1735351b4481), [`ea3a2e2`](https://github.com/brew-lab/thaumic-cast/commit/ea3a2e28482aa7d1fe74cb03818002aa1b748997), [`d9f2eea`](https://github.com/brew-lab/thaumic-cast/commit/d9f2eea9afe7f58bd0065f6f6db141f728efd547), [`7678b10`](https://github.com/brew-lab/thaumic-cast/commit/7678b1079738e1073f718e9656587846e55f2ef5), [`3569d96`](https://github.com/brew-lab/thaumic-cast/commit/3569d96ebd19f1364db95d231ae8a5149faed70c), [`8b6c21c`](https://github.com/brew-lab/thaumic-cast/commit/8b6c21c7e9cb29fdee28da18d27c3cdd871911e7), [`70d05d8`](https://github.com/brew-lab/thaumic-cast/commit/70d05d8d7e4987ff2c30b209923534a9e29e4045), [`ebc3f2f`](https://github.com/brew-lab/thaumic-cast/commit/ebc3f2fad29121832f2ef5091504aac427e2c819), [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016), [`b3ae3fe`](https://github.com/brew-lab/thaumic-cast/commit/b3ae3fef6a89bac014a747cb3af98872f0de8dad), [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016), [`beb289b`](https://github.com/brew-lab/thaumic-cast/commit/beb289b6bc74fdedf889506aed0c9e29543c7c3f), [`1cec3d6`](https://github.com/brew-lab/thaumic-cast/commit/1cec3d6639350639c1397de164f152b6eacce6ce)]:
+  - @thaumic-cast/ui@6.0.0
+  - @thaumic-cast/protocol@0.8.0
+
 ## 0.15.1
 
 ### Patch Changes

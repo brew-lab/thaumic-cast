@@ -1,5 +1,128 @@
 # @thaumic-cast/android
 
+## 0.3.0
+
+### Minor Changes
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`d774d87`](https://github.com/brew-lab/thaumic-cast/commit/d774d874d8c18bbc7b3353527688e9e40470a8f7) Thanks [@skezo](https://github.com/skezo)! - feat(android): set the volume of each room before you cast
+
+  Choose a room and press the arrow beside it to set the volume it starts at, in the list of rooms and in "Add a room". It counts for that cast only, and can be louder than "Start no louder than". Nothing changes on the speaker until you cast.
+
+- [#565](https://github.com/brew-lab/thaumic-cast/pull/565) [`c011b2d`](https://github.com/brew-lab/thaumic-cast/commit/c011b2dcd5ec4b12ed209d59a6aef0f42b3c66f1) Thanks [@skezo](https://github.com/skezo)! - feat(android): try casts with less delay
+
+  Turn on Low delay (experimental) in Settings, under Casting. It is off until you do. It is for watching video: the sound keeps closer to the picture, but the speakers cut out more easily when the Wi-Fi stalls, and there may be a short skip or pause in the first minute.
+
+  There is then a button with a lightning bolt at the end of Cast. While it is filled, the next cast has low delay, also one you start from the Quick Settings tile; tap it before you cast music. The line above Cast says it too, and the bolt stays with the cast while it plays. Your last choice is kept.
+
+- [#541](https://github.com/brew-lab/thaumic-cast/pull/541) [`8c3606a`](https://github.com/brew-lab/thaumic-cast/commit/8c3606a78560d847f504a611f020462c60387401) Thanks [@skezo](https://github.com/skezo)! - feat(android): add and remove rooms from the output switcher on Android 14 and later
+
+  - The output switcher that opens from the cast's media card can now add a room to the cast or take one out. Tapping another room's name still plays the cast in that room only. The last room cannot be taken out there: stop the cast instead.
+  - After a room did not join, the app went on saying so even once it had joined on a second try.
+  - When a cast could not move to another room and you then added a room, the Quick Settings tile and Last cast forgot the rooms that were still playing.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): always say above Cast what the cast will do
+
+  - Once a room is chosen there is always a line above the Cast button, and above Add. It says "Plays in Kitchen." when there is nothing else to say. The line used to come and go as other people used the speakers, and the button could move just as you pressed it.
+  - The Android app now warns you when a room will stop what it is playing, and when music in another room will start again from the top.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): keep the room list still, and show whole room names
+
+  - The list of rooms no longer jumps when someone else starts or stops playing on a speaker. Each room has a line under its name that is always there. It shows how loud the room is now, and "In use" when something else is playing in it.
+  - Long room names are no longer cut off after one line. They wrap, up to three lines.
+  - Once you choose a room, its line also shows the volume the cast will start it at when that is not the volume it has now: "41 → 30". In the extension and the desktop app, the arrow at the end of the row changes it.
+  - A room in one of your casts says "Casting:" and what is playing. A room that somebody else is casting to now says "In use", like any other music.
+
+### Patch Changes
+
+- [#576](https://github.com/brew-lab/thaumic-cast/pull/576) [`d89a408`](https://github.com/brew-lab/thaumic-cast/commit/d89a408337d92bbd3af499e275f96ba5fb37b4be) Thanks [@skezo](https://github.com/skezo)! - fix(android): remember a room that joins a cast late
+
+  A room that was said not to have joined, but played the cast a little later, was missing from Last cast and from the rooms the Quick Settings tile casts to. It now counts as any other room you asked for.
+
+- [#565](https://github.com/brew-lab/thaumic-cast/pull/565) [`7eb6f1f`](https://github.com/brew-lab/thaumic-cast/commit/7eb6f1fec726f4abe7b673d10aaa70919912f281) Thanks [@skezo](https://github.com/skezo)! - feat(android): say when a change waits for the next cast
+
+  Change Speaker head start while a cast plays, and Settings now says that the cast keeps its settings and the change applies from the next one. A new head start used to slip into a cast that was already playing when a room was added or came back from a pause; it now waits as well.
+
+- [#580](https://github.com/brew-lab/thaumic-cast/pull/580) [`b12afc3`](https://github.com/brew-lab/thaumic-cast/commit/b12afc39c810f4cf4191494d3e6025bd306b0310) Thanks [@skezo](https://github.com/skezo)! - fix(core): put a room back into its group after a short cast
+
+  - When a cast took a room out of a group you had made in the Sonos app and you stopped it soon after, the room could stay by itself. It now goes back to its group: the rooms it left are asked themselves who leads them.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - fix(ui): make the rooms of a running cast easier to read
+
+  - Long room names are shown whole here too, with "Joining…" or "May cut out" in plain words beside them.
+  - A room that did not join says so once, on the line with Try again, and no longer beside its name as well.
+  - The heading over the rooms lists their volumes only while the rooms are hidden.
+
+- [#579](https://github.com/brew-lab/thaumic-cast/pull/579) [`6715601`](https://github.com/brew-lab/thaumic-cast/commit/67156013cb5ce781a065e2211b5f981c076d96c1) Thanks [@skezo](https://github.com/skezo)! - feat: make Cancel beside Cast and Add an X
+
+  Cancel is now an X in an outlined box, which leaves more room for what Cast and Add say.
+
+- [#592](https://github.com/brew-lab/thaumic-cast/pull/592) [`1967d73`](https://github.com/brew-lab/thaumic-cast/commit/1967d738463806eca2c61d69d276874d1900df1d) Thanks [@skezo](https://github.com/skezo)! - fix(android): keep every room in Last cast when a move fails
+
+  If you moved a cast to another room from the output switcher and that room did not join, a room that had stopped by itself was lost from Last cast and from the rooms the Quick Settings tile casts to. Both now keep it.
+
+- [#590](https://github.com/brew-lab/thaumic-cast/pull/590) [`c386024`](https://github.com/brew-lab/thaumic-cast/commit/c386024c5b643b281a2bac4ba8dc213f730709df) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep playing when the leading room leaves and the speakers' message is lost
+
+  With UPnP off, an AAC or MP3 cast to several rooms could go silent when you took its leading room out of the group in the Sonos app. It took a connection fault at that moment: the speakers' message about the change was lost, and the app then either looked up the rooms again first or could not reach the room that had taken over. The cast now plays on in the rooms that are left. So does a PCM cast whose leading room you took out while the app had lost its network.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`3569d96`](https://github.com/brew-lab/thaumic-cast/commit/3569d96ebd19f1364db95d231ae8a5149faed70c) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep a room "In use" from one track to the next
+
+  When a speaker went on to its next track, the desktop app's Cast page and the Android app could show its room as free for a moment, and then as in use again. They now wait half a second before they believe it, as the extension does.
+
+- [#612](https://github.com/brew-lab/thaumic-cast/pull/612) [`eb0cad3`](https://github.com/brew-lab/thaumic-cast/commit/eb0cad348cbf8a410b45765ac2295a9d2de207ef) Thanks [@skezo](https://github.com/skezo)! - fix(core): leave a room alone that has just left the cast
+
+  Stopping a cast just after a room had left it could silence what that room was playing, or pull it out of its new group, if the room had joined the cast only seconds before. The app now asks the room where it is first.
+
+- [#607](https://github.com/brew-lab/thaumic-cast/pull/607) [`eefc604`](https://github.com/brew-lab/thaumic-cast/commit/eefc6040d3b06bf284cc625e235aff556cec463a) Thanks [@skezo](https://github.com/skezo)! - fix(core): drop a room that leaves a cast right after joining it
+
+  A room that left a cast within five seconds of joining it could stay listed in the cast for up to half a minute. It now goes within a few seconds.
+
+- [#556](https://github.com/brew-lab/thaumic-cast/pull/556) [`31d35af`](https://github.com/brew-lab/thaumic-cast/commit/31d35afc67fa40112ffcd24e9f67bdddc123592e) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop removing sound about six hours into a long cast
+
+  A long uncompressed (PCM) cast is sent in parts of about six hours. When the speakers went on to the second part, the app could take a jump in the position they report for extra sound. It then slowly removed that much real sound, and with video sync on the picture went out of step. This could happen with speakers grouped before the cast, and now and then with any speaker while video sync was on.
+
+- [#600](https://github.com/brew-lab/thaumic-cast/pull/600) [`5c7fa67`](https://github.com/brew-lab/thaumic-cast/commit/5c7fa67294f60e555bd989df99b598efb972a5ed) Thanks [@skezo](https://github.com/skezo)! - fix(core): notice a leading room that is lost before it starts to play
+
+  A cast to several rooms could go silent and never end when its leading room lost power just before it began to play: right after the cast started, or right after Sonos gave it the lead because you took the old leading room out. Another room now takes the cast on, and with no room left the cast ends. It also ends, and says so, when the app loses its network at that moment. And with UPnP off, a room you have just taken out of the group in the Sonos app no longer gets the cast back when the room that took over is lost or removed.
+
+- [#609](https://github.com/brew-lab/thaumic-cast/pull/609) [`2364ee5`](https://github.com/brew-lab/thaumic-cast/commit/2364ee58ba2648100bce45f7b19134a9db82f92e) Thanks [@skezo](https://github.com/skezo)! - fix(core): play on when the leading room is lost while paused
+
+  If the leading room of a cast lost power while the cast was paused, pressing Play in the browser tab did nothing in any room. Another room now takes the cast on and plays it, and with no room left the cast ends and says so. And if you turn UPnP off during a cast and its room can't connect to this computer again, the cast now ends and says so, where before it stayed silent and looked as if it was still playing.
+
+- [#524](https://github.com/brew-lab/thaumic-cast/pull/524) [`114151f`](https://github.com/brew-lab/thaumic-cast/commit/114151fbfae059cfebb274a8c10946ee4798bd65) Thanks [@skezo](https://github.com/skezo)! - fix(core): keep what you cast out of the log
+
+  The log named the title, artist and site of everything you cast, and the track or station of anything else that took over a speaker. It no longer does, unless you set the server's log to debug or trace. An app on your computer is named only when it could not be cast.
+
+- [#582](https://github.com/brew-lab/thaumic-cast/pull/582) [`4a8bb9a`](https://github.com/brew-lab/thaumic-cast/commit/4a8bb9addb1f2ab931c06d7c3b5ba5cb3b416843) Thanks [@skezo](https://github.com/skezo)! - fix(core): show a room as free as soon as its cast stops
+
+  - A room could go on reading "In use" for a minute or more after you stopped a cast to it, in every app. The speakers were late to say that they had stopped, as they were still trying to reach a Thaumic Cast app that had been closed. Each room is now asked itself once its cast ends.
+  - The Android app now says goodbye to the speakers as soon as you leave it with no cast running. Android used to take it off the network first.
+  - An app that closes just as its cast ends now hears the speakers out first. A report that found nobody there held up their reports to every other app.
+  - An app that ends without a goodbye, in a crash or on a computer that goes to sleep, is forgotten by the speakers after 5 minutes instead of an hour.
+
+- [#559](https://github.com/brew-lab/thaumic-cast/pull/559) [`42d9c71`](https://github.com/brew-lab/thaumic-cast/commit/42d9c712a6893c2e3650fc6d7fbcae9ba43f5a08) Thanks [@skezo](https://github.com/skezo)! - fix(core): play in every chosen room when you cast again at once
+
+  - When you stopped a cast to several rooms and started it again within a few seconds, a room could stay silent although it was shown as playing. The speakers take a while to tell each other that a room has moved, so each room is now asked itself where it is.
+  - A room you take off a cast no longer comes back by itself.
+  - Rooms that were not grouped before a cast are no longer left grouped after it.
+  - Pressing play in the tab soon after you cast no longer takes out a room that is playing.
+
+- [#602](https://github.com/brew-lab/thaumic-cast/pull/602) [`03ede02`](https://github.com/brew-lab/thaumic-cast/commit/03ede02cbeeba1caaa9fc6b4799600756bc8263a) Thanks [@skezo](https://github.com/skezo)! - fix(android): handle a room that could not be stopped
+
+  - If you moved a cast to another room and straight back, and the first speaker had not stopped when told to, both rooms kept playing. Now only the room you went back to does.
+  - A room that was added in the Sonos app, then picked in the output switcher, was missing from Last cast if it later could not be stopped.
+
+- [#523](https://github.com/brew-lab/thaumic-cast/pull/523) [`0734309`](https://github.com/brew-lab/thaumic-cast/commit/07343095a32c79dc5d78e4b177242f715e182057) Thanks [@skezo](https://github.com/skezo)! - fix(core): stop reading a speaker's reply that is far too large
+
+  The apps and the server now give up on a reply larger than 1 MB when they ask a speaker something. Something else on the network that answers in a speaker's place could otherwise make them run out of memory. A real speaker's replies are far smaller.
+
+- [#561](https://github.com/brew-lab/thaumic-cast/pull/561) [`800bc7d`](https://github.com/brew-lab/thaumic-cast/commit/800bc7db4a0e3a21bb8932061e25a5d84e7537fb) Thanks [@skezo](https://github.com/skezo)! - fix(android): send the sound to your speakers more steadily
+
+  Some of the sound could wait inside the phone for a moment before it went on to the speakers. It now goes at once, so a cast has a little more to spare when the Wi-Fi is slow. The app's log now also shows how well the sound reaches each speaker.
+
+- [#604](https://github.com/brew-lab/thaumic-cast/pull/604) [`e1938f0`](https://github.com/brew-lab/thaumic-cast/commit/e1938f05002823c4924fe67204a52e6973a39375) Thanks [@skezo](https://github.com/skezo)! - fix(core): show the volume of a room that could not be stopped
+
+  If you removed a speaker from a cast in the Android app and it did not stop, it came back into the cast without its volume: its slider did nothing, and the slider for the whole cast showed the wrong level. Its volume and mute now come back with it.
+
 ## 0.2.0
 
 ### Minor Changes
