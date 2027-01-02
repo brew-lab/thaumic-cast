@@ -22,8 +22,9 @@ import com.thaumiccast.android.rooms.ChosenRoom
  *
  * [choice] is what the user asked for, which the tile casts to next: the rooms added, less those
  * removed, those that did not join and those a move left. A room that stops playing by itself
- * stays in it, and one that did not join is back in it if it plays after all. A room added to the
- * cast's group in the Sonos app plays the cast too ([joined]).
+ * stays in it, and one that did not join is back in it if it plays after all. While a move is
+ * pending it is the move's room and those added since; the rooms from before are back in it if the
+ * move fails. A room added to the cast's group in the Sonos app plays the cast too ([joined]).
  */
 internal class RoomSet {
     private val playingRooms = mutableListOf<ChosenRoom>()
@@ -32,8 +33,12 @@ internal class RoomSet {
     private val calls = LinkedHashMap<String, List<ChosenRoom>>()
     private val drop = mutableSetOf<String>()
     private val stopping = LinkedHashMap<String, ChosenRoom>()
-    private val chosen = mutableListOf<ChosenRoom>()
     private var onlyId: String? = null
+
+    private var chosen: List<ChosenRoom> = emptyList()
+
+    /** What [chosen] was before the pending move, kept in case the move fails. */
+    private var chosenBefore: List<ChosenRoom> = emptyList()
 
     /** The player UUIDs of the rooms added in the Sonos app, not asked for here ([joined]). */
     private val unasked = mutableSetOf<String>()
@@ -59,7 +64,7 @@ internal class RoomSet {
      * (only rooms added in the Sonos app are left), the rooms the cast has.
      */
     val choice: List<ChosenRoom>
-        get() = chosen.toList().ifEmpty { (playingRooms + joining).distinctBy { it.id } }
+        get() = chosen.ifEmpty { (playingRooms + joining).distinctBy { it.id } }
 
     /** The rooms as the screen shows them now. */
     fun now(): Rooms {
@@ -154,8 +159,8 @@ internal class RoomSet {
                 listOf(playingRoom.ip)
             }
         }
-        if (onlyId == room.id) onlyId = null
-        chosen.removeAll { it.id == room.id }
+        unchoose(room.id)
+        if (onlyId == room.id) endMove()
         return stops
     }
 
@@ -166,15 +171,17 @@ internal class RoomSet {
      */
     fun only(room: ChosenRoom): List<String> {
         val before = onlyId
-        if (before != null && before != room.id && !plays(before) && before in asked()) drop += before
+        if (before != null && !plays(before)) {
+            // That move alone chose its room, unless [chosenBefore] has it too.
+            chosen = chosen.filter { it.id != before }
+            if (before != room.id && before in asked()) drop += before
+        }
+        endMove()
         // With those that did not join: one may play after all before [room] does.
         onlyOthers = playingRooms.map { it.id }.toSet() + asked() + refused - room.id
-        chosen.clear()
-        if (plays(room.id)) {
-            chosen += room
-            onlyId = null
-            return keepOnly(room.id)
-        }
+        chosenBefore = chosen
+        chosen = listOf(room)
+        if (plays(room.id)) return keepOnly(room.id)
         onlyId = room.id
         add(listOf(room))
         return emptyList()
@@ -192,8 +199,9 @@ internal class RoomSet {
         for (room in rooms) {
             val ok = played(room.ip)
             levels.remove(room.id)
+            if (!ok) unchoose(room.id)
             when {
-                // Not wanted any more: once it plays, stop it. One that failed needs nothing.
+                // Not wanted any more: once it plays, stop it.
                 drop.remove(room.id) -> if (ok) {
                     stopping[room.ip] = room
                     stops += room.ip
@@ -205,21 +213,14 @@ internal class RoomSet {
                 else -> {
                     failed += room
                     refused += room.id
-                    chosen.removeAll { it.id == room.id }
                 }
             }
         }
         val only = onlyId
         if (only != null && joined.any { it.id == only }) {
-            onlyId = null
             stops += keepOnly(only)
         } else if (only != null && failed.any { it.id == only }) {
-            onlyId = null
-            onlyOthers = emptySet()
-            // The move did not happen, so the user still has the rooms it would have left, ahead of
-            // any added since.
-            val kept = (playingRooms + joining).filter { r -> r.id !in unasked && chosen.none { it.id == r.id } }
-            chosen.addAll(0, kept)
+            endMove()
         }
         return Answer(joined, failed, stops, over = playingRooms.isEmpty() && waiting.isEmpty() && calls.isEmpty())
     }
@@ -237,11 +238,7 @@ internal class RoomSet {
     fun joined(room: ChosenRoom): Boolean {
         if (knows(room.ip)) return false
         playingRooms += room
-        when {
-            !refused.remove(room.id) -> unasked += room.id
-            // One the pending move leaves is chosen again only if the move fails ([answered]).
-            room.id !in onlyOthers -> choose(room)
-        }
+        if (refused.remove(room.id)) choose(room) else unasked += room.id
         return true
     }
 
@@ -253,7 +250,7 @@ internal class RoomSet {
         stopping.remove(ip)
         val room = playingRooms.firstOrNull { it.ip == ip } ?: return null
         playingRooms.remove(room)
-        if (onlyId == room.id) onlyId = null
+        if (onlyId == room.id) endMove()
         return room
     }
 
@@ -278,7 +275,8 @@ internal class RoomSet {
      */
     private fun keepOnly(id: String): List<String> {
         val leaving = onlyOthers
-        onlyOthers = emptySet()
+        chosenBefore = emptyList()
+        endMove()
         refused -= leaving
         val leader = playingRooms.firstOrNull()
         val others = playingRooms.filter { it.id != id && it.id in leaving }.sortedBy { it == leader }
@@ -286,13 +284,29 @@ internal class RoomSet {
         others.forEach { stopping[it.ip] = it }
         waiting.removeAll { it.id != id && it.id in leaving }
         for (rooms in calls.values) rooms.filter { it.id != id && it.id in leaving }.forEach { drop += it.id }
-        chosen.removeAll { it.id != id && it.id in leaving }
         return others.map { it.ip }
     }
 
-    /** Puts [room] in the [choice], once. */
+    /** No move is pending any more: the rooms chosen before it are chosen again, ahead of any since. */
+    private fun endMove() {
+        onlyId = null
+        onlyOthers = emptySet()
+        chosen = (chosenBefore + chosen).distinctBy { it.id }
+        chosenBefore = emptyList()
+    }
+
+    /** Puts [room] in the [choice], once: if the pending move leaves it, only should the move fail. */
     private fun choose(room: ChosenRoom) {
-        if (chosen.none { it.id == room.id }) chosen += room
+        when {
+            room.id in onlyOthers -> chosenBefore += room
+            chosen.none { it.id == room.id } -> chosen += room
+        }
+    }
+
+    /** Takes the room with player UUID [id] out of the [choice], whether or not a pending move fails. */
+    private fun unchoose(id: String) {
+        chosen = chosen.filter { it.id != id }
+        chosenBefore = chosenBefore.filter { it.id != id }
     }
 
     private fun plays(id: String): Boolean = playingRooms.any { it.id == id }
