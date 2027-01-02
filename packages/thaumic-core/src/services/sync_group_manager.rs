@@ -1649,25 +1649,62 @@ impl SyncGroupManager {
         for (ip, level, muted) in futures::future::join_all(reads).await {
             if let Some(level) = level {
                 self.sonos_state.group_volumes.insert(ip.clone(), level);
-                self.emitter.emit_sonos(SonosEvent::GroupVolume {
-                    speaker_ip: ip.clone(),
-                    volume: level,
-                    fixed: None,
-                    own: true,
-                    timestamp: now_millis(),
-                });
             } else {
                 log::debug!("[SyncGroupManager] {ip}: could not read its own level");
             }
             if let Some(muted) = muted {
                 self.sonos_state.group_mutes.insert(ip.clone(), muted);
-                self.emitter.emit_sonos(SonosEvent::GroupMute {
-                    speaker_ip: ip.clone(),
-                    muted,
-                    own: true,
-                    timestamp: now_millis(),
-                });
             }
+            self.emit_own_level(ip, level, muted);
+        }
+    }
+
+    /// Broadcasts what is known of the own level and mute of the room at `ip`.
+    fn emit_own_level(&self, ip: &str, level: Option<u8>, muted: Option<bool>) {
+        if let Some(volume) = level {
+            self.emitter.emit_sonos(SonosEvent::GroupVolume {
+                speaker_ip: ip.to_string(),
+                volume,
+                fixed: None,
+                own: true,
+                timestamp: now_millis(),
+            });
+        }
+        if let Some(muted) = muted {
+            self.emitter.emit_sonos(SonosEvent::GroupMute {
+                speaker_ip: ip.to_string(),
+                muted,
+                own: true,
+                timestamp: now_millis(),
+            });
+        }
+    }
+
+    /// Broadcasts that the room at `ip` could not be stopped, then its own
+    /// level and mute as last heard.
+    ///
+    /// A client may have dropped them as it asked for the stop, and Sonos
+    /// sends them again only when they change. The speaker is not asked, as
+    /// it may not be answering.
+    fn emit_stop_failed(
+        &self,
+        stream_id: &str,
+        ip: &str,
+        error: &SoapError,
+        reason: Option<SpeakerRemovalReason>,
+    ) {
+        self.emit_event(StreamEvent::PlaybackStopFailed {
+            stream_id: stream_id.to_string(),
+            speaker_ip: ip.to_string(),
+            error: error.to_string(),
+            reason,
+            timestamp: now_millis(),
+        });
+        // Outside a sync session what was heard is its group's level.
+        if self.arbiter.is_in_sync_session(ip) {
+            let level = self.sonos_state.group_volumes.get(ip).map(|v| *v);
+            let muted = self.sonos_state.group_mutes.get(ip).map(|m| *m);
+            self.emit_own_level(ip, level, muted);
         }
     }
 
@@ -2646,13 +2683,7 @@ impl SyncGroupManager {
         if ours {
             if let Err(e) = self.sonos.leave_group(speaker_ip).await {
                 log::warn!("[GroupSync] Failed to unjoin slave {}: {}", speaker_ip, e);
-                self.emit_event(StreamEvent::PlaybackStopFailed {
-                    stream_id: stream_id.to_string(),
-                    speaker_ip: speaker_ip.to_string(),
-                    error: e.to_string(),
-                    reason,
-                    timestamp: now_millis(),
-                });
+                self.emit_stop_failed(stream_id, speaker_ip, &e, reason);
                 return Vec::new();
             }
         } else {
@@ -2810,13 +2841,7 @@ impl SyncGroupManager {
                     coordinator_ip,
                     e
                 );
-                self.emit_event(StreamEvent::PlaybackStopFailed {
-                    stream_id: stream_id.to_string(),
-                    speaker_ip: coordinator_ip.to_string(),
-                    error: e.to_string(),
-                    reason,
-                    timestamp: now_millis(),
-                });
+                self.emit_stop_failed(stream_id, coordinator_ip, &e, reason);
                 false
             }
         };

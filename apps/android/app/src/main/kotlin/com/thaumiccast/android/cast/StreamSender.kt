@@ -822,9 +822,9 @@ internal data class VolumeReport(
  * listener for why no other command's). `groupVolume {speakerIp, volume, fixed?, own}` and
  * `groupMute {speakerIp, muted, own}` (category `sonos`) are changes on the Sonos side and answer
  * nothing. Only those marked `own`, a room's own level or mute, count: core follows the own
- * level of every room a cast plays in (and announces it as the room joins), and stops reporting
- * those rooms' group levels, so a report without `own` is some Sonos group's level, not the
- * cast's.
+ * level of every room a cast plays in (and announces it as the room joins, and again when the
+ * room could not be stopped), and stops reporting those rooms' group levels, so a report without
+ * `own` is some Sonos group's level, not the cast's.
  */
 internal fun volumeReportOf(message: JSONObject): VolumeReport? {
     val payload = message.optJSONObject("payload")
