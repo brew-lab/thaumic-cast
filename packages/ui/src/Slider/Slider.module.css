@@ -9,9 +9,9 @@
     --slider-handle-w: var(--size-handle-w);
     --slider-fill-ink: var(--primary);
     --slider-track-ink: var(--track);
-    --slider-handle: var(--primary);
+    --slider-handle: var(--slider-fill-ink);
     --slider-mark: var(--on-surface-variant);
-    --slider-dot: var(--primary);
+    --slider-dot: var(--slider-fill-ink);
     --slider-gap-shadow: 0 0 0 var(--space-2) var(--ring-gap);
     --slider-handle-shadow: var(--slider-gap-shadow);
     --slider-at-start: calc(
@@ -156,7 +156,6 @@
   .slider:not(.unknown):has(.input:disabled) {
     --slider-fill-ink: color-mix(in oklch, var(--on-surface) var(--disabled-ink), transparent);
     --slider-handle: linear-gradient(var(--slider-fill-ink) 0 0), var(--ring-gap);
-    --slider-dot: var(--slider-fill-ink);
     --slider-track-ink: color-mix(in oklch, var(--on-surface) var(--disabled-fill), transparent);
   }
 
@@ -165,10 +164,31 @@
     --slider-handle-w: var(--size-handle-w);
   }
 
+  /* Forced colours: the track draws an edge; the focus ring is the input's outline (base.css). */
   @media (forced-colors: active) {
-    .input::-webkit-slider-thumb {
-      background: var(--slider-handle);
+    .slider {
+      --slider-fill-ink: highlight;
+      --slider-track-ink: canvas;
+      --slider-edge-ink: canvastext;
+      --slider-mark: canvastext;
+      --slider-ghost: canvastext;
+    }
+
+    .slider:not(.unknown):has(.input:disabled) {
+      --slider-fill-ink: graytext;
+      --slider-track-ink: canvas;
+      --slider-edge-ink: graytext;
+    }
+
+    .input::-webkit-slider-runnable-track {
+      --slider-edge: inset 0 0 0 var(--line-hair) var(--slider-edge-ink);
+
+      box-shadow: var(--slider-edge);
       forced-color-adjust: none;
+    }
+
+    .input::-webkit-slider-thumb {
+      --slider-handle-shadow: 0 0 0 var(--space-2) canvas;
     }
   }
 }

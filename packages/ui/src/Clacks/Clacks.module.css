@@ -87,10 +87,10 @@
     }
   }
 
+  /* Forced colours: the theme's ink for the words beside it, not the one we gave them. */
   @media (forced-colors: active) {
     .shutter {
-      background: var(--clack-on);
-      forced-color-adjust: none;
+      forced-color-adjust: preserve-parent-color;
     }
   }
 }

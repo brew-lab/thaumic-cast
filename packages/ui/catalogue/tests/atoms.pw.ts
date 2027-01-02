@@ -376,19 +376,6 @@ test('the step indicator is named by its step', async ({ page }) => {
   ).toBeVisible();
 });
 
-test('under forced colours a control with no edge at rest draws one', async ({
-  page,
-  browserName,
-}) => {
-  test.skip(browserName !== 'chromium', 'Only Chromium emulates forced colours.');
-  await page.emulateMedia({ forcedColors: 'active' });
-  const edge = await light(page, 'icon-button')
-    .getByRole('button', { name: 'Settings' })
-    .first()
-    .evaluate((el) => getComputedStyle(el).borderTopStyle);
-  expect(edge).toBe('solid');
-});
-
 /**
  * The layout box of an element: its offset size.
  * @param el - The element

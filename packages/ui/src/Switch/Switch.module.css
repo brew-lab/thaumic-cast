@@ -317,10 +317,37 @@
     block-size: calc(1lh);
   }
 
+  /*
+   * Forced colours: the thumb in the theme's text colour, off; on its highlight, on. `.row`
+   * so that it outweighs the error's ink.
+   */
   @media (forced-colors: active) {
-    .track[aria-checked='true'] .thumb {
-      background: var(--switch-thumb-bg);
-      forced-color-adjust: none;
+    .row .track {
+      --switch-fill: var(--switch-track-bg);
+      --switch-track-bg: canvas;
+      --switch-track-edge: var(--switch-thumb-bg);
+      --switch-thumb-bg: canvastext;
+      --switch-thumb-ink: var(--switch-track-bg);
+    }
+
+    .track[aria-checked='true'] {
+      --switch-track-bg: highlight;
+      --switch-track-edge: highlight;
+      --switch-thumb-bg: highlighttext;
+    }
+
+    .row:has(> .track:disabled) {
+      --switch-label: graytext;
+    }
+
+    .track:disabled {
+      --switch-thumb-bg: graytext;
+    }
+
+    .row:has(> .track:disabled) .track[aria-checked='true'] {
+      --switch-track-bg: graytext;
+      --switch-track-edge: graytext;
+      --switch-thumb-bg: canvas;
     }
   }
 }

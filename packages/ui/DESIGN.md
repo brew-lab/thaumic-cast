@@ -221,7 +221,8 @@ The audits are in the palette accessibility audit (F-a11y) and in the Badge and 
 ### T-focus: focus ring
 
 - The ring is `box-shadow: 0 0 0 var(--line-bold) var(--ring-gap), 0 0 0 calc(2 * var(--line-bold)) var(--focus)`, and it traces the current corner shape. It is 2 px of `--focus` at 3:1 or more against `--ring-gap` and the control in both themes (WCAG 2.4.13 is AAA and not required; 2.4.7 and 1.4.11 are met).
-- Under forced colours it becomes `outline: var(--line-bold) solid Highlight`, and controls that draw no edge at rest draw one: every Button and the tonal IconButton in `currentcolor`, so it greys with the words, and the Disclosure trigger in `ButtonText`. The Meter's track takes a `CanvasText` edge and a `Highlight` fill.
+- Under forced colours it becomes `outline: var(--line-bold) solid Highlight`, and controls that draw no edge at rest draw one: every Button and the tonal IconButton in `currentcolor`, so it greys with the words, and the Disclosure trigger in `ButtonText`.
+- Under forced colours a control that shows its state by colour (Checkbox, Radio, Switch, Slider, StepIndicator, Meter) takes the theme's colours, since the theme replaces what is round it: `Highlight` for what is on, filled or done, with `HighlightText` on it; `CanvasText` on `Canvas` for what is off; `GrayText` for a disabled control and its words. A Slider's and a Meter's track draw an edge. The Clacks take the colour the theme gives the words beside them. Only the brand mark, a StatusDot, a live cast's bolt, an IconButton's mark and an answered Clacks keep their own colours.
 - What is chosen shows by more than its fill, which forced colours drop: its own check or glyph is enough (a Button's check, low delay's bolt), else an outline (NavItem). Never a wider border, which takes up room and moves the words.
 - On macOS, `prefers-contrast: more` raises `--outline-variant` to `--outline`.
 
