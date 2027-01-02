@@ -461,6 +461,10 @@ impl SonosPlayback for RoutedClient {
         stopped
     }
 
+    fn casts_on_group(&self, stream_id: &str, group_id: &str) -> bool {
+        self.lan.casts_on_group(stream_id, group_id)
+    }
+
     fn forget(&self, ip: &str) {
         self.lan.forget(ip);
     }

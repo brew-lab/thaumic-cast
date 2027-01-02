@@ -86,6 +86,9 @@ pub(super) async fn answer(
 ) -> Option<Result<Value, Value>> {
     let of_session = session_group(system, target);
     let group = of_session.as_deref().unwrap_or(target);
+    if let Some(leader) = leader_by_held_view(system, speaker, group) {
+        return Some(Err(moved_to(system, leader)));
+    }
     let mut leaders = system.speakers.iter().filter(|s| leads(s));
     let leader = leaders.find(|s| group_id(s) == group);
     let on_my_group = leader.is_some_and(|leader| leader.uuid == speaker.uuid);
@@ -213,6 +216,20 @@ pub(super) fn modify_members(
     json!({ "_objectType": "groupInfo", "group": group })
 }
 
+/// The other room that `speaker`, still reporting the groups as they were (see
+/// [`FakeSonosSystem::hold_lan_groups_on`]), takes for the leader of `group`.
+fn leader_by_held_view<'a>(
+    system: &'a FakeSonosSystem,
+    speaker: &FakeSpeaker,
+    group: &str,
+) -> Option<&'a Arc<FakeSpeaker>> {
+    let held = system.lan.held_groups.lock();
+    let listed = held.get(&speaker.uuid)?["groups"].as_array()?;
+    let led_by = &listed.iter().find(|g| g["id"] == group)?["coordinatorId"];
+    let leader = system.speakers.iter().find(|s| *led_by == s.uuid);
+    leader.filter(|s| s.uuid != speaker.uuid)
+}
+
 /// What a call for a group that `promoted` leads now is answered by any other
 /// room.
 pub(super) fn moved_to(system: &FakeSonosSystem, promoted: &FakeSpeaker) -> Value {
@@ -301,6 +318,12 @@ impl FakeSonosSystem {
     /// answered with that, as hardware does.
     pub fn lose_group_moves(&self) {
         self.lan.moves_untold.store(true, Ordering::SeqCst);
+    }
+
+    /// [`Self::coordinator_leaves_in_app`], with the promoted room stopped, as
+    /// the group was: it had run out of audio.
+    pub fn coordinator_leaves_starved_in_app(&self, name: &str) {
+        coordinator_leaves(self, self.speaker_named(name), TransportState::Stopped);
     }
 
     /// [`Self::coordinator_leaves_in_app`], with the promoted room playing on

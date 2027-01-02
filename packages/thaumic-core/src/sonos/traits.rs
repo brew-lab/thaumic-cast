@@ -97,6 +97,13 @@ pub trait SonosPlayback: Send + Sync {
     /// * `ip` - IP address of the Sonos speaker (coordinator for grouped speakers)
     async fn stop(&self, ip: &str) -> SoapResult<()>;
 
+    /// Whether the cast of `stream_id` is on the group `group_id`, whichever
+    /// room leads that now. Known over port 1443 alone: there a group keeps its
+    /// id when its leader leaves it.
+    fn casts_on_group(&self, _stream_id: &str, _group_id: &str) -> bool {
+        false
+    }
+
     /// Forgets what is kept here about a cast on a speaker that no longer
     /// answers, without sending it anything. Nothing is kept by default.
     ///

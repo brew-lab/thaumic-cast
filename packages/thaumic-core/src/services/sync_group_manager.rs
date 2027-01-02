@@ -1075,9 +1075,10 @@ impl SyncGroupManager {
     /// [`Self::moved_to_a_stranger`]), or has reported STOPPED since it came
     /// into the cast (see [`Self::stopped_since_moved`]): its own report may
     /// name no track, or never come, and a session left behind would keep the
-    /// room from being added again. On port 1443 no report is waited for:
-    /// nothing there reports a room that follows another, and a room handed the
-    /// stream leads the cast by then, so one still elsewhere was taken out.
+    /// room from being added again. On port 1443 no report is waited for, as
+    /// nothing there reports a room that follows another: a room still in the
+    /// cast's group stays, though the cast may not have been found under its new
+    /// leader yet, and any other was taken out.
     ///
     /// The joined rooms keep the group when the cast stops, as the household
     /// made it; no partners are recorded, so a room is never put back with
@@ -1101,8 +1102,10 @@ impl SyncGroupManager {
             for room in self.departed_rooms(&groups) {
                 let ip = &room.speaker_ip;
                 // `groups` has the room alone if the list lacks the leader.
-                let leader = said.get(ip).map(|own| &own.coordinator_uuid);
-                let stays = leader.is_some() && leader == room.coordinator_uuid.as_ref();
+                let stays = said.get(ip).is_some_and(|own| {
+                    Some(&own.coordinator_uuid) == room.coordinator_uuid.as_ref()
+                        || self.sonos.casts_on_group(&room.stream_id, &own.id)
+                });
                 if stays || !own.contains_key(ip) || self.sessions.is_releasing(ip) {
                     continue;
                 }

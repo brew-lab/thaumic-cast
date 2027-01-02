@@ -46,6 +46,14 @@ pub(crate) fn ok(body: Value) -> Act {
     }
 }
 
+/// A refusal with this error code.
+pub(crate) fn refused(code: &str) -> Act {
+    Act::Reply {
+        success: false,
+        body: json!({ "_objectType": "globalError", "errorCode": code }),
+    }
+}
+
 type Script = Arc<dyn Fn(&Frame) -> Vec<Act> + Send + Sync>;
 
 /// One fake speaker.
@@ -368,9 +376,8 @@ mod tests {
         let hub = hub(c);
 
         let r = hub.call(OFFICE, HH, &status("RINCON_A:5")).await.unwrap();
-        assert_eq!(r.ip, OFFICE);
-        assert_eq!(r.frame().body["_objectType"], "playbackStatus");
-        assert!(r.reply.answered_at >= r.reply.sent_at);
+        assert_eq!(r.frame.body["_objectType"], "playbackStatus");
+        assert!(r.answered_at >= r.sent_at);
 
         let sent = office.received.lock()[0].clone();
         assert_eq!(sent.header["command"], "getPlaybackStatus");
@@ -399,8 +406,8 @@ mod tests {
             hub.call(OFFICE, HH, &slow_cmd),
             hub.call(OFFICE, HH, &fast_cmd),
         );
-        assert_eq!(slow.unwrap().frame().body["which"], "slow");
-        assert_eq!(fast.unwrap().frame().body["which"], "fast");
+        assert_eq!(slow.unwrap().frame.body["which"], "slow");
+        assert_eq!(fast.unwrap().frame.body["which"], "fast");
         assert_eq!(
             office.accepted.load(Ordering::SeqCst),
             1,
@@ -470,8 +477,7 @@ mod tests {
         c.add(PLAYBAR, &playbar);
         let hub = hub(c.clone());
 
-        let r = hub.call(OFFICE, HH, &status("g")).await.unwrap();
-        assert_eq!(r.ip, PLAYBAR);
+        hub.call(OFFICE, HH, &status("g")).await.unwrap();
         assert_eq!(playbar.received.lock().len(), 1);
         // The Playbar's socket expected the player the answer named.
         assert_eq!(
@@ -522,7 +528,7 @@ mod tests {
         // A socket that left a call unanswered may be half-open: it is given
         // up, and the next call opens a fresh one.
         let r = hub.call(OFFICE, HH, &status("next")).await.unwrap();
-        assert_eq!(r.frame().body["fresh"], true);
+        assert_eq!(r.frame.body["fresh"], true);
         assert_eq!(office.accepted.load(Ordering::SeqCst), 2);
         let mut seen = Vec::new();
         while let Ok(event) = events.try_recv() {
