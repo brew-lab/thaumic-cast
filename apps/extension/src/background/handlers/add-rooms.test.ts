@@ -1,17 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEmptySonosState, createEncoderConfig } from '@thaumic-cast/protocol';
+import {
+  createEmptySonosState,
+  createEncoderConfig,
+  type BroadcastEvent,
+} from '@thaumic-cast/protocol';
 
 import { resetChromeStub } from '../../test-support/chrome-stub';
 // The broker is mocked for every test file: test-support/offscreen-broker-mock.ts.
 import {
+  answerAfter,
   brokerCalls,
   brokerReplies,
   resetBrokerCalls,
 } from '../../test-support/offscreen-broker-mock';
 import { group } from '../../test-support/sonos-fixtures';
+import { noop } from '../../lib/noop';
 import { getAwayEvents } from '../away-log';
 import { clearConnectionState, setDesktopApp } from '../connection-state';
 import { clearAllSessions, getActiveCasts, getSession, registerSession } from '../session-manager';
+import { handleSonosEvent } from '../sonos-event-handlers';
 import { setSonosState } from '../sonos-state';
 import { handleAddRooms } from './cast';
 
@@ -23,6 +30,15 @@ const OFFICE = '192.168.1.13';
 
 const add = (roomIds: string[], startLevels?: Record<string, number>) =>
   handleAddRooms({ type: 'ADD_ROOMS', payload: { tabId: 1, roomIds, startLevels } });
+
+/**
+ * The companion says something of a room.
+ * @param event - What it says, of the stream unless it says otherwise
+ */
+function tell(event: Record<string, unknown>): void {
+  const said = { category: 'stream', streamId: 'stream-1', ...event };
+  void handleSonosEvent(said as unknown as BroadcastEvent);
+}
 
 beforeEach(() => {
   resetChromeStub();
@@ -181,6 +197,45 @@ describe('handleAddRooms with a companion that regroups', () => {
     });
     expect(brokerCalls.startedPlayback.map((call) => call.rooms)).toEqual([['RINCON_OFFICE']]);
     expect(getSession(1)?.speakerIps).toEqual([KITCHEN, STUDY]);
+  });
+
+  it('should not list a room again that left before the others had joined', async () => {
+    answerAfter(() => {
+      tell({ type: 'playbackStarted', speakerIp: PATIO });
+      tell({ type: 'playbackStopped', speakerIp: PATIO });
+    });
+
+    const response = await add(['RINCON_PATIO', 'RINCON_OFFICE']);
+
+    expect(getSession(1)?.speakerIps).toEqual([KITCHEN, STUDY, OFFICE]);
+    expect(getActiveCasts()[0].roomIds).toEqual([
+      'RINCON_KITCHEN',
+      'RINCON_STUDY',
+      'RINCON_OFFICE',
+    ]);
+    // It did join, so nothing says that it did not.
+    expect(response.rooms).toEqual([
+      { roomId: 'RINCON_PATIO', joined: true },
+      { roomId: 'RINCON_OFFICE', joined: true },
+    ]);
+    expect((await getAwayEvents()).map((event) => event.kind)).toEqual(['speaker_left']);
+
+    // Added once more, it is in the cast.
+    answerAfter(noop);
+    await add(['RINCON_PATIO']);
+    expect(getSession(1)?.speakerIps).toEqual([KITCHEN, STUDY, OFFICE, PATIO]);
+  });
+
+  it('should not list a room again that the speaker itself said had left', async () => {
+    answerAfter(() => {
+      tell({ type: 'playbackStarted', speakerIp: OFFICE });
+      const currentUri = 'x-sonosapi:1';
+      tell({ category: 'sonos', type: 'sourceChanged', speakerIp: OFFICE, currentUri });
+    });
+
+    await add(['RINCON_OFFICE', 'RINCON_PATIO']);
+
+    expect(getSession(1)?.speakerIps).toEqual([KITCHEN, STUDY, PATIO]);
   });
 
   it('should keep the older way for a cast that was not played as one group', async () => {

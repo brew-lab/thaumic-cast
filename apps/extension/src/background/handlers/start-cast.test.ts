@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { createEmptySonosState, type BroadcastEvent } from '@thaumic-cast/protocol';
+import {
+  createEmptySonosState,
+  createEncoderConfig,
+  type BroadcastEvent,
+} from '@thaumic-cast/protocol';
 
 import { resetChromeStub } from '../../test-support/chrome-stub';
 // The broker is mocked for every test file: test-support/offscreen-broker-mock.ts.
 import {
+  answerAfter,
   brokerCalls,
   brokerReplies,
   resetBrokerCalls,
@@ -12,6 +17,7 @@ import { group } from '../../test-support/sonos-fixtures';
 import { setCachedCodecSupport } from '../../lib/codec-cache';
 import { loadRoomSets } from '../../lib/room-sets';
 import { saveExtensionSettings } from '../../lib/settings';
+import { getAwayEvents } from '../away-log';
 import {
   clearConnectionState,
   getConnectionState,
@@ -19,10 +25,11 @@ import {
   setConnected,
   setDesktopApp,
 } from '../connection-state';
-import { clearAllSessions, getActiveCasts, getSession } from '../session-manager';
+import { clearAllSessions, getActiveCasts, getSession, registerSession } from '../session-manager';
 import { handleSonosEvent } from '../sonos-event-handlers';
 import { getSonosState, setSonosState } from '../sonos-state';
 import { handleStartCast } from './cast';
+import { handleWsConnected } from './connection';
 
 const KITCHEN = '192.168.1.10';
 const PATIO = '192.168.1.11';
@@ -50,15 +57,25 @@ function companion(regroup: boolean): void {
 const cast = (roomIds: string[], startLevels?: Record<string, number>, lowDelay = false) =>
   handleStartCast({ type: 'START_CAST', payload: { roomIds, startLevels, lowDelay } });
 
-/** The companion says that a room plays the cast. */
-const started = (speakerIp: string): BroadcastEvent => ({
-  category: 'stream',
-  type: 'playbackStarted',
-  streamId: 'stream-1',
-  streamUrl: '',
-  speakerIp,
-  timestamp: 0,
-});
+/**
+ * The companion says that a room plays a cast, or no longer does.
+ * @param type - Which
+ * @param speakerIp - The room's speaker
+ * @param streamId - The cast's stream
+ * @returns The event
+ */
+const says = (
+  type: 'playbackStarted' | 'playbackStopped',
+  speakerIp: string,
+  streamId: string,
+): BroadcastEvent => ({ category: 'stream', type, streamId, speakerIp }) as BroadcastEvent;
+const started = (speakerIp: string): BroadcastEvent =>
+  says('playbackStarted', speakerIp, 'stream-1');
+const stopped = (speakerIp: string, streamId = 'stream-1'): BroadcastEvent =>
+  says('playbackStopped', speakerIp, streamId);
+
+const tell = (...events: BroadcastEvent[]): void =>
+  events.forEach((event) => void handleSonosEvent(event));
 
 /** The names of Last cast's rooms, once stored: nothing waits for the write. */
 async function lastCast(): Promise<string[]> {
@@ -147,16 +164,113 @@ describe('handleStartCast with a companion that regroups', () => {
 
   it("should not take its own start for another client's cast", async () => {
     // The companion tells every client that a room plays, before it answers the start.
-    brokerReplies.playbackResult = (speakerIp) => {
-      void handleSonosEvent(started(speakerIp));
-      return { speakerIp, success: true };
-    };
+    answerAfter(() => tell(started(STUDY)));
 
     await cast(['RINCON_STUDY']);
 
     expect(getSession(1)?.speakerIps).toEqual([STUDY]);
     // Kept, it would say "The cast in Study ends." the moment this one is stopped.
     expect(getSonosState().sessions).toBeUndefined();
+  });
+
+  it('should not list a room that left before the others had started', async () => {
+    answerAfter(() => tell(started(PATIO), stopped(PATIO)));
+
+    const response = await cast(['RINCON_STUDY', 'RINCON_PATIO']);
+
+    // It did join, so it is not among the rooms that did not.
+    expect(response).toEqual({ success: true, streamId: 'stream-1', notJoined: undefined });
+    expect(getSession(1)?.speakerIps).toEqual([STUDY]);
+    expect(getActiveCasts()[0].roomIds).toEqual(['RINCON_STUDY']);
+  });
+
+  describe('with a room of another cast', () => {
+    const asked = [
+      { id: 'RINCON_PATIO', name: 'Patio' },
+      { id: 'RINCON_KITCHEN', name: 'Kitchen' },
+    ];
+    const ENCODER = createEncoderConfig({ codec: 'pcm' });
+
+    beforeEach(() =>
+      registerSession(
+        2,
+        'stream-2',
+        [PATIO, KITCHEN],
+        ['Patio', 'Kitchen'],
+        ENCODER,
+        true,
+        'tab',
+        false,
+        {
+          ids: asked.map((room) => room.id),
+          targets: { RINCON_PATIO: PATIO, RINCON_KITCHEN: KITCHEN },
+          asked,
+        },
+      ),
+    );
+
+    it('should leave it to that cast when that has it back before the others had started', async () => {
+      answerAfter(() => tell(started(PATIO), stopped(PATIO)));
+
+      await cast(['RINCON_STUDY', 'RINCON_PATIO']);
+
+      expect(getSession(2)?.askedRooms).toEqual(asked);
+    });
+
+    it('should take it from that cast even when it left for other music by then', async () => {
+      answerAfter(() => tell(stopped(PATIO, 'stream-2'), started(PATIO), stopped(PATIO)));
+
+      await cast(['RINCON_STUDY', 'RINCON_PATIO']);
+
+      expect(getSession(2)?.askedRooms.map((room) => room.name)).toEqual(['Kitchen']);
+    });
+  });
+
+  it('should list a room that left and came back before the others had started', async () => {
+    answerAfter(() => tell(started(PATIO), stopped(PATIO), started(PATIO)));
+
+    await cast(['RINCON_STUDY', 'RINCON_PATIO']);
+
+    expect(getSession(1)?.speakerIps).toEqual([PATIO, STUDY]);
+  });
+
+  it('should list a room that the connection, back again, says plays after all', async () => {
+    const session = {
+      streamId: 'stream-1',
+      speakerIp: PATIO,
+      streamUrl: '',
+      codec: 'pcm' as const,
+    };
+    answerAfter(() => {
+      tell(started(PATIO), stopped(PATIO));
+      handleWsConnected({
+        type: 'WS_CONNECTED',
+        state: { ...getSonosState(), sessions: [session] },
+        appVersion: null,
+        protocolVersion: null,
+        networkHealth: 'ok',
+        networkHealthReason: null,
+      });
+    });
+
+    await cast(['RINCON_STUDY', 'RINCON_PATIO']);
+
+    expect(getSession(1)?.speakerIps).toEqual([PATIO, STUDY]);
+  });
+
+  it('should end a cast whose rooms had all left, and say only that', async () => {
+    answerAfter(() => tell(started(KITCHEN), stopped(KITCHEN)), STUDY);
+
+    const response = await cast(['RINCON_KITCHEN', 'RINCON_STUDY']);
+
+    expect(getSession(1)).toBeUndefined();
+    expect(brokerCalls.stoppedTabs).toEqual([1]);
+    // Not that Study did not join a cast that is over, nor that Patio, in Kitchen's Sonos group,
+    // was in it.
+    expect(response).toEqual({ success: true, streamId: 'stream-1', notJoined: undefined });
+    expect((await getAwayEvents()).map(({ kind, subject }) => [kind, subject])).toEqual([
+      ['cast_ended', 'Kitchen'],
+    ]);
   });
 
   it('should stop the capture and fail when no room starts', async () => {

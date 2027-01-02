@@ -41,7 +41,7 @@ Then the rooms pass (`rooms.mjs`), with every new subscription's first event los
 cast, come back with Undo and are added again, a second tab takes a room of the first cast, a
 grouped room is cast alone, a room does not join a cast (the tab's next cast must know nothing of
 it), a room joins late and a room joins before the one added with it (the row of neither may come
-back once it leaves), and the lead of a group playing music is cast alone, leaving the music
+back once it leaves, nor the second be in the cast again once the other has joined), and the lead of a group playing music is cast alone, leaving the music
 to a room with nothing on record; every cast room must show its level within about a second, a cast
 that loses a room must play on in the rest, Stop must put every room back, and "In use" must match
 what the household plays. Then Last cast (`lastCastPass` in the same file): a room is added to a cast and

@@ -57,6 +57,7 @@ import {
   claimStream,
   hasSession,
   getSession,
+  getSessionByStreamId,
   getSessionCount,
   getAllSessions,
   hasTabCaptureSessions,
@@ -67,7 +68,8 @@ import {
 import { getSpeakerGroups, getSonosState } from '../sonos-state';
 import { recordJoinFailed } from '../away-log';
 import { getConnectionState } from '../connection-state';
-import { stopCastOrThrow } from '../sonos-event-handlers';
+import { awaitStart, type Leavers } from '../pending-starts';
+import { handleSpeakerRemoval, stopCastOrThrow } from '../sonos-event-handlers';
 import { ensureOffscreen } from '../offscreen-manager';
 import { offscreenBroker } from '../offscreen-broker';
 import { detectBrowserExecutable } from '../../lib/browser-detect';
@@ -278,21 +280,24 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
     // ─── Shared post-capture flow (playback, session registration) ─────────
 
     if (captureResponse.success && captureResponse.streamId) {
-      claimStream(captureResponse.streamId);
+      const { streamId } = captureResponse;
+      claimStream(streamId);
       const initialMetadata = metadataFor(tabId);
 
       // Each room starts no louder than the limit, or at the level set by
       // hand in the popup. The companion applies it before anything plays.
-      const playbackResponse = await offscreenBroker.startPlayback(tabId, {
-        ...playbackTargets(plan, regroup),
-        metadata: initialMetadata,
-        videoSyncEnabled: settings.videoSyncEnabled,
-        startVolume: startVolumeOf(
-          plan.rooms.map((room) => room.id),
-          startLimitOf(settings),
-          startLevels,
-        ),
-      });
+      const { answer: playbackResponse, left } = await awaitStart(streamId, () =>
+        offscreenBroker.startPlayback(tabId, {
+          ...playbackTargets(plan, regroup),
+          metadata: initialMetadata,
+          videoSyncEnabled: settings.videoSyncEnabled,
+          startVolume: startVolumeOf(
+            plan.rooms.map((room) => room.id),
+            startLimitOf(settings),
+            startLevels,
+          ),
+        }),
+      );
       if (!playbackResponse) throw new Error('error_offscreen_unavailable');
 
       const successfulResults = playbackResponse.results.filter((r) => r.success);
@@ -355,7 +360,7 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
       );
       registerSession(
         tabId,
-        captureResponse.streamId,
+        streamId,
         successfulIps,
         successfulNames,
         kept.encoderConfig,
@@ -366,18 +371,31 @@ export async function handleStartCast(msg: StartCastMessage): Promise<ExtensionR
           ids: castRooms.map((room) => room.id),
           targets: Object.fromEntries(castRooms.map((room) => [room.id, plan.targetOf[room.id]])),
           asked: [...castRooms.map(refOf), ...notJoined.map(refusedRef)],
+          left,
         },
         kept.keepTabAudible,
       );
 
+      // One that left while the others were starting had no session yet to leave. They all leave
+      // it before this waits for anything.
+      await Promise.all(
+        [...left].map(async ([speakerIp, reason]) => {
+          const session = getSessionByStreamId(streamId);
+          if (session?.speakerIps.includes(speakerIp)) {
+            await handleSpeakerRemoval(session, speakerIp, reason, false);
+          }
+        }),
+      );
+
       // A room that did not start gets its row line and Try again in the popup, or a line
-      // in the away log when the popup has shut.
-      for (const room of notJoined) await recordJoinFailed(tabId, room.name);
+      // in the away log when the popup has shut. With the cast over, its end is the news.
+      const missing = getSessionByStreamId(streamId) ? notJoined : [];
+      for (const room of missing) await recordJoinFailed(tabId, room.name);
 
       return {
         success: true,
-        streamId: captureResponse.streamId,
-        notJoined: notJoined.length > 0 ? notJoined.map((room) => room.id) : undefined,
+        streamId,
+        notJoined: missing.length > 0 ? missing.map((room) => room.id) : undefined,
       };
     } else {
       if (disabledAutoDiscard) {
@@ -529,22 +547,26 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
   const starting = plan.rooms.filter((room) => !playing(room));
   const newTargets = [...new Set(starting.map((room) => plan.targetOf[room.id]))];
   const results = new Map<string, { success: boolean; error?: string }>();
+  let gone: Leavers = new Map();
   let castEnded = false;
 
   if (newTargets.length > 0) {
     try {
       const settings = await loadExtensionSettings();
       const startPlan = { ...plan, rooms: starting, targets: newTargets };
-      const response = await offscreenBroker.startPlayback(tabId, {
-        ...playbackTargets(startPlan, regroup),
-        metadata: metadataFor(tabId),
-        videoSyncEnabled: session.videoSync,
-        startVolume: startVolumeOf(
-          starting.map((room) => room.id),
-          startLimitOf(settings),
-          startLevels,
-        ),
-      });
+      const { answer: response, left } = await awaitStart(session.streamId, () =>
+        offscreenBroker.startPlayback(tabId, {
+          ...playbackTargets(startPlan, regroup),
+          metadata: metadataFor(tabId),
+          videoSyncEnabled: session.videoSync,
+          startVolume: startVolumeOf(
+            starting.map((room) => room.id),
+            startLimitOf(settings),
+            startLevels,
+          ),
+        }),
+      );
+      gone = left;
       for (const result of response?.results ?? []) {
         results.set(result.speakerIp, { success: result.success, error: result.error });
       }
@@ -563,8 +585,9 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
 
   const joined = (room: Room): boolean =>
     playing(room) || results.get(plan.targetOf[room.id])?.success === true;
-  const added = plan.rooms.filter(joined);
-  const addedTargets = newTargets.filter((ip) => results.get(ip)?.success === true);
+  // One that joined can have left while the others were joining.
+  const added = plan.rooms.filter((room) => joined(room) && !gone.has(plan.targetOf[room.id]));
+  const addedTargets = newTargets.filter((ip) => results.get(ip)?.success && !gone.has(ip));
   const named = namedTargets(addedTargets, regroup ? plan.rooms : undefined);
   addToSession(tabId, named.ips, named.names, {
     ids: added.map((room) => room.id),
@@ -581,7 +604,7 @@ export async function handleAddRooms(msg: AddRoomsMessage): Promise<AddRoomsResp
   for (const room of refused) await recordJoinFailed(tabId, room.name);
 
   return {
-    success: added.length > 0,
+    success: plan.rooms.some(joined),
     rooms: plan.rooms.map((room) =>
       joined(room)
         ? { roomId: room.id, joined: true }

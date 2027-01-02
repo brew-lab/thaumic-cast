@@ -328,6 +328,18 @@ export async function roomsPass(env, { check, shot, dark }) {
     others.includes('Bedroom') && !others.includes('Study'),
     others,
   );
+  // The add is answered once Bedroom has joined, and says that both did.
+  const listed = new Set();
+  const rooms = async () => (await casts(p)).flat();
+  const answered = await lib.until(async () => (await rooms()).includes('Bedroom'), 12000);
+  for (const end = Date.now() + 1500; Date.now() < end; await lib.sleep(70)) {
+    for (const name of await rooms()) listed.add(name);
+  }
+  check(
+    'nor is it back in the cast once the other has joined',
+    Boolean(answered) && !listed.has('Study'),
+    [...listed],
+  );
   await lib.control('/slow?room=Bedroom&action=SetAVTransportURI&ms=0');
   await p.click('button[aria-label^="Stop"]');
   await lib.sleep(1200);

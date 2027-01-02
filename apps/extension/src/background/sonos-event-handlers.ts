@@ -54,6 +54,7 @@ import {
   speakerNameOf,
 } from './away-log';
 import { offscreenBroker } from './offscreen-broker';
+import { noteLeft, noteStarted } from './pending-starts';
 import type { CastAutoStopReason } from '../lib/message-schemas';
 import { noop } from '../lib/noop';
 import {
@@ -588,13 +589,14 @@ export async function stopCastOrThrow(tabId: number): Promise<void> {
  *   when it stopped the speaker itself
  * @returns Resolves when the speaker has been removed and notifications sent
  */
-async function handleSpeakerRemoval(
+export async function handleSpeakerRemoval(
   session: ActiveCastSession,
   speakerIp: string,
   reason: SpeakerRemovalReason,
   stillHeld = true,
 ): Promise<void> {
   recentlyRemovedSpeakers.set(speakerIp, Date.now());
+  noteLeft(session.streamId, speakerIp, reason);
 
   const tabId = session.tabId;
 
@@ -648,6 +650,7 @@ async function handleStreamEnded(streamId: string): Promise<void> {
  * @param app - The app this computer casts there, when the companion named it
  */
 function handlePlaybackStarted(streamId: string, speakerIp: string, app?: string): void {
+  noteStarted(streamId, speakerIp);
   const session = getSessionByStreamId(streamId);
   if (session) {
     if (!session.speakerIps.includes(speakerIp)) addJoinedRooms(session.tabId, [speakerIp]);
@@ -705,6 +708,11 @@ function addJoinedRooms(
  */
 export function addRoomsJoinedWhileAway(state: SonosStateSnapshot): void {
   const own = (state.sessions ?? []).filter((session) => !isRemoteSession(session));
+  // A cast that is still starting has no session: a room it lost and that is held again is back.
+  // With a session, a room stopped from the Sonos side is held too (see `leftSpeakerIps`).
+  for (const { streamId, speakerIp } of own) {
+    if (!getSessionByStreamId(streamId)) noteStarted(streamId, speakerIp);
+  }
   const rooms = roomsByIp();
   for (const session of getAllSessions()) {
     const held = own
@@ -737,6 +745,8 @@ async function handlePlaybackStopped(
   speakerIp: string,
   reason?: string,
 ): Promise<void> {
+  const why = normalizeStopReason(reason);
+  noteLeft(streamId, speakerIp, why);
   // Use streamId to find the correct session (avoids race conditions during recast)
   const session = getSessionByStreamId(streamId);
   if (!session) {
@@ -768,7 +778,7 @@ async function handlePlaybackStopped(
   }
 
   // The companion stopped it, so it holds no session for it.
-  await handleSpeakerRemoval(session, speakerIp, normalizeStopReason(reason), false);
+  await handleSpeakerRemoval(session, speakerIp, why, false);
 }
 
 /**
