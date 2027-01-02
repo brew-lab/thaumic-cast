@@ -9,6 +9,7 @@ import {
   inCast,
   masterTargets,
   scaleLevels,
+  stillNotJoined,
   undoLevels,
 } from './popup-rooms';
 
@@ -203,6 +204,35 @@ describe('addableRooms', () => {
   it('should fall back to the Sonos group for a cast that names no rooms', () => {
     const cast = { speakerIps: [KITCHEN.ip], roomIds: [], syncSpeakers: true };
     expect(addableRooms(cast, ROOMS)).toEqual([BEDROOM, STUDY]);
+  });
+});
+
+describe('stillNotJoined', () => {
+  const cast = {
+    streamId: 'stream-1',
+    speakerIps: [KITCHEN.ip],
+    roomIds: [KITCHEN.id],
+    syncSpeakers: true,
+  };
+  const withStudy = {
+    ...cast,
+    speakerIps: [KITCHEN.ip, STUDY.ip],
+    roomIds: [KITCHEN.id, STUDY.id],
+  };
+  const added = { 'stream-1': [{ roomId: STUDY.id }, { roomId: BEDROOM.id }] };
+
+  it('should let go of a room once its cast plays in it, and keep the others', () => {
+    expect(stillNotJoined(added, [withStudy], ROOMS)).toEqual({
+      'stream-1': [{ roomId: BEDROOM.id }],
+    });
+  });
+
+  it('should be the same object while none has joined, which a render relies on to end', () => {
+    expect(stillNotJoined(added, [cast], ROOMS)).toBe(added);
+  });
+
+  it('should keep a room that joins another cast, and those of a cast not listed yet', () => {
+    expect(stillNotJoined(added, [{ ...withStudy, streamId: 'stream-2' }], ROOMS)).toBe(added);
   });
 });
 
