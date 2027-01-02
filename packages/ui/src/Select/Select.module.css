@@ -353,6 +353,12 @@
       font-weight: var(--weight-body);
       line-height: var(--leading-2);
     }
+
+    @media (forced-colors: active) {
+      .select::picker(select) {
+        border: var(--line-hair) solid CanvasText;
+      }
+    }
   }
 
   /*

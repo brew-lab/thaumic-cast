@@ -86,4 +86,11 @@
       align-items: stretch;
     }
   }
+
+  /* Forced colours drop the shadow. Not a border: the container would fall under 25rem. */
+  @media (forced-colors: active) {
+    .dialog {
+      outline: var(--line-hair) solid CanvasText;
+    }
+  }
 }

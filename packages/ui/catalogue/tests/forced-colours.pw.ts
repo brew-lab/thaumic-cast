@@ -71,5 +71,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const settings = page.locator('main').getByRole('button', { name: 'Settings' }).first();
       await expect(settings).toHaveCSS('border-top-style', 'solid');
     });
+
+    test('a surface over the page draws the edge its shadow gave it', async ({ page }) => {
+      await openOnly(page, '/', ['select', 'tooltip']);
+      await expect(page.locator('[role="tooltip"]').first()).toHaveCSS('border-top-style', 'solid');
+      const list = await page
+        .locator('main select')
+        .first()
+        .evaluate((el) => getComputedStyle(el, '::picker(select)').borderTopStyle);
+      expect(list).toBe('solid');
+      await page.goto('/?frame=dialog&open=1');
+      await expect(page.getByRole('dialog')).toHaveCSS('outline-style', 'solid');
+      // The edge takes no room: a Dialog at its full width still has its actions in a row.
+      const actions = page.getByRole('button', { name: 'Cancel' }).locator('..');
+      await expect(actions).toHaveCSS('flex-direction', 'row');
+    });
   });
 }
