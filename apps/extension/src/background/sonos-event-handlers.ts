@@ -218,17 +218,11 @@ function handleCompanionNoticeEvent(eventData: Record<string, unknown>): void {
   }
 }
 
-/** Tracks the last media control action sent to each tab to avoid duplicates. */
-const lastTabMediaAction = new Map<number, 'pause' | 'play'>();
-
 /**
- * Clears the tracked media action state for a tab.
- * Should be called when a session ends.
- * @param tabId - The tab ID
+ * The last action the tab of each cast was sent, or `play` when it started by itself. A new cast
+ * has none, so its speakers start a tab that was cast while paused.
  */
-export function clearTabMediaActionState(tabId: number): void {
-  lastTabMediaAction.delete(tabId);
-}
+const lastTabMediaAction = new WeakMap<ActiveCastSession, 'pause' | 'play'>();
 
 /**
  * Acts on a speaker's transport state that counts: while a cast plays there, it ends the cast on
@@ -312,22 +306,21 @@ async function handleTransportMediaControl(
     return;
   }
 
-  const tabId = session.tabId;
-  const lastAction = lastTabMediaAction.get(tabId);
+  const lastAction = lastTabMediaAction.get(session);
 
   if (state === 'PAUSED_PLAYBACK') {
     // Pause immediately when any speaker pauses
     if (lastAction === 'pause') {
       return; // Already paused
     }
-    await sendMediaControlToTab(tabId, 'pause', speakerIp);
+    await sendMediaControlToTab(session, 'pause', speakerIp);
   } else {
     // Only play when ALL speakers in the session are playing
     if (lastAction === 'play') {
       return; // Already playing
     }
     if (areAllSessionSpeakersPlaying(session)) {
-      await sendMediaControlToTab(tabId, 'play', speakerIp);
+      await sendMediaControlToTab(session, 'play', speakerIp);
     }
   }
 }
@@ -340,8 +333,7 @@ async function handleTransportMediaControl(
  * Complements handleTransportMediaControl which handles Sonos → source.
  *
  * Note: The server checks transport state and only sends Play to paused speakers,
- * so we don't need to filter here. This keeps the extension stateless for playback
- * decisions and avoids stale state issues.
+ * so we don't need to filter here.
  *
  * @param tabId - The tab ID that started playing
  */
@@ -349,39 +341,51 @@ export async function onSourcePlaybackStarted(tabId: number): Promise<void> {
   const session = getSession(tabId);
   if (!session) return;
 
+  // Noted now, not when the speakers play: the user may have paused the tab again by then.
+  const lastAction = lastTabMediaAction.get(session);
+  lastTabMediaAction.set(session, 'play');
+
   log.info(`Source started playing for tab ${tabId}, notifying server`);
+  let started = false;
   try {
     // A cast played as one Sonos group by a companion that regroups names its rooms again:
     // the companion keeps their group, and leaves alone a room someone moved elsewhere.
     const rooms = session.roomIds.filter((id) => session.roomTargets[id] !== undefined);
     const regrouped =
       session.syncSpeakers && rooms.length > 0 && getConnectionState().regroup === true;
-    await offscreenBroker.startPlayback(
+    const answer = await offscreenBroker.startPlayback(
       tabId,
       regrouped
         ? { speakerIps: rooms.map((id) => session.roomTargets[id]), rooms }
         : { speakerIps: session.speakerIps, syncSpeakers: session.syncSpeakers },
     );
+    started = answer?.success === true && answer.results.every((result) => result.success);
   } catch (err) {
     // Expected when WS is disconnected; server will catch up on reconnect
     log.debug(`Failed to notify server of source playback: ${err}`);
   }
+  // A speaker that stays paused still starts the tab when it plays. An answer can also come too
+  // late, with the speakers playing.
+  if (!started && lastAction === 'pause' && !areAllSessionSpeakersPlaying(session)) {
+    lastTabMediaAction.set(session, 'pause');
+  }
 }
 
 /**
- * Sends a media control command to a tab's content script.
- * @param tabId - The tab ID to send to
+ * Sends a media control command to the content script of a cast's tab.
+ * @param session - The cast
  * @param action - The action to perform ('pause' or 'play')
  * @param speakerIp - The speaker IP (for logging)
  */
 async function sendMediaControlToTab(
-  tabId: number,
+  session: ActiveCastSession,
   action: 'pause' | 'play',
   speakerIp: string,
 ): Promise<void> {
+  const { tabId } = session;
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'CONTROL_MEDIA', action });
-    lastTabMediaAction.set(tabId, action);
+    lastTabMediaAction.set(session, action);
     log.info(`Sent ${action} command to tab ${tabId} (triggered by ${speakerIp})`);
   } catch {
     // Content script may not be available (tab closed, navigated, etc.)
@@ -472,9 +476,6 @@ function handleZoneGroupsUpdated(groups: SonosStateSnapshot['groups']): void {
  * @param tabId - The tab ID to stop
  */
 async function prepareStop(tabId: number): Promise<void> {
-  // Clear tracked media action state for this tab
-  clearTabMediaActionState(tabId);
-
   // Look up session before removal to determine capture mode
   const session = getSession(tabId);
   const captureMode = session?.captureMode ?? 'tab';
