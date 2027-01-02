@@ -63,6 +63,16 @@ pub(crate) fn joins_since(sys: &TestSystem, from: usize, ip: &str) -> usize {
         .count()
 }
 
+/// Has every speaker but `room` go on answering with the grouping as it is
+/// now, as the household's other speakers trail a move of `room`.
+pub(crate) fn trail_everywhere_but(sys: &TestSystem, room: &str) {
+    for speaker in sys.fake.speakers() {
+        if speaker.name != room {
+            sys.fake.hold_grouping_on(&speaker.name);
+        }
+    }
+}
+
 /// Runs `future`, failing the test with `what` if it takes longer than
 /// [`WAIT_TIMEOUT`] doubled. Use it around whole scenarios so a hang shows up
 /// as a named failure rather than a stuck test binary.
@@ -580,6 +590,13 @@ impl TestSystem {
         self.try_refresh_topology()
             .await
             .expect("quick topology refresh");
+    }
+
+    /// [`Self::refresh_topology`], and the time until the rooms it shows
+    /// elsewhere have been asked and that is acted on.
+    pub async fn look(&self) {
+        self.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
     }
 
     /// Drops a refresh already asked for, so that the next one can be told.

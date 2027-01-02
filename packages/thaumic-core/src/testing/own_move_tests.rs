@@ -6,17 +6,7 @@
 
 use crate::sonos::SonosService;
 
-use super::harness::{within, TestSystem};
-
-/// Has every speaker but `room` go on answering with the grouping as it is
-/// now, as the household's other speakers trail a move of `room`.
-fn trail_everywhere_but(sys: &TestSystem, room: &str) {
-    for speaker in sys.fake.speakers() {
-        if speaker.name != room {
-            sys.fake.hold_grouping_on(&speaker.name);
-        }
-    }
-}
+use super::harness::{trail_everywhere_but, within, TestSystem};
 
 /// Whether the topology monitor holds an AVTransport subscription on `name`.
 fn av_subscribed(sys: &TestSystem, name: &str) -> bool {

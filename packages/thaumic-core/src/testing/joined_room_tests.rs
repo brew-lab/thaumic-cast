@@ -12,7 +12,9 @@ use crate::sonos::types::TransportState;
 use crate::sonos::Route;
 
 use super::fake_sonos::Failure;
-use super::harness::{both_routes, eventually, within, TestSystem, PAST_CONFIRM};
+use super::harness::{
+    both_routes, eventually, trail_everywhere_but, within, TestSystem, PAST_CONFIRM,
+};
 
 /// A household of Kitchen, Office and Den, with a cast in Kitchen.
 async fn cast_in_kitchen() -> (TestSystem, String) {
@@ -445,15 +447,15 @@ async fn a_room_just_joined_that_reports_stopped_stays() {
 
 both_routes! {
 /// Proves: a room the cast joined that is then taken out in the Sonos app
-/// leaves the cast, on UPnP once it reports STOPPED, and is back in it when
-/// added again.
+/// leaves the cast once a second read agrees, on UPnP if it has reported
+/// STOPPED, and is back in it when added again.
 async fn a_joined_room_taken_out_in_the_sonos_app_leaves_the_cast(route) {
     within("joined room taken out", async {
         let (sys, stream) = cast_in_kitchen_on(route).await;
         let office = sys.ip("Office");
         let results = sys.start_rooms(&stream, &["Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
-        sys.coordinator().settle_moves();
+        sys.refresh_topology().await;
 
         sys.fake.make_standalone_externally("Office");
         sys.refresh_topology().await;
@@ -463,6 +465,7 @@ async fn a_joined_room_taken_out_in_the_sonos_app_leaves_the_cast(route) {
                 .await;
         }
         tokio::time::sleep(PAST_CONFIRM).await;
+        sys.look().await;
         assert!(sys.session(&stream, "Office").is_none());
         assert!(sys.session(&stream, "Kitchen").is_some());
 
@@ -487,7 +490,6 @@ async fn a_joined_room_moved_into_another_group_leaves_the_cast(route) {
         let results = sys.start_rooms(&stream, &["Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
         sys.refresh_topology().await;
-        sys.coordinator().settle_moves();
 
         sys.fake.regroup_externally("Office", "Den");
         for _ in 0..2 {
@@ -510,9 +512,56 @@ async fn a_joined_room_moved_into_another_group_leaves_the_cast(route) {
 }
 }
 
+/// Proves: a room taken out in the Sonos app before any read has shown that
+/// the cast joined it leaves the cast too: once it has said itself where it is,
+/// it is subscribed to again, and reports STOPPED.
+#[tokio::test]
+async fn a_joined_room_taken_out_before_a_read_showed_the_join_leaves_the_cast() {
+    within("taken out, join never shown", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        let office = sys.ip("Office");
+        let results = sys.start_rooms(&stream, &["Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake.make_standalone_externally("Office");
+        let monitor = sys.services.discovery_service.topology_monitor();
+        monitor.refresh_asked().await;
+        sys.refresh_topology().await;
+        // Asked for after Office's word.
+        monitor.refresh_asked().await;
+        sys.refresh_topology().await;
+        sys.fake
+            .notify_av_transport(&office, TransportState::Stopped, "")
+            .await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_none());
+        assert!(sys.session(&stream, "Kitchen").is_some());
+    })
+    .await;
+}
+
+/// Proves: a room that reported STOPPED as it switched into the cast, and then
+/// takes the cast over before any read has shown the join, is not taken for one
+/// that left.
+#[tokio::test]
+async fn a_room_just_joined_that_takes_over_stays() {
+    within("handed the cast, join never shown", async {
+        let (sys, stream) = cast_in_kitchen().await;
+        let results = sys.start_rooms(&stream, &["Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        sys.fake
+            .notify_av_transport(&sys.ip("Office"), TransportState::Stopped, "")
+            .await;
+
+        sys.fake.make_standalone_externally("Kitchen");
+        sys.refresh_topology().await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert!(sys.session(&stream, "Office").is_some());
+    })
+    .await;
+}
+
 /// Proves: a room the cast took out of another room's group is not taken for
-/// one moved back into it while the household trails the join longer than our
-/// own moves are trusted over it.
+/// one moved back into it while the household trails the join.
 #[tokio::test]
 async fn a_room_taken_from_a_group_stays_while_the_household_trails_the_join() {
     within("join out of a group trailed", async {
@@ -524,14 +573,10 @@ async fn a_room_taken_from_a_group_stays_while_the_household_trails_the_join() {
         let stream = sys.new_stream();
         let results = sys.start_rooms(&stream, &["Kitchen"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
-        // Office knows of its own move at once.
-        for name in ["Kitchen", "Office", "Den"] {
-            sys.fake.hold_grouping_on(name);
-        }
+        trail_everywhere_but(&sys, "Office");
         let results = sys.start_rooms(&stream, &["Office"], None).await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
 
-        sys.coordinator().settle_moves();
         for _ in 0..2 {
             sys.refresh_topology().await;
             tokio::time::sleep(PAST_CONFIRM).await;

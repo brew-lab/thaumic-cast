@@ -391,6 +391,8 @@ never taken for a retry's. Results come back one per room, keyed by its own IP.
   which names a speaker for its whole group, gains no rooms. One that is elsewhere leaves the cast if
   it has stopped, as its own report may name no track, or if it follows a room outside the cast, as
   it reports nothing then. So a room that has just joined stays, though others list it where it was.
+  Within 5 s of a move of ours one answer is not enough: the grouping is read again, and the room
+  leaves only if it says so a second time, as its last STOPPED may be from the switch itself.
 - **The extension**: the plan names the chosen rooms that leave their groups (`leaving`) and the
   unchosen rooms whose playing group's coordinator is chosen, whose music Sonos restarts from the
   top (`restarting`); the CastBar says both before Cast. `ADD_ROOMS` sends the new rooms the same
