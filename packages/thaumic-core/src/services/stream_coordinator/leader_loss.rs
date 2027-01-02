@@ -10,7 +10,9 @@
 //! The speaker monitor reports a leader at each failed position poll (see
 //! [`LeaderLossSignal`]). It polls only one that has fetched the stream;
 //! until then the first-fetch watch has it checked (see
-//! [`super::first_fetch`]). A failed poll alone proves little: the
+//! [`super::first_fetch`]), and so does a Play that fails on it, as nothing
+//! polls the leader of a paused cast once its connection has closed (see
+//! [`StreamCoordinator::start_rooms`]). A failed poll alone proves little: the
 //! companion's own network may be down. So the leader, the cast's other rooms
 //! and, to make up [`WITNESSES`], other speakers of the household are asked
 //! at once. The leader is lost only when it never took the connection while
@@ -26,7 +28,8 @@
 //! lost and no room answers then either.
 //!
 //! With speaker monitoring turned off (and no video sync) nothing polls a
-//! leader that has fetched, and one lost from then on is not acted on.
+//! leader that has fetched, and one lost from then on is acted on only once a
+//! Play fails on it.
 //!
 //! [`SyncGroupManager::hand_on_lost_cast`]: crate::services::sync_group_manager::SyncGroupManager::hand_on_lost_cast
 //! [`SpeakerRemovalReason::SpeakerLost`]: crate::events::SpeakerRemovalReason::SpeakerLost
@@ -42,7 +45,9 @@ use crate::error::SoapResult;
 use crate::events::SpeakerRemovalReason;
 use crate::services::playback_session_store::GroupRole;
 use crate::services::speaker_monitor::monitor::LeaderLossSignal;
+use crate::services::sync_group_manager::PlayAsked;
 use crate::services::SpeakerMonitor;
+use crate::sonos::retry::abandoned_with_this;
 
 use super::StreamCoordinator;
 
@@ -175,6 +180,25 @@ impl StreamCoordinator {
             )
             .await;
         Ok(ended)
+    }
+
+    /// Has the leader of `stream_id` at `leader_ip` checked, as it failed a Play
+    /// (`asked`): see [`Self::check_leader`]. On a task of its own, as it takes
+    /// longer than a client should wait to stop a cast or set a level; a Stop
+    /// still keeps the cast from being given to another room.
+    pub(super) fn check_leader_that_failed(
+        self: &Arc<Self>,
+        stream_id: &str,
+        leader_ip: &str,
+        asked: PlayAsked,
+    ) {
+        let coordinator = Arc::clone(self);
+        let (stream_id, leader_ip) = (stream_id.to_string(), leader_ip.to_string());
+        self.spawn_control(abandoned_with_this(async move {
+            let _asked = asked;
+            // One that answers, or that nobody can reach, is left as it is.
+            let _ = coordinator.check_leader(&stream_id, &leader_ip).await;
+        }));
     }
 
     /// Ends the cast of a leader that stayed [`NotLost::OutOfReach`] when asked
@@ -318,6 +342,7 @@ mod tests {
     use crate::services::playback_session_store::PlaybackSession;
     use crate::services::regroup::OldGroup;
     use crate::services::stream_coordinator::first_fetch::GaveUp;
+    use crate::services::stream_coordinator::RoomsRequest;
     use crate::services::sync_group_manager::NewLeader;
     use crate::sonos::gena::GenaSubscriptionManager;
     use crate::sonos::retry::run_abandonable;
@@ -410,6 +435,10 @@ mod tests {
     }
 
     // ── A cast whose leader stops answering, against a mock household ──────
+
+    /// What a watched leader that gives up without a request comes to.
+    const NEVER_FETCHED: Option<GaveUp> =
+        Some(GaveUp::NeverFetched(SpeakerRemovalReason::NeverFetched));
 
     /// The leader. On loopback, so the GENA requests sent to it can be
     /// counted (see [`GenaCounter`]).
@@ -989,7 +1018,7 @@ mod tests {
                 stream_id: self.stream_id.clone(),
                 speaker_ip: LEADER.to_string(),
                 since: std::time::Instant::now(),
-                told: true,
+                told: Some(SpeakerRemovalReason::NeverFetched),
             };
             tokio::spawn(async move {
                 let household = coordinator.household();
@@ -1015,7 +1044,7 @@ mod tests {
             assert!(!watch.is_finished(), "given up too soon, back at {back} s");
             tokio::time::sleep(Duration::from_secs(4)).await;
             assert!(watch.is_finished(), "waited for without end");
-            assert_eq!(watch.await.expect("watch"), Some(GaveUp::NeverFetched));
+            assert_eq!(watch.await.expect("watch"), NEVER_FETCHED);
         }
     }
 
@@ -1042,7 +1071,7 @@ mod tests {
                     .for_each(|ip| cast.household.plug_in(ip));
             }
             assert!(watch.is_finished(), "waited for without end, slow: {slow}");
-            assert_eq!(watch.await.expect("watch"), Some(GaveUp::NeverFetched));
+            assert_eq!(watch.await.expect("watch"), NEVER_FETCHED);
         }
     }
 
@@ -1058,7 +1087,7 @@ mod tests {
         cast.household.plug_in(LEADER);
         cast.household.unplug(PARTNER);
         *cast.household.connect_wait.lock() = Duration::from_secs(13);
-        assert_eq!(watch.await.expect("watch"), Some(GaveUp::NeverFetched));
+        assert_eq!(watch.await.expect("watch"), NEVER_FETCHED);
     }
 
     /// Proves: a leader that takes the connection and is only slow to answer is
@@ -1285,6 +1314,49 @@ mod tests {
         assert_eq!(cast.household.sent_to(LEADER).last(), Some(&"rejoin_group"));
         assert!(!cast.household.sent_to(FOLLOWER).contains(&"play_uri"));
         assert_eq!(cast.leads(), None);
+    }
+
+    /// Proves: a Play pressed while the lost leader of a paused cast is being
+    /// replaced counts: the next room plays the cast, which otherwise ends.
+    #[tokio::test(start_paused = true)]
+    async fn a_play_pressed_during_a_hand_on_counts() {
+        for pressed in [true, false] {
+            let cast = Cast::start(true).await;
+            cast.coordinator
+                .sonos_state
+                .record_transport_state(LEADER, TransportState::Paused);
+            cast.household.unplug(LEADER);
+            let regroup = cast.coordinator.sync_group.lock_regroup().await;
+            let (coordinator, stream_id) = (Arc::clone(&cast.coordinator), cast.stream_id.clone());
+            let check =
+                tokio::spawn(async move { coordinator.check_leader(&stream_id, LEADER).await });
+            // It waits for the lock by then, and the Play behind it.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let (coordinator, stream_id) = (Arc::clone(&cast.coordinator), cast.stream_id.clone());
+            let play = pressed.then(|| {
+                tokio::spawn(async move {
+                    let request = RoomsRequest {
+                        stream_id: &stream_id,
+                        rooms: &[LEADER_UUID, FOLLOWER_UUID].map(String::from),
+                        room_ips: &[LEADER, FOLLOWER].map(String::from),
+                        metadata: None,
+                        artwork_url: "",
+                    };
+                    coordinator.start_rooms(request, None).await
+                })
+            });
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(regroup);
+
+            check.await.expect("check").expect("a lost leader");
+
+            assert_eq!(cast.leads().as_deref(), pressed.then_some(FOLLOWER));
+            let played = cast.household.sent_to(FOLLOWER).contains(&"play_uri");
+            assert_eq!(played, pressed);
+            if let Some(play) = play {
+                play.abort();
+            }
+        }
     }
 
     /// Proves: a hand-on for a lost leader that finds, under the regroup

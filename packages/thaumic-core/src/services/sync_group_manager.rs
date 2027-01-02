@@ -104,6 +104,8 @@ pub(crate) struct SyncGroupManager {
     /// The rooms one of which is being handed a paused cast (see
     /// [`Self::hand_over_paused`]).
     paused_hand_overs: parking_lot::Mutex<HashSet<String>>,
+    /// How many Plays are being seen to for each cast (see [`PlayAsked`]).
+    plays_asked: Arc<parking_lot::Mutex<HashMap<String, usize>>>,
     /// Each speaker that comes to lead a cast, for the watch on its first
     /// request of the stream (see [`NewLeader`]).
     new_leaders: mpsc::UnboundedSender<NewLeader>,
@@ -119,10 +121,30 @@ pub(crate) struct NewLeader {
     /// From before it was told to play: a request of its for the stream from
     /// then on answers this.
     pub since: Instant,
-    /// Whether the companion told it to play. One the household had take the
-    /// lead was not, and being stopped is no failure of its: the cast may have
-    /// run out of audio.
-    pub told: bool,
+    /// Why its cast ends if it never does, for one the companion told to play.
+    /// One the household had take the lead was not told, and being stopped is no
+    /// failure of its: the cast may have run out of audio.
+    pub told: Option<SpeakerRemovalReason>,
+}
+
+/// A Play asked for a cast, until it has been seen to. Meanwhile a cast whose
+/// leader is lost is not taken to be paused (see
+/// [`SyncGroupManager::cast_state`]), so another of its rooms plays it.
+pub(crate) struct PlayAsked {
+    asked: Arc<parking_lot::Mutex<HashMap<String, usize>>>,
+    stream_id: String,
+}
+
+impl Drop for PlayAsked {
+    fn drop(&mut self) {
+        let mut asked = self.asked.lock();
+        if let Some(plays) = asked.get_mut(&self.stream_id) {
+            *plays -= 1;
+            if *plays == 0 {
+                asked.remove(&self.stream_id);
+            }
+        }
+    }
 }
 
 /// How long a room handed a cast by its old leader has to be playing it (see
@@ -313,6 +335,7 @@ impl SyncGroupManager {
             joined: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
             paused_hand_overs: parking_lot::Mutex::new(HashSet::new()),
+            plays_asked: Arc::default(),
             last_left: parking_lot::Mutex::new(None),
             promotions: Arc::new(PromotionHolds {
                 sonos_state: Arc::clone(&sonos_state),
@@ -329,12 +352,41 @@ impl SyncGroupManager {
     /// Notes that `speaker_ip` was told, after `since`, to play `stream_id` as
     /// its cast's leader, once its session says so.
     pub(crate) fn note_leader_told(&self, stream_id: &str, speaker_ip: &str, since: Instant) {
-        self.note_new_leader(stream_id, speaker_ip, since, true);
+        let never_fetched = Some(SpeakerRemovalReason::NeverFetched);
+        self.note_new_leader(stream_id, speaker_ip, since, never_fetched);
+    }
+
+    /// [`Self::note_leader_told`], for a leader given its cast's stream again
+    /// on another route. It reached the companion before, so a request that
+    /// never comes is the move's failure, not a firewall's.
+    pub(crate) fn note_leader_moved(&self, stream_id: &str, speaker_ip: &str, since: Instant) {
+        let move_failed = Some(SpeakerRemovalReason::MoveFailed);
+        self.note_new_leader(stream_id, speaker_ip, since, move_failed);
+    }
+
+    /// Notes that the cast `stream_id` was asked to play, until the returned
+    /// guard is dropped.
+    pub(crate) fn play_asked(&self, stream_id: &str) -> PlayAsked {
+        *self
+            .plays_asked
+            .lock()
+            .entry(stream_id.to_string())
+            .or_default() += 1;
+        PlayAsked {
+            asked: Arc::clone(&self.plays_asked),
+            stream_id: stream_id.to_string(),
+        }
     }
 
     /// Has `speaker_ip` watched until it requests `stream_id` (see
     /// [`NewLeader`]).
-    fn note_new_leader(&self, stream_id: &str, speaker_ip: &str, since: Instant, told: bool) {
+    fn note_new_leader(
+        &self,
+        stream_id: &str,
+        speaker_ip: &str,
+        since: Instant,
+        told: Option<SpeakerRemovalReason>,
+    ) {
         // Fails only when nothing watches any more.
         let _ = self.new_leaders.send(NewLeader {
             stream_id: stream_id.to_string(),
@@ -1480,7 +1532,7 @@ impl SyncGroupManager {
         };
         // Sonos can have handed it the stream before anything said so.
         if !self.asked_after(stream_id, leader_ip, &old_ip) {
-            self.note_new_leader(stream_id, leader_ip, Instant::now(), false);
+            self.note_new_leader(stream_id, leader_ip, Instant::now(), None);
         }
         self.repoint_followers(stream_id, &old_ip, leader_ip, &uuid);
         if self.is_lan() {
@@ -3052,10 +3104,15 @@ impl SyncGroupManager {
         }
     }
 
-    /// What the cast led by the speaker at `ip` is doing: as it says now, or
-    /// as last recorded if it is `lost` or does not say. One that never took
-    /// the connection is `lost` from here on.
-    async fn cast_state(&self, ip: &str, lost: &mut bool) -> Option<TransportState> {
+    /// What the cast `stream_id`, led by the speaker at `ip`, is doing: as it
+    /// says now, or as last recorded if it is `lost` or does not say. One that
+    /// never took the connection is `lost` from here on.
+    async fn cast_state(
+        &self,
+        stream_id: &str,
+        ip: &str,
+        lost: &mut bool,
+    ) -> Option<TransportState> {
         if !*lost {
             match self.sonos.get_transport_info(ip).await {
                 Ok(state) => return Some(self.cast_reads(ip, state, None)),
@@ -3063,9 +3120,11 @@ impl SyncGroupManager {
             }
         }
         let recorded = self.sonos_state.transport_states.get(ip).map(|s| *s);
-        // Only a pause is taken on trust: a cast is not handed over for one
-        // that was playing when last heard.
-        recorded.filter(|state| *state == TransportState::Paused)
+        // Only a pause is taken on trust, and only while nobody has asked for
+        // the cast to play since: a cast is not handed over for one that was
+        // playing when last heard.
+        let play_asked = self.plays_asked.lock().contains_key(stream_id);
+        recorded.filter(|state| *state == TransportState::Paused && !play_asked)
     }
 
     /// Whether the speaker at `ip` says it is playing the stream at
@@ -3099,7 +3158,8 @@ impl SyncGroupManager {
     ///
     /// A paused cast is never started afresh, which would play it aloud: it
     /// is handed over paused (see [`Self::hand_over_paused`]), or the promotion
-    /// fails and the caller ends it.
+    /// fails and the caller ends it. One whose leader is lost does not count as
+    /// paused once a Play was asked for (see [`PlayAsked`]).
     ///
     /// `lost` says the old coordinator is known not to answer, and is set
     /// when the first call to it finds it so, for the caller's fallback too: it is then
@@ -3198,7 +3258,7 @@ impl SyncGroupManager {
         // stopped instead. Its STOPPED is held back until its session ends.
         let since = Instant::now();
         let _left = PromotionHold::new(&self.promotions, stream_id, coordinator_ip);
-        let state = self.cast_state(coordinator_ip, lost).await;
+        let state = self.cast_state(stream_id, coordinator_ip, lost).await;
         let can_hand_over = !*lost
             && taken.is_none()
             && seen.still_follows(&promoted_ip, coordinator_uuid.as_deref());

@@ -44,8 +44,9 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
 /// Why a speaker that leads a cast is no longer waited for.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GaveUp {
-    /// It was told to play, and stopped trying, or tries in vain.
-    NeverFetched,
+    /// It was told to play, and stopped trying, or tries in vain: why its cast
+    /// ends.
+    NeverFetched(SpeakerRemovalReason),
     /// Neither it nor any other speaker could be reached for
     /// [`GIVE_UP_AFTER`].
     OutOfReach,
@@ -62,10 +63,10 @@ impl NewLeader {
 
 impl StreamCoordinator {
     /// Spawns the task that watches each speaker that comes to lead a cast
-    /// (see `NewLeader`) for its first request of the stream, and ends the
-    /// cast, as [`SpeakerRemovalReason::NeverFetched`] if the speaker can be
-    /// reached, if none comes. Runs on the control runtime, until the
-    /// coordinator goes.
+    /// (see `NewLeader`) for its first request of the stream. If none comes,
+    /// though the speaker can be reached, the cast ends for the reason noted
+    /// with the speaker. Runs on the control runtime, until the coordinator
+    /// goes.
     pub fn spawn_first_fetch_watch(self: &Arc<Self>) {
         let Some(mut leaders) = self.sync_group.take_new_leaders() else {
             return;
@@ -81,12 +82,17 @@ impl StreamCoordinator {
                     let household = coordinator.household();
                     let (stream_id, ip) = (&leader.stream_id, &leader.speaker_ip);
                     match coordinator.gave_up_unfetched(&leader, &household).await {
-                        Some(GaveUp::NeverFetched) => {
-                            coordinator.report_never_fetched(stream_id, ip);
-                            coordinator
-                                .sync_group
-                                .end_cast(stream_id, ip, SpeakerRemovalReason::NeverFetched)
-                                .await;
+                        Some(GaveUp::NeverFetched(why)) => {
+                            if why == SpeakerRemovalReason::NeverFetched {
+                                coordinator.report_never_fetched(stream_id, ip);
+                            } else {
+                                log::warn!(
+                                    "[Stream] Speaker {ip} did not request stream {stream_id} \
+                                     again; ending the cast ({why:?})"
+                                );
+                            }
+                            coordinator.sync_group.end_cast(stream_id, ip, why).await;
+                            coordinator.forget_legacy_if_ended(stream_id);
                         }
                         Some(GaveUp::OutOfReach) => {
                             coordinator
@@ -115,7 +121,7 @@ impl StreamCoordinator {
                 && self.never_fetched(&key.stream_id, &key.speaker_ip, leader.since)
         };
         // One the household had take the lead was asked for nothing.
-        let never_fetched = || (leader.told && waiting()).then_some(GaveUp::NeverFetched);
+        let never_fetched = || leader.told.filter(|_| waiting()).map(GaveUp::NeverFetched);
         // Why it did not answer when last asked (`None`: it did), and since when
         // that has been so.
         let (mut missed, mut since) = (None, tokio::time::Instant::now());

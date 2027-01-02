@@ -250,7 +250,7 @@ async fn a_speaker_being_stopped_has_not_given_up() {
         stream_id: stream.clone(),
         speaker_ip: kitchen.clone(),
         since: Instant::now(),
-        told: true,
+        told: Some(SpeakerRemovalReason::NeverFetched),
     };
     sys.start(&stream, &["Kitchen"], false).await;
     let stop = async {
