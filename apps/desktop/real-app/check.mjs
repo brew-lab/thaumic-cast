@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import * as lib from './lib.mjs';
 
 const engine = process.env.ENGINE === 'webkit' ? 'webkit' : 'chromium';
-const scale = Number(process.env.SCALE || 1);
+const scale = Number(process.env.SCALE ?? 1);
 const scheme = process.env.SCHEME === 'dark' ? 'dark' : 'light';
 const tag = `${engine}-${scale === 1 ? '100' : Math.round(scale * 100)}-${scheme}`;
 const EXPECTED_FAIL = new Set(
@@ -115,6 +115,7 @@ const shellFacts = (app) =>
       probe.remove();
       return Math.round(w);
     };
+    // However thin it is asked to be, a border is drawn at least one pixel of the screen wide.
     const line = document.createElement('div');
     line.style.border = '0.1px solid';
     document.body.append(line);
@@ -151,7 +152,6 @@ const shellFacts = (app) =>
  */
 async function checkShell(app, view, size, { rail = true } = {}) {
   const f = await shellFacts(app);
-  // The thinnest line a display draws is one pixel of its screen.
   check(
     `${view} (${size}): drawn at the display's scale`,
     Math.abs(f.scale - scale) < 0.01 && Math.abs(f.thinnestLine - 1 / scale) < 0.01,
@@ -1300,11 +1300,11 @@ try {
         if (!dl) return null;
         return {
           overflow: dl.scrollWidth - dl.clientWidth,
-          rows: [...dl.querySelectorAll(':scope > div')].map((pair, i) => {
+          rows: [...dl.querySelectorAll(':scope > div')].map((pair) => {
             const t = pair.querySelector('dt').getBoundingClientRect();
             const v = pair.querySelector('dd').getBoundingClientRect();
             return {
-              ruled: (px(getComputedStyle(pair).borderBlockStartWidth) === 0) === (i === 0),
+              ruled: px(getComputedStyle(pair).borderBlockStartWidth) > 0,
               end: Math.round(Math.abs(v.right - edge) * 10) / 10,
               oneLine: v.top < t.bottom - 1,
               weight: getComputedStyle(pair.querySelector('dd')).fontWeight,
@@ -1318,7 +1318,8 @@ try {
           about.overflow <= 0 &&
           about.rows.length >= 1 &&
           about.rows.every(
-            (row) => row.ruled && row.end <= 1 && row.oneLine && row.weight === '400',
+            (row, i) =>
+              row.ruled === (i !== 0) && row.end <= 1 && row.oneLine && row.weight === '400',
           ),
         about,
       );
