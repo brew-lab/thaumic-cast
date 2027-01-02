@@ -221,7 +221,8 @@ The audits are in the palette accessibility audit (F-a11y) and in the Badge and 
 ### T-focus: focus ring
 
 - The ring is `box-shadow: 0 0 0 var(--line-bold) var(--ring-gap), 0 0 0 calc(2 * var(--line-bold)) var(--focus)`, and it traces the current corner shape. It is 2 px of `--focus` at 3:1 or more against `--ring-gap` and the control in both themes (WCAG 2.4.13 is AAA and not required; 2.4.7 and 1.4.11 are met).
-- Under forced colours it becomes `outline: var(--line-bold) solid Highlight`. Controls that draw no edge at rest draw one under forced colours (`ButtonText`): the tonal IconButton, the Disclosure trigger, every Button (its transparent edge); the Meter's track takes a `CanvasText` edge and a `Highlight` fill.
+- Under forced colours it becomes `outline: var(--line-bold) solid Highlight`, and controls that draw no edge at rest draw one: every Button and the tonal IconButton in `currentcolor`, so it greys with the words, and the Disclosure trigger in `ButtonText`. The Meter's track takes a `CanvasText` edge and a `Highlight` fill.
+- What is chosen shows by more than its fill, which forced colours drop: its own check or glyph is enough (a Button's check, low delay's bolt), else an outline (NavItem). Never a wider border, which takes up room and moves the words.
 - On macOS, `prefers-contrast: more` raises `--outline-variant` to `--outline`.
 
 ### T-target: targets, control heights and sizes

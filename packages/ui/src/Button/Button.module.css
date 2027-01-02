@@ -464,9 +464,5 @@
     .button {
       border-color: currentcolor;
     }
-
-    .button[aria-pressed='true'] {
-      border-width: var(--line-bold);
-    }
   }
 }
