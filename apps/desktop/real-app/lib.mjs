@@ -169,9 +169,9 @@ export function serve() {
  * @returns {Promise<App>} The app
  */
 export async function open({ engine, scale, scheme, size, onboarded = true }) {
-  // Chromium draws a border as a scaled display does only when it is started at the scale. The page
-  // needs its deviceScaleFactor as well: setting its size would put the scale back to 1. WebKit
-  // needs only that.
+  // Chromium cuts a border down to whole pixels of the screen only when it is started at the scale.
+  // It needs deviceScaleFactor too, or page.setViewportSize puts the scale back to 1. WebKit needs
+  // only deviceScaleFactor.
   const browser =
     engine === 'webkit'
       ? await webkit.launch()
