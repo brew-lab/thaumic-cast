@@ -10,7 +10,7 @@
 //!
 //! So when the leader's fetch closes part way ([`PlayoutEvent::ClosedMid`]),
 //! the speaker, and up to three others as witnesses (see
-//! [`StreamCoordinator::witnesses`]), are asked at once what they are doing,
+//! [`pick_witnesses`]), are asked at once what they are doing,
 //! for at most [`CUT_PROBE_TIMEOUT`]. The household's speakers are taken as
 //! they are then, for every later ask too: a discovery during the outage
 //! finds none and empties the groups. A leader that answers, other than
@@ -338,7 +338,7 @@ impl StreamCoordinator {
     }
 
     /// Asks the speakers other than `key`'s, its followers first, then the
-    /// others of `household` (see [`StreamCoordinator::witnesses`]).
+    /// others of `household` (see [`pick_witnesses`]).
     async fn ask_witnesses(&self, key: &HandoffKey, household: &[String]) -> Witnesses {
         let rooms = self.cut_off_followers(key);
         let witnesses = pick_witnesses(&key.speaker_ip, &rooms, household);

@@ -142,21 +142,27 @@ fn stopped_for(sys: &TestSystem, name: &str) -> Vec<Option<SpeakerRemovalReason>
 /// stopped when its first answer is a refusal: two of its 5 s checks.
 const LEFT_WITHIN: Duration = Duration::from_secs(15);
 
+/// Waits until the cast of `stream` plays in `room` alone, and checks that
+/// clients hear only that `lost` was lost.
+async fn plays_on_in(sys: &TestSystem, stream: &str, room: &str, lost: &str) {
+    eventually(noticed_within(sys.route()), "the hand-on", || {
+        leader(sys, stream).as_deref() == Some(room) && sys.fake.speaker_named(room).is_fetching()
+    })
+    .await;
+    assert_eq!(sys.sessions().len(), 1, "{:?}", sys.sessions());
+    assert_eq!(
+        stopped_for(sys, lost),
+        [Some(SpeakerRemovalReason::SpeakerLost)]
+    );
+    assert!(stopped_for(sys, room).is_empty());
+    assert_eq!(sys.fake.coordinator_name_of(room), room);
+}
+
 /// Unplugs Kitchen, leading Office in the cast of `stream`, and checks that
 /// Office takes the stream and clients hear only that Kitchen was lost.
 async fn unplugged_kitchen_hands_on_to_office(sys: &TestSystem, stream: &str) {
     sys.fake.unplug("Kitchen");
-    eventually(noticed_within(sys.route()), "the hand-on", || {
-        leader(sys, stream).as_deref() == Some("Office")
-    })
-    .await;
-    assert_eq!(
-        stopped_for(sys, "Kitchen"),
-        [Some(SpeakerRemovalReason::SpeakerLost)]
-    );
-    assert!(stopped_for(sys, "Office").is_empty());
-    assert!(sys.fake.speaker_named("Office").is_fetching());
-    assert_eq!(sys.fake.coordinator_name_of("Office"), "Office");
+    plays_on_in(sys, stream, "Office", "Kitchen").await;
 }
 
 /// Proves: a cast whose leader is unplugged plays on in the room that
@@ -703,4 +709,211 @@ async fn a_promotion_whose_cast_ends_gives_nobody_the_stream() {
         assert!(!sys.fake.speaker_named("Office").is_fetching());
     })
     .await;
+}
+
+/// Waits until the cast of `stream`, which Kitchen was taken out of, has ended,
+/// and checks that it did not go back there.
+async fn ends_without_kitchen(sys: &TestSystem, stream: &str) {
+    eventually(noticed_within(Route::Lan), "the end of the cast", || {
+        sys.coordinator().get_stream(stream).is_none()
+    })
+    .await;
+    assert!(sys.sessions().is_empty(), "{:?}", sys.sessions());
+    assert!(!sys.fake.speaker_named("Kitchen").is_fetching());
+}
+
+/// Casts `codec` to `rooms` over port 1443, led by Kitchen, and has Kitchen
+/// taken out in the Sonos app just as Patio, which is to lead next, loses
+/// power. `news_lost`: whether the news of the move is lost. Returns once the
+/// rooms have been looked up again, as the move asks for.
+async fn lost_as_it_takes_the_lead(
+    codec: AudioCodec,
+    rooms: &[&str],
+    news_lost: bool,
+) -> (TestSystem, String) {
+    let (sys, stream) = lost_before_a_look_up(codec, rooms, news_lost).await;
+    let monitor = sys.services.discovery_service.topology_monitor();
+    monitor.refresh_asked().await;
+    sys.refresh_topology().await;
+    (sys, stream)
+}
+
+/// [`lost_as_it_takes_the_lead`], with the rooms not looked up yet.
+async fn lost_before_a_look_up(
+    codec: AudioCodec,
+    rooms: &[&str],
+    news_lost: bool,
+) -> (TestSystem, String) {
+    let (sys, stream) = cast_on(Route::Lan, rooms, codec).await;
+    if news_lost {
+        sys.fake.lose_group_moves();
+    }
+    sys.fake.unplug("Patio");
+    sys.fake.coordinator_leaves_in_app("Kitchen");
+    eventually(NOTICED_WITHIN, "Patio leading", || {
+        leader(&sys, &stream).as_deref() == Some("Patio")
+    })
+    .await;
+    (sys, stream)
+}
+
+/// Proves: a room that loses power as the household has it take the lead,
+/// before it asks for the stream, hands the cast on, though nothing polls it.
+#[tokio::test]
+async fn a_room_lost_as_it_takes_the_lead_hands_the_cast_on() {
+    let codecs = [AudioCodec::Aac, AudioCodec::Pcm].into_iter();
+    let cases = codecs.flat_map(|codec| [false, true].map(|news_lost| (codec, news_lost)));
+    let cases = cases.map(|(codec, news_lost)| async move {
+        let rooms = ["Kitchen", "Patio", "Den"];
+        let (sys, stream) = lost_as_it_takes_the_lead(codec, &rooms, news_lost).await;
+        plays_on_in(&sys, &stream, "Den", "Patio").await;
+    });
+    futures::future::join_all(cases).await;
+}
+
+/// Proves: with no other room in the cast it ends, and does not go back to
+/// the room that was taken out.
+#[tokio::test]
+async fn the_last_room_lost_as_it_takes_the_lead_ends_the_cast() {
+    let cases = [false, true].map(|news_lost| async move {
+        let rooms = ["Kitchen", "Patio"];
+        let (sys, stream) = lost_as_it_takes_the_lead(AudioCodec::Aac, &rooms, news_lost).await;
+        ends_without_kitchen(&sys, &stream).await;
+        assert_eq!(
+            stopped_for(&sys, "Patio"),
+            [Some(SpeakerRemovalReason::SpeakerLost)]
+        );
+    });
+    futures::future::join_all(cases).await;
+}
+
+/// Proves: nor does it go back there when the rooms have not been looked up by
+/// then, and the room that was taken out still counts as one of the cast,
+/// whether the new leader had asked for the stream or not.
+#[tokio::test]
+async fn a_room_taken_out_is_not_handed_the_cast_back() {
+    let rooms = ["Kitchen", "Patio"];
+    let unasked = async {
+        let (sys, stream) = lost_before_a_look_up(AudioCodec::Aac, &rooms, false).await;
+        ends_without_kitchen(&sys, &stream).await;
+    };
+    let asked = async {
+        let (sys, stream) = cast_on(Route::Lan, &rooms, AudioCodec::Pcm).await;
+        sys.fake.coordinator_leaves_in_app("Kitchen");
+        eventually(NOTICED_WITHIN, "Patio playing on", || {
+            leader(&sys, &stream).as_deref() == Some("Patio")
+                && sys.fake.speaker_named("Patio").is_fetching()
+        })
+        .await;
+        // As a request of its from the middle of the audio does on hardware.
+        let took_over_from = sys
+            .coordinator()
+            .leader_followed_by(&stream, &sys.ip("Patio"));
+        assert_eq!(took_over_from, Some(sys.ip("Kitchen")));
+        sys.fake.unplug("Patio");
+        ends_without_kitchen(&sys, &stream).await;
+    };
+    tokio::join!(unasked, asked);
+}
+
+/// Proves: nor is it brought back to follow the room that takes over.
+#[tokio::test]
+async fn a_room_taken_out_is_not_brought_back_to_the_cast() {
+    let rooms = ["Kitchen", "Patio", "Den"];
+    let (sys, stream) = lost_before_a_look_up(AudioCodec::Aac, &rooms, false).await;
+    plays_on_in(&sys, &stream, "Den", "Patio").await;
+    assert_eq!(sys.fake.coordinator_name_of("Kitchen"), "Kitchen");
+}
+
+/// Proves: nor is it given the cast back when the client removes the room that
+/// took over.
+#[tokio::test]
+async fn removing_the_new_leader_does_not_bring_back_the_room_taken_out() {
+    let (sys, stream) = cast_on(Route::Lan, &["Kitchen", "Patio"], AudioCodec::Aac).await;
+    sys.fake.coordinator_leaves_playing_in_app("Kitchen");
+    eventually(NOTICED_WITHIN, "Patio leading", || {
+        leader(&sys, &stream).as_deref() == Some("Patio")
+    })
+    .await;
+    let removed = Some(SpeakerRemovalReason::UserRemoved);
+    sys.coordinator()
+        .stop_playback_speaker(&stream, &sys.ip("Patio"), removed)
+        .await;
+
+    ends_without_kitchen(&sys, &stream).await;
+}
+
+/// Proves: a room that is back a few seconds after it was lost as it took the
+/// lead keeps the cast, though the room that was taken out answers meanwhile.
+#[tokio::test]
+async fn a_room_back_soon_after_it_took_the_lead_keeps_the_cast() {
+    let rooms = ["Kitchen", "Patio"];
+    let (sys, stream) = lost_before_a_look_up(AudioCodec::Aac, &rooms, false).await;
+    // It is found lost after 2 to 4 s, and asked again 3 s later.
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    sys.fake.plug_in("Patio").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Patio"));
+    assert!(stopped_for(&sys, "Patio").is_empty());
+}
+
+/// Proves: with UPnP on, so does one that had just said it leads.
+#[tokio::test]
+async fn a_room_lost_just_after_it_took_the_lead_hands_the_cast_on() {
+    let (sys, stream) = cast_on(Route::Upnp, &["Kitchen", "Patio", "Den"], AudioCodec::Aac).await;
+    sys.refresh_topology().await;
+    let (kitchen, patio, uri) = (sys.ip("Kitchen"), sys.ip("Patio"), sys.speaker_uri(&stream));
+    sys.fake.firewall("Patio", Duration::from_secs(60));
+    sys.fake.make_standalone_externally("Kitchen");
+    sys.refresh_topology().await;
+    sys.fake
+        .notify_av_transport(&kitchen, TransportState::Stopped, &uri)
+        .await;
+    sys.fake
+        .notify_av_transport(&patio, TransportState::Transitioning, &uri)
+        .await;
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Patio"));
+    sys.fake.unplug("Patio");
+    plays_on_in(&sys, &stream, "Den", "Patio").await;
+}
+
+/// A cast on `route` to Kitchen, which leads, and Den, whose leader has lost
+/// power before it connected.
+async fn lost_before_it_fetches(route: Route) -> (TestSystem, String) {
+    let rooms = ["Kitchen", "Den"];
+    let (sys, stream) = monitored_household(route, &rooms, AudioCodec::Aac).await;
+    sys.fake.firewall("Kitchen", Duration::from_secs(60));
+    let results = sys.start_rooms(&stream, &rooms, None).await;
+    assert!(results.iter().all(|r| r.success), "{results:?}");
+    sys.fake.unplug("Kitchen");
+    (sys, stream)
+}
+
+both_routes! {
+/// Proves: a leader that loses power at the start of a cast, before it has
+/// connected, hands it on.
+async fn a_leader_lost_before_it_fetches_hands_the_cast_on(route) {
+    let (sys, stream) = lost_before_it_fetches(route).await;
+    plays_on_in(&sys, &stream, "Den", "Kitchen").await;
+}
+}
+
+/// Proves: with no speaker answering, as when the companion's own network is
+/// down, a short loss changes nothing, and a cast whose leader had yet to
+/// connect does not stay silent for good: it ends, saying why.
+#[tokio::test]
+async fn a_network_lost_before_the_leader_fetches_ends_the_cast() {
+    let (sys, stream) = lost_before_it_fetches(Route::Upnp).await;
+    sys.fake.unplug("Den");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(leader(&sys, &stream).as_deref(), Some("Kitchen"));
+    assert!(sys.events.playback_stopped().is_empty());
+    eventually(NOTICED_WITHIN * 2, "the end of the cast", || {
+        sys.coordinator().get_stream(&stream).is_none()
+    })
+    .await;
+    assert_eq!(
+        stopped_for(&sys, "Kitchen"),
+        [Some(SpeakerRemovalReason::NetworkLost)]
+    );
 }
