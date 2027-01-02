@@ -49,8 +49,8 @@ export interface DialogProps {
  * The modal confirm (DESIGN.md C-dialog), for Stop all casts and Disconnect extensions: a native
  * `<dialog>` opened with `showModal()`, so it sits in the top layer over the `--scrim` and the page
  * behind it is inert. The title and description name and describe it; Close (the X) sits at the
- * title's end; Cancel then the confirm sit at the end of the row, md, and stack under a 25rem
- * dialog with the confirm last. Focus starts on Cancel; Esc, Close and Cancel cancel (they wait
+ * title's end; Cancel then the confirm sit at the end of the row, md, and stack in a narrow
+ * Dialog with the confirm last. Focus starts on Cancel; Esc, Close and Cancel cancel (they wait
  * while the confirm runs, so its outcome is never hidden); when it closes, focus goes back to
  * whatever opened it. The confirm is busy while it runs, closes the Dialog when it succeeds, and
  * shows its failed state, with the Dialog still open, when it fails. One kind only.

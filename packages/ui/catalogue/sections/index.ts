@@ -637,7 +637,7 @@ export const SECTIONS: CatalogueSection[] = [
     title: 'Dialog',
     tier: 'Tier 3 · C-dialog',
     summary:
-      'The modal confirm, in the top layer over the scrim: focus starts on Cancel; Esc, Close and Cancel cancel and give focus back to the opener; the confirm is busy, closes it on success and shows its failure with the Dialog still open. The actions stack under a 25rem dialog.',
+      'The modal confirm, in the top layer over the scrim: focus starts on Cancel; Esc, Close and Cancel cancel and give focus back to the opener; the confirm is busy, closes it on success and shows its failure with the Dialog still open. The actions stack in a narrow Dialog.',
     Specimen: DialogSpecimen,
   },
   {

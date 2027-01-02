@@ -2,7 +2,7 @@
   /*
    * C-dialog. The native dialog in the top layer (no z-index), on --surface with the one
    * shadow and the dialog radius, at most --dialog-inline wide and never closer than
-   * --space-5 to the window's edges. It is the `dialog` container: under 25rem of it the
+   * --space-5 to the window's edges. It is the `dialog` container: under 20rem of it the
    * actions stack, the confirm last. The scrim is the ::backdrop; webkit-fallbacks.css sets
    * --scrim on it for engines whose ::backdrop inherits nothing (before Safari 17.4).
    */
@@ -80,14 +80,15 @@
     margin-block-start: var(--space-2);
   }
 
-  @container dialog (inline-size < 25rem) {
+  /* Not 25rem: a full-width Dialog can hold exactly that, and display scaling tips it under. */
+  @container dialog (inline-size < 20rem) {
     .actions {
       flex-direction: column;
       align-items: stretch;
     }
   }
 
-  /* Forced colours drop the shadow. Not a border: the container would fall under 25rem. */
+  /* Forced colours drop the shadow. An outline, so the edge takes no room. */
   @media (forced-colors: active) {
     .dialog {
       outline: var(--line-hair) solid CanvasText;

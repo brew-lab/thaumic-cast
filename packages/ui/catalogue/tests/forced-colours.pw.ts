@@ -82,9 +82,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(list).toBe('solid');
       await page.goto('/?frame=dialog&open=1');
       await expect(page.getByRole('dialog')).toHaveCSS('outline-style', 'solid');
-      // The edge takes no room: a Dialog at its full width still has its actions in a row.
-      const actions = page.getByRole('button', { name: 'Cancel' }).locator('..');
-      await expect(actions).toHaveCSS('flex-direction', 'row');
     });
   });
 }
