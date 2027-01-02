@@ -577,7 +577,10 @@ internal class StreamSender(
         /** Stereo. */
         const val CHANNELS = 2
 
-        /** Samples per channel in one frame: 20 ms, the extension's default PCM frame. */
+        /**
+         * Samples per channel in one frame: 20 ms. Android hands the capture over 1024 samples at a
+         * time (21.3 ms), so the extension's default of 10 ms would mostly send two frames at once.
+         */
         const val FRAME_SAMPLES = 960
 
         /** About 10 s of 48 kHz stereo 16-bit: past this, frames are dropped. */
