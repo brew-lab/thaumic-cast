@@ -373,6 +373,35 @@ async fn a_cast_on_port_1443_rides_out_the_companions_network_loss() {
     );
 }
 
+/// Proves: so does one whose leader is taken out of the group meanwhile: the
+/// room promoted in its place plays once the network is back.
+#[tokio::test]
+async fn a_cast_on_port_1443_moved_during_the_network_loss_plays_again() {
+    let rooms = ["Kitchen", "Patio", "Den"];
+    let (sys, stream) = cast_on(Route::Lan, &rooms, AudioCodec::Pcm).await;
+    let kitchen = sys.ip("Kitchen");
+    let states = &sys.services.sonos_state.transport_states;
+    eventually(NOTICED_WITHIN, "Kitchen playing", || {
+        states.get(&kitchen).map(|s| *s) == Some(TransportState::Playing)
+    })
+    .await;
+
+    sys.fake.cut_companion_off("Kitchen");
+    sys.fake.lose_group_moves();
+    tokio::time::sleep(OUTAGE / 2).await;
+    sys.fake.coordinator_leaves_starved_in_app("Kitchen");
+    tokio::time::sleep(OUTAGE / 2).await;
+    for room in rooms {
+        sys.fake.plug_in(room).await;
+    }
+
+    eventually(PLAYS_AGAIN_WITHIN, "Patio playing", || {
+        let patio = sys.fake.speaker_named("Patio");
+        patio.is_fetching() && leader(&sys, &stream).as_deref() == Some("Patio")
+    })
+    .await;
+}
+
 /// How soon after its speaker is found lost a stream's connection to it is
 /// closed: at once, give or take the hand-on's own steps.
 const CLOSED_WITHIN: Duration = Duration::from_secs(1);

@@ -43,6 +43,12 @@ fn sent(sys: &TestSystem, ip: &str, command: &str) -> usize {
         .count()
 }
 
+/// Waits until the room at `ip` is polled once more.
+async fn polled_again(sys: &TestSystem, ip: &str) {
+    let polled = sent(sys, ip, "getPlaybackStatus");
+    until(|| sent(sys, ip, "getPlaybackStatus") > polled).await;
+}
+
 /// How many cloud queues the room at `ip` was told to load.
 fn queue_loads(sys: &TestSystem, ip: &str) -> usize {
     sent(sys, ip, "loadCloudQueue")
@@ -504,6 +510,153 @@ async fn on_port_1443_a_move_nobody_told_us_of_is_followed() {
         .await;
         until_recorded(&sys, &patio, TransportState::Playing).await;
         assert_eq!(queue_loads(&sys, &patio), 1);
+    })
+    .await;
+}
+
+/// Casts `codec` on Kitchen, Patio and Den, and has Kitchen, which leads, taken
+/// out in the Sonos app just after a poll, with the news of it lost.
+async fn moved_untold(codec: AudioCodec) -> (TestSystem, String) {
+    let sys = TestSystem::builder()
+        .speakers(["Kitchen", "Patio", "Den"])
+        .codec(codec)
+        .route(Route::Lan)
+        .build()
+        .await;
+    let stream = cast_on_three(&sys).await;
+    let kitchen = sys.ip("Kitchen");
+    polled_again(&sys, &kitchen).await;
+    sys.fake.lose_group_moves();
+    sys.fake.coordinator_leaves_in_app("Kitchen");
+    (sys, stream)
+}
+
+/// Waits until the cast of `stream` plays on in Patio, with Den.
+async fn plays_on_in_patio(sys: &TestSystem, stream: &str) {
+    assert_carried_on(sys, stream, "Patio", "Den").await;
+    until(|| sys.fake.speaker_named("Patio").is_fetching()).await;
+    until_recorded(sys, &sys.ip("Patio"), TransportState::Playing).await;
+}
+
+/// Proves: so does one whose groups are read before that poll, through the room
+/// that left or through another: the cast is looked for on the group it was
+/// started on, not on the one its old leader is in by then.
+#[tokio::test]
+async fn on_port_1443_a_move_is_followed_though_the_groups_were_read_first() {
+    let codecs = [AudioCodec::Aac, AudioCodec::Mp3, AudioCodec::Pcm].into_iter();
+    let cases = codecs.flat_map(|codec| ["Kitchen", "Patio"].map(|through| (codec, through)));
+    let cases = cases.map(|(codec, through)| {
+        within("move untold, groups read", async move {
+            let (sys, stream) = moved_untold(codec).await;
+            let through = sys.ip(through);
+            let read = sys.services.sonos.get_zone_group_state(&through).await;
+            read.expect("the groups");
+            plays_on_in_patio(&sys, &stream).await;
+        })
+    });
+    futures::future::join_all(cases).await;
+}
+
+/// Proves: so does one whose rooms are looked up again before that poll: still
+/// in the cast's group, they are not taken for rooms that left it.
+#[tokio::test]
+async fn on_port_1443_a_move_is_followed_though_the_rooms_were_looked_up_first() {
+    let codecs = [AudioCodec::Aac, AudioCodec::Mp3, AudioCodec::Pcm].into_iter();
+    let cases = codecs.map(|codec| {
+        within("move untold, rooms looked up", async move {
+            let (sys, stream) = moved_untold(codec).await;
+            // As if the cast had started a while ago.
+            sys.coordinator().settle_moves();
+            sys.refresh_topology().await;
+            plays_on_in_patio(&sys, &stream).await;
+        })
+    });
+    futures::future::join_all(cases).await;
+}
+
+/// Proves: so does one whose old leader no longer knows where the group went:
+/// the list of groups says who leads it.
+#[tokio::test]
+async fn on_port_1443_a_move_its_old_leader_forgot_is_followed() {
+    within("move untold and forgotten", async {
+        let (sys, stream) = moved_untold(AudioCodec::Aac).await;
+        let refused = Failure::Fault(500);
+        sys.fake
+            .fail(&sys.ip("Kitchen"), "playback:1 getPlaybackStatus", refused);
+        plays_on_in_patio(&sys, &stream).await;
+    })
+    .await;
+}
+
+/// Proves: and one whose new leader cannot be reached when the old one names
+/// it: the cast goes there all the same, and plays once it can be.
+#[tokio::test]
+async fn on_port_1443_a_move_is_followed_to_a_leader_out_of_reach() {
+    within("move untold, new leader out of reach", async {
+        let (sys, stream) = moved_untold(AudioCodec::Aac).await;
+        let kitchen = sys.ip("Kitchen");
+        sys.fake.unplug("Patio");
+        sys.fake.drop_lan_sockets("Patio");
+        polled_again(&sys, &kitchen).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        sys.fake.plug_in("Patio").await;
+        plays_on_in_patio(&sys, &stream).await;
+    })
+    .await;
+}
+
+/// Proves: a cast stays with the room promoted to lead it, though that room is
+/// slow to notice and goes on naming the one that left.
+#[tokio::test]
+async fn on_port_1443_a_moved_cast_stays_with_a_leader_slow_to_notice() {
+    let cases = [AudioCodec::Aac, AudioCodec::Pcm].map(|codec| {
+        within("new leader slow to notice", async move {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Patio", "Den"])
+                .codec(codec)
+                .route(Route::Lan)
+                .build()
+                .await;
+            let stream = cast_on_three(&sys).await;
+            let group = sys.fake.lan_group("Kitchen");
+            // How often the room `name` was asked about the cast.
+            let asked = |name: &str| {
+                let (ip, calls) = (sys.ip(name), sys.fake.lan_calls());
+                let of_room = calls.iter().filter(|c| c.speaker_ip == ip);
+                let statuses = of_room.filter(|c| c.command == "getPlaybackStatus");
+                statuses
+                    .filter(|c| c.target.as_ref() == Some(&group))
+                    .count()
+            };
+            sys.fake.hold_lan_groups_on("Patio");
+            sys.fake.coordinator_leaves_in_app("Kitchen");
+            until(|| asked("Patio") > 0).await;
+            let before = asked("Kitchen");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            sys.fake.release_grouping();
+            plays_on_in_patio(&sys, &stream).await;
+            assert_eq!(asked("Kitchen"), before);
+        })
+    });
+    futures::future::join_all(cases).await;
+}
+
+/// Proves: music started in the room that left plays on when the cast is
+/// stopped, also while the room that leads the cast cannot be reached.
+#[tokio::test]
+async fn on_port_1443_stopping_a_moved_cast_leaves_its_old_leader_alone() {
+    within("move untold, other music in the old leader", async {
+        let (sys, stream) = moved_untold(AudioCodec::Aac).await;
+        let kitchen = sys.ip("Kitchen");
+        sys.fake.unplug("Patio");
+        sys.fake.drop_lan_sockets("Patio");
+        sys.fake.take_over_unseen("Kitchen");
+        polled_again(&sys, &kitchen).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        sys.coordinator().remove_stream_async(&stream).await;
+        assert_eq!(sent(&sys, &kitchen, "pause"), 0);
+        let state = sys.fake.speaker_named("Kitchen").transport_state();
+        assert_eq!(state, TransportState::Playing);
     })
     .await;
 }

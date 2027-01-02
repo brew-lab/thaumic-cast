@@ -30,7 +30,7 @@ pub mod volume;
 pub(crate) mod fake;
 
 pub use client::LanClient;
-pub use hub::{HubReply, LanHub};
+pub use hub::LanHub;
 pub use protocol::{Command, Frame, Groups, SpeakerIdentity, Target};
 pub use socket::{LanConnector, LanEvent, LanSocket, Reply};
 pub use tls::TlsConnector;

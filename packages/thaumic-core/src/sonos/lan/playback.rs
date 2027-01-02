@@ -53,8 +53,11 @@
 //!   app) hands the group and our session to the room promoted in its place,
 //!   which was seen both to stay PAUSED and to ask for the stream from where
 //!   its leader was. The cast goes on there, as on UPnP, and a room left
-//!   paused is told to play. Handed to a room outside the cast, it ends as a
-//!   takeover, and the session is left there so nothing plays out of view.
+//!   paused is told to play. If the message about the move is lost, the next
+//!   status finds it: that asks about the group the cast was started on, and
+//!   the room that left answers with where the group went. Handed to a room
+//!   outside the cast, it ends as a takeover, and the session is left there so
+//!   nothing plays out of view.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -205,12 +208,21 @@ struct Moved {
     playing: bool,
 }
 
+/// A session of ours, and the group it is on.
+struct Session {
+    id: String,
+    group: String,
+}
+
 /// One live cast, on the coordinator it plays on.
 pub struct Cast {
     /// The stream it plays.
     pub stream_id: String,
     /// The playback session.
     pub session_id: String,
+    /// The group the session is on. It keeps its id when its coordinator
+    /// leaves it, so this finds the cast when the news of that was lost.
+    group: String,
     /// The queue loaded now; empty for a stream URL.
     pub gen: String,
     /// A later queue whose load was never answered: the speaker may be on it.
@@ -229,10 +241,10 @@ pub struct Cast {
     pub status: Option<(Instant, TransportState, PositionInfo)>,
     /// The state and track last reported as an event.
     pub reported: Option<(TransportState, String)>,
-    /// Where the group went, when a status was answered by another player.
+    /// The player leading the group now, once `ip` has said it is another.
     pub moved_to: Option<String>,
     /// Whether the session may no longer be ours: its socket dropped, or the
-    /// speaker said it is gone. Joining it again settles that.
+    /// speaker said it or its group is gone. Joining it again settles that.
     pub unjoined: bool,
     /// Its move to the coordinator it is on, while that settles.
     moved: Option<Moved>,
@@ -246,10 +258,11 @@ pub struct Cast {
 impl Cast {
     /// A cast of `stream_id` at `item`, not loaded yet, whose queue or stream
     /// URL is still to be set.
-    fn new(stream_id: String, session_id: String, item: QueueItem) -> Self {
+    fn new(stream_id: String, session: Session, item: QueueItem) -> Self {
         Self {
             stream_id,
-            session_id,
+            session_id: session.id,
+            group: session.group,
             gen: String::new(),
             unanswered: None,
             stream: None,
@@ -484,19 +497,15 @@ impl LanClient {
         let household_id = self.household()?;
         let cmd =
             Command::new(SESSION, command, Target::Session(session_id.to_string())).with_body(body);
-        Ok(self
-            .hub()
-            .call(ip, &household_id, &cmd)
-            .await?
-            .frame()
-            .body
-            .clone())
+        Ok(self.hub().call(ip, &household_id, &cmd).await?.frame.body)
     }
 
-    /// Follows the group's playback and the session's errors on `ip`'s
-    /// socket. A failure is logged: the poll still sees the state.
+    /// Follows the playback of the group and the errors of the session of the
+    /// cast on `ip`, on its socket. A failure is logged: the poll still sees the
+    /// state.
     async fn follow(&self, ip: &str, session_id: &str) {
-        match self.on_group(ip, PLAYBACK, "subscribe", json!({})).await {
+        let subscribed = self.on_cast_group(ip, PLAYBACK, "subscribe", json!({}));
+        match subscribed.await {
             // Dropped again once the cast is over (`ensure_subscriptions`).
             Ok(_) => self.playback_followed(ip),
             Err(e) => log::warn!("[Lan] {ip}: playback subscribe: {e}"),
@@ -507,6 +516,69 @@ impl LanClient {
         {
             log::warn!("[Lan] {ip}: session subscribe: {e}");
         }
+    }
+
+    /// The group the cast on `ip` is on.
+    pub(super) fn cast_group(&self, ip: &str) -> Option<String> {
+        self.casts.lock().get(ip).map(|cast| cast.group.clone())
+    }
+
+    /// Where the group of the cast on `ip` went, once `ip` has said so.
+    fn moved_to(&self, ip: &str) -> Option<String> {
+        self.casts.lock().get(ip)?.moved_to.clone()
+    }
+
+    /// Sends a command in `namespace` for the group of the cast on `ip`, or for
+    /// the group `ip` leads if it has no cast, and returns the reply's body.
+    ///
+    /// Refused, the cast learns from `ip` what became of its group, for a poll
+    /// to act on: another room leads it ([`Cast::moved_to`]), which
+    /// need not be in reach; or it is gone, and the cast goes by the group `ip`
+    /// leads now, its session in doubt.
+    async fn on_cast_group(
+        &self,
+        ip: &str,
+        namespace: &'static str,
+        command: &'static str,
+        body: Value,
+    ) -> SoapResult<Value> {
+        let Some(group) = self.cast_group(ip) else {
+            return self.on_group(ip, namespace, command, body).await;
+        };
+        let household_id = self.household()?;
+        let cmd = Command::new(namespace, command, Target::Group(group.clone())).with_body(body);
+        let frame = self.hub().call_once(ip, &household_id, &cmd).await?.frame;
+        let mut moved_to = self.hub().moved_from(ip, &frame);
+        let refused = match frame.into_result() {
+            Ok(frame) => return Ok(frame.body),
+            Err(e) => e,
+        };
+        let mut led = None;
+        if moved_to.is_none() {
+            let Ok(groups) = self.read_groups(ip, &household_id).await else {
+                return Err(refused);
+            };
+            match groups.groups.iter().find(|g| g.id == group) {
+                Some(g) => {
+                    let leader = groups.ip_of(&g.coordinator_id).filter(|at| *at != ip);
+                    moved_to = leader.map(str::to_string);
+                }
+                None => led = self.led_by(&groups, ip),
+            }
+        }
+        // One the household has just moved the cast to can be behind on that.
+        let settled = |c: &&mut Cast| c.moved.map_or(true, |m| m.at.elapsed() >= MOVE_GRACE);
+        let mut casts = self.casts.lock();
+        let cast = casts.get_mut(ip).filter(|c| c.group == group);
+        if let Some(cast) = cast.filter(settled) {
+            cast.moved_to = moved_to;
+            if let Some(led) = led {
+                log::info!("[Lan] {ip}: the cast's group {group} is gone; it leads {led}");
+                cast.group = led;
+                cast.unjoined = true;
+            }
+        }
+        Err(refused)
     }
 
     /// Plays the cast on `ip` again, the way to resume on this route: loads its
@@ -595,27 +667,30 @@ impl LanClient {
     /// A creation left unanswered is sent once more: the hub has given that
     /// socket up, which may have died unnoticed, and opens another. Nothing
     /// plays yet, and a session the first one did create is only replaced.
-    async fn session_for(&self, ip: &str, stream_id: &str) -> SoapResult<(String, bool)> {
-        let existing = self.casts.lock().get(ip).map(|c| c.session_id.clone());
-        if let Some(session_id) = existing {
-            return Ok((session_id, false));
+    async fn session_for(&self, ip: &str, stream_id: &str) -> SoapResult<(Session, bool)> {
+        let existing = self.casts.lock().get(ip).map(|c| Session {
+            id: c.session_id.clone(),
+            group: c.group.clone(),
+        });
+        if let Some(session) = existing {
+            return Ok((session, false));
         }
         let create = || {
             let body = json!({ "appId": APP_ID, "appContext": stream_id });
-            self.on_group(ip, SESSION, "createSession", body)
+            self.on_led_group(ip, SESSION, "createSession", body)
         };
-        let body = match create().await {
+        let (body, group) = match create().await {
             Err(e) if e.is_transient() && !abandoned() => {
                 log::info!("[Lan] {ip}: creating the session again: {e}");
                 create().await?
             }
             created => created?,
         };
-        let session_id = body["sessionId"]
+        let id = body["sessionId"]
             .as_str()
             .map(str::to_string)
             .ok_or_else(|| transport_error(code::BAD_REPLY, "createSession named no session"))?;
-        Ok((session_id, true))
+        Ok((Session { id, group }, true))
     }
 
     /// Ends the queues of `cast`: they list nothing from now on.
@@ -738,7 +813,7 @@ impl LanClient {
         let title = metadata
             .and_then(|m| m.title.clone())
             .unwrap_or_else(|| "Thaumic".into());
-        let (session_id, created) = self.session_for(ip, &stream_id).await?;
+        let (session, created) = self.session_for(ip, &stream_id).await?;
         let item = QueueItem {
             id: String::new(),
             segment: 0,
@@ -751,7 +826,7 @@ impl LanClient {
                 image_url: None,
             },
         };
-        let mut cast = Cast::new(stream_id, session_id, item);
+        let mut cast = Cast::new(stream_id, session, item);
         cast.stream = Some((uri.to_string(), title));
         self.start_cast(ip, created, cast).await
     }
@@ -815,14 +890,14 @@ impl LanClient {
         debug_assert_eq!(item.media_url, media_url);
         self.queues.insert(queue);
 
-        let (session_id, created) = match self.session_for(ip, &stream_id).await {
+        let (session, created) = match self.session_for(ip, &stream_id).await {
             Ok(session) => session,
             Err(e) => {
                 self.queues.remove(&gen);
                 return Err(e);
             }
         };
-        let mut cast = Cast::new(stream_id, session_id, item);
+        let mut cast = Cast::new(stream_id, session, item);
         cast.gen = gen;
         cast.queue_url = queue_url;
         self.start_cast(ip, created, cast).await
@@ -832,6 +907,9 @@ impl LanClient {
     /// now on, then the group is paused and the session left. Refusals are
     /// logged; the cast is forgotten either way. One lost with its speaker
     /// ([`SonosPlayback::forget`]) is ended the same way once that is back.
+    ///
+    /// The group paused is the one `ip` leads now, not the cast's: if `ip` has
+    /// left that, another cast of ours may be playing there.
     pub(super) async fn end_cast(&self, ip: &str) {
         let live = self.casts.lock().remove(ip);
         let Some(cast) = live.or_else(|| self.lost.lock().remove(ip)) else {
@@ -905,17 +983,12 @@ impl LanClient {
         }
     }
 
-    /// Reads the playback of the group `ip` leads, as the services see it, and
-    /// whether the item it is on is our cast's.
+    /// Reads the playback of the cast's group (see [`Self::on_cast_group`]), as
+    /// the services see it, and whether the item it is on is our cast's.
     async fn status(&self, ip: &str) -> SoapResult<(TransportState, PositionInfo, bool)> {
-        let (body, answered_by) = self
-            .on_group_at(ip, PLAYBACK, "getPlaybackStatus", json!({}))
+        let body = self
+            .on_cast_group(ip, PLAYBACK, "getPlaybackStatus", json!({}))
             .await?;
-        if answered_by != ip {
-            if let Some(cast) = self.casts.lock().get_mut(ip) {
-                cast.moved_to = Some(answered_by.clone());
-            }
-        }
         let status = PlaybackStatus::deserialize(&body)
             .map_err(|e| transport_error(code::BAD_REPLY, format!("playback status: {e}")))?;
         let played = self
@@ -993,8 +1066,7 @@ impl LanClient {
     /// one: from a status read within [`STATUS_FRESH_FOR`], or a fresh one. A
     /// cast whose session is in doubt is joined again, or found taken over.
     pub async fn poll(&self, ip: &str) -> Option<SonosEvent> {
-        let moved = self.casts.lock().get(ip)?.moved_to.clone();
-        if let Some(to) = moved {
+        if let Some(to) = self.moved_to(ip) {
             return self.coordinator_moved(ip, &to).await;
         }
         let (unjoined, loaded_at, fresh) = {
@@ -1013,15 +1085,11 @@ impl LanClient {
                 Ok((state, position, ours)) => (state, position.track_uri, ours),
                 Err(e) => {
                     log::debug!("[Lan] {ip}: status poll: {e}");
-                    return None;
+                    let to = self.moved_to(ip)?;
+                    return self.coordinator_moved(ip, &to).await;
                 }
             },
         };
-        // Answered by the room the group moved to: that is not `ip`'s state.
-        let moved = self.casts.lock().get(ip)?.moved_to.clone();
-        if let Some(to) = moved {
-            return self.coordinator_moved(ip, &to).await;
-        }
         // While a load is on its way the group may be on nothing yet.
         if let Some(loaded_at) = loaded_at.filter(|_| unjoined) {
             if ours {
@@ -1031,7 +1099,7 @@ impl LanClient {
             } else {
                 match self.rejoin_paused_stream(ip, loaded_at, state).await {
                     Ok(Some(url)) => track = url,
-                    Err(e) if e.unreachable() => return None,
+                    Err(e) if e.unreachable() || self.moved_to(ip).is_some() => return None,
                     Ok(None) | Err(_) => {
                         let moved = self.casts.lock().get(ip).and_then(|c| c.moved);
                         if moved.is_some_and(|m| m.at.elapsed() < MOVE_GRACE) {
@@ -1076,9 +1144,9 @@ impl LanClient {
             let Some(moved) = cast.moved else {
                 return true;
             };
-            // One that Sonos plays as radio has no pause: it is left stopped.
-            let left_paused = state == TransportState::Paused
-                || (state == TransportState::Stopped && cast.stream.is_some());
+            // Stopped: one that Sonos plays as radio, which has no pause, or one
+            // that ran out of audio before the move.
+            let left_paused = matches!(state, TransportState::Paused | TransportState::Stopped);
             if !left_paused || !moved.playing {
                 if state == TransportState::Playing || moved.at.elapsed() >= MOVE_GRACE {
                     cast.moved = None;
@@ -1279,14 +1347,8 @@ impl LanClient {
         else {
             return Ok(false);
         };
-        let body = self
-            .on_group(
-                ip,
-                SESSION,
-                "joinSession",
-                json!({ "appId": APP_ID, "appContext": stream_id }),
-            )
-            .await?;
+        let body = json!({ "appId": APP_ID, "appContext": stream_id });
+        let body = self.on_cast_group(ip, SESSION, "joinSession", body).await?;
         let joined = body["sessionId"].as_str().unwrap_or_default().to_string();
         {
             let mut casts = self.casts.lock();
@@ -1392,6 +1454,12 @@ impl SonosPlayback for LanClient {
 
     /// Its queue lists nothing from now on, and the cast no longer keeps the
     /// household on port 1443.
+    fn casts_on_group(&self, stream_id: &str, group_id: &str) -> bool {
+        let casts = self.casts.lock();
+        let mut casts = casts.values();
+        casts.any(|cast| cast.stream_id == stream_id && cast.group == group_id)
+    }
+
     fn forget(&self, ip: &str) {
         self.set.lock().remove(ip);
         let Some(mut cast) = self.casts.lock().remove(ip) else {
@@ -1513,6 +1581,7 @@ impl SonosPlayback for LanClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sonos::lan::fake::{refused, Act, FakeSpeaker};
 
     /// A queue of segments of `length`, if they have one.
     fn queues_with(length: Option<Duration>) -> (CloudQueues, String) {
@@ -1697,22 +1766,32 @@ mod tests {
 
     /// A client that cast a stream on Office, which reports itself idle.
     async fn cast_on_idle_office() -> LanClient {
-        use crate::sonos::lan::fake::{ok, FakeConnector, FakeSpeaker};
+        cast_on_office(|_| None).await.0
+    }
+
+    /// A cast on Office, which answers as `script` has it, and otherwise as an
+    /// idle speaker.
+    async fn cast_on_office(
+        script: impl Fn(&Frame) -> Option<Act> + Send + Sync + 'static,
+    ) -> (LanClient, FakeSpeaker) {
+        use crate::sonos::lan::fake::{ok, FakeConnector};
         use crate::sonos::lan::protocol::tests::recorded;
         use std::sync::Arc;
 
-        let speaker = FakeSpeaker::start(|f| match f.header["command"].as_str() {
-            Some("getGroups") => {
-                vec![ok(Frame::parse(&recorded("reply_get_groups"))
-                    .unwrap()
-                    .body)]
-            }
-            Some("createSession") => vec![ok(json!({ "sessionId": "S1" }))],
-            Some("getPlaybackStatus") => vec![ok(json!({
-                "playbackState": "PLAYBACK_STATE_IDLE",
-                "positionMillis": 0,
-            }))],
-            _ => vec![ok(json!({}))],
+        let speaker = FakeSpeaker::start(move |f| {
+            vec![
+                script(f).unwrap_or_else(|| match f.header["command"].as_str() {
+                    Some("getGroups") => {
+                        ok(Frame::parse(&recorded("reply_get_groups")).unwrap().body)
+                    }
+                    Some("createSession") => ok(json!({ "sessionId": "S1" })),
+                    Some("getPlaybackStatus") => ok(json!({
+                        "playbackState": "PLAYBACK_STATE_IDLE",
+                        "positionMillis": 0,
+                    })),
+                    _ => ok(json!({})),
+                }),
+            ]
         })
         .await;
         let connector = Arc::new(FakeConnector::default());
@@ -1735,7 +1814,62 @@ mod tests {
         )
         .await
         .unwrap();
-        lan
+        (lan, speaker)
+    }
+
+    /// Proves: a cast is asked about, and followed, by the group it was started
+    /// on, though its room leads another by now. Once that group is gone it goes
+    /// by the one its room leads, and ends if it is not there.
+    #[tokio::test]
+    async fn a_cast_goes_by_its_own_group_until_that_is_gone() {
+        use crate::sonos::lan::fake::ok;
+        use crate::sonos::lan::protocol::tests::recorded;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const STARTED_ON: &str = "RINCON_000000000A0101400:205";
+        const LEADS_NOW: &str = "RINCON_000000000A0101400:206";
+        let (reads, asks) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let (lan, speaker) = cast_on_office(move |f| match f.header["command"].as_str() {
+            // Every read after the one the cast started from.
+            Some("getGroups") if reads.fetch_add(1, Ordering::SeqCst) > 0 => {
+                let groups = recorded("reply_get_groups").replace(STARTED_ON, LEADS_NOW);
+                Some(ok(Frame::parse(&groups).unwrap().body))
+            }
+            // Known when first asked about, and not after.
+            Some("getPlaybackStatus")
+                if f.group_id() == Some(STARTED_ON) && asks.fetch_add(1, Ordering::SeqCst) > 0 =>
+            {
+                Some(refused(code::NO_SUCH_OBJECT))
+            }
+            _ => None,
+        })
+        .await;
+        let follows = |group: &str| {
+            let playback = (OFFICE.to_string(), PLAYBACK, group.to_string());
+            lan.wanted_subscriptions().contains(&playback)
+        };
+
+        lan.zone_groups(OFFICE, "RINCON_000000000A0101400")
+            .await
+            .unwrap();
+        assert!(lan.poll(OFFICE).await.is_none());
+        assert!(follows(STARTED_ON));
+
+        lan.status_stale(OFFICE);
+        assert!(lan.poll(OFFICE).await.is_none());
+        assert!(follows(LEADS_NOW) && !follows(STARTED_ON));
+
+        let ended = lan.poll(OFFICE).await;
+        assert!(matches!(ended, Some(SonosEvent::SourceChanged { .. })));
+        assert!(!lan.has_cast(OFFICE));
+        let asked: Vec<String> = speaker
+            .received
+            .lock()
+            .iter()
+            .filter(|f| f.header["command"] == "getPlaybackStatus")
+            .filter_map(|f| f.group_id().map(str::to_string))
+            .collect();
+        assert_eq!(asked, [STARTED_ON, STARTED_ON, LEADS_NOW]);
     }
 
     /// Proves: a cast still starting does not report the group stopped (a

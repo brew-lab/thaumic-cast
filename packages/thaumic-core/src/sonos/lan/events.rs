@@ -114,11 +114,7 @@ pub fn start(
                         poll_now(&lan, &sink, &tasks, ip);
                     }
                     "groupCoordinatorChanged" if lan.has_cast(&ip) => {
-                        let moved = frame.group_moved();
-                        if let Some(to) = moved.as_ref().and_then(|m| m.ip.clone()) {
-                            if let Some(player) = moved.and_then(|m| m.player_id) {
-                                lan.hub().know(&to, &player);
-                            }
+                        if let Some(to) = lan.hub().moved_from(&ip, &frame) {
                             let (lan, sink) = (Arc::clone(&lan), Arc::clone(&sink));
                             tasks.spawn(async move {
                                 if let Some(event) = lan.coordinator_moved(&ip, &to).await {

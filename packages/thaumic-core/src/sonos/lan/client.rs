@@ -29,7 +29,7 @@ use super::protocol::{
     code, host_of, transport_error, Command, Groups, LocalInfo, SpeakerIdentity, Target,
 };
 use super::queue::CloudQueues;
-use super::socket::LanConnector;
+use super::socket::{LanConnector, Reply};
 use super::volume::{level_events, VolumeState, GROUP_VOLUME, PLAYER_VOLUME};
 use crate::error::SoapResult;
 use crate::sonos::gena::SonosEvent;
@@ -298,7 +298,7 @@ impl LanClient {
     /// The subscriptions the last groups read call for: every player's own
     /// level on its own socket, and every group's level on its
     /// coordinator's.
-    fn wanted_subscriptions(&self) -> HashSet<Subscription> {
+    pub(super) fn wanted_subscriptions(&self) -> HashSet<Subscription> {
         let groups = self.groups.read();
         let players = groups.players.iter().filter_map(|p| {
             let ip = host_of(&p.websocket_url)?;
@@ -316,7 +316,7 @@ impl LanClient {
         let household = followed.map(|ip| (ip, GROUPS, String::new()));
         // The playback of each live cast, until it ends.
         let casts = self.live_casts().into_iter().filter_map(|ip| {
-            let group = self.led_by(&groups, &ip)?;
+            let group = self.cast_group(&ip)?;
             Some((ip, PLAYBACK, group))
         });
         players.chain(led).chain(household).chain(casts).collect()
@@ -414,16 +414,16 @@ impl LanClient {
         self.subscribed.lock().retain(|(at, _, _)| at != ip);
     }
 
-    /// Notes that the playback of the group led by `ip` is subscribed to.
+    /// Notes that the playback of the cast on `ip` is subscribed to.
     pub(super) fn playback_followed(&self, ip: &str) {
-        if let Some(group) = self.led_by(&self.groups.read(), ip) {
+        if let Some(group) = self.cast_group(ip) {
             let mut held = self.subscribed.lock();
             held.insert((ip.to_string(), PLAYBACK, group));
         }
     }
 
     /// The group the player at `ip` leads in `groups`.
-    fn led_by(&self, groups: &Groups, ip: &str) -> Option<String> {
+    pub(super) fn led_by(&self, groups: &Groups, ip: &str) -> Option<String> {
         let player = self.hub.player_at(ip)?;
         let led = groups.groups.iter().find(|g| g.coordinator_id == player)?;
         Some(led.id.clone())
@@ -438,6 +438,11 @@ impl LanClient {
         if let Some(id) = said {
             return Ok(id);
         }
+        self.group_led_now(ip, household_id).await
+    }
+
+    /// [`Self::group_led_by`], asked now.
+    async fn group_led_now(&self, ip: &str, household_id: &str) -> SoapResult<String> {
         self.led_by(&self.read_groups(ip, household_id).await?, ip)
             .ok_or_else(|| transport_error(code::BAD_REPLY, format!("{ip} leads no group")))
     }
@@ -452,13 +457,7 @@ impl LanClient {
         let household_id = self.household()?;
         let cmd =
             Command::new(PLAYER_VOLUME, command, Target::Player(self.player(ip)?)).with_body(body);
-        Ok(self
-            .hub
-            .call(ip, &household_id, &cmd)
-            .await?
-            .frame()
-            .body
-            .clone())
+        Ok(self.hub.call(ip, &household_id, &cmd).await?.frame.body)
     }
 
     /// Sends a `groupVolume` command for the group led by the player at
@@ -482,12 +481,11 @@ impl LanClient {
         command: &'static str,
         body: serde_json::Value,
     ) -> SoapResult<serde_json::Value> {
-        Ok(self.on_group_at(ip, namespace, command, body).await?.0)
+        Ok(self.on_led_group(ip, namespace, command, body).await?.0)
     }
 
-    /// [`Self::on_group`], with the speaker that answered: another one than
-    /// `ip` when the group's coordinator moved and the command followed it.
-    pub(super) async fn on_group_at(
+    /// [`Self::on_group`], with the group it was for.
+    pub(super) async fn on_led_group(
         &self,
         ip: &str,
         namespace: &'static str,
@@ -495,26 +493,34 @@ impl LanClient {
         body: serde_json::Value,
     ) -> SoapResult<(serde_json::Value, String)> {
         let household_id = self.household()?;
-        let group_id = self.group_led_by(ip, &household_id).await?;
-        let send = |group_id: String| {
-            let cmd =
-                Command::new(namespace, command, Target::Group(group_id)).with_body(body.clone());
-            let household_id = household_id.clone();
-            async move { self.hub.call(ip, &household_id, &cmd).await }
-        };
-        let answer = |reply: super::hub::HubReply| (reply.frame().body.clone(), reply.ip);
-        match send(group_id.clone()).await {
-            Ok(reply) => Ok(answer(reply)),
+        let mut group = self.group_led_by(ip, &household_id).await?;
+        let reply = match self.to_group(ip, &group, namespace, command, &body).await {
             Err(e @ SoapError::Lan { .. }) if !e.is_transient() => {
-                self.read_groups(ip, &household_id).await?;
-                let now = self.group_led_by(ip, &household_id).await?;
-                if now == group_id {
+                let now = self.group_led_now(ip, &household_id).await?;
+                if now == group {
                     return Err(e);
                 }
-                Ok(answer(send(now).await?))
+                group = now;
+                self.to_group(ip, &group, namespace, command, &body).await?
             }
-            Err(e) => Err(e),
-        }
+            sent => sent?,
+        };
+        Ok((reply.frame.body, group))
+    }
+
+    /// Sends a command in `namespace` for `group` on `ip`'s socket, and on that
+    /// of the player `ip` says leads it now, if it is another.
+    async fn to_group(
+        &self,
+        ip: &str,
+        group: &str,
+        namespace: &'static str,
+        command: &'static str,
+        body: &serde_json::Value,
+    ) -> SoapResult<Reply> {
+        let target = Target::Group(group.to_string());
+        let cmd = Command::new(namespace, command, target).with_body(body.clone());
+        self.hub.call(ip, &self.household()?, &cmd).await
     }
 }
 

@@ -39,24 +39,6 @@ const GROUPS_POLL: Duration = Duration::from_millis(100);
 /// misses events; the event pump polls, so it recovers on its next poll.
 const EVENT_CAPACITY: usize = 512;
 
-/// A reply and the speaker that sent it, which differs from the one asked
-/// when the group had moved.
-#[derive(Debug, Clone)]
-pub struct HubReply {
-    /// The reply, a success (refusals are errors).
-    pub reply: Reply,
-    /// The speaker that answered.
-    pub ip: String,
-}
-
-impl HubReply {
-    /// The reply's frame.
-    #[must_use]
-    pub fn frame(&self) -> &Frame {
-        &self.reply.frame
-    }
-}
-
 #[derive(Default)]
 struct Slot {
     socket: Option<Arc<LanSocket>>,
@@ -199,28 +181,36 @@ impl LanHub {
     /// Sends a command to the speaker at `ip` and returns its successful
     /// reply. A refusal is an error (see [`Frame::into_result`]); a moved
     /// group is followed once to its new leader.
-    pub async fn call(&self, ip: &str, household_id: &str, cmd: &Command) -> SoapResult<HubReply> {
+    pub async fn call(&self, ip: &str, household_id: &str, cmd: &Command) -> SoapResult<Reply> {
         let first = self.call_once(ip, household_id, cmd).await?;
-        let Some(moved) = first.frame.group_moved() else {
-            return Self::finish(first, ip);
+        let Some(to) = self.moved_from(ip, &first.frame) else {
+            return Self::finish(first);
         };
-        match moved.ip.filter(|to| to != ip) {
-            Some(to) => {
-                if let Some(pid) = &moved.player_id {
-                    self.know(&to, pid);
-                }
-                log::info!(
-                    "[Lan] {}: group moved from {ip} to {to}; sending there",
-                    cmd.key()
-                );
-                let again = self.call_once(&to, household_id, cmd).await?;
-                Self::finish(again, &to)
-            }
-            None => Self::finish(first, ip),
-        }
+        log::info!(
+            "[Lan] {}: group moved from {ip} to {to}; sending there",
+            cmd.key()
+        );
+        let again = self.call_once(&to, household_id, cmd).await?;
+        Self::finish(again)
     }
 
-    async fn call_once(&self, ip: &str, household_id: &str, cmd: &Command) -> SoapResult<Reply> {
+    /// The other speaker that `reply`, sent by `ip`, says leads the group now.
+    pub(super) fn moved_from(&self, ip: &str, reply: &Frame) -> Option<String> {
+        let moved = reply.group_moved()?;
+        let to = moved.ip.filter(|to| to != ip)?;
+        if let Some(player) = &moved.player_id {
+            self.know(&to, player);
+        }
+        Some(to)
+    }
+
+    /// [`Self::call`], not following a group that moved.
+    pub(super) async fn call_once(
+        &self,
+        ip: &str,
+        household_id: &str,
+        cmd: &Command,
+    ) -> SoapResult<Reply> {
         let sock = self.socket(ip, household_id).await?;
         self.call_on(&sock, household_id, cmd).await
     }
@@ -240,21 +230,9 @@ impl LanHub {
         reply
     }
 
-    fn finish(reply: Reply, ip: &str) -> SoapResult<HubReply> {
-        let Reply {
-            frame,
-            sent_at,
-            answered_at,
-        } = reply;
-        let frame = frame.into_result()?;
-        Ok(HubReply {
-            reply: Reply {
-                frame,
-                sent_at,
-                answered_at,
-            },
-            ip: ip.to_string(),
-        })
+    fn finish(reply: Reply) -> SoapResult<Reply> {
+        let frame = reply.frame.into_result()?;
+        Ok(Reply { frame, ..reply })
     }
 
     /// The household's groups, as `ip` sees them.
@@ -266,7 +244,7 @@ impl LanHub {
                 &Command::new("groups:1", "getGroups", Target::Household),
             )
             .await?;
-        Groups::from_body(&r.frame().body)
+        Groups::from_body(&r.frame.body)
     }
 
     /// Reads the groups from `ip` until `done` holds, or fails after
@@ -311,7 +289,7 @@ impl LanHub {
             return;
         };
         let told = self.call_on(&sock, household_id, cmd).await;
-        if let Err(e) = told.and_then(|reply| Self::finish(reply, ip)) {
+        if let Err(e) = told.and_then(Self::finish) {
             log::debug!("[Lan] {ip}: {}: {e}", cmd.key());
         }
     }
