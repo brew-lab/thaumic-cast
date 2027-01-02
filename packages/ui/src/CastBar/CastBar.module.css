@@ -116,6 +116,13 @@
     opacity: var(--disabled-ink);
   }
 
+  /* Forced colours grey the bolt already, and that grey is opaque. */
+  @media (forced-colors: active) {
+    .choice > button:disabled > svg {
+      opacity: 1;
+    }
+  }
+
   /*
    * The line sits above Cast in every state (§11 call 90), so it is always in one place. What
    * it says changes by itself, so how many rows it takes may move nothing: in a bar it has the

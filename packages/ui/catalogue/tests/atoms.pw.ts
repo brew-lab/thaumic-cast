@@ -425,10 +425,16 @@ test('a pressed Button keeps its check slot, so turning it on or off moves nothi
   page,
 }) => {
   const button = light(page, 'button').locator('[data-toggle]');
-  const off = await button.evaluate(boxOf);
-  await button.click();
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
-  expect(await button.evaluate(boxOf)).toBe(off);
+  // Under forced colours too, which only Chromium emulates.
+  for (const forcedColors of ['none', 'active'] as const) {
+    await page.emulateMedia({ forcedColors });
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    const off = await button.evaluate(boxOf);
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(await button.evaluate(boxOf)).toBe(off);
+    await button.click();
+  }
 });
 
 test('the radio dot is centred in its ring at both densities', async ({ page }) => {

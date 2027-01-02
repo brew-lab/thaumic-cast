@@ -233,6 +233,23 @@ test('with nothing chosen the choice is as grey as Cast, and keeps its bolt', as
   ]);
 });
 
+test('under forced colours the choice is as grey as Cast, and its bolt too', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Only Chromium emulates forced colours.');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await openSections(page, OPEN);
+  const edgeOf = (el: Locator): Promise<string> =>
+    el.evaluate((button) => getComputedStyle(button).borderTopColor);
+  const { cast, choice } = partsOf(bars(page), /^Cast$/);
+  const grey = await edgeOf(cast);
+  expect(grey).not.toBe(await edgeOf(partsOf(bars(page), 'Cast to 1 room').cast));
+  expect(await edgeOf(choice)).toBe(grey);
+  await expect(choice.locator('svg')).toHaveCSS('color', grey);
+  await expect(choice.locator('svg')).toHaveCSS('opacity', '1');
+});
+
 test.describe('under touch', () => {
   test.use({ hasTouch: true });
 

@@ -152,7 +152,7 @@
   /* Forced colours drop the tonal fill, so the tonal kind draws its edge instead. */
   @media (forced-colors: active) {
     .tonal {
-      border: var(--line-hair) solid ButtonText;
+      border: var(--line-hair) solid currentcolor;
     }
 
     /* Kept in its own colours, as a StatusDot is, so the forced background never hides it. */
