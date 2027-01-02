@@ -11,6 +11,7 @@ class RoomSetTest {
     private val kitchen = ChosenRoom("K", "Kitchen", "10.0.0.2")
     private val study = ChosenRoom("S", "Study", "10.0.0.3")
     private val office = ChosenRoom("O", "Office", "10.0.0.4")
+    private val den = ChosenRoom("D", "Den", "10.0.0.5")
 
     /** A set whose first call ([callId]) asked for [rooms]. */
     private fun asked(vararg rooms: ChosenRoom, callId: String = "1") = RoomSet().apply {
@@ -297,6 +298,136 @@ class RoomSetTest {
     }
 
     @Test
+    fun `a move that failed keeps a room that had stopped by itself in the choice`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        set.only(office)
+        set.send("2")
+        assertEquals(listOf(office), set.choice)
+        set.answer("2")
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a move that failed keeps a room that stopped by itself while it was pending in the choice`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.only(office)
+        set.send("2")
+        set.left(study.ip)
+        set.answer("2")
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a move that failed puts the rooms from before it ahead of one added since`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(kitchen.ip)
+        set.only(office)
+        set.send("2")
+        set.add(listOf(den))
+        set.send("3")
+        assertEquals(listOf(office, den), set.choice)
+        set.answer("3", den)
+        set.answer("2")
+        assertEquals(listOf(kitchen, study, den), set.choice)
+    }
+
+    @Test
+    fun `a move that failed after replacing another chooses the rooms from before both`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        set.only(office)
+        set.send("2")
+        set.only(den)
+        set.send("3")
+        assertEquals(listOf(den), set.choice)
+        set.answer("3")
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a replaced move to a room that had stopped by itself leaves it in the choice when the next fails`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        set.only(study)
+        set.send("2")
+        set.only(den)
+        set.send("3")
+        set.answer("3")
+        assertEquals(listOf(kitchen, study), set.choice)
+    }
+
+    @Test
+    fun `a move to a room that had stopped by itself, which does not join, leaves it out of the choice`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        set.only(study)
+        set.send("2")
+        set.answer("2")
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
+    fun `a move that lands leaves the room of one it replaced, though its stop failed`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.only(study)
+        set.send("2")
+        set.only(office)
+        set.send("3")
+        set.answer("2", study)
+        set.stopFailed(study.ip, sessionGone = false)
+        assertEquals(listOf(office), set.choice)
+        assertEquals(listOf(study.ip, kitchen.ip), set.answer("3", office)!!.stops)
+        assertEquals(listOf(office), set.choice)
+    }
+
+    @Test
+    fun `a replaced move to a room that did not join leaves it out of the choice when the next fails`() {
+        val set = asked(kitchen)
+        set.answer("1", kitchen)
+        set.add(listOf(study))
+        set.send("2")
+        set.only(study)
+        set.only(office)
+        set.send("3")
+        set.answer("2")
+        set.answer("3")
+        assertEquals(listOf(kitchen), set.choice)
+    }
+
+    @Test
+    fun `a room added in the Sonos app during a move stays once it lands, though it had played before`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        set.only(office)
+        set.send("2")
+        set.joined(study)
+        assertEquals(listOf(kitchen.ip), set.answer("2", office)!!.stops)
+        assertEquals(listOf(study, office), set.playing)
+        assertEquals(listOf(office), set.choice)
+    }
+
+    @Test
+    fun `removing the room of a pending move chooses the rooms from before it again`() {
+        val set = asked(kitchen, study)
+        set.answer("1", kitchen, study)
+        set.left(study.ip)
+        set.only(office)
+        set.send("2")
+        set.remove(office)
+        set.add(listOf(den))
+        assertEquals(listOf(kitchen, study, den), set.choice)
+    }
+
+    @Test
     fun `a move that failed does not choose a room added in the Sonos app`() {
         val set = asked(kitchen)
         set.answer("1", kitchen)
@@ -392,6 +523,7 @@ class RoomSetTest {
         set.answer("3")
         assertEquals(listOf(study.ip), set.answer("2", study)!!.stops)
         assertEquals(listOf(kitchen), set.playing)
+        assertEquals(listOf(kitchen), set.choice)
     }
 
     @Test
