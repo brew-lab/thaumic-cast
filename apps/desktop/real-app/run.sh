@@ -3,14 +3,14 @@
 # starts the companion on the fake household with the desktop's IPC, and runs check.mjs in
 # Playwright's WebKit and Chromium, once per engine, scale and scheme. See README.md.
 #
-#   apps/desktop/real-app/run.sh                          # the four runs below
+#   apps/desktop/real-app/run.sh                          # the runs below
 #   RUNS="webkit:1:light" apps/desktop/real-app/run.sh    # one run
 #   SKIP_BUILD=1 ...                                      # reuse dist/
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
-RUNS="${RUNS:-chromium:1:light chromium:1.25:dark webkit:1:light webkit:1.25:dark}"
+RUNS="${RUNS:-chromium:1:light chromium:1.25:dark chromium:1.5:light webkit:1:light webkit:1.25:dark}"
 # Ports of their own, so the real-extension rig can run alongside.
 export REALEXT_PORT="${REALEXT_PORT:-49410}"
 export REALEXT_CONTROL_PORT="${REALEXT_CONTROL_PORT:-49509}"

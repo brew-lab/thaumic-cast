@@ -40,9 +40,9 @@ apps/desktop/real-app/run.sh
 ```
 
 It builds the frontend and the thaumic-core test binary, then for each run (`RUNS`, by default
-`chromium:1:light chromium:1.25:dark webkit:1:light webkit:1.25:dark`: an engine, a device
-scale and a scheme) starts a fresh companion and walks the app at the default window (840 ×
-640), a narrow one (600 × 640, under 45rem) and a wide one (1280 × 800):
+`chromium:1:light chromium:1.25:dark chromium:1.5:light webkit:1:light webkit:1.25:dark`: an
+engine, a device scale and a scheme) starts a fresh companion and walks the app at the default
+window (840 × 640), a narrow one (600 × 640, under 45rem) and a wide one (1280 × 800):
 
 - onboarding, every step, from a fresh profile, also at a tall window (840 × 1000): Skip, Back
   and Carry on on one line, Back from step 2, the rule above the footer, the footer at the
@@ -80,9 +80,9 @@ scale and a scheme) starts a fresh companion and walks the app at the default wi
 - the Cast page where apps can be cast only after the window opened (`/desk?do=withhold`, then
   `offer`): it appears, and the page and the focus stay where they were;
 - Not found: its title the page heading, Back to Rooms a link that goes there;
-- at every view: exactly one scroller, nothing wider than the window, the rail narrow under 45rem
-  and wide from it, axe in this run's scheme, and no console errors, failed requests or
-  exceptions.
+- at every view: drawn at the display's scale (the thinnest line is one pixel of the screen, 0.67px
+  at 150 %), exactly one scroller, nothing wider than the window, the rail narrow under 45rem and
+  wide from it, axe in this run's scheme, and no console errors, failed requests or exceptions.
 
 Each step is screenshotted into `real-app/shots/` (`REALAPP_SHOTS` moves them). It prints PASS or
 FAIL per check and exits 1 on any failure. A check named in `expected-fail.json` prints XFAIL when

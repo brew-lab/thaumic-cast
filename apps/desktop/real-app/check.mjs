@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import * as lib from './lib.mjs';
 
 const engine = process.env.ENGINE === 'webkit' ? 'webkit' : 'chromium';
-const scale = Number(process.env.SCALE ?? 1);
+const scale = Number(process.env.SCALE || 1);
 const scheme = process.env.SCHEME === 'dark' ? 'dark' : 'light';
 const tag = `${engine}-${scale === 1 ? '100' : Math.round(scale * 100)}-${scheme}`;
 const EXPECTED_FAIL = new Set(
@@ -100,7 +100,7 @@ async function stopEverything() {
 }
 
 /**
- * The layout facts every view shares: the scrollers, the rail and the document.
+ * The layout facts every view shares: the scale, the scrollers, the rail and the document.
  * @param {import('./lib.mjs').App} app - The app
  * @returns {Promise<object>} The facts
  */
@@ -115,6 +115,11 @@ const shellFacts = (app) =>
       probe.remove();
       return Math.round(w);
     };
+    const line = document.createElement('div');
+    line.style.border = '0.1px solid';
+    document.body.append(line);
+    const thinnestLine = parseFloat(getComputedStyle(line).borderTopWidth);
+    line.remove();
     const scrollers = [...document.querySelectorAll('body *')]
       .filter((e) => e.getClientRects().length > 0)
       .filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY))
@@ -122,6 +127,8 @@ const shellFacts = (app) =>
     const nav = document.querySelector('nav');
     const rail = nav?.closest('aside, [data-rail]') ?? nav;
     return {
+      scale: devicePixelRatio,
+      thinnestLine,
       scrollers,
       documentScrolls:
         document.documentElement.scrollHeight > document.documentElement.clientHeight + 1,
@@ -134,8 +141,8 @@ const shellFacts = (app) =>
   });
 
 /**
- * Checks the shell at this window: one scroller, nothing wider than the window, and the rail
- * narrow under 45rem and wide from it.
+ * Checks the shell at this window: drawn at the display's scale, one scroller, nothing wider than
+ * the window, and the rail narrow under 45rem and wide from it.
  * @param {import('./lib.mjs').App} app - The app
  * @param {string} view - The view's name, for the check names
  * @param {string} size - The window's name
@@ -144,6 +151,12 @@ const shellFacts = (app) =>
  */
 async function checkShell(app, view, size, { rail = true } = {}) {
   const f = await shellFacts(app);
+  // The thinnest line a display draws is one pixel of its screen.
+  check(
+    `${view} (${size}): drawn at the display's scale`,
+    Math.abs(f.scale - scale) < 0.01 && Math.abs(f.thinnestLine - 1 / scale) < 0.01,
+    { scale: f.scale, thinnestLine: f.thinnestLine },
+  );
   check(
     `${view} (${size}): exactly one scroller and the document does not scroll`,
     f.scrollers.length === 1 && !f.documentScrolls,
@@ -1291,7 +1304,7 @@ try {
             const t = pair.querySelector('dt').getBoundingClientRect();
             const v = pair.querySelector('dd').getBoundingClientRect();
             return {
-              ruled: px(getComputedStyle(pair).borderBlockStartWidth) === (i === 0 ? 0 : 1),
+              ruled: (px(getComputedStyle(pair).borderBlockStartWidth) === 0) === (i === 0),
               end: Math.round(Math.abs(v.right - edge) * 10) / 10,
               oneLine: v.top < t.bottom - 1,
               weight: getComputedStyle(pair.querySelector('dd')).fontWeight,
