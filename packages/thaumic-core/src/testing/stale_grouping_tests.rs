@@ -341,7 +341,6 @@ async fn a_room_moved_on_before_a_list_had_it_in_the_cast_leaves_it(route) {
             let sys = office_about_to_leave_patio(route).await;
             sys.fake.regroup_externally("Office", "Kitchen");
             let stream = cast(&sys, &names).await;
-            sys.coordinator().settle_moves();
             sys.fake.release_grouping();
             sys.fake.regroup_externally("Office", "Den");
 
@@ -442,18 +441,20 @@ async fn a_room_joins_a_leader_it_still_lists_in_another_group(route) {
 
 /// Proves: on port 1443, where a room can say it is in a group whose leader
 /// does not have it and then plays nothing (2026-12-22), such a room leaves
-/// the cast.
+/// the cast, though not at the first look, when the leader may only trail our
+/// join.
 #[tokio::test]
 async fn a_room_its_leader_does_not_have_leaves_the_cast_over_lan() {
     within("the leader does not have it", async {
         let sys = rooms_on(Route::Lan, &["Kitchen", "Office"]).await;
         let stream = cast(&sys, &["Kitchen", "Office"]).await;
-        sys.coordinator().settle_moves();
         trail(&sys, &["Office"]);
         sys.fake.make_standalone_externally("Office");
 
-        sys.refresh_topology().await;
-        tokio::time::sleep(PAST_CONFIRM).await;
+        sys.look().await;
+        assert!(sys.session(&stream, "Office").is_some());
+
+        sys.look().await;
         assert!(sys.session(&stream, "Office").is_none());
     })
     .await;

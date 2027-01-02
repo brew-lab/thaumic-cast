@@ -12,8 +12,9 @@ use crate::events::{SonosEvent, SpeakerRemovalReason};
 use crate::services::GroupRole;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
+use crate::sonos::Route;
 
-use super::harness::{within, TestSystem, MUSIC};
+use super::harness::{both_routes, within, TestSystem, MUSIC, PAST_CONFIRM};
 
 /// The IP of the room leading `stream`'s group and the IPs of its
 /// followers.
@@ -156,6 +157,14 @@ async fn leave_group(sys: &TestSystem, stream: &str, ip: &str) {
         .await;
 }
 
+/// The one of the two `followers` that the household has lead the other now,
+/// and the other.
+fn next_and_other(sys: &TestSystem, followers: &[String]) -> (String, String) {
+    let next = sys.ip(&sys.fake.coordinator_name_of(&name_of(sys, &followers[0])));
+    let other = followers.iter().find(|ip| **ip != next);
+    (next.clone(), other.expect("a second follower").clone())
+}
+
 /// Pushes the NOTIFY of the room at `ip` reporting that it plays the
 /// cast's own stream, and checks the callback took it.
 async fn report_stream(sys: &TestSystem, stream: &str, ip: &str) {
@@ -184,12 +193,7 @@ async fn a_follower_given_the_stream_when_its_leader_leaves_carries_the_cast() {
         let (old_leader, followers) = cast(&sys, &stream, &["Kitchen", "Office", "Den"]).await;
 
         leave_group(&sys, &stream, &old_leader).await;
-        let promoted = sys.ip(&sys.fake.coordinator_name_of(&name_of(&sys, &followers[0])));
-        let other = followers
-            .iter()
-            .find(|ip| **ip != promoted)
-            .unwrap()
-            .clone();
+        let (promoted, other) = next_and_other(&sys, &followers);
         report_stream(&sys, &stream, &promoted).await;
 
         assert_leads(&sys, &stream, &promoted);
@@ -209,6 +213,119 @@ async fn a_follower_given_the_stream_when_its_leader_leaves_carries_the_cast() {
         assert_follows(&sys, &stream, &other, &promoted);
         assert_cast_plays_on(&sys, &stream);
         wait_for_group_level_followed(&sys, &old_leader).await;
+    })
+    .await;
+}
+
+/// Proves: when the leader leaves right after the start, a room that follows
+/// the room taking over stays in the cast, though that one's report is late and
+/// the last state the follower reported is the STOPPED of its own switch.
+#[tokio::test]
+async fn a_room_following_a_new_leader_soon_after_the_start_stays() {
+    within("leader leaves at once, report late", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        // No refresh after the start: the followers can still report.
+        let rooms = ["Kitchen", "Office", "Den"];
+        let results = sys.start_rooms(&stream, &rooms, None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        let (leader, followers) = leader_and_followers(&sys, &stream);
+        sys.fake.make_standalone_externally(&name_of(&sys, &leader));
+        let (_, other) = next_and_other(&sys, &followers);
+        sys.fake
+            .notify_av_transport(&other, TransportState::Stopped, "")
+            .await;
+
+        sys.look().await;
+        sys.look().await;
+        assert!(sys.session(&stream, &name_of(&sys, &other)).is_some());
+        assert_cast_plays_on(&sys, &stream);
+    })
+    .await;
+}
+
+both_routes! {
+/// Proves: a room that is late to name its new leader, after the cast's leader
+/// was removed in the app and Sonos moved the others along, stays in the cast.
+async fn a_room_late_to_name_its_new_leader_stays(route) {
+    within("leader removed, a follower trails", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .route(route)
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let rooms = ["Kitchen", "Office", "Den"];
+        let (leader, _) = cast(&sys, &stream, &rooms).await;
+        sys.coordinator()
+            .stop_playback_speaker(&stream, &leader, None)
+            .await;
+        let (next, others) = leader_and_followers(&sys, &stream);
+        assert_eq!(others.len(), 1);
+        let [leader, next, other] = [&leader, &next, &others[0]].map(|ip| name_of(&sys, ip));
+        let halfway: [(&str, &[&str]); 2] = [(&leader, &[&leader, &other]), (&next, &[&next])];
+        for room in rooms {
+            sys.fake.hold_view_on(room, &halfway);
+        }
+        sys.look().await;
+        assert_eq!(leader_and_followers(&sys, &stream).1, others);
+    })
+    .await;
+}
+}
+
+/// Proves: on port 1443, a room that follows the room taking over stays in the
+/// cast, though no other lists it there yet.
+#[tokio::test]
+async fn a_room_its_new_leader_does_not_list_yet_stays_over_lan() {
+    within("leader leaves at once, the next one trails", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .route(Route::Lan)
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let (leader, followers) = cast(&sys, &stream, &["Kitchen", "Office", "Den"]).await;
+        sys.fake.make_standalone_externally(&name_of(&sys, &leader));
+        let other = name_of(&sys, &next_and_other(&sys, &followers).1);
+        let alone: [(&str, &[&str]); 3] = [
+            ("Kitchen", &["Kitchen"]),
+            ("Office", &["Office"]),
+            ("Den", &["Den"]),
+        ];
+        for (room, _) in alone.iter().filter(|(room, _)| *room != other) {
+            sys.fake.hold_view_on(room, &alone);
+        }
+        sys.look().await;
+        assert!(sys.session(&stream, &other).is_some());
+    })
+    .await;
+}
+
+/// Proves: of two rooms taken out together, one following the other now, both
+/// leave the cast at the same look.
+#[tokio::test]
+async fn two_rooms_taken_out_together_leave_the_cast() {
+    within("two rooms taken out as a group", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office", "Den"])
+            .build()
+            .await;
+        let stream = sys.new_stream();
+        let (leader, followers) = cast(&sys, &stream, &["Kitchen", "Office", "Den"]).await;
+        let [first, second] = [0, 1].map(|i| name_of(&sys, &followers[i]));
+        sys.fake.make_standalone_externally(&first);
+        sys.fake.regroup_externally(&second, &first);
+        sys.coordinator().settle_moves();
+        sys.refresh_topology().await;
+        sys.fake
+            .notify_av_transport(&followers[0], TransportState::Stopped, "")
+            .await;
+        tokio::time::sleep(PAST_CONFIRM).await;
+        assert_eq!(leader_and_followers(&sys, &stream), (leader, vec![]));
     })
     .await;
 }

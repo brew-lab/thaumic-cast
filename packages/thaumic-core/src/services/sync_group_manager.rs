@@ -160,7 +160,9 @@ pub(crate) type HeldElsewhere = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// How long the household's grouping may still show a room where it was
 /// before a join of ours moved it. A read 0.4 s after one still did
-/// (2026-12-18).
+/// (2026-12-18). It can take longer (13 s, 2026-12-30), so a room is asked
+/// itself before it is dropped, twice within this time (see
+/// [`SyncGroupManager::follow_household`]).
 const OWN_MOVE_SETTLE: Duration = Duration::from_secs(5);
 
 /// How long after a room took a cast's lead over port 1443 its request for the
@@ -682,7 +684,9 @@ impl SyncGroupManager {
             .filter(|s| s.role == GroupRole::Coordinator)
             .map(|s| s.speaker_ip)
             .collect();
-        Household::new(read, self.recent_moves(), &leading)
+        let moved = self.own_moves().into_iter();
+        let moved = moved.map(|(ip, (uuid, _))| (ip, uuid)).collect();
+        Household::new(read, moved, &leading)
     }
 
     /// Joins one room to a cast's Sonos group: it leaves a group of other
@@ -1052,17 +1056,14 @@ impl SyncGroupManager {
     }
 
     /// The rooms `groups` has outside the group of the cast room their
-    /// session follows: someone took them out in the Sonos app, or Sonos has
-    /// handed them the cast's stream and their report of it is on its way.
-    /// A room a join of ours has just moved to that room is not one of them:
-    /// `groups` may not show the move yet (see [`Household::moved`]).
+    /// session follows: someone took them out in the Sonos app, Sonos has
+    /// handed them the cast's stream and their report of it is on its way, or
+    /// `groups` trails a move of ours (see [`Self::follow_household`]).
     pub(crate) fn departed_rooms(&self, groups: &[ZoneGroup]) -> Vec<PlaybackSession> {
-        let moved = self.recent_moves();
         self.sessions
             .all_sessions()
             .into_iter()
             .filter(|s| s.role == GroupRole::Slave)
-            .filter(|s| moved.get(&s.speaker_ip) != s.coordinator_uuid.as_ref())
             .filter(|s| {
                 s.coordinator_ip.as_deref().is_some_and(|leader| {
                     matches!(placed(groups, &s.speaker_ip, leader), Placed::Elsewhere)
@@ -1087,13 +1088,17 @@ impl SyncGroupManager {
     ///
     /// Each room of `departed` (see [`Self::departed_rooms`]) that is elsewhere
     /// leaves the cast if it follows a room outside it (see
-    /// [`Self::moved_to_a_stranger`]), or has reported STOPPED since it came
-    /// into the cast (see [`Self::stopped_since_moved`]): its own report may
-    /// name no track, or never come, and a session left behind would keep the
-    /// room from being added again. On port 1443 no report is waited for, as
+    /// [`Self::moved_to_a_stranger`]), or leads itself and has reported STOPPED
+    /// since it came into the cast (see [`Self::stopped_since_moved`]): its own
+    /// report may name no track, or never come, and a session left behind would
+    /// keep the room from being added again. On port 1443 no report is waited for, as
     /// nothing there reports a room that follows another: a room still in the
     /// cast's group stays, though the cast may not have been found under its new
     /// leader yet, and any other was taken out.
+    ///
+    /// A room whose word is against a move of ours within [`OWN_MOVE_SETTLE`]
+    /// only ends our trust in that move, and the next read judges it: its
+    /// STOPPED may be from the switch, and its new leader may not list it yet.
     ///
     /// The joined rooms keep the group when the cast stops, as the household
     /// made it; no partners are recorded, so a room is never put back with
@@ -1114,19 +1119,29 @@ impl SyncGroupManager {
             let own = self.own_groups(&ask).await;
             let said = self.believed(own.clone()).await;
             let groups = as_rooms_say(&self.sonos_state.groups.read(), &said);
-            for room in self.departed_rooms(&groups) {
+            let departed = self.departed_rooms(&groups).into_iter();
+            let mut departed: Vec<_> = departed
+                .filter_map(|room| Some((own.get(&room.speaker_ip)?, room)))
+                .collect();
+            // A room that follows another goes by whether that one has left.
+            departed.sort_by_key(|(own, room)| own.coordinator_ip != room.speaker_ip);
+            for (own, room) in departed {
                 let ip = &room.speaker_ip;
                 // `groups` has the room alone if the list lacks the leader.
-                let stays = said.get(ip).is_some_and(|own| {
-                    Some(&own.coordinator_uuid) == room.coordinator_uuid.as_ref()
-                        || self.sonos.casts_on_group(&room.stream_id, &own.id)
-                });
-                if stays || !own.contains_key(ip) || self.sessions.is_releasing(ip) {
+                let stays = said.contains_key(ip)
+                    && (Some(&own.coordinator_uuid) == room.coordinator_uuid.as_ref()
+                        || self.sonos.casts_on_group(&room.stream_id, &own.id));
+                if stays || self.sessions.is_releasing(ip) {
                     continue;
                 }
+                if self.forget_move(ip) {
+                    self.schedule_topology_refresh_in(Duration::ZERO);
+                    continue;
+                }
+                let leads_itself = own.coordinator_ip == *ip;
                 let reason = if self.moved_to_a_stranger(&groups, &room) {
                     SpeakerRemovalReason::SourceChanged
-                } else if self.is_lan() || self.stopped_since_moved(ip) {
+                } else if self.is_lan() || leads_itself && self.stopped_since_moved(ip) {
                     SpeakerRemovalReason::SpeakerStopped
                 } else {
                     continue;
@@ -1840,15 +1855,6 @@ impl SyncGroupManager {
     }
 
     /// The rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
-    /// coordinator's UUID (see [`Household::moved`]).
-    fn recent_moves(&self) -> HashMap<String, String> {
-        self.own_moves()
-            .into_iter()
-            .map(|(ip, (uuid, _))| (ip, uuid))
-            .collect()
-    }
-
-    /// The rooms a join of ours moved within [`OWN_MOVE_SETTLE`], to the
     /// coordinator's UUID and when: the topology monitor does not take them
     /// for coordinators from a read that trails the move.
     pub(crate) fn own_moves(&self) -> OwnMoves {
@@ -1896,9 +1902,9 @@ impl SyncGroupManager {
     }
 
     /// Forgets the last move of ours of `ip`, as the room is about to leave
-    /// the group it was moved to.
-    pub(crate) fn forget_move(&self, ip: &str) {
-        self.moves.lock().remove(ip);
+    /// the group it was moved to, or has. Returns whether there was one.
+    pub(crate) fn forget_move(&self, ip: &str) -> bool {
+        self.moves.lock().remove(ip).is_some()
     }
 
     /// Forgets every move of ours, as [`OWN_MOVE_SETTLE`] on.
