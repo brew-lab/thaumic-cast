@@ -1,5 +1,66 @@
 # @thaumic-cast/protocol
 
+## 0.8.0
+
+### Minor Changes
+
+- [#563](https://github.com/brew-lab/thaumic-cast/pull/563) [`bf1ec89`](https://github.com/brew-lab/thaumic-cast/commit/bf1ec89e53f001a7f535c2195f339ef67361eac5) Thanks [@skezo](https://github.com/skezo)! - feat(extension): try casts with less delay
+
+  You can now cast with less delay, so that when you watch video, the sound keeps closer to the picture. Turn on Low delay (experimental) in the extension's settings under Finer points, or in the desktop app's settings under Casting. It is off until you do.
+
+  There is then a button with a lightning bolt at the end of Cast. While it is filled, the next cast has low delay; press it before you cast music. The line above Cast says it too, and the bolt stays with the cast while it plays. Your last choice is kept.
+
+  - The price: speakers cut out more easily when the Wi-Fi stalls, and there may be a short skip or pause in the first minute. The warnings about a speaker about to cut out do not cover these casts.
+  - It needs a stereo PCM cast, which is what Luxurious sends, and the desktop app or server from this release with clock drift correction on.
+  - It works together with video sync. The sound is late for about the first minute, until the popup says "In step". Fine-tune is kept apart for low-delay casts and starts at no adjustment.
+  - It has been tried on a Play:1, a stereo pair, a group and a Playbar. If you try it on something else, tell us how it went.
+
+### Patch Changes
+
+- [#529](https://github.com/brew-lab/thaumic-cast/pull/529) [`3941005`](https://github.com/brew-lab/thaumic-cast/commit/3941005dd73aeda9898ce2388f471a64303316a4) Thanks [@skezo](https://github.com/skezo)! - feat(extension): show what is casting first when several tabs cast
+
+  - While other tabs are casting, the popup opens on their casts, with the tab you are on in one short card under them. Press Cast this tab to choose its rooms.
+  - A room that another tab is casting to now names that cast in the room list.
+  - The popup now names the rooms a cast affects: "Kitchen leaves its cast." or "Kitchen stops what it is playing." It used to say that the whole cast would end, although it plays on in its other rooms.
+  - Go to tab now brings the tab's window forward when the tab is in another window.
+  - Cancel is off while a cast is starting, in the popup and in the desktop app, because it would not stop the cast.
+  - A double-click now acts on one button only, in the popup and in the desktop app. Its second click could start a cast or tick a room that had just appeared under the pointer.
+  - When a cast fails to start while Add a room is open, the desktop app now says so.
+  - The line above Cast now also says that a room stops what it is playing when music in another room starts again.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`3569d96`](https://github.com/brew-lab/thaumic-cast/commit/3569d96ebd19f1364db95d231ae8a5149faed70c) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep a room "In use" from one track to the next
+
+  When a speaker went on to its next track, the desktop app's Cast page and the Android app could show its room as free for a moment, and then as in use again. They now wait half a second before they believe it, as the extension does.
+
+- [#571](https://github.com/brew-lab/thaumic-cast/pull/571) [`8b6c21c`](https://github.com/brew-lab/thaumic-cast/commit/8b6c21c7e9cb29fdee28da18d27c3cdd871911e7) Thanks [@skezo](https://github.com/skezo)! - fix(extension): remember the rooms you add to a cast
+
+  - Last cast now keeps the rooms you add while a cast plays, and drops the ones you remove. It used to keep the rooms you had started with.
+  - When the cast ends, the popup chooses those rooms again, unless another cast has one of them.
+  - A room that stopped by itself, because someone played something else there, stays in Last cast.
+
+- [#568](https://github.com/brew-lab/thaumic-cast/pull/568) [`70d05d8`](https://github.com/brew-lab/thaumic-cast/commit/70d05d8d7e4987ff2c30b209923534a9e29e4045) Thanks [@skezo](https://github.com/skezo)! - fix: show in every part of Settings that a change waits for the next cast
+
+  Change a setting while a cast plays, and the line that says it applies from the next cast now stays at the bottom of the window, whichever setting you changed.
+
+  - In the extension it used to sit at the top of Audio, often well out of sight. It now speaks up for Video sync and Keep the tab awake as well.
+  - In the desktop app, Casting now says that its settings are for apps cast from that window. The browser extension has settings of its own.
+
+- [#534](https://github.com/brew-lab/thaumic-cast/pull/534) [`ebc3f2f`](https://github.com/brew-lab/thaumic-cast/commit/ebc3f2fad29121832f2ef5091504aac427e2c819) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): show what is casting where
+
+  - Each casting room on the Rooms page now shows what plays there: the title, artist and site of a browser's cast, or the name and icon of an app.
+  - On the Cast page, a room already in use names the cast that has it.
+  - The popup now names an app that this computer is casting to a room. Browsers on other devices are not told which app it is.
+  - If you take the only room of a cast, both apps say "The cast in Kitchen ends."
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): always say above Cast what the cast will do
+
+  - Once a room is chosen there is always a line above the Cast button, and above Add. It says "Plays in Kitchen." when there is nothing else to say. The line used to come and go as other people used the speakers, and the button could move just as you pressed it.
+  - The Android app now warns you when a room will stop what it is playing, and when music in another room will start again from the top.
+
+- [#558](https://github.com/brew-lab/thaumic-cast/pull/558) [`beb289b`](https://github.com/brew-lab/thaumic-cast/commit/beb289b6bc74fdedf889506aed0c9e29543c7c3f) Thanks [@skezo](https://github.com/skezo)! - fix(core): tell the extension when "Stop all casts" ends its cast
+
+  "Stop all casts" cut off every browser extension before it stopped the casts, so the popup could not say what had happened to yours. The extension now stays connected and says that the cast was stopped from the app. It says the same when you quit the app during a cast, and when a cast of the whole browser is stopped before it has begun.
+
 ## 0.7.0
 
 ### Minor Changes

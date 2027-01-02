@@ -1,5 +1,99 @@
 # @thaumic-cast/ui
 
+## 6.0.0
+
+### Minor Changes
+
+- [#579](https://github.com/brew-lab/thaumic-cast/pull/579) [`6715601`](https://github.com/brew-lab/thaumic-cast/commit/67156013cb5ce781a065e2211b5f981c076d96c1) Thanks [@skezo](https://github.com/skezo)! - feat: make Cancel beside Cast and Add an X
+
+  Cancel is now an X in an outlined box, which leaves more room for what Cast and Add say.
+
+- [#563](https://github.com/brew-lab/thaumic-cast/pull/563) [`bf1ec89`](https://github.com/brew-lab/thaumic-cast/commit/bf1ec89e53f001a7f535c2195f339ef67361eac5) Thanks [@skezo](https://github.com/skezo)! - feat(extension): try casts with less delay
+
+  You can now cast with less delay, so that when you watch video, the sound keeps closer to the picture. Turn on Low delay (experimental) in the extension's settings under Finer points, or in the desktop app's settings under Casting. It is off until you do.
+
+  There is then a button with a lightning bolt at the end of Cast. While it is filled, the next cast has low delay; press it before you cast music. The line above Cast says it too, and the bolt stays with the cast while it plays. Your last choice is kept.
+
+  - The price: speakers cut out more easily when the Wi-Fi stalls, and there may be a short skip or pause in the first minute. The warnings about a speaker about to cut out do not cover these casts.
+  - It needs a stereo PCM cast, which is what Luxurious sends, and the desktop app or server from this release with clock drift correction on.
+  - It works together with video sync. The sound is late for about the first minute, until the popup says "In step". Fine-tune is kept apart for low-delay casts and starts at no adjustment.
+  - It has been tried on a Play:1, a stereo pair, a group and a Playbar. If you try it on something else, tell us how it went.
+
+### Patch Changes
+
+- [#570](https://github.com/brew-lab/thaumic-cast/pull/570) [`e8cd4fc`](https://github.com/brew-lab/thaumic-cast/commit/e8cd4fc997b728c1f26e77a251ca5dbe0fd618d0) Thanks [@skezo](https://github.com/skezo)! - fix: draw the line over the popup's Cast bar, and a greyed-out slider's handle in one colour
+
+- [#584](https://github.com/brew-lab/thaumic-cast/pull/584) [`7659c6b`](https://github.com/brew-lab/thaumic-cast/commit/7659c6b834f91bc514268b4c2e2d2becf4a77b83) Thanks [@skezo](https://github.com/skezo)! - fix: draw buttons at their true size on a scaled display, as tall as the controls beside them
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - fix(ui): make the rooms of a running cast easier to read
+
+  - Long room names are shown whole here too, with "Joining…" or "May cut out" in plain words beside them.
+  - A room that did not join says so once, on the line with Try again, and no longer beside its name as well.
+  - The heading over the rooms lists their volumes only while the rooms are hidden.
+
+- [#529](https://github.com/brew-lab/thaumic-cast/pull/529) [`3941005`](https://github.com/brew-lab/thaumic-cast/commit/3941005dd73aeda9898ce2388f471a64303316a4) Thanks [@skezo](https://github.com/skezo)! - feat(extension): show what is casting first when several tabs cast
+
+  - While other tabs are casting, the popup opens on their casts, with the tab you are on in one short card under them. Press Cast this tab to choose its rooms.
+  - A room that another tab is casting to now names that cast in the room list.
+  - The popup now names the rooms a cast affects: "Kitchen leaves its cast." or "Kitchen stops what it is playing." It used to say that the whole cast would end, although it plays on in its other rooms.
+  - Go to tab now brings the tab's window forward when the tab is in another window.
+  - Cancel is off while a cast is starting, in the popup and in the desktop app, because it would not stop the cast.
+  - A double-click now acts on one button only, in the popup and in the desktop app. Its second click could start a cast or tick a room that had just appeared under the pointer.
+  - When a cast fails to start while Add a room is open, the desktop app now says so.
+  - The line above Cast now also says that a room stops what it is playing when music in another room starts again.
+
+- [#591](https://github.com/brew-lab/thaumic-cast/pull/591) [`c95c243`](https://github.com/brew-lab/thaumic-cast/commit/c95c24328b8d8b6df8071720c1e55d91ff8c5e8e) Thanks [@skezo](https://github.com/skezo)! - fix: in a Windows contrast theme, grey out the low delay button with Cast, and keep the list still when you choose a saved set
+
+- [#599](https://github.com/brew-lab/thaumic-cast/pull/599) [`33708f3`](https://github.com/brew-lab/thaumic-cast/commit/33708f36a53a1454d20a299d9e3a1735351b4481) Thanks [@skezo](https://github.com/skezo)! - fix: in a Windows contrast theme, draw an edge round a dialog and an open list, so you can see where they end
+
+- [#595](https://github.com/brew-lab/thaumic-cast/pull/595) [`ea3a2e2`](https://github.com/brew-lab/thaumic-cast/commit/ea3a2e28482aa7d1fe74cb03818002aa1b748997) Thanks [@skezo](https://github.com/skezo)! - fix: in a Windows contrast theme, show clearly what is on, off, ticked, busy or disabled, and draw a slider's track
+
+- [#605](https://github.com/brew-lab/thaumic-cast/pull/605) [`d9f2eea`](https://github.com/brew-lab/thaumic-cast/commit/d9f2eea9afe7f58bd0065f6f6db141f728efd547) Thanks [@skezo](https://github.com/skezo)! - fix: keep a dialog's two buttons side by side, except in a very narrow window
+
+- [#579](https://github.com/brew-lab/thaumic-cast/pull/579) [`7678b10`](https://github.com/brew-lab/thaumic-cast/commit/7678b1079738e1073f718e9656587846e55f2ef5) Thanks [@skezo](https://github.com/skezo)! - fix(desktop): keep a hint with its button while the page scrolls
+
+  On macOS 12 to 14, a hint that was open stayed where it was when the page scrolled under it.
+
+- [#568](https://github.com/brew-lab/thaumic-cast/pull/568) [`70d05d8`](https://github.com/brew-lab/thaumic-cast/commit/70d05d8d7e4987ff2c30b209923534a9e29e4045) Thanks [@skezo](https://github.com/skezo)! - fix: show in every part of Settings that a change waits for the next cast
+
+  Change a setting while a cast plays, and the line that says it applies from the next cast now stays at the bottom of the window, whichever setting you changed.
+
+  - In the extension it used to sit at the top of Audio, often well out of sight. It now speaks up for Video sync and Keep the tab awake as well.
+  - In the desktop app, Casting now says that its settings are for apps cast from that window. The browser extension has settings of its own.
+
+- [#534](https://github.com/brew-lab/thaumic-cast/pull/534) [`ebc3f2f`](https://github.com/brew-lab/thaumic-cast/commit/ebc3f2fad29121832f2ef5091504aac427e2c819) Thanks [@skezo](https://github.com/skezo)! - feat(desktop): show what is casting where
+
+  - Each casting room on the Rooms page now shows what plays there: the title, artist and site of a browser's cast, or the name and icon of an app.
+  - On the Cast page, a room already in use names the cast that has it.
+  - The popup now names an app that this computer is casting to a room. Browsers on other devices are not told which app it is.
+  - If you take the only room of a cast, both apps say "The cast in Kitchen ends."
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): always say above Cast what the cast will do
+
+  - Once a room is chosen there is always a line above the Cast button, and above Add. It says "Plays in Kitchen." when there is nothing else to say. The line used to come and go as other people used the speakers, and the button could move just as you pressed it.
+  - The Android app now warns you when a room will stop what it is playing, and when music in another room will start again from the top.
+
+- [#569](https://github.com/brew-lab/thaumic-cast/pull/569) [`b3ae3fe`](https://github.com/brew-lab/thaumic-cast/commit/b3ae3fef6a89bac014a747cb3af98872f0de8dad) Thanks [@skezo](https://github.com/skezo)! - fix: show in Settings when one setting stops another
+
+  - **Extension:** Video sync is greyed out, and says why, when it cannot work: with browser-wide capture on, or with a Quality that is not PCM. Browser-wide capture now sits above the settings it switches off.
+  - **Extension:** the note on Low delay also names speaker monitoring, which it needs as much as clock drift correction.
+  - **Desktop app:** Speaker head start is a slider, as on Android, in steps of 250 ms. It is saved when you let go.
+  - **Desktop app:** Check for updates is a row like the others in About.
+  - **Both:** About links to the privacy policy.
+  - "Start no louder than" in the extension is now saved when you let go as well, and not at every step on the way.
+
+- [#548](https://github.com/brew-lab/thaumic-cast/pull/548) [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016) Thanks [@skezo](https://github.com/skezo)! - feat(ui): keep the room list still, and show whole room names
+
+  - The list of rooms no longer jumps when someone else starts or stops playing on a speaker. Each room has a line under its name that is always there. It shows how loud the room is now, and "In use" when something else is playing in it.
+  - Long room names are no longer cut off after one line. They wrap, up to three lines.
+  - Once you choose a room, its line also shows the volume the cast will start it at when that is not the volume it has now: "41 → 30". In the extension and the desktop app, the arrow at the end of the row changes it.
+  - A room in one of your casts says "Casting:" and what is playing. A room that somebody else is casting to now says "In use", like any other music.
+
+- [#585](https://github.com/brew-lab/thaumic-cast/pull/585) [`1cec3d6`](https://github.com/brew-lab/thaumic-cast/commit/1cec3d6639350639c1397de164f152b6eacce6ce) Thanks [@skezo](https://github.com/skezo)! - fix: keep even space round a switch's thumb on a scaled display, and keep the thumb still when you press it with animations off
+
+- Updated dependencies [[`bf1ec89`](https://github.com/brew-lab/thaumic-cast/commit/bf1ec89e53f001a7f535c2195f339ef67361eac5), [`3941005`](https://github.com/brew-lab/thaumic-cast/commit/3941005dd73aeda9898ce2388f471a64303316a4), [`3569d96`](https://github.com/brew-lab/thaumic-cast/commit/3569d96ebd19f1364db95d231ae8a5149faed70c), [`8b6c21c`](https://github.com/brew-lab/thaumic-cast/commit/8b6c21c7e9cb29fdee28da18d27c3cdd871911e7), [`70d05d8`](https://github.com/brew-lab/thaumic-cast/commit/70d05d8d7e4987ff2c30b209923534a9e29e4045), [`ebc3f2f`](https://github.com/brew-lab/thaumic-cast/commit/ebc3f2fad29121832f2ef5091504aac427e2c819), [`7c6a3ae`](https://github.com/brew-lab/thaumic-cast/commit/7c6a3aec9611eeebcdc4cdb168010f7ba5e38016), [`beb289b`](https://github.com/brew-lab/thaumic-cast/commit/beb289b6bc74fdedf889506aed0c9e29543c7c3f)]:
+  - @thaumic-cast/protocol@0.8.0
+
 ## 5.0.1
 
 ### Patch Changes
