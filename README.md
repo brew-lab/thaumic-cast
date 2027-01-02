@@ -85,6 +85,8 @@ For Android 10 or later.
   journey.
 - Works with whatever plays: YouTube Music, the Spotify web player, Bandcamp, web radio, or any app that lets
   its sound be taken. Thaumic Cast is not particular about what the audio is, only about where it is going.
+- Plays with less of a delay if you ask, for watching video. **Low delay (experimental)** is off until you turn it on
+  in Settings. The price is that the speakers cut out more easily when the Wi-Fi stalls.
 - Works with the Sonos app's **UPnP** switch on or off. Two things still need it on: FLAC casts, and speakers with
   Sonos's **Authentication** switched on.
 
