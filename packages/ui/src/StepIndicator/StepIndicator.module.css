@@ -37,10 +37,8 @@
   }
 
   @media (forced-colors: active) {
-    .done,
-    .current {
-      background: var(--step-ink);
-      forced-color-adjust: none;
+    .indicator {
+      --step-ink: highlight;
     }
   }
 }

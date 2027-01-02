@@ -73,7 +73,7 @@
     visibility: hidden;
   }
 
-  .box:has(.input:checked) {
+  .box:has(.input:enabled:checked) {
     --radio-ring: var(--primary);
   }
 
@@ -148,18 +148,18 @@
     cursor: not-allowed;
   }
 
-  .option:has(.input:disabled) .box:has(.input:checked) {
-    --radio-ring: color-mix(in oklch, var(--on-surface) var(--disabled-ink), transparent);
-  }
-
   .option:has(.input:disabled) .note {
     color: var(--on-surface);
   }
 
   @media (forced-colors: active) {
-    .dot {
-      background: var(--radio-ring);
-      forced-color-adjust: none;
+    .box:has(.input:enabled:checked) {
+      --radio-ring: highlight;
+    }
+
+    .option:has(.input:disabled) {
+      --radio-ring: graytext;
+      --radio-label: graytext;
     }
   }
 }

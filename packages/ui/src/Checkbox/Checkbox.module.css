@@ -192,10 +192,26 @@
     --check-fill: color-mix(in oklch, var(--on-surface) var(--disabled-ink), transparent);
   }
 
+  /* Forced colours: the theme's own, so the check shows on its fill in every theme. */
   @media (forced-colors: active) {
+    .row {
+      --check-ink: highlighttext;
+    }
+
     .input:checked {
-      background: var(--check-fill);
-      forced-color-adjust: none;
+      --check-ring: highlight;
+      --check-fill: highlight;
+    }
+
+    .row:has(.input:disabled) {
+      --check-ring: graytext;
+      --check-label: graytext;
+      --check-ink: canvas;
+    }
+
+    .row:has(.input:disabled) .input:checked {
+      --check-ring: graytext;
+      --check-fill: graytext;
     }
   }
 }
