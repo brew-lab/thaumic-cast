@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::events::SonosEvent;
+use crate::events::{BroadcastEvent, SonosEvent, StreamEvent};
 use crate::services::start_volume::StartVolumeRequest;
 use crate::sonos::Route;
 
@@ -220,6 +220,114 @@ async fn a_room_that_cannot_be_read_starts_at_the_limit(route) {
     })
     .await;
 }
+}
+
+/// Every `PlaybackStopFailed` and own level or mute sent for the room at `ip`
+/// since the first `from` events, in order.
+fn told_since(sys: &TestSystem, from: usize, ip: &str) -> Vec<String> {
+    sys.events.all()[from..]
+        .iter()
+        .filter_map(|event| match event {
+            BroadcastEvent::Stream(StreamEvent::PlaybackStopFailed { speaker_ip, .. })
+                if speaker_ip == ip =>
+            {
+                Some("stop failed".to_string())
+            }
+            BroadcastEvent::Sonos(SonosEvent::GroupVolume {
+                speaker_ip,
+                volume,
+                own: true,
+                ..
+            }) if speaker_ip == ip => Some(format!("level {volume}")),
+            BroadcastEvent::Sonos(SonosEvent::GroupMute {
+                speaker_ip,
+                muted,
+                own: true,
+                ..
+            }) if speaker_ip == ip => Some(format!("muted {muted}")),
+            _ => None,
+        })
+        .collect()
+}
+
+both_routes! {
+/// Proves: a room that cannot be stopped has its own level and mute sent
+/// again right after clients are told: one may have dropped them as it asked
+/// for the stop. They are those the speaker last reported, and not read from
+/// it now, as it may not be answering.
+async fn a_room_that_cannot_be_stopped_has_its_level_sent_again(route) {
+    within("level sent again", async {
+        let sys = TestSystem::builder()
+            .speakers(["Kitchen", "Office"])
+            .route(route)
+            .build()
+            .await;
+        let office = sys.ip("Office");
+        let stream = sys.new_stream();
+        let results = sys.start_rooms(&stream, &["Kitchen", "Office"], None).await;
+        assert!(results.iter().all(|r| r.success), "{results:?}");
+        let leave = match route {
+            Route::Lan => {
+                sys.fake.change_volume_in_app("Office", 14);
+                "groups:1 modifyGroupMembers"
+            }
+            _ => {
+                assert_eq!(sys.fake.notify_rendering_control(&office, 14, false).await, 200);
+                "BecomeCoordinatorOfStandaloneGroup"
+            }
+        };
+        let heard = ["level 14", "muted false"].map(String::from);
+        eventually(Duration::from_secs(5), "the level reported", || {
+            told_since(&sys, 0, &office).ends_with(&heard)
+        })
+        .await;
+        // Not reported, so only a read would find it.
+        sys.fake.speaker_named("Office").set_volume(40);
+
+        sys.fake.fail(&office, leave, Failure::Fault(501));
+        let from = sys.events.all().len();
+        let stopped = sys.coordinator().stop_playback_speaker(&stream, &office, None).await;
+        assert!(stopped.is_empty(), "{stopped:?}");
+        eventually(Duration::from_secs(5), "the level and mute again", || {
+            told_since(&sys, from, &office) == ["stop failed", "level 14", "muted false"]
+        })
+        .await;
+    })
+    .await;
+}
+}
+
+/// Proves: the only room of a cast, which has nobody to hand it to, has its
+/// own level and mute sent again too.
+#[tokio::test]
+async fn a_lone_room_that_cannot_be_stopped_has_its_level_sent_again() {
+    within("lone room's level sent again", async {
+        let sys = TestSystem::builder().speakers(["Kitchen"]).build().await;
+        let kitchen = sys.ip("Kitchen");
+        let stream = sys.new_stream();
+        assert!(sys.start_rooms(&stream, &["Kitchen"], None).await[0].success);
+        let status = sys.fake.notify_rendering_control(&kitchen, 14, true).await;
+        assert_eq!(status, 200);
+        sys.events
+            .wait_for_sonos(|event| {
+                matches!(event, SonosEvent::GroupMute { speaker_ip, muted: true, own: true, .. }
+                    if *speaker_ip == kitchen)
+            })
+            .await;
+
+        sys.fake.fail(&kitchen, "Stop", Failure::Fault(501));
+        let from = sys.events.all().len();
+        let stopped = sys
+            .coordinator()
+            .stop_playback_speaker(&stream, &kitchen, None)
+            .await;
+        assert!(stopped.is_empty(), "{stopped:?}");
+        eventually(Duration::from_secs(5), "the level and mute again", || {
+            told_since(&sys, from, &kitchen) == ["stop failed", "level 14", "muted true"]
+        })
+        .await;
+    })
+    .await;
 }
 
 /// Proves: on port 1443 a group's level the speakers push reaches the
