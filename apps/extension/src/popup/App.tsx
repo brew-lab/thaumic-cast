@@ -54,6 +54,7 @@ import {
   inCast,
   masterTargets,
   scaleLevels,
+  stillNotJoined,
   undoLevels,
   type CastRow,
 } from '../lib/popup-rooms';
@@ -105,14 +106,14 @@ const CAST_THIS_TAB_ID = 'cast-this-tab';
 /**
  * A row that joins waits this long for ADD_ROOMS to answer: longer than the background's own
  * worst case (it gives the offscreen document 30 s, start-level reads and a queued playback
- * start included), so the row never says "did not join" for a room that then plays.
+ * start included), so a room that is only slow is not said to have failed.
  */
 const JOIN_TIMEOUT_MS = 35_000;
 
 /** Undo waits at most this long for the removal it undoes to land. */
 const UNDO_WAIT_MS = 5_000;
 
-/** A room joining a cast, until ADD_ROOMS answers. */
+/** A room joining a cast, until it plays in it or ADD_ROOMS answers. */
 interface Joining {
   /** The room. */
   roomId: RoomId;
@@ -248,6 +249,12 @@ function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JS
   // Kept by stream and not by tab, as each belongs to one cast: a tab's next cast starts with none.
   const [joining, setJoining] = useState<Record<string, Joining[]>>({});
   const [joinFailed, setJoinFailed] = useState<Record<string, JoinFailed[]>>({});
+  // A room is let go of in the render that has it in its cast, before the others have joined or
+  // although it was said not to. Only hidden, its row would come back once it leaves the cast.
+  const stillJoining = stillNotJoined(joining, casts, rooms);
+  if (stillJoining !== joining) setJoining(stillJoining);
+  const stillFailed = stillNotJoined(joinFailed, casts, rooms);
+  if (stillFailed !== joinFailed) setJoinFailed(stillFailed);
   const [stopFailed, setStopFailed] = useState<Record<string, { dismissed: boolean }>>({});
   const [notes, setNotes] = useState<Record<string, TileNote[]>>({});
   const [noReplyDismissed, setNoReplyDismissed] = useState(false);
@@ -273,6 +280,8 @@ function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JS
   const pendingFocus = useRef<PendingFocus | null>(null);
   const castsNow = useRef(casts);
   castsNow.current = casts;
+  const joiningNow = useRef(joining);
+  joiningNow.current = joining;
   // The rooms this popup has cast to, by IP: a room it takes from another cast is the user's
   // own doing, seen on both tiles, so that cast's tile gets no "left this cast" note for it.
   const tookIps = useRef(new Set<string>());
@@ -490,24 +499,22 @@ function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JS
         ...prev,
         [streamId]: (prev[streamId] ?? []).filter((f) => !ids.includes(f.roomId)),
       }));
+      const asked = adding.map((room): Joining => ({
+        roomId: room.id,
+        name: room.name,
+        // Until the companion reads it: where the picker says it starts, else the limit.
+        level:
+          plannedStartLevel(
+            roomLevel(room, sonos.state).now,
+            limit ?? undefined,
+            levels[room.id],
+          ) ??
+          limit ??
+          undefined,
+      }));
       setJoining((prev) => ({
         ...prev,
-        [streamId]: [
-          ...(prev[streamId] ?? []).filter((j) => !ids.includes(j.roomId)),
-          ...adding.map((room) => ({
-            roomId: room.id,
-            name: room.name,
-            // Until the companion reads it: where the picker says it starts, else the limit.
-            level:
-              plannedStartLevel(
-                roomLevel(room, sonos.state).now,
-                limit ?? undefined,
-                levels[room.id],
-              ) ??
-              limit ??
-              undefined,
-          })),
-        ],
+        [streamId]: [...(prev[streamId] ?? []).filter((j) => !ids.includes(j.roomId)), ...asked],
       }));
       const message: AddRoomsMessage = {
         type: 'ADD_ROOMS',
@@ -520,11 +527,15 @@ function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JS
       const joined = new Set(
         (answer?.rooms ?? []).filter((room) => room.joined).map((room) => room.roomId),
       );
+      // The answer is for the rooms still waiting for it: one that has joined since may have left
+      // again, and may have been added once more, which has an answer of its own.
+      const failed = asked.filter(
+        (j) => !joined.has(j.roomId) && joiningNow.current[streamId]?.includes(j),
+      );
       setJoining((prev) => ({
         ...prev,
-        [streamId]: (prev[streamId] ?? []).filter((j) => !ids.includes(j.roomId)),
+        [streamId]: (prev[streamId] ?? []).filter((j) => !asked.includes(j)),
       }));
-      const failed = adding.filter((room) => !joined.has(room.id));
       const arrived = adding.filter((room) => joined.has(room.id));
       // The row said "is joining…"; say that it joined (a failure says so on its row).
       if (arrived.length > 0) {
@@ -534,8 +545,8 @@ function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JS
         setJoinFailed((prev) => ({
           ...prev,
           [streamId]: [
-            ...(prev[streamId] ?? []).filter((f) => !ids.includes(f.roomId)),
-            ...failed.map((room) => ({ roomId: room.id, name: room.name, dismissed: false })),
+            ...(prev[streamId] ?? []),
+            ...failed.map(({ roomId, name }) => ({ roomId, name, dismissed: false })),
           ],
         }));
       }
@@ -912,22 +923,17 @@ function MainPopup({ settings, codecSupport, chooseLowDelay }: CastSettings): JS
             : undefined,
       };
     });
-    const joiningRows: GroupVolumeRoom[] = (joining[cast.streamId] ?? [])
-      .filter((j) => {
-        const room = rooms.find((r) => r.id === j.roomId);
-        return !room || !inCast(cast, room);
-      })
-      .map((j) => ({
-        room: { id: j.roomId, name: j.name },
-        muted: false,
-        onVolume: () => {},
-        onMute: () => {},
-        joining: { level: j.level },
-        status: { tone: 'busy', label: t('badge_joining') },
-      }));
+    const joiningRows: GroupVolumeRoom[] = (joining[cast.streamId] ?? []).map((j) => ({
+      room: { id: j.roomId, name: j.name },
+      muted: false,
+      onVolume: () => {},
+      onMute: () => {},
+      joining: { level: j.level },
+      status: { tone: 'busy', label: t('badge_joining') },
+    }));
     const failedRows: GroupVolumeRoom[] = (joinFailed[cast.streamId] ?? []).flatMap((f) => {
       const room = rooms.find((r) => r.id === f.roomId);
-      if (!room || inCast(cast, room)) return [];
+      if (!room) return [];
       const forget = () => {
         setJoinFailed((prev) => ({
           ...prev,

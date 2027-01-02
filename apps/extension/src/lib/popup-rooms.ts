@@ -153,6 +153,29 @@ export function inCast(
 }
 
 /**
+ * The rooms that are still not in the cast they were added to.
+ * @param added - The rooms, by their cast's stream
+ * @param casts - The running casts; the rooms of one not listed yet are kept
+ * @param rooms - The rooms here now
+ * @returns Those their cast does not play in: `added` itself when that is all of them
+ */
+export function stillNotJoined<T extends { roomId: RoomId }>(
+  added: Record<string, T[]>,
+  casts: readonly Pick<ActiveCast, 'streamId' | 'speakerIps' | 'roomIds' | 'syncSpeakers'>[],
+  rooms: readonly Room[],
+): Record<string, T[]> {
+  let left = added;
+  for (const cast of casts) {
+    const before = added[cast.streamId] ?? [];
+    const after = before.filter(
+      ({ roomId }) => !rooms.some((room) => room.id === roomId && inCast(cast, room)),
+    );
+    if (after.length < before.length) left = { ...left, [cast.streamId]: after };
+  }
+  return left;
+}
+
+/**
  * The rooms a running cast could add: every room here that it does not
  * already play in and that is not already joining it. With none, the tile
  * offers no "Add a room".

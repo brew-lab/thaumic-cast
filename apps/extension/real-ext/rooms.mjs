@@ -103,6 +103,18 @@ export async function choose(p, names) {
 }
 
 /**
+ * Adds rooms to the cast whose tile is shown.
+ * @param {import('./lib.mjs').Target} p - The popup
+ * @param {string[]} names - The rooms to add
+ */
+async function addRooms(p, names) {
+  await p.click('button', lib.t('add_room'));
+  await lib.sleep(500);
+  for (const name of names) await p.clickRoom(name);
+  await p.click('button', lib.t('add_n_rooms', { count: names.length }));
+}
+
+/**
  * Runs the rooms pass.
  * @param {object} env - What lib.launch() returned
  * @param {object} tools - The check's helpers
@@ -257,18 +269,18 @@ export async function roomsPass(env, { check, shot, dark }) {
   await choose(p, ['Kitchen']);
   await p.click('button', lib.t('target_speaker'));
   await levels(p, 'a cast that a room does not join', [['Kitchen']]);
-  await lib.control('/refuse?room=Study&action=SetAVTransportURI');
-  await p.click('button', lib.t('add_room'));
-  await lib.sleep(500);
-  await p.clickRoom('Study');
-  await p.click('button', lib.t('add_n_rooms', { count: 1 }));
   const notJoined = lib.t('room_join_failed', { name: 'Study' });
   // The tile alone: what the popup says aloud stays in the page after it.
   const tile = () => p.eval(`return document.querySelector('[id^="cast-"]').innerText`);
-  await lib.until(async () => (await tile()).includes(notJoined), 10000);
-  const firstCast = await tile();
+  const studyDoesNotJoin = async () => {
+    await lib.control('/refuse?room=Study&action=SetAVTransportURI');
+    await addRooms(p, ['Study']);
+    await lib.until(async () => (await tile()).includes(notJoined), 10000);
+    await lib.control('/slow?room=Study&action=SetAVTransportURI&ms=0');
+    return tile();
+  };
+  const firstCast = await studyDoesNotJoin();
   await shot(p, '15-rooms-not-joined');
-  await lib.control('/slow?room=Study&action=SetAVTransportURI&ms=0');
   await p.click('button[aria-label^="Stop"]');
   await lib.sleep(1200);
   await choose(p, ['Kitchen']);
@@ -284,6 +296,39 @@ export async function roomsPass(env, { check, shot, dark }) {
       !nextCast.includes(lib.t('try_again')),
     { firstCast, nextCast },
   );
+
+  // ── One that joins after all did not fail to: its row does not come back when it leaves ──
+  const missed = await studyDoesNotJoin();
+  await lib.control('/regroup?member=Study&coordinator=Kitchen');
+  await lib.control('/refresh');
+  await levels(p, 'a room that joins late', [['Kitchen', 'Study']]);
+  const joinedLate = await tile();
+  await p.click('button[aria-label="Remove Study"]');
+  await levels(p, 'a room that joined late is removed', [['Kitchen']]);
+  await lib.sleep(1000);
+  const left = await tile();
+  check(
+    'a room that joined late does not say that it did not join once it leaves',
+    missed.includes(notJoined) && !joinedLate.includes(notJoined) && !left.includes('Study'),
+    { missed, joinedLate, left },
+  );
+
+  // ── Two are added, and the one that joined leaves while the other is still joining ──
+  await lib.control('/slow?room=Bedroom&action=SetAVTransportURI&ms=9000');
+  await addRooms(p, ['Study', 'Bedroom']);
+  await lib.until(async () => key(await casts(p)) === 'Kitchen+Study', 8000);
+  await lib.sleep(500);
+  await lib.control('/standalone?room=Study');
+  await lib.control('/refresh');
+  await lib.until(async () => key(await casts(p)) === 'Kitchen', 8000);
+  await lib.sleep(500);
+  const others = (await castRows(p)).map(([name]) => name);
+  check(
+    'a room that joined and left is not joining again while another still is',
+    others.includes('Bedroom') && !others.includes('Study'),
+    others,
+  );
+  await lib.control('/slow?room=Bedroom&action=SetAVTransportURI&ms=0');
   await p.click('button[aria-label^="Stop"]');
   await lib.sleep(1200);
   problems.push(...p.problems);
@@ -372,10 +417,7 @@ export async function lastCastPass(env, { check, shot, dark }) {
     await choose(p, ['Bathroom', 'Kitchen']);
     await p.click('button', lib.t('target_speaker'));
     await holds('Bathroom', 'Kitchen');
-    await p.click('button', lib.t('add_room'));
-    await lib.sleep(500);
-    await p.clickRoom('Living Room');
-    await p.click('button', lib.t('add_n_rooms', { count: 1 }));
+    await addRooms(p, ['Living Room']);
     await holds('Bathroom', 'Kitchen', 'Living Room');
     await p.click('button[aria-label="Remove Bathroom"]');
     await holds('Kitchen', 'Living Room');
