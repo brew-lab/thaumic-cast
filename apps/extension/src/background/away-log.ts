@@ -103,30 +103,31 @@ export async function getAwayEvents(): Promise<AwayEvent[]> {
 }
 
 // Writes run one after another, so two events at once never lose one.
-let writes: Promise<unknown> = Promise.resolve();
+let writes: Promise<void> = Promise.resolve();
 
 /**
- * Changes the stored events.
+ * Changes the stored events. A change that cannot be stored is lost, and the log says so: nothing
+ * that happens to a cast may fail for want of its line.
  * @param change - Builds the new list from the stored one
- * @returns The events written
+ * @returns Resolves when stored, or lost
  */
-function updateAway(change: (events: AwayEvent[]) => AwayEvent[]): Promise<AwayEvent[]> {
-  const next = writes.then(async () => {
-    const events = pruneAway(change(await getAwayEvents()), Date.now());
-    await chrome.storage.session.set({ [AWAY_EVENTS_KEY]: events });
-    for (const listener of listeners) listener(events);
-    return events;
-  });
-  writes = next.catch((err) => log.warn('Failed to write the away events:', err));
-  return next;
+function updateAway(change: (events: AwayEvent[]) => AwayEvent[]): Promise<void> {
+  writes = writes
+    .then(async () => {
+      const events = pruneAway(change(await getAwayEvents()), Date.now());
+      await chrome.storage.session.set({ [AWAY_EVENTS_KEY]: events });
+      for (const listener of listeners) listener(events);
+    })
+    .catch((err) => log.warn('Failed to write the away events:', err));
+  return writes;
 }
 
 /**
  * Records an event. One the open popup sees live is stored as shown.
  * @param input - The event
- * @returns The stored event
+ * @returns Resolves when stored
  */
-export async function recordAwayEvent(input: AwayEventInput): Promise<AwayEvent> {
+export async function recordAwayEvent(input: AwayEventInput): Promise<void> {
   const now = Date.now();
   const event: AwayEvent = {
     ...input,
@@ -135,7 +136,6 @@ export async function recordAwayEvent(input: AwayEventInput): Promise<AwayEvent>
     shownAt: isPopupOpen() ? now : null,
   };
   await updateAway((events) => [...events, event]);
-  return event;
 }
 
 /**

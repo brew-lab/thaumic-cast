@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 
 import { AWAY_MAX_AGE_MS, POPUP_PORT_NAME, pruneAway, type AwayEvent } from '../lib/away-events';
 import { chromeStorageData, resetChromeStub } from '../test-support/chrome-stub';
@@ -88,6 +88,17 @@ describe('popup presence', () => {
 });
 
 describe('recording', () => {
+  it('should not fail what happened to a cast when its line cannot be stored', async () => {
+    spyOn(chrome.storage.session, 'set').mockImplementationOnce(async () => {
+      throw new Error('full');
+    });
+    await recordSpeakerLeft(4, 'Kitchen', 'source_changed');
+    expect(await getAwayEvents()).toEqual([]);
+
+    await recordSpeakerLeft(4, 'Study', 'source_changed');
+    expect((await getAwayEvents()).map(({ subject }) => subject)).toEqual(['Study']);
+  });
+
   it('should store a fault while the popup is shut as unseen, with the shipped sentence', async () => {
     await recordCastEnded(4, 'Song', 'Kitchen', 'playback_stopped');
 

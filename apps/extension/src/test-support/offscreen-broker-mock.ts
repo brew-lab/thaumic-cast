@@ -52,10 +52,22 @@ export interface PlaybackResult {
  */
 export const brokerReplies = {
   playbackResult: undefined as ((speakerIp: string) => PlaybackResult) | undefined,
+  /** Called before each answer. */
+  beforeAnswer: undefined as (() => void) | undefined,
   castEnded: false,
   /** Set to make `stopSession` fail with it, as an offscreen document that could not stop. */
   stopError: undefined as Error | undefined,
 };
+
+/**
+ * Makes the next starts answer that every speaker plays, but only once something has happened.
+ * @param happens - It
+ * @param refuses - The speaker that does not play, if any
+ */
+export function answerAfter(happens: () => void, refuses?: string): void {
+  brokerReplies.beforeAnswer = happens;
+  brokerReplies.playbackResult = (speakerIp) => ({ speakerIp, success: speakerIp !== refuses });
+}
 
 /**
  * Empties every recorded call and answer.
@@ -67,6 +79,7 @@ export function resetBrokerCalls(): void {
   brokerCalls.capturedBrowsers.length = 0;
   brokerCalls.connectedUrls.length = 0;
   brokerReplies.playbackResult = undefined;
+  brokerReplies.beforeAnswer = undefined;
   brokerReplies.castEnded = false;
   brokerReplies.stopError = undefined;
 }
@@ -113,6 +126,7 @@ mock.module('../background/offscreen-broker', () => ({
       }
       const answer = brokerReplies.playbackResult;
       if (!answer) return undefined;
+      brokerReplies.beforeAnswer?.();
       const results = speakerIps.map(answer);
       return { success: results.some((r) => r.success), results };
     },

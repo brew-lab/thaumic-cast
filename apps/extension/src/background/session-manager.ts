@@ -27,6 +27,7 @@ import { createLogger } from '@thaumic-cast/shared';
 import { recordLastCast } from '../lib/room-sets';
 import { getCachedState } from './metadata-cache';
 import { notifyPopup } from './notification-service';
+import type { Leavers } from './pending-starts';
 import { persistenceManager } from './persistence-manager';
 import { captureHealthBroadcast, clearCaptureHealthForTab } from './capture-health-state';
 import { clearIngestGaps, ingestGapsBroadcast } from './ingest-gaps-state';
@@ -139,6 +140,8 @@ export interface SessionRooms {
   targets: Record<string, string>;
   /** The rooms the user asked for, when a cast starts. */
   asked?: AskedRoom[];
+  /** The speakers that have left already, when a cast starts. The caller takes them out of it. */
+  left?: Leavers;
 }
 
 /** In-memory storage of active sessions by tab ID */
@@ -270,7 +273,7 @@ export function registerSession(
     keepTabAudible,
   });
 
-  leaveOtherCasts(tabId, rooms.ids);
+  leaveOtherCasts(tabId, rooms);
   void recordLastCast(notRefused(rooms.asked ?? []));
 
   // Request keep-awake on first session to prevent system throttling
@@ -287,14 +290,17 @@ export function registerSession(
 
 /**
  * Takes rooms that now play in one cast out of what the other casts were asked for: the user
- * moved them.
+ * moved them. A room that has left that cast already, and is back in another, stays there.
  * @param tabId - The tab ID of the cast they play in
- * @param ids - The rooms
+ * @param rooms - The rooms
  */
-function leaveOtherCasts(tabId: number, ids: readonly RoomId[]): void {
+function leaveOtherCasts(tabId: number, rooms: SessionRooms): void {
   for (const other of sessions.values()) {
-    if (other.tabId === tabId || !other.askedRooms.some(({ id }) => ids.includes(id))) continue;
-    changeAskedRooms(other, { drop: ids });
+    if (other.tabId === tabId) continue;
+    const isBack = (id: RoomId): boolean | undefined =>
+      rooms.left?.has(rooms.targets[id]!) && other.roomIds.includes(id);
+    const drop = rooms.ids.filter((id) => !isBack(id));
+    if (other.askedRooms.some(({ id }) => drop.includes(id))) changeAskedRooms(other, { drop });
   }
 }
 
@@ -502,7 +508,7 @@ export function addToSession(
     const target = rooms.targets[id];
     if (target) session.roomTargets[id] = target;
   }
-  leaveOtherCasts(tabId, rooms.ids);
+  leaveOtherCasts(tabId, rooms);
   // Said not to have joined, and here after all.
   const late = session.askedRooms.filter(({ id, refused }) => refused && rooms.ids.includes(id));
   if (late.length > 0) changeAskedRooms(session, { add: late.map(refOf) });
