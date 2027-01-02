@@ -174,16 +174,16 @@ internal class RoomSet {
         if (before != null && !plays(before)) {
             // That move alone chose its room, unless [chosenBefore] has it too.
             chosen = chosen.filter { it.id != before }
-            if (before != room.id && before in asked()) drop += before
+            drop += before
         }
         endMove()
         // With those that did not join: one may play after all before [room] does.
-        onlyOthers = playingRooms.map { it.id }.toSet() + asked() + refused - room.id
+        onlyOthers = playingRooms.map { it.id }.toSet() + asked() + refused
         chosenBefore = chosen
-        chosen = listOf(room)
-        if (plays(room.id)) return keepOnly(room.id)
-        onlyId = room.id
+        chosen = emptyList()
         add(listOf(room))
+        if (plays(room.id)) return keepOnly()
+        onlyId = room.id
         return emptyList()
     }
 
@@ -206,8 +206,9 @@ internal class RoomSet {
                     stopping[room.ip] = room
                     stops += room.ip
                 }
-                ok -> if (!plays(room.id)) {
-                    playingRooms += room
+                ok -> {
+                    // It plays already if its stop failed while it was asked for ([stopFailed]).
+                    if (!plays(room.id)) playingRooms += room
                     joined += room
                 }
                 else -> {
@@ -216,10 +217,9 @@ internal class RoomSet {
                 }
             }
         }
-        val only = onlyId
-        if (only != null && joined.any { it.id == only }) {
-            stops += keepOnly(only)
-        } else if (only != null && failed.any { it.id == only }) {
+        if (joined.any { it.id == onlyId }) {
+            stops += keepOnly()
+        } else if (failed.any { it.id == onlyId }) {
             endMove()
         }
         return Answer(joined, failed, stops, over = playingRooms.isEmpty() && waiting.isEmpty() && calls.isEmpty())
@@ -268,22 +268,22 @@ internal class RoomSet {
     }
 
     /**
-     * Keeps the room with player UUID [id] and drops the rooms the move named ([onlyOthers]).
+     * The move landed: drops the rooms it leaves ([onlyOthers]).
      * @return the IPs of those that play, to stop: the room leading the cast (the first to
      * play) last, so that core, which hands the lead of a group to one of the rooms that follow
      * it, never hands it to a room the next stop removes.
      */
-    private fun keepOnly(id: String): List<String> {
+    private fun keepOnly(): List<String> {
         val leaving = onlyOthers
         chosenBefore = emptyList()
         endMove()
         refused -= leaving
         val leader = playingRooms.firstOrNull()
-        val others = playingRooms.filter { it.id != id && it.id in leaving }.sortedBy { it == leader }
+        val others = playingRooms.filter { it.id in leaving }.sortedBy { it == leader }
         playingRooms.removeAll(others)
         others.forEach { stopping[it.ip] = it }
-        waiting.removeAll { it.id != id && it.id in leaving }
-        for (rooms in calls.values) rooms.filter { it.id != id && it.id in leaving }.forEach { drop += it.id }
+        waiting.removeAll { it.id in leaving }
+        for (rooms in calls.values) rooms.filter { it.id in leaving }.forEach { drop += it.id }
         return others.map { it.ip }
     }
 
