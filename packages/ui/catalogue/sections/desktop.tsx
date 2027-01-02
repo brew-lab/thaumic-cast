@@ -116,7 +116,7 @@ export function DialogFrame(): JSX.Element {
 }
 
 /**
- * Dialog: open in a default and a narrow window (the actions stack under a 25rem dialog).
+ * Dialog: open in a default and a narrow window (the actions stack).
  * @returns The specimen
  */
 export function DialogSpecimen(): JSX.Element {

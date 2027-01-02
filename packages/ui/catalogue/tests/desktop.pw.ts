@@ -2,7 +2,7 @@
  * The desktop's parts on their own (`?frame=…`, the pages the desktop sections draw in
  * iframes), in Chromium and WebKit. Dialog: focus starts on Cancel, Esc and Close cancel and
  * give focus back to the opener but wait while the confirm runs, the confirm is busy and closes
- * it, a failed confirm keeps it open, and the actions stack under a 25rem dialog.
+ * it, a failed confirm keeps it open, and the actions stack in a narrow one.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { stopClock } from './open';
@@ -101,7 +101,7 @@ test('Esc waits while the confirm runs, so a failure still shows', async ({ page
 });
 
 for (const [width, stacked] of [
-  [600, false],
+  [420, false],
   [360, true],
 ] as const) {
   test(`the actions ${stacked ? 'stack' : 'share a row'} in a ${width} px window`, async ({
