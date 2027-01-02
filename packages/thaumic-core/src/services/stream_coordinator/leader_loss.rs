@@ -8,15 +8,16 @@
 //! nowhere at all.
 //!
 //! The speaker monitor reports a leader at each failed position poll (see
-//! [`LeaderLossSignal`]). A failed poll alone proves little: the
-//! companion's own network may be down. So the leader, the cast's other
-//! rooms and, to make up [`WITNESSES`], other speakers of the household are
-//! asked at once. The leader is lost only when it never took the
-//! connection while another of them answered. Then, under the regroup lock
-//! (see [`SyncGroupManager::hand_on_lost_cast`]), the rooms that did not
-//! answer leave the cast, and the cast is handed on to one that did, as
-//! when the user removes the leader, with
-//! [`SpeakerRemovalReason::SpeakerLost`].
+//! [`LeaderLossSignal`]). It polls only one that has fetched the stream;
+//! until then the first-fetch watch has it checked (see
+//! [`super::first_fetch`]). A failed poll alone proves little: the
+//! companion's own network may be down. So the leader, the cast's other rooms
+//! and, to make up [`WITNESSES`], other speakers of the household are asked
+//! at once. The leader is lost only when it never took the connection while
+//! another of them answered. Then, under the regroup lock (see
+//! [`SyncGroupManager::hand_on_lost_cast`]), the rooms that did not answer
+//! leave the cast, and the cast is handed on to one that did, as when the
+//! user removes the leader, with [`SpeakerRemovalReason::SpeakerLost`].
 //!
 //! When no room of the cast answered (a cast to one room, or one whose
 //! other rooms are lost too), the cast would end, which cannot be undone:
@@ -24,8 +25,8 @@
 //! with the leader's last word `speaker_lost`, only if the leader is still
 //! lost and no room answers then either.
 //!
-//! Only a polled leader is noticed: with speaker monitoring turned off (and
-//! no video sync) nothing polls it, and a lost leader is not acted on.
+//! With speaker monitoring turned off (and no video sync) nothing polls a
+//! leader that has fetched, and one lost from then on is not acted on.
 //!
 //! [`SyncGroupManager::hand_on_lost_cast`]: crate::services::sync_group_manager::SyncGroupManager::hand_on_lost_cast
 //! [`SpeakerRemovalReason::SpeakerLost`]: crate::events::SpeakerRemovalReason::SpeakerLost
@@ -55,6 +56,15 @@ const WITNESSES: usize = 3;
 /// the cast on, everyone is asked again before the cast is ended: a
 /// speaker off its Wi-Fi for a few seconds is not ended for it.
 const CONFIRM_AFTER: Duration = Duration::from_secs(3);
+
+/// Why a leader that was checked is not taken for lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotLost {
+    /// It took the connection, or it leads no cast that is handed on.
+    Reached,
+    /// It did not, and nobody asked with it answered either.
+    OutOfReach,
+}
 
 impl StreamCoordinator {
     /// Spawns the task that checks each speaker `signals` reports (see
@@ -91,7 +101,7 @@ impl StreamCoordinator {
                         let (stream_id, ip) = signal.clone();
                         let check = checks.spawn(async move {
                             let ended = coordinator.check_leader(&stream_id, &ip.to_string()).await;
-                            for ip in ended {
+                            for ip in ended.unwrap_or_default() {
                                 monitor.stop_speaker(&stream_id, &ip).await;
                             }
                         });
@@ -118,21 +128,36 @@ impl StreamCoordinator {
     /// [`CONFIRM_AFTER`] later.
     ///
     /// # Returns
-    /// The speakers whose sessions ended.
-    pub(super) async fn check_leader(&self, stream_id: &str, leader_ip: &str) -> Vec<String> {
-        let Some(rooms) = self.leader_followers(stream_id, leader_ip) else {
-            return Vec::new();
-        };
-        let witnesses = self.witnesses(leader_ip, &rooms);
-        let Some(mut lost_rooms) = self.lost_rooms(leader_ip, &rooms, &witnesses).await else {
-            return Vec::new();
-        };
-        if lost_rooms.len() == rooms.len() {
+    /// The speakers whose sessions ended, if it was lost.
+    pub(super) async fn check_leader(
+        &self,
+        stream_id: &str,
+        leader_ip: &str,
+    ) -> Result<Vec<String>, NotLost> {
+        self.check_leader_among(stream_id, leader_ip, &self.household())
+            .await
+    }
+
+    /// [`Self::check_leader`], with the others to ask taken from `household`:
+    /// as read while the network is down it can be empty.
+    pub(super) async fn check_leader_among(
+        &self,
+        stream_id: &str,
+        leader_ip: &str,
+        household: &[String],
+    ) -> Result<Vec<String>, NotLost> {
+        let rooms = self
+            .leader_followers(stream_id, leader_ip)
+            .ok_or(NotLost::Reached)?;
+        let witnesses = pick_witnesses(leader_ip, &rooms, household);
+        let mut lost_rooms = self.lost_rooms(leader_ip, &rooms, &witnesses).await?;
+        let may_have_left = self.sync_group.may_have_left(stream_id, leader_ip);
+        if rooms
+            .iter()
+            .all(|ip| lost_rooms.contains(ip) || Some(ip) == may_have_left.as_ref())
+        {
             tokio::time::sleep(CONFIRM_AFTER).await;
-            let Some(still) = self.lost_rooms(leader_ip, &rooms, &witnesses).await else {
-                return Vec::new();
-            };
-            lost_rooms = still;
+            lost_rooms = self.lost_rooms(leader_ip, &rooms, &witnesses).await?;
         }
         log::info!(
             "[StreamCoordinator] leader {leader_ip} of cast {stream_id} lost; \
@@ -140,30 +165,58 @@ impl StreamCoordinator {
             rooms.len() - lost_rooms.len(),
             rooms.len()
         );
-        self.sync_group
+        let ended = self
+            .sync_group
             .hand_on_lost_cast(
                 stream_id,
                 leader_ip,
                 &lost_rooms,
                 SpeakerRemovalReason::SpeakerLost,
             )
-            .await
+            .await;
+        Ok(ended)
+    }
+
+    /// Ends the cast of a leader that stayed [`NotLost::OutOfReach`] when asked
+    /// with `household`, sending nobody anything. With nobody to ask, a lost
+    /// speaker cannot be told from a lost network.
+    pub(super) async fn end_out_of_reach(
+        &self,
+        stream_id: &str,
+        leader_ip: &str,
+        household: &[String],
+    ) {
+        let Some(rooms) = self.leader_followers(stream_id, leader_ip) else {
+            return;
+        };
+        let reason = if pick_witnesses(leader_ip, &rooms, household).is_empty() {
+            SpeakerRemovalReason::SpeakerLost
+        } else {
+            SpeakerRemovalReason::NetworkLost
+        };
+        log::warn!(
+            "[StreamCoordinator] leader {leader_ip} of cast {stream_id} never requested the \
+             stream, and nobody answers; ending the cast ({reason:?})"
+        );
+        self.sync_group
+            .hand_on_lost_cast(stream_id, leader_ip, &rooms, reason)
+            .await;
     }
 
     /// Asks `leader_ip` and the `witnesses` (its cast's `rooms` first) at
     /// once. When the leader is lost (see [`leader_lost`]), the rooms that
-    /// did not answer; else `None`.
+    /// did not answer.
     async fn lost_rooms(
         &self,
         leader_ip: &str,
         rooms: &[String],
         witnesses: &[String],
-    ) -> Option<Vec<String>> {
+    ) -> Result<Vec<String>, NotLost> {
         let (leader, answers) = tokio::join!(
             self.sonos.probe(leader_ip),
             futures::future::join_all(witnesses.iter().map(|ip| self.sonos.probe(ip))),
         );
-        if !leader_lost(&leader, &answers) {
+        if let Err(why) = leader_lost(&leader, &answers) {
             log::debug!(
                 "[StreamCoordinator] {leader_ip} is failing its polls, but is not lost \
                  (leader: {:?}; {} of {} others answered)",
@@ -171,16 +224,14 @@ impl StreamCoordinator {
                 answers.iter().filter(|a| a.is_ok()).count(),
                 answers.len()
             );
-            return None;
+            return Err(why);
         }
-        Some(
-            rooms
-                .iter()
-                .zip(&answers)
-                .filter(|(_, answer)| answer.is_err())
-                .map(|(ip, _)| ip.clone())
-                .collect(),
-        )
+        Ok(rooms
+            .iter()
+            .zip(&answers)
+            .filter(|(_, answer)| answer.is_err())
+            .map(|(ip, _)| ip.clone())
+            .collect())
     }
 
     /// The other rooms of `stream_id` that follow `leader_ip`, when it leads
@@ -202,12 +253,6 @@ impl StreamCoordinator {
                 .map(|(key, _)| key.speaker_ip)
                 .collect(),
         )
-    }
-
-    /// The speakers to ask alongside `leader_ip`, from the household as it
-    /// is now (see [`pick_witnesses`]).
-    pub(super) fn witnesses(&self, leader_ip: &str, rooms: &[String]) -> Vec<String> {
-        pick_witnesses(leader_ip, rooms, &self.household())
     }
 
     /// The speakers of the household, in its order.
@@ -240,13 +285,19 @@ pub(super) fn pick_witnesses(
     witnesses
 }
 
-/// Whether a leader is lost, by its answer and the witnesses' answers to
+/// `Ok` if a leader is lost, by its answer and the witnesses' answers to
 /// one request each, sent together: it never took the connection, and at
 /// least one witness answered, so the companion's own network is up.
 /// A leader that took the connection but did not answer in time may only
 /// be slow, and is not lost.
-fn leader_lost(leader: &SoapResult<()>, witnesses: &[SoapResult<()>]) -> bool {
-    leader.as_ref().is_err_and(|e| e.never_connected()) && witnesses.iter().any(Result::is_ok)
+fn leader_lost(leader: &SoapResult<()>, witnesses: &[SoapResult<()>]) -> Result<(), NotLost> {
+    if !leader.as_ref().is_err_and(|e| e.never_connected()) {
+        return Err(NotLost::Reached);
+    }
+    if !witnesses.iter().any(Result::is_ok) {
+        return Err(NotLost::OutOfReach);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -266,8 +317,11 @@ mod tests {
     };
     use crate::services::playback_session_store::PlaybackSession;
     use crate::services::regroup::OldGroup;
+    use crate::services::stream_coordinator::first_fetch::GaveUp;
+    use crate::services::sync_group_manager::NewLeader;
     use crate::sonos::gena::GenaSubscriptionManager;
     use crate::sonos::retry::run_abandonable;
+    use crate::sonos::routed::Route;
     use crate::sonos::services::SonosService;
     use crate::sonos::soap::SoapError;
     use crate::sonos::subscription_arbiter::SubscriptionArbiter;
@@ -335,26 +389,24 @@ mod tests {
     #[test]
     fn a_leader_that_never_connects_while_another_room_answers_is_lost() {
         assert!(connect_error().never_connected());
-        assert!(leader_lost(
-            &Err(connect_error()),
-            &[Err(connect_error()), Ok(())]
-        ));
+        let answers = [Err(connect_error()), Ok(())];
+        assert_eq!(leader_lost(&Err(connect_error()), &answers), Ok(()));
     }
 
     #[test]
     fn a_leader_that_connects_but_does_not_answer_is_not_lost() {
         assert!(!timed_out().never_connected());
-        assert!(!leader_lost(&Err(timed_out()), &[Ok(())]));
-        assert!(!leader_lost(&Ok(()), &[Ok(())]));
+        let reached = Err(NotLost::Reached);
+        assert_eq!(leader_lost(&Err(timed_out()), &[Ok(())]), reached);
+        assert_eq!(leader_lost(&Ok(()), &[Ok(())]), reached);
     }
 
     #[test]
     fn nothing_is_lost_when_no_other_room_answers() {
-        assert!(!leader_lost(
-            &Err(connect_error()),
-            &[Err(connect_error()), Err(timed_out())]
-        ));
-        assert!(!leader_lost(&Err(connect_error()), &[]));
+        let out_of_reach = Err(NotLost::OutOfReach);
+        let answers = [Err(connect_error()), Err(timed_out())];
+        assert_eq!(leader_lost(&Err(connect_error()), &answers), out_of_reach);
+        assert_eq!(leader_lost(&Err(connect_error()), &[]), out_of_reach);
     }
 
     // ── A cast whose leader stops answering, against a mock household ──────
@@ -379,11 +431,17 @@ mod tests {
         connect_wait: Mutex<Duration>,
         /// Rooms whose calls time out after being taken.
         slow: Mutex<HashSet<String>>,
+        /// What the rooms say they are doing: playing, unless set.
+        transport: Mutex<Option<TransportState>>,
     }
 
     impl Household {
         fn unplug(&self, ip: &str) {
             self.unreachable.lock().insert(ip.to_string());
+        }
+
+        fn plug_in(&self, ip: &str) {
+            self.unreachable.lock().remove(ip);
         }
 
         async fn call(&self, action: &'static str, ip: &str) -> SoapResult<()> {
@@ -455,7 +513,7 @@ mod tests {
         }
         async fn get_transport_info(&self, ip: &str) -> SoapResult<TransportState> {
             self.call("get_transport_info", ip).await?;
-            Ok(TransportState::Playing)
+            Ok(self.transport.lock().unwrap_or(TransportState::Playing))
         }
         async fn probe(&self, ip: &str) -> SoapResult<()> {
             self.call("probe", ip).await
@@ -735,8 +793,9 @@ mod tests {
         let cast = Cast::start(true).await;
         cast.household.unplug(LEADER);
 
-        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+        let ended = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
+        assert_eq!(ended, Ok(vec![LEADER.to_string()]));
         assert_eq!(cast.leads().as_deref(), Some(FOLLOWER));
         assert_eq!(cast.household.sent_to(LEADER), ["probe"]);
         assert_eq!(
@@ -753,8 +812,9 @@ mod tests {
             let cast = Cast::start(follower).await;
             cast.household.slow.lock().insert(LEADER.to_string());
 
-            cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+            let checked = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
+            assert_eq!(checked, Err(NotLost::Reached));
             assert_eq!(cast.leads().as_deref(), Some(LEADER));
             assert_eq!(cast.household.sent_to(LEADER), ["probe"]);
             assert!(cast.stops.0.lock().is_empty());
@@ -772,8 +832,9 @@ mod tests {
                 cast.household.unplug(ip);
             }
 
-            cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+            let checked = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
+            assert_eq!(checked, Err(NotLost::OutOfReach));
             assert_eq!(cast.leads().as_deref(), Some(LEADER));
             assert!(cast.coordinator.get_stream(&cast.stream_id).is_some());
             assert!(cast.stops.0.lock().is_empty());
@@ -791,8 +852,9 @@ mod tests {
         let cast = Cast::start(false).await;
         cast.household.unplug(LEADER);
 
-        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+        let ended = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
+        assert_eq!(ended, Ok(vec![LEADER.to_string()]));
         assert_eq!(
             *cast.stops.0.lock(),
             [(LEADER.to_string(), Some(SpeakerRemovalReason::SpeakerLost))]
@@ -817,8 +879,9 @@ mod tests {
         cast.household.unplug(LEADER);
         cast.household.unplug(FOLLOWER);
 
-        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+        let ended = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
+        assert_eq!(ended, Ok(vec![FOLLOWER.to_string(), LEADER.to_string()]));
         assert_eq!(
             *cast.stops.0.lock(),
             [
@@ -852,10 +915,11 @@ mod tests {
             while cast.household.sent_to(LEADER).is_empty() {
                 tokio::task::yield_now().await;
             }
-            cast.household.unreachable.lock().remove(LEADER);
+            cast.household.plug_in(LEADER);
 
-            check.await.expect("check");
+            let checked = check.await.expect("check");
 
+            assert_eq!(checked, Err(NotLost::Reached));
             assert_eq!(cast.household.sent_to(LEADER), ["probe", "probe"]);
             assert_eq!(cast.leads().as_deref(), Some(LEADER));
             assert!(cast.coordinator.get_stream(&cast.stream_id).is_some());
@@ -876,8 +940,9 @@ mod tests {
             cast.household.unplug(LEADER);
             cast.household.unplug(FOLLOWER);
 
-            cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+            let ended = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
 
+            assert_eq!(ended, Ok(vec![FOLLOWER.to_string(), LEADER.to_string()]));
             assert_eq!(cast.leads().as_deref(), Some(SECOND));
             assert_eq!(
                 *cast.stops.0.lock(),
@@ -901,16 +966,257 @@ mod tests {
     async fn nothing_is_checked_without_a_cast_the_speaker_leads() {
         let cast = Cast::start(true).await;
         cast.household.unplug(LEADER);
-        cast.coordinator
-            .check_leader(&cast.stream_id, FOLLOWER)
-            .await;
-        cast.coordinator
-            .check_leader("no-such-stream", LEADER)
-            .await;
+        let nothing = Err(NotLost::Reached);
+        for (stream_id, ip) in [(&*cast.stream_id, FOLLOWER), ("no-such-stream", LEADER)] {
+            assert_eq!(cast.coordinator.check_leader(stream_id, ip).await, nothing);
+        }
         cast.coordinator.remove_stream(&cast.stream_id);
-        cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+        let checked = cast.coordinator.check_leader(&cast.stream_id, LEADER).await;
+        assert_eq!(checked, nothing);
         assert!(cast.household.calls.lock().is_empty());
         assert!(cast.stops.0.lock().is_empty());
+    }
+
+    // ── A leader that has yet to request the stream ────────────────────────
+
+    impl Cast {
+        /// Has the leader, told to play, go on trying to connect, and watches
+        /// it until it is given up (see [`super::super::first_fetch`]).
+        fn watch_leader(&self) -> tokio::task::JoinHandle<Option<GaveUp>> {
+            *self.household.transport.lock() = Some(TransportState::Transitioning);
+            let coordinator = Arc::clone(&self.coordinator);
+            let leader = NewLeader {
+                stream_id: self.stream_id.clone(),
+                speaker_ip: LEADER.to_string(),
+                since: std::time::Instant::now(),
+                told: true,
+            };
+            tokio::spawn(async move {
+                let household = coordinator.household();
+                coordinator.gave_up_unfetched(&leader, &household).await
+            })
+        }
+    }
+
+    /// Proves: time a leader was out of reach, with others answering or not,
+    /// does not count as time it had to connect: it has 15 s in which it
+    /// answers, 2 s of them before it went.
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_that_was_out_of_reach_has_its_time_to_connect() {
+        for (away, back) in [(&[LEADER, PARTNER][..], 17), (&[LEADER], 4)] {
+            let cast = Cast::start(false).await;
+            let watch = cast.watch_leader();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            away.iter().for_each(|ip| cast.household.unplug(ip));
+            tokio::time::sleep(Duration::from_secs(back - 1)).await;
+            away.iter().for_each(|ip| cast.household.plug_in(ip));
+
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            assert!(!watch.is_finished(), "given up too soon, back at {back} s");
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert!(watch.is_finished(), "waited for without end");
+            assert_eq!(watch.await.expect("watch"), Some(GaveUp::NeverFetched));
+        }
+    }
+
+    /// Proves: that time is added up: one that answers only now and then, and
+    /// never connects, is not waited for without end.
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_that_answers_now_and_then_is_given_up() {
+        for slow in [true, false] {
+            let cast = Cast::start(false).await;
+            let watch = cast.watch_leader();
+            for _ in 0..6 {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                if slow {
+                    cast.household.slow.lock().insert(LEADER.to_string());
+                } else {
+                    [LEADER, PARTNER]
+                        .iter()
+                        .for_each(|ip| cast.household.unplug(ip));
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                cast.household.slow.lock().clear();
+                [LEADER, PARTNER]
+                    .iter()
+                    .for_each(|ip| cast.household.plug_in(ip));
+            }
+            assert!(watch.is_finished(), "waited for without end, slow: {slow}");
+            assert_eq!(watch.await.expect("watch"), Some(GaveUp::NeverFetched));
+        }
+    }
+
+    /// Proves: nor is one that answers again after one question it missed taken
+    /// to be out of reach, however long the others take to be asked meanwhile.
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_back_after_one_question_is_not_out_of_reach() {
+        let cast = Cast::start(false).await;
+        cast.household.unplug(LEADER);
+        let watch = cast.watch_leader();
+        // It is asked 2 s in, and everyone again 3 s later.
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        cast.household.plug_in(LEADER);
+        cast.household.unplug(PARTNER);
+        *cast.household.connect_wait.lock() = Duration::from_secs(13);
+        assert_eq!(watch.await.expect("watch"), Some(GaveUp::NeverFetched));
+    }
+
+    /// Proves: a leader that takes the connection and is only slow to answer is
+    /// not given up, and one that nobody can reach is, after 15 s. A cast by an
+    /// older client is left as it is.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_leader_is_not_out_of_reach() {
+        let given_up = Some(GaveUp::OutOfReach);
+        for (older, slow, outcome) in [
+            (false, true, None),
+            (false, false, given_up),
+            (true, false, None),
+        ] {
+            let cast = Cast::start(false).await;
+            if older {
+                let mut extras = cast.coordinator.legacy_extras.lock();
+                extras.insert(cast.stream_id.clone(), HashMap::new());
+            }
+            if slow {
+                cast.household.slow.lock().insert(LEADER.to_string());
+            } else {
+                cast.household.unplug(LEADER);
+                cast.household.unplug(PARTNER);
+            }
+            let began = tokio::time::Instant::now();
+            assert_eq!(cast.watch_leader().await.expect("watch"), outcome);
+            assert!(began.elapsed() >= Duration::from_secs(15));
+            assert_eq!(cast.leads().as_deref(), Some(LEADER));
+        }
+    }
+
+    /// Proves: once nobody has answered for 15 s the cast ends by that alone:
+    /// no room is asked again without the leader, which would take a leader
+    /// back at that moment for lost.
+    #[tokio::test(start_paused = true)]
+    async fn nobody_is_asked_again_as_a_leader_is_given_up() {
+        let cast = Cast::start(true).await;
+        for ip in [LEADER, FOLLOWER, PARTNER] {
+            cast.household.unplug(ip);
+        }
+        cast.coordinator.spawn_first_fetch_watch();
+        let now = std::time::Instant::now();
+        let sync_group = &cast.coordinator.sync_group;
+        sync_group.note_leader_told(&cast.stream_id, LEADER, now);
+        tokio::time::sleep(Duration::from_secs(25)).await;
+
+        let network_lost = Some(SpeakerRemovalReason::NetworkLost);
+        let ended = cast.stops.0.lock().last().cloned();
+        assert_eq!(ended, Some((LEADER.to_string(), network_lost)));
+        let probes = |ip: &str| {
+            let sent = cast.household.sent_to(ip);
+            sent.iter().filter(|action| **action == "probe").count()
+        };
+        assert!(probes(LEADER) > 1);
+        assert_eq!(probes(FOLLOWER), probes(LEADER));
+        assert_eq!(probes(PARTNER), probes(LEADER));
+    }
+
+    /// Proves: a room the household has take the lead is watched for its first
+    /// request, unless it was seen to ask since the old leader did: Sonos can
+    /// hand it the stream before anything says so. Another listener's request
+    /// is not taken for its own.
+    #[tokio::test]
+    async fn a_room_that_takes_the_lead_is_watched_unless_it_has_asked() {
+        for (asker, watched) in [(Some(FOLLOWER), false), (None, true)] {
+            let cast = Cast::start(true).await;
+            let leaders = cast.coordinator.sync_group.take_new_leaders();
+            let mut leaders = leaders.expect("nothing watches yet");
+            let stream = cast.coordinator.get_stream(&cast.stream_id);
+            let stream = stream.expect("the stream");
+            let ip = |ip: &str| ip.parse().expect("an address");
+            stream.note_request(Some(ip(LEADER)));
+            stream.note_request(asker.map(ip));
+
+            let session = cast.coordinator.sessions.get(&cast.stream_id, LEADER);
+            let uri = session.expect("the leader").sonos_uri();
+            assert!(cast.coordinator.follow_regroup(FOLLOWER, &uri, false));
+            let session = cast.coordinator.sessions.get(&cast.stream_id, FOLLOWER);
+            assert!(session.is_some_and(|s| s.role == GroupRole::Coordinator));
+            assert_eq!(leaders.try_recv().is_ok(), watched);
+        }
+    }
+
+    // ── A leader that took over from another over port 1443 ────────────────
+
+    impl Cast {
+        /// Has [`FOLLOWER`] take the lead from [`LEADER`] over port 1443, with
+        /// the groups not read since.
+        async fn swapped() -> Self {
+            let cast = Self::start(true).await;
+            cast.arbiter.route().set(Route::Lan);
+            let now_leads = format!("x-rincon:{FOLLOWER_UUID}");
+            assert!(cast.coordinator.follow_regroup(LEADER, &now_leads, false));
+            assert_eq!(cast.leads().as_deref(), Some(FOLLOWER));
+            cast
+        }
+
+        /// Has the groups read, as one led by `leader` with `others` in it.
+        fn read_groups(&self, leader: (&str, &str), others: &[(&str, &str)]) {
+            let members = std::iter::once(&leader).chain(others);
+            *self.coordinator.sonos_state.groups.write() = vec![ZoneGroup {
+                id: leader.1.to_string(),
+                name: "Cast".to_string(),
+                coordinator_uuid: leader.1.to_string(),
+                coordinator_ip: leader.0.to_string(),
+                members: members.map(|(ip, uuid)| member(ip, uuid)).collect(),
+            }];
+            self.coordinator.follow_household();
+        }
+    }
+
+    /// Proves: a room that swapped the lead with another is a room of the cast
+    /// for good once the groups have shown it: it is handed the cast when the
+    /// new leader is lost, though the household lists it alone by then.
+    #[tokio::test]
+    async fn a_room_that_swapped_the_lead_can_take_the_cast_back() {
+        let cast = Cast::swapped().await;
+        let (old, new) = ((LEADER, LEADER_UUID), (FOLLOWER, FOLLOWER_UUID));
+        cast.read_groups(new, &[old]);
+        cast.read_groups(old, &[]);
+        cast.household.unplug(FOLLOWER);
+
+        let checked = cast
+            .coordinator
+            .check_leader(&cast.stream_id, FOLLOWER)
+            .await;
+        assert_eq!(checked, Ok(vec![FOLLOWER.to_string()]));
+        assert_eq!(cast.leads().as_deref(), Some(LEADER));
+    }
+
+    /// Proves: before that it is asked with the others, and lost with the new
+    /// leader it is not one the cast can go to.
+    #[tokio::test]
+    async fn a_room_that_led_before_can_be_lost_too() {
+        const SECOND: &str = "192.0.2.13";
+        let cast = Cast::swapped().await;
+        cast.coordinator.insert_test_session(PlaybackSession {
+            stream_id: cast.stream_id.clone(),
+            speaker_ip: SECOND.to_string(),
+            stream_url: format!("x-rincon:{FOLLOWER_UUID}"),
+            codec: AudioCodec::Aac,
+            role: GroupRole::Slave,
+            coordinator_ip: Some(FOLLOWER.to_string()),
+            coordinator_uuid: Some(FOLLOWER_UUID.to_string()),
+            old_group: None,
+        });
+        cast.coordinator.sonos_state.groups.write()[0]
+            .members
+            .push(member(SECOND, "RINCON_SECOND"));
+        cast.household.unplug(LEADER);
+        cast.household.unplug(FOLLOWER);
+
+        let checked = cast
+            .coordinator
+            .check_leader(&cast.stream_id, FOLLOWER)
+            .await;
+        assert_eq!(checked, Ok(vec![LEADER.to_string(), FOLLOWER.to_string()]));
+        assert_eq!(cast.leads().as_deref(), Some(SECOND));
     }
 
     /// Proves: once the cast whose leader is being removed has ended (its

@@ -84,6 +84,9 @@ pub(crate) struct SyncGroupManager {
     /// Each room that took a cast's lead over port 1443: the stream, the room
     /// that led it before, and when (see [`Self::take_led_before`]).
     led_before: parking_lot::Mutex<HashMap<String, (String, String, tokio::time::Instant)>>,
+    /// The same rooms, until the groups show the one that led before with the
+    /// one that took over (see [`Self::may_have_left`]).
+    unplaced: parking_lot::Mutex<HashMap<String, (String, String)>>,
     /// The coordinator each room was last moved to by a join of ours, and
     /// when (see [`Household::moved`]).
     moves: parking_lot::Mutex<OwnMoves>,
@@ -101,21 +104,25 @@ pub(crate) struct SyncGroupManager {
     /// The rooms one of which is being handed a paused cast (see
     /// [`Self::hand_over_paused`]).
     paused_hand_overs: parking_lot::Mutex<HashSet<String>>,
-    /// Each speaker told to play a stream as a cast's leader, for the watch
-    /// that ends a cast its leader never fetches (see [`LeaderTold`]).
-    leaders_told: mpsc::UnboundedSender<LeaderTold>,
+    /// Each speaker that comes to lead a cast, for the watch on its first
+    /// request of the stream (see [`NewLeader`]).
+    new_leaders: mpsc::UnboundedSender<NewLeader>,
     /// The watch's end, until it is taken.
-    leaders_told_rx: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<LeaderTold>>>,
+    new_leaders_rx: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<NewLeader>>>,
 }
 
-/// A speaker that has been told to play a stream as its cast's leader.
+/// A speaker that has come to lead a cast, and has yet to request its stream.
 #[derive(Debug)]
-pub(crate) struct LeaderTold {
+pub(crate) struct NewLeader {
     pub stream_id: String,
     pub speaker_ip: String,
-    /// From before it was told: a request of its for the stream from then on
-    /// answers this.
+    /// From before it was told to play: a request of its for the stream from
+    /// then on answers this.
     pub since: Instant,
+    /// Whether the companion told it to play. One the household had take the
+    /// lead was not, and being stopped is no failure of its: the cast may have
+    /// run out of audio.
+    pub told: bool,
 }
 
 /// How long a room handed a cast by its old leader has to be playing it (see
@@ -285,10 +292,10 @@ impl SyncGroupManager {
         stream_registry: Arc<StreamRegistry>,
         network: NetworkContext,
     ) -> Self {
-        let (leaders_told, leaders_told_rx) = mpsc::unbounded_channel();
+        let (new_leaders, new_leaders_rx) = mpsc::unbounded_channel();
         Self {
-            leaders_told,
-            leaders_told_rx: parking_lot::Mutex::new(Some(leaders_told_rx)),
+            new_leaders,
+            new_leaders_rx: parking_lot::Mutex::new(Some(new_leaders_rx)),
             sessions,
             sonos,
             arbiter,
@@ -299,6 +306,7 @@ impl SyncGroupManager {
             volume: None,
             regroup_lock: AsyncMutex::new(()),
             led_before: parking_lot::Mutex::default(),
+            unplaced: parking_lot::Mutex::default(),
             moves: parking_lot::Mutex::new(HashMap::new()),
             joined: parking_lot::Mutex::new(HashMap::new()),
             settle_lock: AsyncMutex::new(()),
@@ -319,17 +327,24 @@ impl SyncGroupManager {
     /// Notes that `speaker_ip` was told, after `since`, to play `stream_id` as
     /// its cast's leader, once its session says so.
     pub(crate) fn note_leader_told(&self, stream_id: &str, speaker_ip: &str, since: Instant) {
+        self.note_new_leader(stream_id, speaker_ip, since, true);
+    }
+
+    /// Has `speaker_ip` watched until it requests `stream_id` (see
+    /// [`NewLeader`]).
+    fn note_new_leader(&self, stream_id: &str, speaker_ip: &str, since: Instant, told: bool) {
         // Fails only when nothing watches any more.
-        let _ = self.leaders_told.send(LeaderTold {
+        let _ = self.new_leaders.send(NewLeader {
             stream_id: stream_id.to_string(),
             speaker_ip: speaker_ip.to_string(),
             since,
+            told,
         });
     }
 
-    /// Takes the reports of [`Self::note_leader_told`]. `None` once taken.
-    pub(crate) fn take_leaders_told(&self) -> Option<mpsc::UnboundedReceiver<LeaderTold>> {
-        self.leaders_told_rx.lock().take()
+    /// Takes the reports of [`NewLeader`]s. `None` once taken.
+    pub(crate) fn take_new_leaders(&self) -> Option<mpsc::UnboundedReceiver<NewLeader>> {
+        self.new_leaders_rx.lock().take()
     }
 
     /// Sets what tells whether another owner holds a speaker's transport
@@ -1383,6 +1398,32 @@ impl SyncGroupManager {
         Some(regrouped)
     }
 
+    /// The room `leader_ip` took the lead of `stream_id` from over port 1443,
+    /// while the groups have not shown the two together since. By its session
+    /// it follows `leader_ip`, as after a swap, but it may have been taken out.
+    pub(crate) fn may_have_left(&self, stream_id: &str, leader_ip: &str) -> Option<String> {
+        let (stream, before) = self.unplaced.lock().get(leader_ip)?.clone();
+        (stream == stream_id).then_some(before)
+    }
+
+    /// Settles, by the groups as just read, which rooms that led a cast before
+    /// only swapped with its new leader (see [`Self::may_have_left`]).
+    pub(crate) fn settle_swaps(&self) {
+        self.unplaced.lock().retain(|leader_ip, (_, before)| {
+            !matches!(self.placed(before, leader_ip), Placed::InGroupOf)
+        });
+    }
+
+    /// Whether `leader_ip` was seen to request `stream_id` since the room at
+    /// `old_ip`, which led the cast before it, last did.
+    fn asked_after(&self, stream_id: &str, leader_ip: &str, old_ip: &str) -> bool {
+        let asked = |ip: &str| {
+            let stream = self.stream_registry.get_stream(stream_id)?;
+            stream.requested_at(ip.parse().ok()?)
+        };
+        asked(old_ip).is_some_and(|old| asked(leader_ip).is_some_and(|new| new >= old))
+    }
+
     /// Makes `leader_ip` lead the cast's group in its session, playing the
     /// cast's `stream_url`, and moves the rooms that followed its old leader
     /// onto it. The old leader itself, unless it is `reporter` (whose own
@@ -1422,8 +1463,14 @@ impl SyncGroupManager {
         let Some(old_ip) = leader.coordinator_ip else {
             return Some(uuid);
         };
+        // Sonos can have handed it the stream before anything said so.
+        if !self.asked_after(stream_id, leader_ip, &old_ip) {
+            self.note_new_leader(stream_id, leader_ip, Instant::now(), false);
+        }
         self.repoint_followers(stream_id, &old_ip, leader_ip, &uuid);
         if self.is_lan() {
+            let unplaced = (stream_id.to_string(), old_ip.clone());
+            self.unplaced.lock().insert(leader_ip.to_string(), unplaced);
             let led = (
                 stream_id.to_string(),
                 old_ip.clone(),
@@ -3086,10 +3133,22 @@ impl SyncGroupManager {
         let goes_back =
             taken.is_none() && self.coordinator_goes_back(seen, &coord_session, &cast_rooms, false);
 
-        // 2. Gather slave sessions
-        let slave_sessions = self
+        // 2. Gather slave sessions. The room the coordinator took the lead from
+        // may be out of the cast: it is not given it back.
+        let mut slave_sessions = self
             .sessions
             .get_slaves_for_coordinator(stream_id, coordinator_ip);
+        if let Some(before) = self.may_have_left(stream_id, coordinator_ip) {
+            if !seen.still_follows(&before, coordinator_uuid.as_deref())
+                && slave_sessions
+                    .iter()
+                    .any(|(key, _)| key.speaker_ip == before)
+            {
+                let reason = SpeakerRemovalReason::SpeakerStopped;
+                self.drop_regrouped_room(stream_id, &before, reason).await;
+                slave_sessions.retain(|(key, _)| key.speaker_ip != before);
+            }
+        }
 
         // 3. Pick the first slave to promote that is not being taken too, and
         // still follows the old coordinator if any does.

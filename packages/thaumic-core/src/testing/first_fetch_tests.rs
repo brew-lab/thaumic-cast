@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::events::SpeakerRemovalReason;
 use crate::protocol_constants::{SPEAKER_NEVER_FETCHED, SPEAKER_NOT_ANSWERING};
-use crate::services::sync_group_manager::LeaderTold;
+use crate::services::sync_group_manager::NewLeader;
 use crate::sonos::types::TransportState;
 use crate::stream::AudioCodec;
 
@@ -246,10 +246,11 @@ async fn a_speaker_being_stopped_has_not_given_up() {
     let (sys, stream) = household().await;
     let kitchen = sys.ip("Kitchen");
     sys.fake.firewall("Kitchen", Duration::from_secs(60));
-    let told = LeaderTold {
+    let leader = NewLeader {
         stream_id: stream.clone(),
         speaker_ip: kitchen.clone(),
         since: Instant::now(),
+        told: true,
     };
     sys.start(&stream, &["Kitchen"], false).await;
     let stop = async {
@@ -260,7 +261,10 @@ async fn a_speaker_being_stopped_has_not_given_up() {
             .stop_playback_speaker(&stream, &kitchen, None)
             .await;
     };
-    let (gave_up, _) = tokio::join!(sys.coordinator().gave_up_unfetched(&told), stop);
-    assert!(!gave_up, "its own stop was taken for the speaker giving up");
+    let (gave_up, _) = tokio::join!(sys.coordinator().gave_up_unfetched(&leader, &[]), stop);
+    assert_eq!(
+        gave_up, None,
+        "its own stop was taken for the speaker giving up"
+    );
     assert!(sys.sessions().is_empty());
 }

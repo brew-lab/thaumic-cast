@@ -1,4 +1,5 @@
-//! Notices a speaker that is told to play a stream and never comes for it.
+//! Watches a cast's new leader until it requests the stream: nothing else
+//! polls it before then.
 //!
 //! A speaker fetches the stream from the companion, so a firewall or VPN that
 //! blocks incoming connections stops the cast although every command to the
@@ -11,6 +12,11 @@
 //! A request counts as soon as it arrives, not once audio is served: a PCM
 //! connection is held until the first audio. Only the cast's leader is
 //! watched, as the rooms that follow it never fetch.
+//!
+//! A leader can also lose power before it asks, most likely one the household
+//! has just had take the lead. One that cannot be reached is checked at once
+//! as a leader that fails its polls is (see [`super::leader_loss`]). If nobody
+//! else can be reached either, for [`GIVE_UP_AFTER`], the cast ends.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -18,9 +24,10 @@ use std::time::{Duration, Instant};
 
 use super::continuation::HandoffKey;
 use super::cut_off::ask;
+use super::leader_loss::NotLost;
 use super::StreamCoordinator;
 use crate::events::SpeakerRemovalReason;
-use crate::services::sync_group_manager::LeaderTold;
+use crate::services::sync_group_manager::NewLeader;
 use crate::sonos::types::TransportState;
 
 /// How often a speaker that has not requested the stream is looked at.
@@ -34,31 +41,59 @@ const STOPPED_COUNTS_AFTER: Duration = Duration::from_secs(2);
 /// the 10 s in which a speaker gives up by itself.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
 
+/// Why a speaker that leads a cast is no longer waited for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum GaveUp {
+    /// It was told to play, and stopped trying, or tries in vain.
+    NeverFetched,
+    /// Neither it nor any other speaker could be reached for
+    /// [`GIVE_UP_AFTER`].
+    OutOfReach,
+}
+
+impl NewLeader {
+    fn key(&self) -> HandoffKey {
+        HandoffKey {
+            stream_id: self.stream_id.clone(),
+            speaker_ip: self.speaker_ip.clone(),
+        }
+    }
+}
+
 impl StreamCoordinator {
-    /// Spawns the task that watches each speaker told to lead a cast (see
-    /// [`SyncGroupManager::note_leader_told`]) for its first request of the
-    /// stream, and ends the cast as [`SpeakerRemovalReason::NeverFetched`] if
-    /// none comes. Runs on the control runtime, until the coordinator goes.
-    ///
-    /// [`SyncGroupManager::note_leader_told`]: crate::services::sync_group_manager::SyncGroupManager::note_leader_told
+    /// Spawns the task that watches each speaker that comes to lead a cast
+    /// (see `NewLeader`) for its first request of the stream, and ends the
+    /// cast, as [`SpeakerRemovalReason::NeverFetched`] if the speaker can be
+    /// reached, if none comes. Runs on the control runtime, until the
+    /// coordinator goes.
     pub fn spawn_first_fetch_watch(self: &Arc<Self>) {
-        let Some(mut told) = self.sync_group.take_leaders_told() else {
+        let Some(mut leaders) = self.sync_group.take_new_leaders() else {
             return;
         };
         let coordinator = Arc::downgrade(self);
         self.spawn_control(async move {
-            while let Some(told) = told.recv().await {
+            while let Some(leader) = leaders.recv().await {
                 let Some(coordinator) = coordinator.upgrade() else {
                     return;
                 };
                 tokio::spawn(async move {
-                    if coordinator.gave_up_unfetched(&told).await {
-                        let (stream_id, ip) = (&told.stream_id, &told.speaker_ip);
-                        coordinator.report_never_fetched(stream_id, ip);
-                        coordinator
-                            .sync_group
-                            .end_cast(stream_id, ip, SpeakerRemovalReason::NeverFetched)
-                            .await;
+                    // As it is now: one read while the network is down is empty.
+                    let household = coordinator.household();
+                    let (stream_id, ip) = (&leader.stream_id, &leader.speaker_ip);
+                    match coordinator.gave_up_unfetched(&leader, &household).await {
+                        Some(GaveUp::NeverFetched) => {
+                            coordinator.report_never_fetched(stream_id, ip);
+                            coordinator
+                                .sync_group
+                                .end_cast(stream_id, ip, SpeakerRemovalReason::NeverFetched)
+                                .await;
+                        }
+                        Some(GaveUp::OutOfReach) => {
+                            coordinator
+                                .end_out_of_reach(stream_id, ip, &household)
+                                .await;
+                        }
+                        None => {}
                     }
                 });
             }
@@ -66,41 +101,69 @@ impl StreamCoordinator {
     }
 
     /// Waits until the speaker requests the stream, leaves the cast or does
-    /// something else (`false`), or gives up without a request (`true`).
-    pub(crate) async fn gave_up_unfetched(&self, told: &LeaderTold) -> bool {
-        let key = HandoffKey {
-            stream_id: told.stream_id.clone(),
-            speaker_ip: told.speaker_ip.clone(),
-        };
+    /// something else (`None`), or there is no more waiting for it. One that
+    /// cannot be reached is checked meanwhile, and leaves the cast if lost
+    /// (see [`Self::check_leader`]), with the others to ask from `household`.
+    pub(crate) async fn gave_up_unfetched(
+        &self,
+        leader: &NewLeader,
+        household: &[String],
+    ) -> Option<GaveUp> {
+        let key = leader.key();
         let waiting = || {
-            self.leads_cast(&key) && self.never_fetched(&key.stream_id, &key.speaker_ip, told.since)
+            self.leads_cast(&key)
+                && self.never_fetched(&key.stream_id, &key.speaker_ip, leader.since)
         };
-        let began = tokio::time::Instant::now();
+        // One the household had take the lead was asked for nothing.
+        let never_fetched = || (leader.told && waiting()).then_some(GaveUp::NeverFetched);
+        // Why it did not answer when last asked (`None`: it did), and since when
+        // that has been so.
+        let (mut missed, mut since) = (None, tokio::time::Instant::now());
+        // Only time in which it answers is time to connect. It is added up, so
+        // that one answering now and then is not waited for without end.
+        let (mut connecting, mut last) = (Duration::ZERO, since);
         tokio::time::sleep(STOPPED_COUNTS_AFTER).await;
         while waiting() {
-            // An AAC or MP3 cast paused meanwhile reports STOPPED, as radio does.
-            let state = ask(self.sonos.get_transport_info(&key.speaker_ip))
-                .await
-                .map(|state| state.map(|state| self.cast_reads(&key.speaker_ip, state, None)));
-            let out_of_time = began.elapsed() >= GIVE_UP_AFTER;
+            let asked = tokio::time::Instant::now();
+            let state = ask(self.sonos.get_transport_info(&key.speaker_ip)).await;
             // A stop of ours says nothing of the speaker. It may leave this
             // one leading, as when another room is taken out.
-            if self.sessions.is_releasing(&key.speaker_ip) {
-                tokio::time::sleep(CHECK_EVERY).await;
-                continue;
+            let stopping = self.sessions.is_releasing(&key.speaker_ip);
+            let why = match state {
+                None if !stopping => {
+                    let (stream_id, ip) = (&key.stream_id, &key.speaker_ip);
+                    let checked = self.check_leader_among(stream_id, ip, household).await;
+                    checked.err()
+                }
+                _ => None,
+            };
+            if missed.is_none() {
+                connecting += asked - last;
             }
-            match state {
-                Some(Ok(TransportState::Stopped)) => return waiting(),
-                Some(Ok(TransportState::Transitioning)) if out_of_time => return waiting(),
+            last = asked;
+            if why != missed {
+                (missed, since) = (why, asked);
+            }
+            let state = state.filter(|_| !stopping).and_then(Result::ok);
+            // An AAC or MP3 cast paused meanwhile reports STOPPED, as radio does.
+            match state.map(|state| self.cast_reads(&key.speaker_ip, state, None)) {
+                Some(TransportState::Stopped) => return never_fetched(),
+                Some(TransportState::Transitioning) if connecting >= GIVE_UP_AFTER => {
+                    return never_fetched();
+                }
                 // Without a request it is not playing this stream: someone
                 // gave it another source, or paused it.
-                Some(Ok(TransportState::Playing | TransportState::Paused)) => return false,
-                // One that cannot be asked is not known to have given up.
-                _ if out_of_time => return false,
-                _ => tokio::time::sleep(CHECK_EVERY).await,
+                Some(TransportState::Playing | TransportState::Paused) => return None,
+                _ if stopping || asked - since < GIVE_UP_AFTER => {}
+                _ if missed == Some(NotLost::OutOfReach) => {
+                    return waiting().then_some(GaveUp::OutOfReach);
+                }
+                // One that is only slow to answer is not known to have given up.
+                _ => return None,
             }
+            tokio::time::sleep(CHECK_EVERY).await;
         }
-        false
+        None
     }
 
     /// Whether the live stream `stream_id` has had no request since `since`

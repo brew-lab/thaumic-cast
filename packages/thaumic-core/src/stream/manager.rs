@@ -508,6 +508,13 @@ impl StreamState {
         self.last_requests.lock().insert(speaker, Instant::now());
     }
 
+    /// When the speaker at `speaker` last requested this stream, if it was seen
+    /// to: not from behind a NAT (see [`Self::may_have_been_requested`]).
+    pub(crate) fn requested_at(&self, speaker: std::net::IpAddr) -> Option<Instant> {
+        let last = self.last_requests.lock();
+        last.get(&Some(speaker.to_canonical())).copied()
+    }
+
     /// Whether the speaker at `speaker` may have requested this stream after
     /// `since`.
     ///

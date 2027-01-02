@@ -2833,6 +2833,7 @@ impl StreamCoordinator {
     /// whole Sonos group, so removing the speaker has to stop the group, not
     /// hand the cast to a room that client does not know it has.
     pub fn follow_household(self: &Arc<Self>) {
+        self.sync_group.settle_swaps();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
