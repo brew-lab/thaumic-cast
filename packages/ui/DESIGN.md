@@ -198,7 +198,7 @@ The audits are in the palette accessibility audit (F-a11y) and in the Badge and 
   0 0.5rem 1.5rem -0.5rem light-dark(oklch(20% 0.036 310 / 0.36), oklch(5% 0.02 302 / 0.7));
 ```
 
-- `--shadow-overlay` is the only shadow token. **Only top-layer surfaces use it:** Dialog, Tooltip and the Select listbox.
+- `--shadow-overlay` is the only shadow token. **Only top-layer surfaces use it:** Dialog, Tooltip and the Select listbox. Forced colours take it away, so each draws a `--line-hair` edge there.
 - Toast is in flow everywhere, so it takes no shadow (see §11).
 - Card has no raised kind. In light, elevation is a hairline; in dark, it is the step `--ground` → `--surface` → `--container` → `--container-high`.
 
