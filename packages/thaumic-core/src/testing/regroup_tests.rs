@@ -15,6 +15,7 @@ use crate::services::GroupRole;
 use crate::sonos::retry::run_abandonable;
 use crate::sonos::services::SonosService;
 use crate::sonos::types::TransportState;
+use crate::stream::AudioCodec;
 
 use super::fake_sonos::{Call, Failure};
 use super::harness::{within, TestSystem, MUSIC};
@@ -652,8 +653,6 @@ async fn stop_leaves_rooms_someone_else_regrouped_alone() {
             .start_rooms(&stream, &["Office", "Patio", "Hall"], None)
             .await;
         assert!(results.iter().all(|r| r.success), "{results:?}");
-        // Some seconds on, as before anyone changes it in the Sonos app.
-        sys.coordinator().settle_moves();
 
         // In the Sonos app: Patio joins Den, and Hall is ungrouped.
         sys.fake.regroup_externally("Patio", "Den");
@@ -723,7 +722,7 @@ async fn stop_leaves_a_room_in_a_group_without_a_leader_alone() {
 #[tokio::test]
 async fn stop_takes_a_room_out_of_the_casts_group_without_a_leader() {
     within("leaderless cast group", async {
-        for rooms in [&["Kitchen", "Office", "Den"][..], &["Kitchen", "Office"]] {
+        for rooms in [&["Office", "Kitchen", "Den"][..], &["Office", "Kitchen"]] {
             let sys = TestSystem::builder()
                 .speakers(rooms.iter().copied())
                 .build()
@@ -2389,45 +2388,64 @@ async fn a_joining_room_whose_level_read_fails_once_is_asked_again() {
     .await;
 }
 
+/// The codecs of a cast whose coordinator is removed: with AAC its rooms are
+/// told to go on without it, and with PCM Sonos moves them along.
+const HANDED_ON: [AudioCodec; 2] = [AudioCodec::Aac, AudioCodec::Pcm];
+
+/// Has no room of a cast handed on with `codec` say where it is now, while the
+/// household is held to the grouping from before: rooms that Sonos moved along
+/// trail that themselves, and those that were told know, so they do not answer.
+fn leave_in_doubt(sys: &TestSystem, codec: AudioCodec, rooms: &[&str]) {
+    if codec != AudioCodec::Pcm {
+        for room in rooms {
+            sys.fake.fail_grouping_on(room, Failure::Hang);
+        }
+    }
+}
+
 /// Proves: a room removed just after a hand-on moved it to the new
 /// coordinator leaves and goes back, though the household still shows it
 /// with the old coordinator. Taken for a room regrouped in the Sonos app, it
 /// would be left in the cast's group, playing.
 #[tokio::test]
 async fn a_room_removed_before_the_household_shows_our_move_still_leaves() {
-    within("removal before the household catches up", async {
-        let sys = TestSystem::builder()
-            .speakers(["Kitchen", "Den", "Office"])
-            .build()
-            .await;
-        let stream = sys.new_stream();
-        let results = sys
-            .start_rooms(&stream, &["Kitchen", "Den", "Office"], None)
-            .await;
-        assert!(results.iter().all(|r| r.success), "{results:?}");
-        assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
+    for codec in HANDED_ON {
+        within("removal before the household catches up", async {
+            let sys = TestSystem::builder()
+                .speakers(["Kitchen", "Den", "Office"])
+                .codec(codec)
+                .build()
+                .await;
+            let stream = sys.new_stream();
+            let results = sys
+                .start_rooms(&stream, &["Kitchen", "Den", "Office"], None)
+                .await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            assert_eq!(results[0].speaker_ip, sys.ip("Kitchen"));
 
-        sys.fake.hold_grouping();
-        let coordinator = sys.coordinator();
-        coordinator
-            .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
-            .await;
-        let moved = sys
-            .sessions()
-            .into_iter()
-            .find(|s| s.stream_id == stream && s.role == GroupRole::Slave)
-            .expect("a room moved to the new coordinator");
-        let name = sys.fake.speaker_at(&moved.speaker_ip).name.clone();
+            sys.fake.hold_grouping();
+            let coordinator = sys.coordinator();
+            coordinator
+                .stop_playback_speaker(&stream, &sys.ip("Kitchen"), None)
+                .await;
+            let moved = sys
+                .sessions()
+                .into_iter()
+                .find(|s| s.stream_id == stream && s.role == GroupRole::Slave)
+                .expect("a room moved to the new coordinator");
+            let name = sys.fake.speaker_at(&moved.speaker_ip).name.clone();
+            leave_in_doubt(&sys, codec, &["Kitchen", "Den", "Office"]);
 
-        let stopped = coordinator
-            .stop_playback_speaker(&stream, &moved.speaker_ip, None)
-            .await;
+            let stopped = coordinator
+                .stop_playback_speaker(&stream, &moved.speaker_ip, None)
+                .await;
 
-        assert_eq!(stopped, std::slice::from_ref(&moved.speaker_ip));
-        assert_eq!(sys.fake.coordinator_name_of(&name), name);
-        assert!(sys.session(&stream, &name).is_none());
-    })
-    .await;
+            assert_eq!(stopped, std::slice::from_ref(&moved.speaker_ip));
+            assert_eq!(sys.fake.coordinator_name_of(&name), name);
+            assert!(sys.session(&stream, &name).is_none());
+        })
+        .await;
+    }
 }
 
 /// Proves: a cast stopped just after its coordinator was removed puts the
@@ -2462,31 +2480,35 @@ async fn a_stop_before_the_household_shows_a_lone_promotion_puts_it_back() {
 /// coordinator) and stops the cast while the household read still shows
 /// `groups`, then checks that every room went back to its group.
 async fn stop_before_the_household_shows_a_promotion(groups: &[&[&str]], cast: &[&str]) {
-    within("stop before the household shows a promotion", async {
-        let sys = TestSystem::builder()
-            .speakers(groups.iter().flat_map(|group| group.iter().copied()))
-            .groups(groups)
-            .build()
-            .await;
-        let stream = sys.new_stream();
-        let results = sys.start_rooms(&stream, cast, None).await;
-        assert!(results.iter().all(|r| r.success), "{results:?}");
-        assert_eq!(results[0].speaker_ip, sys.ip(cast[0]));
+    for codec in HANDED_ON {
+        within("stop before the household shows a promotion", async {
+            let sys = TestSystem::builder()
+                .speakers(groups.iter().flat_map(|group| group.iter().copied()))
+                .groups(groups)
+                .codec(codec)
+                .build()
+                .await;
+            let stream = sys.new_stream();
+            let results = sys.start_rooms(&stream, cast, None).await;
+            assert!(results.iter().all(|r| r.success), "{results:?}");
+            assert_eq!(results[0].speaker_ip, sys.ip(cast[0]));
 
-        sys.fake.hold_grouping();
-        let coordinator = sys.coordinator();
-        coordinator
-            .stop_playback_speaker(&stream, &sys.ip(cast[0]), None)
-            .await;
-        coordinator.remove_stream_async(&stream).await;
+            sys.fake.hold_grouping();
+            let coordinator = sys.coordinator();
+            coordinator
+                .stop_playback_speaker(&stream, &sys.ip(cast[0]), None)
+                .await;
+            leave_in_doubt(&sys, codec, cast);
+            coordinator.remove_stream_async(&stream).await;
 
-        assert_eq!(
-            sys.fake.grouping(),
-            names(groups),
-            "{}",
-            sys.fake.format_log()
-        );
-        sys.fake.assert_no_grouped_coordinator_joined();
-    })
-    .await;
+            assert_eq!(
+                sys.fake.grouping(),
+                names(groups),
+                "{}",
+                sys.fake.format_log()
+            );
+            sys.fake.assert_no_grouped_coordinator_joined();
+        })
+        .await;
+    }
 }

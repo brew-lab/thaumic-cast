@@ -312,11 +312,10 @@ pub(crate) struct FakeSpeaker {
 }
 
 impl FakeSpeaker {
-    /// The grouping this speaker answers `GetZoneGroupState` with: its own
-    /// held view, else the household's held one, else the current one.
+    /// The grouping this speaker answers `GetZoneGroupState` with: its held
+    /// view, else the current one.
     fn zone_group_state(&self, system: &FakeSonosSystem) -> String {
-        let own = system.held_views.lock().get(&self.uuid).cloned();
-        let held = own.or_else(|| system.held_grouping.lock().clone());
+        let held = system.held_views.lock().get(&self.uuid).cloned();
         held.unwrap_or_else(|| system.zone_group_state_xml())
     }
 
@@ -866,12 +865,8 @@ pub(crate) struct FakeSonosSystem {
     refused_joins: Mutex<Vec<(String, String)>>,
     /// UUIDs of speakers that have dropped out of the household's topology.
     vanished: Mutex<std::collections::HashSet<String>>,
-    /// While set, the grouping `GetZoneGroupState` answers with in place of
-    /// the current one (see [`FakeSonosSystem::hold_grouping`]).
-    held_grouping: Mutex<Option<String>>,
     /// Speakers (by UUID) that answer `GetZoneGroupState` with a grouping of
-    /// their own, ahead of [`Self::held_grouping`] (see
-    /// [`FakeSonosSystem::hold_grouping_on`]).
+    /// their own (see [`FakeSonosSystem::hold_grouping_on`]).
     held_views: Mutex<HashMap<String, String>>,
     /// `(speaker IP, service)` pairs whose new SUBSCRIBEs go unanswered until
     /// released (see [`FakeSonosSystem::hold_subscribes`]).
@@ -987,7 +982,6 @@ impl FakeSonosSystem {
             restarts: Mutex::new(Vec::new()),
             refused_joins: Mutex::new(Vec::new()),
             vanished: Mutex::new(std::collections::HashSet::new()),
-            held_grouping: Mutex::new(None),
             held_views: Mutex::new(HashMap::new()),
             held_subscribes: Mutex::new(std::collections::HashSet::new()),
             subscribes_released: Notify::new(),
@@ -1365,10 +1359,12 @@ impl FakeSonosSystem {
         }
     }
 
-    /// Has `GetZoneGroupState` go on answering with the grouping as it is now,
-    /// as a household that trails a change does for a moment.
+    /// [`Self::hold_grouping_on`] for every speaker, as a household that trails
+    /// a change does for a moment.
     pub fn hold_grouping(&self) {
-        *self.held_grouping.lock() = Some(self.zone_group_state_xml());
+        for speaker in &self.speakers {
+            self.hold_grouping_on(&speaker.name);
+        }
     }
 
     /// Has `name` alone go on answering with the grouping as it is now, on
@@ -1416,14 +1412,16 @@ impl FakeSonosSystem {
         self.lan.held_groups.lock().insert(uuid, groups);
     }
 
-    /// Like [`Self::hold_grouping`], but with no coordinator named for the
-    /// group `name` leads, as speakers that disagree about a regroup do.
+    /// [`Self::hold_leaderless_grouping_on`] for every speaker and the group
+    /// that `name` leads.
     pub fn hold_leaderless_grouping(&self, name: &str) {
-        *self.held_grouping.lock() = Some(self.leaderless_view(&[name]));
+        for speaker in &self.speakers {
+            self.hold_leaderless_grouping_on(&speaker.name, &[name]);
+        }
     }
 
-    /// Like [`Self::hold_leaderless_grouping`], but only `on` answers so, and
-    /// for the groups that all of `names` lead.
+    /// Like [`Self::hold_grouping_on`], but with no coordinator named for the
+    /// groups that `names` lead, as speakers that disagree about a regroup do.
     pub fn hold_leaderless_grouping_on(&self, on: &str, names: &[&str]) {
         let uuid = self.speaker_named(on).uuid.clone();
         let view = self.leaderless_view(names);
@@ -1445,7 +1443,6 @@ impl FakeSonosSystem {
     /// route (see [`Self::hold_grouping`], [`Self::hold_grouping_on`] and
     /// [`Self::hold_lan_groups_on`]).
     pub fn release_grouping(&self) {
-        *self.held_grouping.lock() = None;
         self.held_views.lock().clear();
         self.lan.held_groups.lock().clear();
     }

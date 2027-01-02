@@ -127,12 +127,26 @@ pub struct TopologyMonitorConfig {
 /// What to call when the household's groups have been read.
 pub type GroupsHook = Arc<dyn Fn() + Send + Sync>;
 
-/// Each room a regroup of ours has just moved into another room's group, to
-/// the UUID of that group's coordinator and when it was moved. A read of the
-/// groups can trail such a move by seconds, more so one from another speaker,
-/// and still show the room leading a group of its own. A promoted room's move
-/// is to lead itself: any read that shows it leading a group has shown it.
-pub type OwnMoves = HashMap<String, (String, tokio::time::Instant)>;
+/// Each room a regroup of ours has just moved into another room's group. A read
+/// of the groups can trail such a move by seconds, more so one from another
+/// speaker, and still show the room leading a group of its own. A promoted
+/// room's move is to lead itself: any read that shows it leading a group has
+/// shown it.
+pub type OwnMoves = HashMap<String, OwnMove>;
+
+/// Where a regroup of ours has moved a room (see [`OwnMoves`]).
+#[derive(Debug, Clone)]
+pub struct OwnMove {
+    /// The UUID of the coordinator it follows now.
+    pub coordinator_uuid: String,
+    /// When it was moved.
+    pub at: tokio::time::Instant,
+    /// Sonos moved it along as the cast changed leader. It was told nothing
+    /// itself, so it can trail the move too. A room that was told knows at once,
+    /// and one whose new leader was told, over port 1443, knows before that one
+    /// does (8 joins, 2027-01-02).
+    pub carried: bool,
+}
 
 /// Where the topology monitor takes [`OwnMoves`] from.
 pub type OwnMovesHook = Arc<dyn Fn() -> OwnMoves + Send + Sync>;
@@ -1707,10 +1721,10 @@ impl TopologyMonitor {
             .map(|own_moves| own_moves())
             .unwrap_or_default();
         let mut shown = self.shown_moves.lock();
-        shown.retain(|ip, at| moves.get(ip).is_some_and(|(_, moved)| moved == at));
-        for (ip, (uuid, at)) in &moves {
-            if follows(groups, ip, uuid) {
-                shown.insert(ip.clone(), *at);
+        shown.retain(|ip, at| moves.get(ip).is_some_and(|moved| moved.at == *at));
+        for (ip, moved) in &moves {
+            if follows(groups, ip, &moved.coordinator_uuid) {
+                shown.insert(ip.clone(), moved.at);
             }
         }
         groups
@@ -1719,7 +1733,7 @@ impl TopologyMonitor {
             .filter(|ip| {
                 let trails = moves
                     .get(*ip)
-                    .is_some_and(|(_, at)| shown.get(*ip) != Some(at));
+                    .is_some_and(|moved| shown.get(*ip) != Some(&moved.at));
                 if trails {
                     log::info!(
                         "[TopologyMonitor] {ip} leads a group in this read, which trails our \
