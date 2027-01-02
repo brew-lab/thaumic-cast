@@ -8,10 +8,9 @@
     --switch-w: var(--size-switch-w);
     --switch-h: var(--size-switch-h);
     --switch-inset: var(--space-2);
-    --switch-edge: var(--line-hair);
-    --switch-thumb: calc(var(--switch-h) - 2 * var(--switch-inset) - 2 * var(--switch-edge));
     --switch-travel: calc(var(--switch-w) - var(--switch-h));
-    --switch-dur-stretch: var(--dur-fast);
+    --switch-stretch: calc(0 * var(--space-2));
+    --switch-dur-stretch: var(--dur-change);
     --switch-track-bg: transparent;
     --switch-track-edge: var(--outline);
     --switch-thumb-bg: var(--on-surface-variant);
@@ -160,7 +159,7 @@
     block-size: var(--switch-h);
     margin: 0;
     padding: 0;
-    border: var(--switch-edge) solid var(--switch-track-edge);
+    border: var(--line-hair) solid var(--switch-track-edge);
     border-radius: var(--radius-control);
     background: var(--switch-fill);
     cursor: pointer;
@@ -185,12 +184,15 @@
 
   .thumb {
     position: absolute;
-    inset-block-start: var(--switch-inset);
+    inset-block: var(--switch-inset);
     inset-inline-start: var(--switch-inset);
     display: grid;
     place-items: center;
-    inline-size: var(--switch-thumb);
-    block-size: var(--switch-thumb);
+
+    /* Of the track's inside (100%), so it is right however thin a scaled display draws the edge. */
+    inline-size: calc(
+      100% - var(--switch-travel) - 2 * var(--switch-inset) + var(--switch-stretch)
+    );
     border-radius: var(--switch-thumb-radius);
     background: var(--switch-thumb-bg);
     color: var(--switch-thumb-ink);
@@ -211,8 +213,13 @@
     --switch-thumb-ink: var(--primary);
   }
 
+  /*
+   * It stretches back towards the start: a negative start margin on the stretch's own clock,
+   * so its end edge stays put while only the travel takes the spring.
+   */
   .track[aria-checked='true'] .thumb {
     inset-inline-start: calc(var(--switch-inset) + var(--switch-travel));
+    margin-inline-start: calc(-1 * var(--switch-stretch));
   }
 
   /* States: the layer on the track, the shape on the thumb. */
@@ -231,34 +238,16 @@
   /*
    * Pressed (held for the morph, utils/press.ts): the thumb stretches by --space-2 inside the
    * track, which never changes size, and with corner-shape takes the bevel (below); without
-   * it the corner stays (colour and the ring carry the state). On, it stretches back towards
-   * the start: a negative start margin on the stretch's own clock, so its end edge stays put
-   * while only the travel takes the spring. Under reduced motion a press does not stretch
-   * (it darkens), and busy's wider thumb comes at once.
+   * it the corner stays (colour and the ring carry the state). Under reduced motion a press
+   * does not stretch (it darkens), and busy's wider thumb comes at once.
    */
-  .track:not(:disabled, [aria-busy='true']):is(:active, [data-pressing], [data-force='press'])
-    .thumb {
-    inline-size: calc(var(--switch-thumb) + var(--space-2));
-  }
-
-  .track[aria-checked='true']:not(:disabled, [aria-busy='true']):is(
-      :active,
-      [data-pressing],
-      [data-force='press']
-    )
-    .thumb {
-    margin-inline-start: calc(-1 * var(--space-2));
-  }
-
-  @media (prefers-reduced-motion: reduce) {
+  @media (prefers-reduced-motion: no-preference) {
     .row {
-      --switch-dur-stretch: var(--dur-change);
+      --switch-dur-stretch: var(--dur-fast);
     }
 
-    .track:not(:disabled, [aria-busy='true']):is(:active, [data-pressing], [data-force='press'])
-      .thumb {
-      inline-size: var(--switch-thumb);
-      margin-inline-start: 0;
+    .track:not(:disabled):is(:active, [data-pressing], [data-force='press']) {
+      --switch-stretch: var(--space-2);
     }
   }
 
@@ -277,15 +266,9 @@
 
   /* Busy: the thumb takes its pressed width, so the Clacks fit inside it at every density. */
   .track[aria-busy='true'] {
+    --switch-stretch: var(--space-2);
+
     cursor: progress;
-  }
-
-  .track[aria-busy='true'] .thumb {
-    inline-size: calc(var(--switch-thumb) + var(--space-2));
-  }
-
-  .track[aria-busy='true'][aria-checked='true'] .thumb {
-    margin-inline-start: calc(-1 * var(--space-2));
   }
 
   /*

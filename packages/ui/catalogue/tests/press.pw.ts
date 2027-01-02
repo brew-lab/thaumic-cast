@@ -6,7 +6,7 @@
  * swaps at once. Where corner-shape is missing (WebKit) nothing reshapes at all.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { durationOf, openSections } from './open';
+import { durationOf, finishAnimations, openSections } from './open';
 
 const section = (page: Page): Locator =>
   page.locator('#press-states [data-scheme="light"] [data-live]');
@@ -499,6 +499,44 @@ test('under reduced motion the shape swaps at once and the hold ends with the re
   expect(await el.getAttribute('data-pressing')).toBeNull();
   await page.mouse.move(1, 1);
   expect(await shapeOf(control, el)).toEqual(rest);
+});
+
+test("a press widens a switch's thumb but never moves the edge it rests by", async ({ page }) => {
+  const el = CONTROLS.find(({ name }) => name === 'switch')!.find(page);
+  /**
+   * Measures the thumb.
+   * @returns Its width, and its distance from the end of the track it rests by
+   */
+  const thumb = (): Promise<{ width: number; gap: number }> =>
+    el.evaluate((track) => {
+      const out = track.getBoundingClientRect();
+      const { left, right, width } = track.firstElementChild!.getBoundingClientRect();
+      const on = track.getAttribute('aria-checked') === 'true';
+      return { width, gap: on ? out.right - right : left - out.left };
+    });
+  for (const [reducedMotion, stretch] of [
+    ['no-preference', 4],
+    ['reduce', 0],
+  ] as const) {
+    await page.emulateMedia({ reducedMotion });
+    for (const state of ['first', 'switched']) {
+      if (state === 'switched') await el.click();
+      await el.scrollIntoViewIfNeeded();
+      await settle(page);
+      await finishAnimations(page);
+      const rest = await thumb();
+      const box = (await el.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(400);
+      const held = await thumb();
+      expect(held.width - rest.width, `${reducedMotion}, ${state}`).toBeCloseTo(stretch, 1);
+      expect(held.gap, `${reducedMotion}, ${state}`).toBeCloseTo(rest.gap, 1);
+      // Let go off the control, so the press is not a click.
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+    }
+  }
 });
 
 test('a disabled or busy control takes no press', async ({ page }) => {
